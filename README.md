@@ -8,7 +8,7 @@ C-ABI pragmas, SAFEARRAY marshalling, and `generateVbaModule` writes a
 ready-to-import `.bas` file alongside your compiled DLL.
 
 ```
-Excel  ←──────────────────────────────────────────────────────────→  Nim DLL
+Excel  ←────────────────────────────────────────────────────────→  Nim DLL
 Cells  →  VBA reads range  →  calls DLL function  →  Nim crunches  →  result
 ```
 
@@ -18,23 +18,21 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 
 ---
 
-## Features
+## Why nimvba?
 
-- **One pragma** — `{.vbaExport.}` marks any proc for DLL export.
-- **Ergonomic arrays** — use `seq[T]` and `seq[seq[T]]` directly; the macro
-  rewrites them to SAFEARRAY ABI automatically.  No `ptr UncheckedArray[T]` +
-  count pairs, no manual marshalling.
-- **Excel range round-trips** — pass a worksheet range as `seq[seq[float64]]`,
-  process it in Nim, return the modified grid.  VBA writes it straight back to
-  a range.
-- **Variant support** — `VbaVariant` gives you full COM Variant flexibility when
-  you need it.  `seq[T]` / `seq[seq[T]]` are the ergonomic shorthand.
-- **Auto VBA declarations** — `generateVbaModule("MyLib.bas")` writes the
-  complete VBA module at *compile time*.  No manual `Declare` lines to maintain.
-- **Type-safe mapping** — scalars, strings, structs, arrays all covered.
-- **Zero runtime overhead** — pure compile-time code generation; no wrapper DLL.
-- **Powered by winim** — SAFEARRAY / COM lifetime management handled by
-  [winim](https://github.com/khchen/winim).
+- **One pragma, no boilerplate** — `{.vbaExport.}` rewrites the signature,
+  adds `exportc`/`dynlib`/`stdcall`, and registers the VBA `Declare` line.
+- **`seq[T]` straight through** — no `ptr UncheckedArray[T]` + length pairs.
+  Write `seq[float64]`; the macro handles the SAFEARRAY ABI automatically.
+- **Excel range round-trips** — `seq[seq[T]]` maps to a worksheet range.
+  Read from VBA, crunch in Nim, write the result straight back to a range.
+- **`.bas` file generated at compile time** — `generateVbaModule("MyLib.bas")`
+  runs during compilation.  No separate post-build step, no manual `Declare`
+  maintenance.
+- **`{.raises: [].}` enforced** — the macro injects this pragma on every
+  exported proc so the compiler verifies that no exception escapes the DLL
+  boundary.
+- **`func` and `proc` both supported** — the macro accepts either keyword.
 
 ---
 
@@ -64,26 +62,30 @@ updates `nim.cfg` automatically.
 ```nim
 # mylib.nim
 import nimvba
-import std/math
+import std/[math, sequtils]
 
 setVbaDllName("MyLib.dll")   # name embedded in every Declare statement
-nimvbaSetup()                # inserts nimvbaInit / nimvbaDeinit exports
+nimvbaSetup()                # injects nimvbaInit / nimvbaDeinit exports
 
-# --- Scalars ---
+# Scalar
 proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
   a + b
 
-# --- 1-D array → scalar ---
+# func works identically to proc at the DLL boundary
+func nimSquare*(x: float64): float64 {.vbaExport.} =
+  x * x
+
+# 1-D array → scalar
 proc nimMean*(data: seq[float64]): float64 {.vbaExport.} =
   for x in data: result += x
   result / float64(data.len)
 
-# --- 1-D array → 1-D array ---
+# 1-D array → 1-D array
 proc nimNormalize*(data: seq[float64]): seq[float64] {.vbaExport.} =
   let mean = nimMean(data)
   data.mapIt(it - mean)
 
-# --- Excel range round-trip (2-D) ---
+# Excel range round-trip (2-D)
 proc nimDoubleRange*(grid: seq[seq[float64]]): seq[seq[float64]] {.vbaExport.} =
   result = grid
   for row in result.mitems:
@@ -98,7 +100,7 @@ generateVbaModule("MyLib.bas")   # written during compilation
 nim c --app:lib --noMain --gc:orc -d:release -o:MyLib.dll mylib.nim
 ```
 
-The compiler writes `MyLib.bas` alongside the DLL.
+`MyLib.bas` is written to disk alongside the DLL during this step.
 
 ### 3 — Import into Excel
 
@@ -116,6 +118,7 @@ End Sub
 Sub Demo()
     ' Scalar call
     Debug.Print nimAdd(3, 4)      ' → 7
+    Debug.Print nimSquare(5#)     ' → 25.0
 
     ' 1-D array call
     Dim arr(0 To 3) As Variant
@@ -157,8 +160,8 @@ Range("B1:B5").Value = nimScaleDoubles(v, 2.5)
 
 ### 2-D ranges — `seq[seq[T]]`
 
-Use `seq[seq[T]]` for a worksheet range.  VBA's `Range.Value` property returns
-a 2-D Variant array which is unpacked automatically.
+Use `seq[seq[T]]` for a worksheet range.  VBA's `Range.Value` returns a 2-D
+Variant array which is unpacked automatically.
 
 ```nim
 proc nimZScore*(grid: seq[seq[float64]]): seq[seq[float64]] {.vbaExport.} =
@@ -173,27 +176,131 @@ Range("H1:M50").Value = nimZScore(data)
 
 ### Raw Variant — `VbaVariant`
 
-When you need full COM Variant flexibility (mixed types, error values, IDispatch),
-use `VbaVariant` and the helper procs:
+When you need full COM Variant flexibility (mixed types, arrays, IDispatch),
+use `VbaVariant` with the `varKind` dispatcher:
 
 ```nim
-proc nimEcho*(v: VbaVariant): VbaVariant {.vbaExport.} =
-  if v.isArray:
-    result = toVbaVariant(v.asSeq[float64])
-  else:
-    result = toVbaVariant(v.asFloat64 * 2.0)
+proc nimDescribe*(v: VbaVariant): VbaVariant {.vbaExport.} =
+  try:
+    case v.varKind
+    of vvLong:   toVbaVariant(fmt"Long: {v.asInt32}")
+    of vvDouble: toVbaVariant(fmt"Double: {v.asFloat64}")
+    of vvString: toVbaVariant(fmt"String: {v.asString}")
+    of vvArray:
+      let s = asSeq[float64](v)   # ← explicit generic, see Gotchas
+      toVbaVariant(fmt"Array({s.len} elements)")
+    else:        toVbaVariant(v.varTypeName)
+  except CatchableError:
+    toVbaVariant("Error")
 ```
 
 | Helper | Description |
 |---|---|
+| `v.varKind` | Runtime type tag (`VbaVarKind` enum) |
+| `v.varTypeName` | Human-readable type name string |
+| `v.isEmpty` | `true` for `VT_EMPTY` or `VT_NULL` |
+| `v.isArray` | `true` when the Variant wraps a SAFEARRAY |
 | `v.asInt32` | Extract `Long` |
 | `v.asFloat64` | Extract `Double` |
 | `v.asBool` | Extract `Boolean` |
 | `v.asString` | Extract `String` |
-| `v.asSeq[T]` | Extract 1-D SAFEARRAY as `seq[T]` |
-| `v.asGrid[T]` | Extract 2-D SAFEARRAY as `seq[seq[T]]` |
-| `v.isArray` | `true` when the Variant wraps a SAFEARRAY |
-| `toVbaVariant(x)` | Wrap scalar/seq/grid into `VbaVariant` |
+| `asSeq[T](v)` | Extract 1-D SAFEARRAY as `seq[T]` — explicit call form |
+| `asGrid[T](v)` | Extract 2-D SAFEARRAY as `seq[seq[T]]` — explicit call form |
+| `toVbaVariant(x)` | Wrap scalar / seq / grid into `VbaVariant` |
+
+**`VbaVarKind` enum values:**
+
+| Value | COM type | VBA type |
+|---|---|---|
+| `vvEmpty` | VT_EMPTY | uninitialised |
+| `vvNull` | VT_NULL | database NULL |
+| `vvBool` | VT_BOOL | Boolean |
+| `vvByte` | VT_UI1 | Byte |
+| `vvInteger` | VT_I2 | Integer |
+| `vvLong` | VT_I4 | Long |
+| `vvSingle` | VT_R4 | Single |
+| `vvDouble` | VT_R8 | Double |
+| `vvCurrency` | VT_CY | Currency |
+| `vvDate` | VT_DATE | Date |
+| `vvString` | VT_BSTR | String |
+| `vvArray` | VT_ARRAY flag | SAFEARRAY of any type |
+| `vvUnknown` | anything else | — |
+
+---
+
+## ⚠ Gotchas
+
+These are the most common pitfalls when working with nimvba.
+
+### 1 · `try/except` is mandatory in `VbaVariant` procs
+
+The macro injects `{.raises: [].}` on every exported proc.  Extractors like
+`v.asInt32`, `v.asFloat64`, `v.asString`, and `v.asBool` can raise
+`VariantConversionError`.  If you call them in a `{.vbaExport.}` proc you
+**must** wrap the body in `try/except CatchableError` or the code will not
+compile.
+
+```nim
+# WON'T COMPILE — asFloat64 can raise but the proc is .raises:[]
+proc bad*(v: VbaVariant): VbaVariant {.vbaExport.} =
+  toVbaVariant(v.asFloat64 * 2.0)
+
+# Correct — catches any conversion error and returns a safe default
+proc good*(v: VbaVariant): VbaVariant {.vbaExport.} =
+  try:
+    toVbaVariant(v.asFloat64 * 2.0)
+  except CatchableError:
+    toVbaVariant(0.0)
+```
+
+### 2 · Use `asSeq[T](v)` — not `v.asSeq[T]`
+
+Inside a `{.vbaExport.}` macro body the UFCS form `v.asSeq[float64]` fails to
+instantiate the generic parameter `T`.  Always use the explicit call form:
+
+```nim
+# FAILS to compile inside vbaExport — T cannot be instantiated
+let s = v.asSeq[float64]
+
+# Correct
+let s = asSeq[float64](v)
+```
+
+Same rule applies to `asGrid[T](v)`.
+
+### 3 · Nim exceptions must not cross the DLL boundary
+
+`{.raises: [].}` is enforced on every exported proc.  Any code path that can
+raise — including `seq` operations, `string` formatting, or your own helpers —
+must be wrapped:
+
+```nim
+proc nimProcess*(data: seq[float64]): seq[float64] {.vbaExport.} =
+  try:
+    data.mapIt(it * 2.0)   # mapIt / closures can raise in some circumstances
+  except CatchableError:
+    @[]
+```
+
+For purely computational procs with no string or I/O calls this is usually not
+an issue in practice.
+
+### 4 · `bool` maps to `Long` in VBA, not `Boolean`
+
+VBA `Boolean` and Nim `bool` have different ABI representations.  nimvba maps
+`bool` to `Long` (0 = false, non-zero = true) for reliability.  In VBA, test
+the return value with `<> 0` rather than `= True`:
+
+```vba
+If nimIsPositive(-1) <> 0 Then Debug.Print "positive"
+```
+
+### 5 · `v.vt` is not a struct field — use `varKind` instead
+
+In winim, `vt` on a `VARIANT` is a proc, not a struct field.  Accessing `v.vt`
+directly works in regular Nim code but is not accessible from outside the module
+where it is defined.  Always use `v.varKind` or `v.varTypeName` in your own
+code.
 
 ---
 
@@ -223,7 +330,6 @@ type Point {.bycopy.} = object
   x*, y*: int32
 
 proc nimDistance*(a, b: ptr Point): float64 {.vbaExport.} =
-  import std/math
   let dx = float64(b[].x - a[].x)
   let dy = float64(b[].y - a[].y)
   sqrt(dx*dx + dy*dy)
@@ -300,40 +406,14 @@ Then: `nim c -d:dll -o:MyLib.dll mylib.nim`
 
 | Example | Description |
 |---|---|
-| [`examples/basic/`](examples/basic/) | Scalars, strings, UDTs, `seq[T]`, `seq[seq[T]]`, `VbaVariant` |
-| [`examples/arrays/`](examples/arrays/) | Array ops: sum, mean, stddev, dot product, 2-D column sums |
-| [`examples/ranges/`](examples/ranges/) | Excel range round-trips: column means, z-score normalisation, row normalisation |
+| [`examples/basic/`](examples/basic/) | Scalars, `func`, UDTs, `seq[T]`, `seq[seq[T]]`, `VbaVariant` dispatch |
+| [`examples/arrays/`](examples/arrays/) | Array ops: sum, mean, dot product, 2-D transforms |
+| [`examples/ranges/`](examples/ranges/) | Excel range round-trips: scale, row/col sums, statistics |
 
-Each folder contains a `.nim` source and the auto-generated `.bas` VBA module.
-
----
-
-## Project Layout
-
-```
-nimvba/
-├── src/
-│   ├── nimvba.nim            # main module (re-exports everything)
-│   └── nimvba/
-│       ├── types.nim         # Nim→VBA type mapping
-│       ├── variant.nim       # VbaVariant, seq pack/unpack helpers (winim)
-│       ├── registry.nim      # compile-time declaration accumulator
-│       ├── exports.nim       # {.vbaExport.} macro
-│       ├── codegen.nim       # generateVbaModule macro
-│       └── init.nim          # nimvbaSetup template
-├── tests/
-│   ├── test_types.nim
-│   ├── test_exports.nim
-│   └── test_codegen.nim
-├── examples/
-│   ├── basic/   (basic.nim, Basic.bas)
-│   ├── arrays/  (arrays.nim, Arrays.bas)
-│   └── ranges/  (ranges.nim, Ranges.bas)
-├── deps/                     # atlas-managed dependencies (winim etc.)
-├── nimvba.nimble
-├── config.nims
-└── README.md
-```
+Each folder contains:
+- `*.nim` — the Nim DLL source
+- `*.bas` — auto-generated VBA module (import this into Excel)
+- `*_Usage.bas` — hand-written VBA demo Subs you can run immediately
 
 ---
 
@@ -348,6 +428,36 @@ DLL load/call tests require a Windows environment.
 
 ---
 
+## Project Layout
+
+```
+nimvba/
+├── src/
+│   ├── nimvba.nim            # main module (re-exports everything)
+│   └── nimvba/
+│       ├── types.nim         # Nim→VBA type mapping
+│       ├── variant.nim       # VbaVariant, seq pack/unpack helpers
+│       ├── registry.nim      # compile-time declaration accumulator
+│       ├── exports.nim       # {.vbaExport.} macro
+│       ├── codegen.nim       # generateVbaModule template
+│       └── init.nim          # nimvbaSetup template
+├── tests/
+│   ├── config.nims           # shared --path switch
+│   ├── test_types.nim
+│   ├── test_exports.nim
+│   └── test_codegen.nim
+├── examples/
+│   ├── basic/
+│   ├── arrays/
+│   └── ranges/
+├── deps/                     # atlas-managed dependencies (winim)
+├── nimvba.nimble
+├── config.nims
+└── README.md
+```
+
+---
+
 ## How It Works
 
 ### The `{.vbaExport.}` Macro
@@ -355,17 +465,18 @@ DLL load/call tests require a Windows environment.
 For a proc with `seq[T]` parameters the macro:
 
 1. **Rewrites each `seq[T]` parameter** to `param_raw: ptr VARIANT` in the
-   exported proc signature.
+   exported signature.
 2. **Injects** `let param = vbaUnpackSeq[T](param_raw)` so your body sees a
    normal `seq[T]`.
 3. For `seq` **return types** generates a `_nimvba_impl` inner proc with your
-   body, then an exported wrapper that calls it and packs the result via
+   body, then an exported wrapper that packs the result via
    `vbaPackSeq[T]` / `vbaPackGrid[T]`.
-4. Adds `{.exportc, dynlib, stdcall.}` for the correct Windows DLL ABI.
+4. Adds `{.exportc, dynlib, stdcall, raises: [].}` for the correct Windows DLL
+   ABI and enforced exception safety.
 5. Registers a `Declare PtrSafe` string for `generateVbaModule`.
 
-For scalar-only procs the macro is a simple pass-through — adds export pragmas
-and registers the declaration.
+Scalar-only procs are a simple pass-through — pragmas added, declaration
+registered, body untouched.
 
 ### `generateVbaModule`
 
@@ -374,8 +485,8 @@ generateVbaModule("MyLib.bas", dllName = "MyLib.dll")
 ```
 
 Pulls all registered declarations, wraps them in a VBA module header with
-`Option Explicit`, and emits a `static: writeFile(…)` block so the `.bas` file
-is written **during compilation** — no separate post-build step.
+`Option Explicit`, and writes the file via `static: writeFile(…)` **during
+compilation** — no separate post-build step.
 
 ---
 
@@ -391,10 +502,10 @@ winim is managed automatically by atlas or nimble.
 
 ## Limitations
 
-- **Windows x64 only** for DLL execution.  Nim source can be compiled on
-  Linux / macOS (useful for CI), but the DLL only loads on Windows.
-- **No exception propagation** — Nim exceptions must not cross the DLL boundary.
-  Wrap exception-raising code in `try/except` before returning.
+- **Windows x64 only** for DLL execution.  Nim source compiles on Linux / macOS
+  (useful for CI), but the DLL only loads on Windows.
+- **No exception propagation** — exceptions must not cross the DLL boundary.
+  The compiler enforces this via `{.raises: [].}` on every exported proc.
 - **64-bit Office required** for `LongLong` parameters.
 
 ---
