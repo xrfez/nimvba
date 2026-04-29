@@ -1,7 +1,7 @@
 ## nimvba — bridge VBA/Excel to Nim via a compiled DLL.
 ##
 ## Write idiomatic Nim, compile to a ``.dll``, and call your code directly
-## from Excel VBA without touching any C boilerplate.
+## from Excel VBA without any C boilerplate.
 ##
 ## Quick start::
 ##
@@ -11,27 +11,32 @@
 ##   setVbaDllName("mylib.dll")
 ##   nimvbaSetup()
 ##
-##   proc add*(a, b: int32): int32 {.vbaExport.} =
+##   proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
 ##     a + b
+##
+##   proc nimSum*(data: seq[float64]): float64 {.vbaExport.} =
+##     for x in data: result += x
+##
+##   proc nimNormalize*(data: seq[float64]): seq[float64] {.vbaExport.} =
+##     let mean = data.foldl(a + b) / float64(data.len)
+##     data.mapIt(it - mean)
 ##
 ##   generateVbaModule("MyLib.bas")
 ##
 ## Compile::
 ##
 ##   nim c --app:lib --noMain --gc:orc -d:release -o:mylib.dll mylib.nim
-##
-## Then import ``MyLib.bas`` into your Excel VBA project and call::
-##
-##   Debug.Print add(3, 4)   ' → 7
 
 import nimvba/types
+import nimvba/variant
 import nimvba/registry
 import nimvba/exports
 import nimvba/codegen
 import nimvba/init
 
 export types
-export registry only setVbaDllName
+export variant
+export registry
 export exports
 export codegen
 export init

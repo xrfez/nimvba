@@ -16,3 +16,6 @@ nim.cfg
 .DS_Store
 *.swp
 *~
+nimble.develop
+nimble.paths
+nimbledeps

@@ -1,60 +1,259 @@
-## nimvba/exports — the ``{.vbaExport.}`` pragma macro.
+## nimvba/exports -- the {.vbaExport.} pragma macro.
 ##
-## When applied to a proc, this macro:
-##   1. Adds ``{.exportc, dynlib, stdcall.}`` for DLL ABI compatibility.
-##   2. Writes a VBA ``Declare PtrSafe`` line to the temp-file channel so
-##      ``generateVbaModule`` can assemble it later.
+## Write normal Nim procs; the macro handles the DLL ABI and generates
+## the matching VBA Declare statements.
+##
+## Supported parameter and return types:
+##   Scalars (int32, float64, bool, ...)  ->  ByVal scalars, unchanged.
+##   seq[T]                               ->  ByRef As Variant (1-D SAFEARRAY).
+##   seq[seq[T]]                          ->  ByRef As Variant (2-D SAFEARRAY).
+##   VbaVariant / VARIANT                 ->  ByVal As Variant.
+##   ptr T                                ->  ByRef As LongPtr.
 
 import std/macros
 import nimvba/types
 import nimvba/registry
 
+# ---------------------------------------------------------------------------
+# Compile-time type-node introspection
+# ---------------------------------------------------------------------------
+
 proc extractTypeName(typeNode: NimNode): string {.compileTime.} =
   case typeNode.kind
-  of nnkIdent, nnkSym:
-    result = typeNode.strVal
-  of nnkPtrTy:
-    result = "ptr"
+  of nnkIdent, nnkSym: typeNode.strVal
+  of nnkPtrTy:         "ptr"
   of nnkBracketExpr:
-    result = "ptr"
-  of nnkEmpty:
-    result = "void"
-  else:
-    result = typeNode.repr
+    if typeNode.len >= 1 and typeNode[0].kind in {nnkIdent, nnkSym}:
+      typeNode[0].strVal
+    else: "ptr"
+  of nnkEmpty:         "void"
+  else:                typeNode.repr
 
-proc collectParams(formalParams: NimNode): seq[VbaParam] {.compileTime.} =
-  for i in 1 ..< formalParams.len:
-    let identDef = formalParams[i]
-    let typeNode  = identDef[identDef.len - 2]
-    let rawType   = extractTypeName(typeNode)
-    let kind      = nimTypeToVbaKind(rawType)
-    let passBy    = defaultPassBy(kind)
-    for j in 0 ..< identDef.len - 2:
-      result.add VbaParam(name: identDef[j].strVal, vbaType: kind, passBy: passBy)
+proc isSeq1D(n: NimNode): bool {.compileTime.} =
+  ## seq[T] where T is not seq.
+  if n.kind != nnkBracketExpr or n.len < 2: return false
+  if n[0].kind notin {nnkIdent, nnkSym} or n[0].strVal != "seq": return false
+  let inner = n[1]
+  not (inner.kind == nnkBracketExpr and inner.len >= 1 and
+       inner[0].kind in {nnkIdent, nnkSym} and inner[0].strVal == "seq")
+
+proc isSeq2D(n: NimNode): bool {.compileTime.} =
+  ## seq[seq[T]].
+  if n.kind != nnkBracketExpr or n.len < 2: return false
+  if n[0].kind notin {nnkIdent, nnkSym} or n[0].strVal != "seq": return false
+  let inner = n[1]
+  inner.kind == nnkBracketExpr and inner.len >= 1 and
+    inner[0].kind in {nnkIdent, nnkSym} and inner[0].strVal == "seq"
+
+proc isVariantType(n: NimNode): bool {.compileTime.} =
+  n.kind in {nnkIdent, nnkSym} and
+    n.strVal in ["VbaVariant", "VARIANT", "variant"]
+
+proc seqElemType(n: NimNode): NimNode {.compileTime.} =
+  ## Inner T for seq[T] or seq[seq[T]].
+  if n.kind == nnkBracketExpr and n.len >= 2:
+    if isSeq2D(n): return n[1][1]
+    else:          return n[1]
+  newEmptyNode()
+
+# ---------------------------------------------------------------------------
+# Parameter metadata
+# ---------------------------------------------------------------------------
+
+type
+  ParamKind {.pure.} = enum
+    pkScalar, pkSeq1D, pkSeq2D, pkVariant
+
+  PMeta = object
+    name:     string
+    kind:     ParamKind
+    elemType: NimNode
+    origType: NimNode
+    vbaParam: VbaParam
+
+proc collectMeta(fp: NimNode): seq[PMeta] {.compileTime.} =
+  for i in 1 ..< fp.len:
+    let id = fp[i]
+    let tn = id[id.len - 2]
+    var m: PMeta
+    if isSeq2D(tn):
+      m.kind     = pkSeq2D
+      m.elemType = seqElemType(tn)
+    elif isSeq1D(tn):
+      m.kind     = pkSeq1D
+      m.elemType = seqElemType(tn)
+    elif isVariantType(tn):
+      m.kind = pkVariant
+    else:
+      m.kind = pkScalar
+    m.origType = tn
+    let vk = case m.kind
+             of pkSeq1D, pkSeq2D, pkVariant: vtkVariant
+             else: nimTypeToVbaKind(extractTypeName(tn))
+    let pb = case m.kind
+             of pkVariant:        pbByVal
+             of pkSeq1D, pkSeq2D: pbByRef
+             else:                defaultPassBy(vk)
+    for j in 0 ..< id.len - 2:
+      m.name     = id[j].strVal
+      m.vbaParam = VbaParam(name: m.name, vbaType: vk, passBy: pb)
+      result.add m
+
+# ---------------------------------------------------------------------------
+# The macro
+# ---------------------------------------------------------------------------
 
 macro vbaExport*(procDef: untyped): untyped =
-  ## Mark a proc for DLL export and register a VBA ``Declare`` statement.
+  ## Mark a proc for DLL export and VBA Declare registration.
+  ##
+  ## The macro transparently rewrites the proc signature when seq[T] or
+  ## seq[seq[T]] parameters/return types are present, mapping them to the
+  ## SAFEARRAY-inside-Variant ABI that VBA uses.
   procDef.expectKind(nnkProcDef)
-  result = procDef.copyNimTree()
 
-  # 1. Exported C symbol name
-  let nameNode = result[0]
+  let nameNode = procDef[0]
   let procName =
     if nameNode.kind == nnkPostfix: nameNode[1].strVal
     else: nameNode.strVal
 
-  # 2. Add DLL-export pragmas
-  if result[4].kind == nnkEmpty:
-    result[4] = newNimNode(nnkPragma)
-  result[4].add ident"exportc"
-  result[4].add ident"dynlib"
-  result[4].add ident"stdcall"
+  let fp           = procDef[3]
+  let retTn        = fp[0]
+  let metas        = collectMeta(fp)
 
-  # 3. Collect parameter/return info
-  let formalParams = result[3]
-  let params       = collectParams(formalParams)
-  let retKind      = nimTypeToVbaKind(extractTypeName(formalParams[0]))
+  let retIsSeq1D   = isSeq1D(retTn)
+  let retIsSeq2D   = isSeq2D(retTn)
+  let retIsVariant = isVariantType(retTn)
+  let retVbaKind   =
+    if retIsSeq1D or retIsSeq2D or retIsVariant: vtkVariant
+    else: nimTypeToVbaKind(extractTypeName(retTn))
 
-  # 4. Render and persist the VBA Declare line via file channel
-  let decl = buildVbaDecl(procName, params, retKind, vbaModuleDllName)
+  # Register VBA Declare
+  var vbaParams: seq[VbaParam]
+  for m in metas: vbaParams.add m.vbaParam
+  let decl = buildVbaDecl(procName, vbaParams, retVbaKind, vbaModuleDllName)
   appendVbaDecl(decl)
+
+  # Determine what transformation is needed
+  var needsParamWrap = false
+  for m in metas:
+    if m.kind in {pkSeq1D, pkSeq2D}:
+      needsParamWrap = true
+      break
+  let needsRetWrap = retIsSeq1D or retIsSeq2D
+
+  # -- Simple path: scalars/Variants only, no seq anywhere --
+  if not needsParamWrap and not needsRetWrap:
+    var ex = procDef.copyNimTree()
+    if ex[4].kind == nnkEmpty: ex[4] = newNimNode(nnkPragma)
+    ex[4].add ident"exportc"
+    ex[4].add ident"dynlib"
+    ex[4].add ident"stdcall"
+    return ex
+
+  # -- Complex path: seq params or seq return --
+
+  # Build ABI formal-param list
+  var newFP = newNimNode(nnkFormalParams)
+  if needsRetWrap or retIsVariant:
+    newFP.add ident"VARIANT"
+  else:
+    newFP.add retTn.copyNimTree()
+
+  for m in metas:
+    var idef = newNimNode(nnkIdentDefs)
+    case m.kind
+    of pkSeq1D, pkSeq2D:
+      idef.add ident(m.name & "_raw")
+      idef.add newNimNode(nnkPtrTy).add(ident"VARIANT")
+    of pkVariant:
+      idef.add ident(m.name)
+      idef.add ident"VARIANT"
+    of pkScalar:
+      idef.add ident(m.name)
+      idef.add m.origType.copyNimTree()
+    idef.add newEmptyNode()
+    newFP.add idef
+
+  # Build unpack prefix for seq params
+  var bodyPrefix = newNimNode(nnkStmtList)
+  for m in metas:
+    case m.kind
+    of pkSeq1D:
+      bodyPrefix.add newLetStmt(
+        ident(m.name),
+        newCall(
+          newNimNode(nnkBracketExpr).add(ident"vbaUnpackSeq",
+            m.elemType.copyNimTree()),
+          ident(m.name & "_raw")
+        )
+      )
+    of pkSeq2D:
+      bodyPrefix.add newLetStmt(
+        ident(m.name),
+        newCall(
+          newNimNode(nnkBracketExpr).add(ident"vbaUnpackGrid",
+            m.elemType.copyNimTree()),
+          ident(m.name & "_raw")
+        )
+      )
+    else: discard
+
+  let pragmas = newNimNode(nnkPragma)
+  pragmas.add ident"exportc"
+  pragmas.add ident"dynlib"
+  pragmas.add ident"stdcall"
+
+  # Case B: seq params, scalar/Variant return
+  if not needsRetWrap:
+    var body = newNimNode(nnkStmtList)
+    for s in bodyPrefix: body.add s
+    for s in procDef[6]: body.add s.copyNimTree()
+    var ex = newNimNode(nnkProcDef)
+    ex.add nameNode.copyNimTree()
+    ex.add newEmptyNode()
+    ex.add newEmptyNode()
+    ex.add newFP
+    ex.add pragmas
+    ex.add newEmptyNode()
+    ex.add body
+    return ex
+
+  # Case C: seq return -- generate _impl + exported wrapper
+  let implName = ident(procName & "_nimvba_impl")
+  var implProc = procDef.copyNimTree()
+  implProc[0]  = implName
+  implProc[4]  = newEmptyNode()
+
+  var callImpl = newCall(implName)
+  for m in metas:
+    callImpl.add ident(m.name)
+
+  let elemT = seqElemType(retTn)
+  let packCall =
+    if retIsSeq2D:
+      newCall(
+        newNimNode(nnkBracketExpr).add(ident"vbaPackGrid", elemT.copyNimTree()),
+        callImpl
+      )
+    else:
+      newCall(
+        newNimNode(nnkBracketExpr).add(ident"vbaPackSeq", elemT.copyNimTree()),
+        callImpl
+      )
+
+  var wrapBody = newNimNode(nnkStmtList)
+  for s in bodyPrefix: wrapBody.add s
+  wrapBody.add newNimNode(nnkReturnStmt).add(packCall)
+
+  var ex = newNimNode(nnkProcDef)
+  ex.add nameNode.copyNimTree()
+  ex.add newEmptyNode()
+  ex.add newEmptyNode()
+  ex.add newFP
+  ex.add pragmas
+  ex.add newEmptyNode()
+  ex.add wrapBody
+
+  result = newNimNode(nnkStmtList)
+  result.add implProc
+  result.add ex
