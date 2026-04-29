@@ -32,18 +32,14 @@ Public Declare PtrSafe Function nimDivide _
         ByVal a As Double, _
         ByVal b As Double) As Double
 
-Public Declare PtrSafe Function nimMax _
-    Lib "NimBasic.dll" ( _
-        ByVal a As Long, _
-        ByVal b As Long) As Long
+Public Declare PtrSafe Function nimSquare _
+    Lib "NimBasic.dll" (ByVal x As Double) As Double
 
-Public Declare PtrSafe Function nimMin _
+Public Declare PtrSafe Function nimClamp _
     Lib "NimBasic.dll" ( _
-        ByVal a As Long, _
-        ByVal b As Long) As Long
-
-Public Declare PtrSafe Function nimIsPositive _
-    Lib "NimBasic.dll" (ByVal n As Long) As Long
+        ByVal x As Double, _
+        ByVal lo As Double, _
+        ByVal hi As Double) As Double
 
 Public Declare PtrSafe Function nimSumArray _
     Lib "NimBasic.dll" (ByRef data As Variant) As Double
@@ -59,16 +55,20 @@ Public Declare PtrSafe Function nimScaleArray _
 Public Declare PtrSafe Function nimDoubleRange _
     Lib "NimBasic.dll" (ByRef grid As Variant) As Variant
 
-Public Declare PtrSafe Function nimEcho _
+Public Declare PtrSafe Function nimDescribeVariant _
     Lib "NimBasic.dll" (ByVal v As Variant) As Variant
+
+Public Declare PtrSafe Function nimDoubleAny _
+    Lib "NimBasic.dll" (ByVal v As Variant) As Variant
+
+Public Declare PtrSafe Function nimArrayFromNim _
+    Lib "NimBasic.dll" (ByVal n As Long) As Variant
+
+Public Declare PtrSafe Function nimGrid3x3 _
+    Lib "NimBasic.dll" () As Variant
 
 Public Declare PtrSafe Function nimRectArea _
     Lib "NimBasic.dll" (ByRef r As LongPtr) As Long
 
 Public Declare PtrSafe Function nimRectPerimeter _
     Lib "NimBasic.dll" (ByRef r As LongPtr) As Long
-
-Public Declare PtrSafe Function nimMakeRect _
-    Lib "NimBasic.dll" ( _
-        ByVal w As Long, _
-        ByVal h As Long) As LongPtr

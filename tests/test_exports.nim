@@ -16,6 +16,8 @@ setVbaDllName("test.dll")
 proc nimAdd*(a, b: int32): int32 {.vbaExport.} = a + b
 proc nimScale*(v: float64, f: float64): float64 {.vbaExport.} = v * f
 proc nimGreeting*(buf: cstring): void {.vbaExport.} = discard buf
+# func keyword must also be accepted by the macro
+func nimSquare*(x: int32): int32 {.vbaExport.} = x * x
 
 # ---------------------------------------------------------------------------
 # Compile-time assertions on the registry (must use static:)
@@ -80,3 +82,6 @@ suite "vbaExport macro":
   test "macro-generated procs are callable at runtime":
     check nimAdd(2, 3) == 5
     check nimScale(2.0, 3.5) == 7.0
+
+  test "func keyword is accepted and callable":
+    check nimSquare(7) == 49
