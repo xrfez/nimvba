@@ -35,11 +35,11 @@ const VbaTypeNames*: array[VbaTypeKind, string] = [
   "LongPtr", "Variant", "", "LongPtr",
 ]
 
-proc vbaTypeName*(k: VbaTypeKind): string =
+func vbaTypeName*(k: VbaTypeKind): string =
   ## Return the VBA keyword for *k*.
   VbaTypeNames[k]
 
-proc nimTypeToVbaKind*(nimType: string): VbaTypeKind =
+func nimTypeToVbaKind*(nimType: string): VbaTypeKind =
   ## Map a Nim type name (as it appears in source) to a `VbaTypeKind`.
   ## Unknown types default to ``vtkUnknown`` / ``LongPtr``.
   case nimType
@@ -56,7 +56,7 @@ proc nimTypeToVbaKind*(nimType: string): VbaTypeKind =
   of "VbaVariant", "VARIANT", "variant", "seq": vtkVariant
   else: vtkUnknown
 
-proc defaultPassBy*(k: VbaTypeKind): VbaPassBy =
+func defaultPassBy*(k: VbaTypeKind): VbaPassBy =
   ## Scalars are cheapest passed ByVal; everything else ByRef.
   case k
   of vtkLong, vtkLongLong, vtkInteger, vtkByte, vtkSingle, vtkDouble, vtkBoolean:
@@ -66,7 +66,7 @@ proc defaultPassBy*(k: VbaTypeKind): VbaPassBy =
   else:
     pbByRef
 
-proc vbaPassByStr*(pb: VbaPassBy): string =
+func vbaPassByStr*(pb: VbaPassBy): string =
   case pb
   of pbByVal: "ByVal"
   of pbByRef: "ByRef"

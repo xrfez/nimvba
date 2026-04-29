@@ -1,9 +1,6 @@
-import std/math
 ## test_codegen.nim — verify generateVbaModule writes correct .bas content.
 
-import std/unittest
-import std/os
-import std/strutils
+import std/[math, os, strutils]
 import nimvba/registry
 import nimvba/exports
 import nimvba/codegen
@@ -27,29 +24,25 @@ generateVbaModule("tests/out_codegen_test.bas", dllName = "codegen_test.dll")
 # Runtime tests — read back the written file and check its contents.
 # ---------------------------------------------------------------------------
 
-suite "generateVbaModule output":
-  test "output file exists":
-    check fileExists("tests/out_codegen_test.bas")
+let basContent = readFile("tests/out_codegen_test.bas")
 
-  test "file contains Option Explicit":
-    let content = readFile("tests/out_codegen_test.bas")
-    check "Option Explicit" in content
+block output_file_exists:
+  doAssert fileExists("tests/out_codegen_test.bas")
 
-  test "nimvbaInit Sub is present":
-    let content = readFile("tests/out_codegen_test.bas")
-    check "nimvbaInit" in content
+block file_contains_option_explicit:
+  doAssert "Option Explicit" in basContent
 
-  test "nimPow appears as Function returning Long":
-    let content = readFile("tests/out_codegen_test.bas")
-    check "nimPow" in content
-    check "Function" in content
-    check "Long" in content
+block nimvbaInit_sub_is_present:
+  doAssert "nimvbaInit" in basContent
 
-  test "nimSqrt appears as Function returning Double":
-    let content = readFile("tests/out_codegen_test.bas")
-    check "nimSqrt" in content
-    check "Double" in content
+block nimPow_appears_as_function_returning_long:
+  doAssert "nimPow" in basContent
+  doAssert "Function" in basContent
+  doAssert "Long" in basContent
 
-  test "DLL name is embedded":
-    let content = readFile("tests/out_codegen_test.bas")
-    check "codegen_test.dll" in content
+block nimSqrt_appears_as_function_returning_double:
+  doAssert "nimSqrt" in basContent
+  doAssert "Double" in basContent
+
+block dll_name_is_embedded:
+  doAssert "codegen_test.dll" in basContent
