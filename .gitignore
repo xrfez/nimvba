@@ -1,0 +1,18 @@
+# Nim build artefacts
+nimcache/
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Atlas dependency directory
+deps/
+nim.cfg
+
+# nimble local installs
+.nimble/
+
+# Editor / OS
+.DS_Store
+*.swp
+*~
