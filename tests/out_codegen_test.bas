@@ -10,6 +10,9 @@ Option Explicit
 Public Declare PtrSafe Sub nimvbaInit _
     Lib "codegen_test.dll" ()
 
+Public Declare PtrSafe Sub nimvbaDeinit _
+    Lib "codegen_test.dll" ()
+
 ' -- Exported procedures -------------------------------------
 
 Public Declare PtrSafe Function nimPow _

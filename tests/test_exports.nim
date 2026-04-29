@@ -12,11 +12,18 @@ import nimvba/exports
 
 setVbaDllName("test.dll")
 
-proc nimAdd*(a, b: int32): int32 {.vbaExport.} = a + b
-proc nimScale*(v: float64, f: float64): float64 {.vbaExport.} = v * f
-proc nimGreeting*(buf: cstring): void {.vbaExport.} = discard buf
+proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
+  a + b
+
+proc nimScale*(v: float64, f: float64): float64 {.vbaExport.} =
+  v * f
+
+proc nimGreeting*(buf: cstring): void {.vbaExport.} =
+  discard buf
+
 # func keyword must also be accepted by the macro
-func nimSquare*(x: int32): int32 {.vbaExport.} = x * x
+func nimSquare*(x: int32): int32 {.vbaExport.} =
+  x * x
 
 # ---------------------------------------------------------------------------
 # Compile-time assertions on the registry
@@ -26,8 +33,15 @@ static:
   doAssert readVbaDecls().len >= 3, "expected at least 3 registered declarations"
   var foundAdd = false
   for d in readVbaDecls():
-    if "nimAdd" in d: foundAdd = true
+    if "nimAdd" in d:
+      foundAdd = true
   doAssert foundAdd, "nimAdd should be in registry"
+  # cstring now maps to LongPtr (not String) — ANSI/UTF-16 ABI safety fix
+  var foundGreeting = false
+  for d in readVbaDecls():
+    if "nimGreeting" in d and "LongPtr" in d:
+      foundGreeting = true
+  doAssert foundGreeting, "cstring param should generate LongPtr in Declare"
 
 # ---------------------------------------------------------------------------
 # Runtime tests — buildVbaDecl is a pure function, testable at runtime
@@ -49,7 +63,7 @@ block single_param_is_inline:
   let params = @[VbaParam(name: "n", vbaType: vtkLong, passBy: pbByVal)]
   let decl = buildVbaDecl("f", params, vtkVoid, "x.dll")
   doAssert "(ByVal n As Long)" in decl
-  doAssert decl.count(" _\n") == 1  # only the Lib line-break, no extra param break
+  doAssert decl.count(" _\n") == 1 # only the Lib line-break, no extra param break
 
 block two_params_use_line_continuation:
   let params = @[

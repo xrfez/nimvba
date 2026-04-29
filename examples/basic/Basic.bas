@@ -10,6 +10,9 @@ Option Explicit
 Public Declare PtrSafe Sub nimvbaInit _
     Lib "NimBasic.dll" ()
 
+Public Declare PtrSafe Sub nimvbaDeinit _
+    Lib "NimBasic.dll" ()
+
 ' -- Exported procedures -------------------------------------
 
 Public Declare PtrSafe Function nimAdd _
@@ -72,3 +75,11 @@ Public Declare PtrSafe Function nimRectArea _
 
 Public Declare PtrSafe Function nimRectPerimeter _
     Lib "NimBasic.dll" (ByRef r As LongPtr) As Long
+
+Public Declare PtrSafe Function nimStringLen _
+    Lib "NimBasic.dll" (ByRef s As String) As Long
+
+Public Declare PtrSafe Function nimStringPrefix _
+    Lib "NimBasic.dll" ( _
+        ByRef s As String, _
+        ByVal n As Long) As String

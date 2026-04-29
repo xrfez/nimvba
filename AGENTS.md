@@ -81,7 +81,13 @@ Transforms a Nim `proc` or `func` into a DLL-exportable C proc:
 | `seq[T]`                   | `ptr VARIANT` | 1-D SAFEARRAY, ByRef     |
 | `seq[seq[T]]`              | `ptr VARIANT` | 2-D SAFEARRAY, ByRef     |
 | `VbaVariant`               | `VARIANT`     | Full COM Variant, ByVal  |
+| `VbaString`                | `ptr BSTR`    | UTF-16 string, ByRef     |
 | `ptr T`                    | `ptr T`       | Raw pointer, unchanged   |
+
+> **`cstring` / `string` are NOT valid param types in `{.vbaExport.}` procs.**
+> VBA passes `String ByRef` as `BSTR*` (UTF-16); `cstring` receives ANSI bytes
+> and would corrupt any non-ASCII text.  Both now map to `ByRef As LongPtr` so
+> the mismatch is explicit.  Use `VbaString` instead.
 
 **Pragmas injected automatically:** `exportc`, `dynlib`, `stdcall`,
 `{.raises: [].}`.
@@ -104,8 +110,16 @@ proc toVbaVariant*(x: string): VbaVariant
 proc toVbaVariant*(x: int16): VbaVariant    # VT_I2
 proc toVbaVariant*(x: float32): VbaVariant  # VT_R4
 proc toVbaVariant*(x: int64): VbaVariant    # VT_I8
+proc toVbaVariant*(x: uint8): VbaVariant    # VT_UI1 / Byte
 proc toVbaVariant*[T](s: seq[T]): VbaVariant         # 1-D SAFEARRAY
 proc toVbaVariant*[T](g: seq[seq[T]]): VbaVariant    # 2-D SAFEARRAY
+
+# VbaString — correct UTF-16 string exchange
+type VbaString* = distinct string  # use in {.vbaExport.} instead of string/cstring
+converter vbaStringToString*(s: VbaString): string   # auto-converts in proc body
+proc toVbaString*(s: string): VbaString              # wrap for return values
+proc vbaUnpackBstr*(p: ptr BSTR): string  # internal; used by generated ABI wrapper
+proc vbaPackBstr*(s: string): BSTR        # internal; used by generated ABI wrapper
 
 # Extractors (VBA → Nim)
 proc asInt32*(v: VbaVariant): int32
@@ -118,7 +132,7 @@ proc asGrid*[T](v: VbaVariant): seq[seq[T]]  # call as asGrid[T](v)
 # Type dispatch
 type VbaVarKind* = enum
   vvEmpty, vvNull, vvBool, vvByte, vvInteger, vvLong,
-  vvSingle, vvDouble, vvCurrency, vvDate, vvString, vvArray, vvUnknown
+  vvSingle, vvDouble, vvCurrency, vvDate, vvString, vvError, vvArray, vvUnknown
 
 proc varKind*(v: VbaVariant): VbaVarKind
 proc varTypeName*(v: VbaVariant): string

@@ -116,6 +116,8 @@ proc nimDescribeVariant*(v: VbaVariant): VbaVariant {.vbaExport.} =
         fmt"Date (OLE serial): {v.asFloat64}"
       of vvString:
         fmt"String: {v.asString}"
+      of vvError:
+        fmt"Error: {v.varTypeName}"
       of vvArray:
         let s = asSeq[float64](v)
         fmt"Array({s.len} Double elements)"
@@ -148,6 +150,8 @@ proc nimDoubleAny*(v: VbaVariant): VbaVariant {.vbaExport.} =
       toVbaVariant(res)
     of vvEmpty, vvNull:
       v # pass-through
+    of vvError:
+      v # pass-through error codes unchanged
     of vvUnknown:
       v # pass-through unknown types safely
   except CatchableError:
@@ -191,6 +195,22 @@ proc nimRectArea*(r: ptr Rectangle): int32 {.vbaExport.} =
 proc nimRectPerimeter*(r: ptr Rectangle): int32 {.vbaExport.} =
   2 * (r[].width + r[].height)
 
+# ── VbaString — correct UTF-16 / BSTR string exchange with VBA ────────────
+#
+# VBA passes ``String`` parameters as BSTR* (pointer to a UTF-16 string).
+# Declare parameters as ``VbaString`` instead of ``string`` or ``cstring``
+# to get the correct ABI.  nimvba unpacks the BSTR* to a Nim ``string``
+# automatically; inside the proc body use plain string operations.
+
+proc nimStringLen*(s: VbaString): int32 {.vbaExport.} =
+  ## Return the UTF-8 length (in bytes) of the string VBA sent.
+  int32(string(s).len)
+
+proc nimStringPrefix*(s: VbaString, n: int32): VbaString {.vbaExport.} =
+  ## Return the first ``n`` characters of the string (safe: clamps to length).
+  let src = string(s)
+  let take = min(n.int, src.len)
+  VbaString(src[0 ..< take])
+
 # ── Emit the VBA module ────────────────────────────────────────────────────
 generateVbaModule("examples/basic/Basic.bas", dllName = "NimBasic.dll")
-

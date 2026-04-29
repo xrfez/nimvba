@@ -10,6 +10,9 @@ Option Explicit
 Public Declare PtrSafe Sub nimvbaInit _
     Lib "NimArrays.dll" ()
 
+Public Declare PtrSafe Sub nimvbaDeinit _
+    Lib "NimArrays.dll" ()
+
 ' -- Exported procedures -------------------------------------
 
 Public Declare PtrSafe Function nimSumInts _

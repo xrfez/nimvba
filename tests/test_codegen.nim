@@ -35,6 +35,9 @@ block file_contains_option_explicit:
 block nimvbaInit_sub_is_present:
   doAssert "nimvbaInit" in basContent
 
+block nimvbaDeinit_sub_is_present:
+  doAssert "nimvbaDeinit" in basContent
+
 block nimPow_appears_as_function_returning_long:
   doAssert "nimPow" in basContent
   doAssert "Function" in basContent

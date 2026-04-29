@@ -43,18 +43,35 @@ func nimTypeToVbaKind*(nimType: string): VbaTypeKind =
   ## Map a Nim type name (as it appears in source) to a `VbaTypeKind`.
   ## Unknown types default to ``vtkUnknown`` / ``LongPtr``.
   case nimType
-  of "int32", "cint": vtkLong
-  of "int64", "clonglong", "int": vtkLongLong
-  of "int16", "cshort": vtkInteger
-  of "uint8", "cuchar", "byte": vtkByte
-  of "float32", "cfloat": vtkSingle
-  of "float64", "cdouble", "float": vtkDouble
-  of "bool": vtkBoolean
-  of "BSTR", "WideCString", "cstring", "string": vtkString
-  of "void", "": vtkVoid
-  of "ptr", "pointer": vtkLongPtr
-  of "VbaVariant", "VARIANT", "variant", "seq": vtkVariant
-  else: vtkUnknown
+  of "int32", "cint":
+    vtkLong
+  of "int64", "clonglong", "int":
+    vtkLongLong
+  of "int16", "cshort":
+    vtkInteger
+  of "uint8", "cuchar", "byte":
+    vtkByte
+  of "float32", "cfloat":
+    vtkSingle
+  of "float64", "cdouble", "float":
+    vtkDouble
+  of "bool":
+    vtkBoolean
+  of "BSTR", "WideCString", "VbaString":
+    vtkString
+  of "cstring", "string":
+    # cstring / string are ANSI pointers; VBA passes String as BSTR* (UTF-16).
+    # Use VbaString in {.vbaExport.} signatures for correct wide-string ABI.
+    # cstring here maps to LongPtr so the VBA Declare is explicit (ByRef As LongPtr).
+    vtkLongPtr
+  of "void", "":
+    vtkVoid
+  of "ptr", "pointer":
+    vtkLongPtr
+  of "VbaVariant", "VARIANT", "variant", "seq":
+    vtkVariant
+  else:
+    vtkUnknown
 
 func defaultPassBy*(k: VbaTypeKind): VbaPassBy =
   ## Scalars are cheapest passed ByVal; everything else ByRef.

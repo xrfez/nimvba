@@ -79,6 +79,7 @@ type
     pkSeq1D
     pkSeq2D
     pkVariant
+    pkString ## VbaString / BSTR — VBA passes String ByRef as BSTR*
 
   PMeta = object
     name: string
@@ -86,6 +87,10 @@ type
     elemType: NimNode
     origType: NimNode
     vbaParam: VbaParam
+
+proc isStringType(n: NimNode): bool {.compileTime.} =
+  ## VbaString and BSTR map to the pkString ABI path (ptr BSTR).
+  n.kind in {nnkIdent, nnkSym} and n.strVal in ["VbaString", "BSTR"]
 
 proc collectMeta(fp: NimNode): seq[PMeta] {.compileTime.} =
   for i in 1 ..< fp.len:
@@ -100,6 +105,8 @@ proc collectMeta(fp: NimNode): seq[PMeta] {.compileTime.} =
       m.elemType = seqElemType(tn)
     elif isVariantType(tn):
       m.kind = pkVariant
+    elif isStringType(tn):
+      m.kind = pkString
     else:
       m.kind = pkScalar
     m.origType = tn
@@ -107,13 +114,15 @@ proc collectMeta(fp: NimNode): seq[PMeta] {.compileTime.} =
       case m.kind
       of pkSeq1D, pkSeq2D, pkVariant:
         vtkVariant
+      of pkString:
+        vtkString
       else:
         nimTypeToVbaKind(extractTypeName(tn))
     let pb =
       case m.kind
       of pkVariant:
         pbByVal
-      of pkSeq1D, pkSeq2D:
+      of pkSeq1D, pkSeq2D, pkString:
         pbByRef
       else:
         defaultPassBy(vk)
@@ -151,9 +160,12 @@ macro vbaExport*(procDef: untyped): untyped =
   let retIsSeq1D = isSeq1D(retTn)
   let retIsSeq2D = isSeq2D(retTn)
   let retIsVariant = isVariantType(retTn)
+  let retIsString = isStringType(retTn)
   let retVbaKind =
     if retIsSeq1D or retIsSeq2D or retIsVariant:
       vtkVariant
+    elif retIsString:
+      vtkString
     else:
       nimTypeToVbaKind(extractTypeName(retTn))
 
@@ -167,10 +179,10 @@ macro vbaExport*(procDef: untyped): untyped =
   # Determine what transformation is needed
   var needsParamWrap = false
   for m in metas:
-    if m.kind in {pkSeq1D, pkSeq2D}:
+    if m.kind in {pkSeq1D, pkSeq2D, pkString}:
       needsParamWrap = true
       break
-  let needsRetWrap = retIsSeq1D or retIsSeq2D
+  let needsRetWrap = retIsSeq1D or retIsSeq2D or retIsString
 
   # -- Simple path: scalars/Variants only, no seq anywhere --
   if not needsParamWrap and not needsRetWrap:
@@ -196,7 +208,10 @@ macro vbaExport*(procDef: untyped): untyped =
   # Build ABI formal-param list
   var newFP = newNimNode(nnkFormalParams)
   if needsRetWrap or retIsVariant:
-    newFP.add ident"VARIANT"
+    if retIsString:
+      newFP.add ident"BSTR"
+    else:
+      newFP.add ident"VARIANT"
   else:
     newFP.add retTn.copyNimTree()
 
@@ -208,6 +223,10 @@ macro vbaExport*(procDef: untyped): untyped =
       # sink/lent are ownership hints irrelevant at the C ABI level; drop them.
       idef.add ident(m.name & "_raw")
       idef.add newNimNode(nnkPtrTy).add(ident"VARIANT")
+    of pkString:
+      # VbaString / BSTR params: VBA passes String ByRef as BSTR* (ptr BSTR).
+      idef.add ident(m.name & "_raw")
+      idef.add newNimNode(nnkPtrTy).add(ident"BSTR")
     of pkVariant:
       idef.add ident(m.name)
       idef.add ident"VARIANT"
@@ -244,6 +263,12 @@ macro vbaExport*(procDef: untyped): untyped =
           newNimNode(nnkBracketExpr).add(ident"vbaUnpackGrid", m.elemType.copyNimTree()),
           ident(m.name & "_raw"),
         ),
+      )
+    of pkString:
+      # Unpack ptr BSTR → VbaString (wraps a plain Nim string).
+      bodyPrefix.add newLetStmt(
+        ident(m.name),
+        newCall(ident"VbaString", newCall(ident"vbaUnpackBstr", ident(m.name & "_raw"))),
       )
     else:
       discard
@@ -297,6 +322,9 @@ macro vbaExport*(procDef: untyped): untyped =
         newNimNode(nnkBracketExpr).add(ident"vbaPackGrid", elemT.copyNimTree()),
         callImpl,
       )
+    elif retIsString:
+      # VbaString return: convert distinct string → BSTR owned by VBA.
+      newCall(ident"vbaPackBstr", newCall(ident"string", callImpl))
     else:
       newCall(
         newNimNode(nnkBracketExpr).add(ident"vbaPackSeq", elemT.copyNimTree()), callImpl

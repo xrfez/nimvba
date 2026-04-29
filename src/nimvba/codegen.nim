@@ -31,6 +31,9 @@ func buildModuleContent*(dllName: string, decls: seq[string]): string =
   lines.add "Public Declare PtrSafe Sub nimvbaInit _"
   lines.add "    Lib \"" & dllName & "\" ()"
   lines.add ""
+  lines.add "Public Declare PtrSafe Sub nimvbaDeinit _"
+  lines.add "    Lib \"" & dllName & "\" ()"
+  lines.add ""
   lines.add "' -- Exported procedures -------------------------------------"
   for decl in decls:
     lines.add ""
@@ -45,7 +48,7 @@ template generateVbaModule*(filename: static[string], dllName: static[string] = 
   ## Write a VBA ``.bas`` file.  Call once after all ``{.vbaExport.}`` procs.
   static:
     var effectiveDll = vbaModuleDllName
-    when dllName.len > 0:
+    if dllName.len > 0:
       effectiveDll = dllName
     let decls = readVbaDecls()
     let content = buildModuleContent(effectiveDll, decls)
