@@ -26,6 +26,8 @@ Private Const CallerSource As String = "DoubleWorksheetNumbers"
     Private Const RemoteDrive As Long = 4
     Private Const CurrentProcess As Long = -1
     Private Const HandleBytes As Long = 8
+
+    Private worksheetCleanupPending As Boolean
 #End If
 
 ' Import alongside the generated Worksheet.bas. Keep NimWorksheet.dll beside the workbook.
@@ -35,11 +37,21 @@ Private Const CallerSource As String = "DoubleWorksheetNumbers"
 Public Function DoubleWorksheetNumbers(ByRef values As Variant) As Variant
 #If Win64 Then
     EnsureWorksheetDll
+    worksheetCleanupPending = True
     DoubleWorksheetNumbers = NimBridge.nimDoubleWorksheetCells(values)
 #Else
     Err.Raise CallerError, CallerSource, "Open this workbook in 64-bit Excel for Windows."
 #End If
 End Function
+
+' Call once from the common completion path, even if a check failed.
+Public Sub FinishWorksheetChecks()
+#If Win64 Then
+    If Not worksheetCleanupPending Then Exit Sub
+    worksheetCleanupPending = False
+    NimBridge.nimvbaDeinit
+#End If
+End Sub
 
 #If Win64 Then
 Private Sub EnsureWorksheetDll()
