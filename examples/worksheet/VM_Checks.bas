@@ -18,7 +18,13 @@ Public Sub RunAllChecks()
     report(8, 1) = "Mixed rectangle (2 x 5)"
     report(9, 1) = "Worksheet DLL cleanup"
 
+    For row = 2 To 9
+        report(row, 2) = "NOT RUN"
+        report(row, 3) = "Awaiting check."
+    Next row
+
     On Error GoTo ChecksFailed
+    PublishReport report
     CheckExcel report
 #If Win64 Then
     CheckBasic ThisWorkbook.Worksheets("Example"), report
@@ -35,11 +41,9 @@ CompleteChecks:
     Worksheet_Usage.FinishWorksheetChecks
     SaveResult report, 9, "PASS", "Worksheet finalizer returned without error."
 
-PublishReport:
+SelectReport:
     On Error GoTo 0
     Set table = ThisWorkbook.Worksheets("Example").Range("A1:C9")
-    table.NumberFormat = "@"
-    table.Value2 = report
     Application.Goto table
     Exit Sub
 
@@ -52,7 +56,7 @@ ChecksFailed:
 
 CleanupFailed:
     SaveResult report, 9, "FAIL", ErrorDetails(Err.Number, Err.Description)
-    Resume PublishReport
+    Resume SelectReport
 End Sub
 
 Private Sub CheckExcel(ByRef report() As Variant)
@@ -73,6 +77,7 @@ End Sub
 Private Sub CheckBasic(ByVal main As Worksheet, ByRef report() As Variant)
     Dim sum As Variant, path As Variant
     Dim sumText As String, pathText As String, statusText As String, result As String
+    Dim expectedPath As String, details As String
     On Error GoTo Failed
     main.Range("C11:C13").ClearContents
     Basic_Movable.RunExample
@@ -82,13 +87,19 @@ Private Sub CheckBasic(ByVal main As Worksheet, ByRef report() As Variant)
     sumText = CStr(sum)
     pathText = CStr(path)
     statusText = CStr(main.Range("C13").Value2)
+    expectedPath = ThisWorkbook.Path & Application.PathSeparator & "NimBasic.dll"
     result = "FAIL"
     If VarType(sum) = vbDouble And sumText = "7" And VarType(path) = vbString And _
-            Len(Trim$(pathText)) > 0 And statusText = "DLL call completed." Then
+            Len(Trim$(pathText)) > 0 And statusText = "DLL call completed." And _
+            StrComp(pathText, expectedPath, vbTextCompare) = 0 Then
         result = "PASS"
     End If
-    SaveResult report, 3, result, "C11=" & sumText & " (" & TypeName(sum) & ")" & _
+    details = "C11=" & sumText & " (" & TypeName(sum) & ")" & _
         " | C12=" & pathText & " | C13=" & statusText
+    If StrComp(pathText, expectedPath, vbTextCompare) <> 0 Then
+        details = details & " | Expected DLL: " & expectedPath & " | Reported DLL: " & pathText
+    End If
+    SaveResult report, 3, result, details
     Exit Sub
 
 Failed:
@@ -145,6 +156,14 @@ Private Sub SaveResult(ByRef report() As Variant, ByVal row As Long, ByVal resul
         ByVal details As String)
     report(row, 2) = result
     report(row, 3) = SingleLine(details)
+    PublishReport report
+End Sub
+
+Private Sub PublishReport(ByRef report() As Variant)
+    Dim table As Range
+    Set table = ThisWorkbook.Worksheets("Example").Range("A1:C9")
+    table.NumberFormat = "@"
+    table.Value2 = report
 End Sub
 
 Private Function ErrorDetails(ByVal number As Long, ByVal description As String) As String
