@@ -3,6 +3,8 @@ Option Explicit
 
 ' Without this module there is no mixed worksheet acceptance macro.
 ' A pass-through wrapper fails at B5. A 5 x 2 return fails the 2 x 5 shape check.
+' Scalar controls for B5: a boxed input fails the shape check, a changed input
+' or source fails its own comparison, and a skipped write leaves H5 pending.
 Public Sub VerifyMixedRange()
     VerifyMixedRangeWithCallback "DoubleWorksheetNumbers"
 End Sub
@@ -75,7 +77,8 @@ Private Sub VerifyCase(ByVal ws As Worksheet, ByVal macroName As String, ByVal c
     result = Application.Run(macroName, inputValue)
     phase = "Return shape"
     CheckShape result, rows, columns
-    phase = "Input Variant shape after callback"
+    ' Application.Run can copy arguments. Inspect the verifier's own Variant.
+    phase = "Input Variant shape after Application.Run"
     CheckShape inputValue, rows, columns
     phase = "WriteResult at " & outputAddress
     WriteResult destination.Cells(1, 1), result
@@ -88,7 +91,7 @@ Private Sub VerifyCase(ByVal ws As Worksheet, ByVal macroName As String, ByVal c
             Set outputCell = destination.Cells(rowIndex, columnIndex)
             originalCell = ValueAt(original, rowIndex, columnIndex)
             expected = originalCell
-            phase = "Input Variant at " & sourceCell.Address(False, False)
+            phase = "Input Variant after Application.Run at " & sourceCell.Address(False, False)
             CheckValue ValueAt(inputValue, rowIndex, columnIndex), originalCell
             phase = "Source Value2 at " & sourceCell.Address(False, False)
             CheckValue sourceCell.Value2, originalCell

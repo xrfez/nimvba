@@ -49,7 +49,7 @@ initialize it as required by that build. Share the workbook with its companion
 DLL.
 
 In a separate standard module in that workbook, provide
-`Public Function DoubleWorksheetNumbers(ByVal values As Variant) As Variant`.
+`Public Function DoubleWorksheetNumbers(ByRef values As Variant) As Variant`.
 The wrapper forwards the received `Value2` Variant to the worksheet-only mixed
 callback and returns its Variant result. The callback must double numeric
 cells and preserve strings, Booleans, blanks, and exact worksheet error codes.
@@ -64,5 +64,11 @@ name from the same workbook to `VerifyMixedRangeWithCallback`.
 The verification sheet stays open with source and result cells,
 a pass count, and per-case status and failure details. The cases cover a scalar,
 a row, a column, and an asymmetric rectangle. They compare the returned values
-and the written cells, including Unicode and numeric-looking text, and verify
-that the source cells and the input Variant still contain their original values.
+and the written cells, including Unicode and numeric-looking text. They also
+compare the verifier's input Variant after `Application.Run` and the source cells
+after writing with the original `Value2` snapshot.
+
+`Application.Run` can copy arguments even when the wrapper declares them
+`ByRef`. The verification sheet reports what the calling VBA code can observe
+after the call. The independent native probe checks the lifetime of the argument
+passed directly to the DLL.
