@@ -7,18 +7,18 @@
 type
   VbaTypeKind* = enum
     ## The VBA type that corresponds to a Nim type in a DLL signature.
-    vtkLong ## 32-bit signed integer  →  VBA ``Long``
+    vtkLong     ## 32-bit signed integer  →  VBA ``Long``
     vtkLongLong ## 64-bit signed integer  →  VBA ``LongLong`` (64-bit Office)
-    vtkInteger ## 16-bit signed integer  →  VBA ``Integer``
-    vtkByte ## 8-bit unsigned integer →  VBA ``Byte``
-    vtkSingle ## 32-bit float          →  VBA ``Single``
-    vtkDouble ## 64-bit float          →  VBA ``Double``
-    vtkBoolean ## bool (mapped as Long)  →  VBA ``Long``  (0 / non-zero)
-    vtkString ## BSTR / WideCString     →  VBA ``String``
-    vtkLongPtr ## pointer / handle       →  VBA ``LongPtr``
-    vtkVariant ## COM Variant / seq[T]   →  VBA ``Variant`` (SAFEARRAY or raw)
-    vtkVoid ## no return value        →  Sub (not Function)
-    vtkUnknown ## unrecognised type; falls back to LongPtr
+    vtkInteger  ## 16-bit signed integer  →  VBA ``Integer``
+    vtkByte     ## 8-bit unsigned integer →  VBA ``Byte``
+    vtkSingle   ## 32-bit float          →  VBA ``Single``
+    vtkDouble   ## 64-bit float          →  VBA ``Double``
+    vtkBoolean  ## bool (mapped as Long)  →  VBA ``Long``  (0 / non-zero)
+    vtkString   ## BSTR / WideCString     →  VBA ``String``
+    vtkLongPtr  ## pointer / handle       →  VBA ``LongPtr``
+    vtkVariant  ## COM Variant / seq[T]   →  VBA ``Variant`` (SAFEARRAY or raw)
+    vtkVoid     ## no return value        →  Sub (not Function)
+    vtkUnknown  ## unrecognised type; falls back to LongPtr
 
   VbaPassBy* = enum
     ## Whether VBA should pass the argument ByVal or ByRef.

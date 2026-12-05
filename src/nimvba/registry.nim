@@ -71,9 +71,9 @@ func buildVbaDeclParts(params: seq[VbaParam]): string =
 
 func buildVbaDecl*(
     procName: string,
-    params:   seq[VbaParam],
-    retKind:  VbaTypeKind,
-    dllName:  string
+    params: seq[VbaParam],
+    retKind: VbaTypeKind,
+    dllName: string
 ): string =
   ## Render a single VBA ``Declare PtrSafe`` line.
   let paramList = buildVbaDeclParts(params)

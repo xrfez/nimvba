@@ -293,8 +293,8 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
     if not (isRepo and origin == url and clean):
       fail dir & " already exists and is not in the lock" &
         (if not isRepo: " (not a git checkout)"
-         elif origin != url: " (its origin is " & origin & ", not " & url & ")"
-         else: " (it has local changes)") &
+          elif origin != url: " (its origin is " & origin & ", not " & url & ")"
+          else: " (it has local changes)") &
         ". Nothing was changed. Keep it with `mv " & dir & " " & dir & ".old`, or use another " &
         "--dir:NAME, then run this add again."
     reused = true

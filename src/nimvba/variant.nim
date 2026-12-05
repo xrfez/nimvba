@@ -222,20 +222,20 @@ proc asGrid*[T](v: VbaVariant): seq[seq[T]] =
 
 type VbaVarKind* = enum
   ## The subset of COM VARTYPE values a VBA caller will typically send.
-  vvEmpty ## VT_EMPTY  (0)  — uninitialised / Nothing
-  vvNull ## VT_NULL   (1)  — database NULL
-  vvBool ## VT_BOOL   (11) — True / False
-  vvByte ## VT_UI1    (17) — Byte (0–255)
-  vvInteger ## VT_I2     (2)  — Integer (16-bit)
-  vvLong ## VT_I4     (3)  — Long (32-bit)
-  vvSingle ## VT_R4     (4)  — Single (32-bit float)
-  vvDouble ## VT_R8     (5)  — Double (64-bit float)
+  vvEmpty    ## VT_EMPTY  (0)  — uninitialised / Nothing
+  vvNull     ## VT_NULL   (1)  — database NULL
+  vvBool     ## VT_BOOL   (11) — True / False
+  vvByte     ## VT_UI1    (17) — Byte (0–255)
+  vvInteger  ## VT_I2     (2)  — Integer (16-bit)
+  vvLong     ## VT_I4     (3)  — Long (32-bit)
+  vvSingle   ## VT_R4     (4)  — Single (32-bit float)
+  vvDouble   ## VT_R8     (5)  — Double (64-bit float)
   vvCurrency ## VT_CY     (6)  — Currency (scaled int64)
-  vvDate ## VT_DATE   (7)  — Date (OLE automation date, a Double)
-  vvString ## VT_BSTR   (8)  — String
-  vvError ## VT_ERROR  (10) — Error code, e.g. from VBA CVErr()
-  vvArray ## VT_ARRAY  flag set — SAFEARRAY of any element type
-  vvUnknown ## Any other VARTYPE not listed above
+  vvDate     ## VT_DATE   (7)  — Date (OLE automation date, a Double)
+  vvString   ## VT_BSTR   (8)  — String
+  vvError    ## VT_ERROR  (10) — Error code, e.g. from VBA CVErr()
+  vvArray    ## VT_ARRAY  flag set — SAFEARRAY of any element type
+  vvUnknown  ## Any other VARTYPE not listed above
 
 proc varKind*(v: VbaVariant): VbaVarKind =
   ## Classify a ``VbaVariant`` by its VARTYPE so you can dispatch on it.
