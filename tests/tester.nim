@@ -29,7 +29,8 @@
 ## Each invocation gets its own build and log directories. Every compile and run
 ## gets a fresh temporary directory through TMPDIR, TMP, and TEMP. The runner
 ## removes those directories at the end. Test builds inherit the runner's build
-## mode and C compiler before applying `--flags`.
+## mode and C compiler before applying `--flags`. The `nim asan` task supplies
+## required sanitizer flags that are applied after `--flags`.
 ## A process stopped by the runner's deadline is reported as timed out. A test
 ## that returns status 124 is reported as "exit 124".
 
@@ -65,6 +66,8 @@ const cCompiler =
   elif defined(hipcc): "hipcc"
   elif defined(nvcc): "nvcc"
   else: "gcc"
+
+const testerRequiredFlags {.strdefine.} = ""
 
 proc header(f: string): tuple[display, alone, notWindows: bool] =
   for line in lines(f):
@@ -177,7 +180,7 @@ proc main() =
   let cache = createTempDir("run-", "", cacheRoot)
   let build = cache / "build"
   let tempRoot = cache / "tmp"
-  let extraFlags = flags.splitFlags
+  let extraFlags = flags.splitFlags & testerRequiredFlags.splitFlags
   createDir(tempRoot)
   for t in tests.mitems:
     t.log = cache / t.name & ".log"

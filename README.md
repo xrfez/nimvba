@@ -452,11 +452,11 @@ nim asan test_types
 Put compiler options such as `-d:release` and `--cc:clang` before `test`. Nim
 also accepts task spellings such as `Test`. Put `--` before runner options when
 invoking a task without a test name. The runner carries the build mode and
-compiler through to each test. `nim asan` runs the selected tests with the task's
-Clang AddressSanitizer flags. Both tasks build the runner with a private
-executable and compiler cache. Each invocation has private build and log
-directories. Every test compile and run, including retries, gets a fresh temporary
-directory that the runner removes at the end.
+compiler through to each test. `nim asan` applies the caller's `--flags` and then
+the task's required Clang AddressSanitizer flags. Both tasks build the runner
+with a private executable and compiler cache. Each invocation has private build
+and log directories. Every test compile and run, including retries, gets a fresh
+temporary directory that the runner removes at the end.
 
 Use `--compile-only` to build the selected tests without running them. Omit the
 names to build every test eligible on the platform and under the requested filters.

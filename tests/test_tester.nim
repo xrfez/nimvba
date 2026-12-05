@@ -6,6 +6,7 @@
 ## Matching only lowercase `test` loses the arguments to `Test` and `te_ST`.
 ## Restoring the standalone `asan` build shares the runner executable and cache and
 ## drops the selected tests. Skipping reservation failure handling lets `asan` build.
+## Replacing caller flags with the ASan flags makes tFlags fail to compile.
 ## Removing selection checks accepts a typo or an empty run. Removing the compile-only
 ## return executes the deliberately failing artifact probe.
 ## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
@@ -111,20 +112,39 @@ when defined(expectClang):
     if code != 0 or "1 of 1 compiled, 0 FAILED" notin output:
       errors.add "nim test did not accept options without a test name: " & output
 
+    if clang:
+      writeFile(taskTests / "tFlags.nim", """
+const reviewText {.strdefine.} = ""
+static:
+  doAssert defined(reviewFlag), "missing requested reviewFlag"
+  doAssert reviewText == "with space"
+  doAssert defined(clang) and defined(useMalloc) and defined(noSignalHandler)
+{.emit: "#if !__has_feature(address_sanitizer)\n#error Missing ASan instrumentation\n#endif".}
+""")
+      # Compile instrumented objects even when the optional ASan runtime is unavailable.
+      let (output, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(),
+        "--skipParentCfg:on", "--hints:off", "asan", "tFlags", "--compile-only",
+        "--flags:-d:reviewFlag -d:reviewText='with space' --noLinking:on"]), workingDir = root)
+      if code != 0 or "1 of 1 compiled, 0 FAILED" notin output:
+        errors.add "nim asan did not pass caller and sanitizer flags to tFlags: " & output
+
   block concurrentTaskExecutables:
     writeFile(root / "tests" / "tester.nim", """
 import std/[compilesettings, os]
 const cache = querySetting(SingleValueSetting.nimcacheDir)
+const testerRequiredFlags {.strdefine.} = ""
 echo getAppFilename()
 echo cache
+echo "required flags=", testerRequiredFlags
 for arg in commandLineParams(): echo arg
 """)
     let selection = @["tModeProbe", "--once"]
-    let sanitizerFlags = "--flags:--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
+    let sanitizerFlags = "--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
       "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address"
     let nim = getCurrentCompilerExe()
     for (taskName, runnerArgs, expected) in [
-        ("ASan", selection, selection & @[sanitizerFlags]), ("test", @[], @[])]:
+        ("ASan", selection, @["required flags=" & sanitizerFlags] & selection),
+        ("test", @[], @["required flags="])]:
       let args = @["--skipParentCfg:on", "--hints:off", taskName] & runnerArgs
       let first = startProcess(nim, workingDir = root, args = args, options = {poStdErrToStdOut})
       let second = startProcess(nim, workingDir = root, args = args, options = {poStdErrToStdOut})

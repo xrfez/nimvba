@@ -29,7 +29,8 @@ compiler cache. They forward compiler options that precede the task name and
 follow Nim's convention of ignoring case and underscores in task names. Use
 `nim test --` or `nim asan --` to pass runner options without naming a test.
 `tests/tester.nim` builds each test separately using the runner's build mode and C
-compiler. The ASan task supplies Clang sanitizer flags. Each invocation has private
+compiler. The ASan task adds required Clang sanitizer flags after the caller's
+`--flags` in each test compilation. Each invocation has private
 binaries, compiler caches, and logs. Each compilation and execution gets a fresh
 temporary directory through `TMPDIR`, `TMP`, and `TEMP`. This isolates the declaration
 registry during parallel compilation and files written during each retry. The
