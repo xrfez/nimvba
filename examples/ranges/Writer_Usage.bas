@@ -1,8 +1,29 @@
 Attribute VB_Name = "Writer_Usage"
 Option Explicit
 
+Private Type SafeArrayBound
+    elementCount As Long
+    lowerBound As Long
+End Type
+
+Private Type ArrayVariant
+    variantType As Integer
+    reserved1 As Integer
+    reserved2 As Integer
+    reserved3 As Integer
+    arrayPtr As LongPtr
+End Type
+
+Private Declare PtrSafe Function SafeArrayCreate Lib "oleaut32.dll" ( _
+    ByVal elementType As Integer, ByVal dimensions As Long, _
+    ByRef firstBound As SafeArrayBound) As LongPtr
+
+Private Declare PtrSafe Sub CopyMemory Lib "kernel32.dll" Alias "RtlMoveMemory" ( _
+    ByVal destination As LongPtr, ByRef source As ArrayVariant, ByVal byteCount As LongPtr)
+
 ' Run with WorksheetWriter imported. Removing the writer makes WriteResult unresolved.
 ' The Value2 parity checks compare both write paths with direct assignments.
+' Returning early for zero rows makes the Err.Number comparison fail.
 ' All writes go to a new workbook. A failure leaves it open for inspection.
 Public Sub VerifyWorksheetWriter()
     Dim wb As Workbook, ws As Worksheet
@@ -12,6 +33,8 @@ Public Sub VerifyWorksheetWriter()
 
     WriteResult ws.Range("B2:C3"), "scalar"
     Require ws.Range("B2").Value2 = "scalar", "Scalar did not reach the anchor."
+    WriteResult ws.Range("B2:C3"), Empty
+    Require IsEmpty(ws.Range("B2").Value2), "Scalar Empty did not clear the anchor."
 
     Dim mixed As Variant
     ReDim mixed(-2 To -1, 4 To 6) As Variant
@@ -53,6 +76,10 @@ Public Sub VerifyWorksheetWriter()
     WriteResult ws.Range("G7"), (unallocated)
     WriteResult ws.Range("G7"), Array()
 
+    Dim noColumns As Variant
+    MakeEmptyRectangle noColumns, 2, 0
+    WriteResult ws.Range("G7"), noColumns
+
     Dim cube As Variant
     ReDim cube(1 To 1, 1 To 1, 1 To 1) As Variant
     ExpectUnsupportedRank ws.Range("G7"), Array(1, 2)
@@ -63,6 +90,8 @@ Public Sub VerifyWorksheetWriter()
     Require ws.UsedRange.Address = "$A$1:$H$8", "A write extended beyond the test block."
 
     VerifyValue2Parity ws
+    VerifyZeroRowParity ws, 2
+    VerifyZeroRowParity ws, 0
     wb.Close SaveChanges:=False
     Debug.Print "Worksheet writer checks passed."
 End Sub
@@ -104,6 +133,51 @@ Private Sub VerifyValue2Parity(ByVal ws As Worksheet)
                 referenceCells.Cells(rowIndex, columnIndex)
         Next columnIndex
     Next rowIndex
+End Sub
+
+Private Sub VerifyZeroRowParity(ByVal ws As Worksheet, ByVal columns As Long)
+    Const Sentinel As String = "zero-row sentinel"
+    Dim values As Variant, writerCells As Range, referenceCells As Range
+    MakeEmptyRectangle values, 0, columns
+    Set writerCells = ws.Range("B10:C11")
+    Set referenceCells = ws.Range("E10:F11")
+    writerCells.Value2 = Sentinel
+    referenceCells.Value2 = Sentinel
+
+    Dim nativeError As Long, writerError As Long
+    On Error Resume Next
+    referenceCells.Cells(1, 1).Resize(0, columns).Value2 = values
+    nativeError = Err.Number
+    Err.Clear
+    WriteResult writerCells.Cells(1, 1), values
+    writerError = Err.Number
+    On Error GoTo 0
+
+    Require nativeError <> 0, "Native Resize accepted zero rows."
+    Require writerError = nativeError, _
+        "Zero-row Err.Number differs (writer " & writerError & ", native " & nativeError & ")."
+    Require Application.CountIf(writerCells, Sentinel) = writerCells.Count, _
+        "WriteResult changed a zero-row sentinel."
+    Require Application.CountIf(referenceCells, Sentinel) = referenceCells.Count, _
+        "Native Resize changed a zero-row sentinel."
+End Sub
+
+Private Sub MakeEmptyRectangle(ByRef values As Variant, ByVal rows As Long, ByVal columns As Long)
+    Dim bounds(0 To 1) As SafeArrayBound
+    bounds(0).elementCount = rows
+    bounds(0).lowerBound = 1
+    bounds(1).elementCount = columns
+    bounds(1).lowerBound = 1
+
+    ' Transfer the rank-two SAFEARRAY to a fresh Variant. VBA owns and frees it.
+    Dim header As ArrayVariant
+    header.variantType = vbArray Or vbVariant
+    header.arrayPtr = SafeArrayCreate(vbVariant, 2, bounds(0))
+    Require header.arrayPtr <> 0, "SafeArrayCreate failed for " & rows & " by " & columns & "."
+    CopyMemory VarPtr(values), header, LenB(header)
+
+    Require LBound(values, 1) = 1 And UBound(values, 1) = rows, "Fixture row bounds differ."
+    Require LBound(values, 2) = 1 And UBound(values, 2) = columns, "Fixture column bounds differ."
 End Sub
 
 Private Sub RequireSameCell(ByVal actual As Range, ByVal expected As Range)
