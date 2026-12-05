@@ -1,35 +1,38 @@
-## nimvba — bridge VBA/Excel to Nim via a compiled DLL.
+## nimvba makes Nim procedures callable from Excel VBA through a Windows DLL.
 ##
-## Write idiomatic Nim, compile to a ``.dll``, and call your code directly
-## from Excel VBA without any C boilerplate.
-##
-## Quick start
+## Save this Nim code as ``mylib.nim``.
 ##
 ## ```nim
-## # mylib.nim
 ## import nimvba
-## import std/sequtils
 ##
-## setVbaDllName("mylib.dll")
+## setVbaDllName("MyLib.dll")
 ## nimvbaSetup()
 ##
-## proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
+## proc nimAdd*(a, b: int32): int32 {.vbaExport, raises: [].} =
 ##   a + b
-##
-## proc nimSum*(data: seq[float64]): float64 {.vbaExport.} =
-##   for x in data: result += x
-##
-## proc nimNormalize*(data: seq[float64]): seq[float64] {.vbaExport.} =
-##   let mean = data.foldl(a + b) / float64(data.len)
-##   data.mapIt(it - mean)
 ##
 ## generateVbaModule("MyLib.bas")
 ## ```
 ##
-## Compile on Windows
+## On Windows, build a Windows x64 DLL for 64-bit Excel. The build also generates
+## ``MyLib.bas`` with the VBA declarations for the DLL.
 ##
-## ```sh
-## nim c --app:lib --noMain --mm:orc -d:release -o:mylib.dll mylib.nim
+## ```
+## nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
+## ```
+##
+## In the Excel VBA editor, import ``MyLib.bas`` using **File > Import File**.
+## Make ``MyLib.dll`` available on Windows' DLL search path and share it with
+## the workbook. Put the following VBA usage code in a separate standard
+## module. Run ``Demo`` once to print ``7`` in the Immediate window.
+## ``nimvbaInit`` initializes the Nim runtime and must run once before any
+## other Nim export.
+##
+## ```
+## Sub Demo()
+##     nimvbaInit
+##     Debug.Print nimAdd(3, 4)
+## End Sub
 ## ```
 
 import nimvba/types
