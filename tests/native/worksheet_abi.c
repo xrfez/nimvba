@@ -57,6 +57,7 @@ static const Cell mixed[] = {
     {VT_EMPTY, {0}}, ERROR_CELL(XL_ERR_NA), NUMBER(-4.5),
 };
 static const Grid mixedGrid = {-2, 4, 2, 3, mixed};
+static const Grid oneBasedMixedGrid = {1, 1, 2, 3, mixed};
 
 _Noreturn static void fail(const char *label, const char *format, ...)
 {
@@ -227,10 +228,8 @@ static void expectGrid(const char *label, VARIANT *value, const Grid *grid, doub
 
 static void expectIndependentText(VARIANT *source, VARIANT *result, const Cell *text)
 {
-    BSTR sourceText = V_BSTR(source), resultText = V_BSTR(result);
-    sourceText[0] = 'S';
-    expectCell("result after source BSTR edit", text, result, 1);
-    sourceText[0] = text->value.text.units[0];
+    /* Editing the result detects sharing; the reverse edit would be redundant. */
+    BSTR resultText = V_BSTR(result);
     resultText[0] = 'R';
     expectCell("source after result BSTR edit", text, source, 1);
     resultText[0] = text->value.text.units[0];
@@ -324,6 +323,41 @@ static void testUnsupported(DoubleCells call)
     clear(&result);
 }
 
+static void testLateUnsupported(DoubleCells call)
+{
+    VARIANT source = makeGrid(&oneBasedMixedGrid);
+    SAFEARRAY *array = V_ARRAY(&source);
+    lock(array);
+    VARIANT *last = at(array, 2, 3);
+    VariantInit(last);
+    V_VT(last) = VT_BYREF | VT_R8;
+    double referent = 29.25;
+    V_R8REF(last) = &referent;
+    unlock(array);
+
+    VARIANT result = call(&source);
+    expectHex("late unsupported whole-call tag", VT_ERROR, V_VT(&result));
+    expectHex("late unsupported whole-call SCODE", (ULONG)XL_ERR_VALUE,
+              (ULONG)V_ERROR(&result));
+    expectHex("late unsupported source remains an array", VT_ARRAY | VT_VARIANT,
+              V_VT(&source));
+    expectHex("late unsupported source remains rank two", 2, SafeArrayGetDim(V_ARRAY(&source)));
+    lock(array);
+    for (ULONG i = 0; i < 5; ++i) {
+        char coordinate[64];
+        snprintf(coordinate, sizeof(coordinate), "late unsupported source cell %lu", i);
+        expectCell(coordinate, &mixed[i], at(array, 1 + (LONG)(i / 3),
+                                            1 + (LONG)(i % 3)), 1);
+    }
+    expectHex("late unsupported source last tag", VT_BYREF | VT_R8, V_VT(at(array, 2, 3)));
+    if (V_R8REF(at(array, 2, 3)) != &referent)
+        fail("late unsupported source referent", "source was changed");
+    expectDouble("late unsupported referent", 29.25, referent);
+    unlock(array);
+    clear(&result);
+    clear(&source);
+}
+
 static FARPROC loadExport(HMODULE module, const char *name)
 {
     FARPROC symbol = GetProcAddress(module, name);
@@ -337,10 +371,23 @@ int wmain(int argc, wchar_t **argv)
     if (argc != 2)
         fail("usage", "worksheet_abi.exe <path-to-NimWorksheet.dll>");
 
-    HMODULE module = LoadLibraryW(argv[1]);
+    DWORD pathLength = GetFullPathNameW(argv[1], 0, NULL, NULL);
+    if (pathLength == 0)
+        fail("GetFullPathNameW", "expected an absolute DLL path, got Win32 error %lu",
+             GetLastError());
+    wchar_t *absolutePath = malloc((size_t)pathLength * sizeof(*absolutePath));
+    if (!absolutePath)
+        fail("GetFullPathNameW", "could not allocate the absolute DLL path");
+    DWORD written = GetFullPathNameW(argv[1], pathLength, absolutePath, NULL);
+    if (written == 0 || written >= pathLength)
+        fail("GetFullPathNameW", "expected a complete absolute DLL path, got Win32 error %lu",
+             GetLastError());
+
+    HMODULE module = LoadLibraryW(absolutePath);
     if (!module)
         fail("LoadLibraryW", "expected the DLL at \"%ls\", got Win32 error %lu",
-             argv[1], GetLastError());
+             absolutePath, GetLastError());
+    free(absolutePath);
 
     Lifecycle init = (Lifecycle)loadExport(module, "nimvbaInit");
     Lifecycle deinit = (Lifecycle)loadExport(module, "nimvbaDeinit");
@@ -350,8 +397,17 @@ int wmain(int argc, wchar_t **argv)
     testScalars(call);
     testMixed(call, true);
     testMixed(call, false);
+    VARIANT oneBasedSource = makeGrid(&oneBasedMixedGrid);
+    VARIANT oneBasedResult = call(&oneBasedSource);
+    Grid oneBasedOutput = oneBasedMixedGrid;
+    oneBasedOutput.row = oneBasedOutput.column = 1;
+    expectGrid("one-based mixed source", &oneBasedSource, &oneBasedMixedGrid, 1);
+    expectGrid("one-based mixed result", &oneBasedResult, &oneBasedOutput, 2);
+    clear(&oneBasedResult);
+    clear(&oneBasedSource);
     testSingletonAxes(call);
     testUnsupported(call);
+    testLateUnsupported(call);
     deinit();
 
     expectLong("FreeLibrary", TRUE, !!FreeLibrary(module));

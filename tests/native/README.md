@@ -3,7 +3,8 @@
 Build from the repository root with Zig on Windows or Linux.
 
 ```sh
-zig cc -target x86_64-windows-gnu -std=c11 -municode tests/native/worksheet_abi.c -loleaut32 -o worksheet_abi.exe
+zig cc -target x86_64-windows-gnu -std=c11 -municode \
+  tests/native/worksheet_abi.c -loleaut32 -o worksheet_abi.exe
 ```
 
 Run from Windows with the path to the built x64 DLL.
@@ -13,9 +14,12 @@ Run from Windows with the path to the built x64 DLL.
 ```
 
 The caller resolves `nimvbaInit`, `nimDoubleWorksheetCells`, and `nimvbaDeinit`.
-It checks the Windows Automation ABI, scalar values, two-dimensional bounds
-and cell coordinates, source/result independence, and the native Excel
-`#VALUE!` SCODE for a rejected `VT_BYREF | VT_R8` input. A passing run prints
+It checks the Windows Automation ABI, scalar values, a mixed rectangle at
+non-one-based and Excel one-based coordinates, two-dimensional bounds and cell
+coordinates, source/result independence, and the native Excel `#VALUE!` SCODE
+for both a scalar `VT_BYREF | VT_R8` input and that unsupported tag in the last
+cell of a rectangle. The DLL argument is resolved to an absolute path before
+loading. A passing run prints
 `Worksheet ABI checks passed.` A failure prints the check and exits nonzero.
 This standalone check requires a DLL argument and runs outside the Nim test
 runner.
