@@ -190,6 +190,12 @@ code exactly. A mixed callback can return a cell unchanged to preserve its kind
 and value. Numeric-only worksheet arithmetic and its coercion rules are separate.
 See the [mixed callback test](tests/tcell.nim) for an example.
 
+On 64-bit Windows, import `nimvba/worksheet` and call `mapWorksheetCells(addr value, transform)`
+with a nonraising `Cell -> Cell` callback. A scalar yields a scalar. A rectangular Variant
+array yields a one-based array with the same rows and columns. The input stays borrowed,
+and the caller owns the result and releases it with `VariantClear`. An unsupported value,
+including an object anywhere in the input, yields one scalar Excel `#VALUE!` error.
+
 ### Raw Variant — `VbaVariant`
 
 When you need full COM Variant flexibility (mixed types, arrays, IDispatch),
@@ -508,6 +514,7 @@ nimvba/
 │   ├── nimvba.nim            # main VBA interop module
 │   └── nimvba/
 │       ├── cell.nim           # standalone worksheet cell values
+│       ├── worksheet.nim      # Windows x64 worksheet value adapter
 │       ├── types.nim         # Nim→VBA type mapping
 │       ├── variant.nim       # VbaVariant, seq pack/unpack helpers
 │       ├── registry.nim      # compile-time declaration accumulator
