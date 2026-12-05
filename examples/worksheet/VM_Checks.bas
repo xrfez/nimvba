@@ -129,6 +129,7 @@ ReadOutputs:
 RecordResult:
     On Error GoTo 0
     SaveResult report, 3, result, details
+    If report.table Is Nothing Then Exit Sub
     On Error GoTo ClearFailed
     main.Range("C11:C13").ClearContents
     Exit Sub
