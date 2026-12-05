@@ -10,6 +10,9 @@ Option Explicit
 Public Declare PtrSafe Sub nimvbaInit _
     Lib "NimRanges.dll" ()
 
+Public Declare PtrSafe Sub nimvbaDeinit _
+    Lib "NimRanges.dll" ()
+
 ' -- Exported procedures -------------------------------------
 
 Public Declare PtrSafe Function nimDoubleAll _

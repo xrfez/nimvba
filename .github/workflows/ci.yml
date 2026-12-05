@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      XDG_CACHE_HOME: ${{ github.workspace }}/.nimcache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.4.2'
+      - uses: actions/cache@v4
+        with:
+          path: .nimcache/nim
+          key: nimcache-${{ runner.os }}-2.4.2-${{ github.sha }}
+          restore-keys: nimcache-${{ runner.os }}-2.4.2-
+      - name: Fetch locked dependencies
+        run: nim depsSync
+      - run: nim depsCheck
+      - name: Run native tests
+        run: nim test -- --no-display
+      - name: Build the basic DLL
+        if: runner.os == 'Windows'
+        run: nim c -d:dll -o:bin/NimBasic.dll examples/basic/basic.nim
+      - name: Build API documentation
+        if: runner.os == 'Linux'
+        run: nim docs

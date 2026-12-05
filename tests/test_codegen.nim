@@ -1,4 +1,4 @@
-## test_codegen.nim — verify generateVbaModule writes correct .bas content.
+## Restoring checkout-relative output leaves the expected temporary .bas file missing.
 
 import std/[math, os, strutils]
 import nimvba/registry
@@ -17,17 +17,18 @@ proc nimPow*(base, exp: int32): int32 {.vbaExport.} =
 proc nimSqrt*(x: float64): float64 {.vbaExport.} =
   sqrt(x)
 
-# Write the module to a temp file during compilation.
-generateVbaModule("tests/out_codegen_test.bas", dllName = "codegen_test.dll")
+# Compile and read the module in the temporary directory assigned to this test.
+const basPath = getTempDir() / "out_codegen_test.bas"
+generateVbaModule(basPath, dllName = "codegen_test.dll")
 
 # ---------------------------------------------------------------------------
 # Runtime tests — read back the written file and check its contents.
 # ---------------------------------------------------------------------------
 
-let basContent = readFile("tests/out_codegen_test.bas")
+let basContent = readFile(basPath)
 
 block output_file_exists:
-  doAssert fileExists("tests/out_codegen_test.bas")
+  doAssert fileExists(getTempDir() / "out_codegen_test.bas")
 
 block file_contains_option_explicit:
   doAssert "Option Explicit" in basContent

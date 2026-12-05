@@ -62,7 +62,7 @@ updates `nim.cfg` automatically.
 ```nim
 # mylib.nim
 import nimvba
-import std/[math, sequtils]
+import std/sequtils
 
 setVbaDllName("MyLib.dll")   # name embedded in every Declare statement
 nimvbaSetup()                # injects nimvbaInit / nimvbaDeinit exports
@@ -75,15 +75,18 @@ proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
 func nimSquare*(x: float64): float64 {.vbaExport.} =
   x * x
 
+func mean(data: openArray[float64]): float64 =
+  for x in data: result += x
+  result /= float64(data.len)
+
 # 1-D array → scalar
 proc nimMean*(data: seq[float64]): float64 {.vbaExport.} =
-  for x in data: result += x
-  result / float64(data.len)
+  mean(data)
 
 # 1-D array → 1-D array
 proc nimNormalize*(data: seq[float64]): seq[float64] {.vbaExport.} =
-  let mean = nimMean(data)
-  data.mapIt(it - mean)
+  let average = mean(data)
+  data.mapIt(it - average)
 
 # Excel range round-trip (2-D)
 proc nimDoubleRange*(grid: seq[seq[float64]]): seq[seq[float64]] {.vbaExport.} =
@@ -97,7 +100,7 @@ generateVbaModule("MyLib.bas")   # written during compilation
 ### 2 — Compile
 
 ```bat
-nim c --app:lib --noMain --gc:orc -d:release -o:MyLib.dll mylib.nim
+nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
 ```
 
 `MyLib.bas` is written to disk alongside the DLL during this step.
@@ -375,7 +378,7 @@ End Sub
 nim c ^
   --app:lib ^
   --noMain ^
-  --gc:orc ^
+  --mm:orc ^
   -d:release ^
   --opt:speed ^
   -o:MyLib.dll ^
@@ -394,7 +397,7 @@ nimble example_basic
 when defined(dll):
   switch("app", "lib")
   switch("noMain", "")
-  switch("gc", "orc")
+  switch("mm", "orc")
   switch("define", "release")
 ```
 
@@ -417,14 +420,47 @@ Each folder contains:
 
 ---
 
-## Running the Tests
+## Development
+
+From a fresh checkout, use Nim 2.4.2 and Git. Sync the dependency checkout to
+the commit in `atlas.lock`, then verify the compiler paths.
 
 ```sh
-nimble test
+nim depsSync
+nim depsCheck
 ```
 
-Tests cover type mapping, macro output correctness, and VBA module generation.
-DLL load/call tests require a Windows environment.
+`nim depsCheck` compares the Atlas section and nimble metadata with the lock and
+checks that the configured compiler path directories exist. Use `nim depsStatus`
+to compare the locked and checked-out revisions.
+
+Run the native tests on Linux or Windows. Pass a test filename without the
+extension to run it individually.
+
+```sh
+nim test
+nim test test_codegen
+nim -d:release test test_codegen
+nim test -- --compile-only
+```
+
+Put compiler options such as `-d:release` and `--cc:clang` before `test`. Put
+`--` before runner options when invoking the task without a test name. The
+runner carries the build mode and compiler through to each test. Each task
+builds a private runner executable, and each run has private test build, log,
+and temporary directories. The runner exits
+with status 1 for failures, including tests that pass on retry. The tests cover
+type mapping, exported declarations, and VBA module generation. Testing the DLL
+from Excel requires Windows.
+
+```sh
+nim fmt   # Format the library, tests, and tools with nimpretty on Linux
+nim docs  # Build the API reference in htmldocs/
+```
+
+On Windows, build the basic example with
+`nim c -d:dll -o:bin/NimBasic.dll examples/basic/basic.nim`. With Zig and Bash
+on Linux, `nim winRelease` cross-compiles the same Windows x64 DLL.
 
 ---
 
@@ -445,12 +481,16 @@ nimvba/
 │   ├── config.nims           # shared --path switch
 │   ├── test_types.nim
 │   ├── test_exports.nim
-│   └── test_codegen.nim
+│   ├── test_codegen.nim
+│   ├── tester.nim
+│   └── tformat.nim
 ├── examples/
 │   ├── basic/
 │   ├── arrays/
 │   └── ranges/
-├── deps/                     # atlas-managed dependencies (winim)
+├── deps/                     # local dependency checkouts
+├── atlas.lock                # locked development dependencies
+├── nim.cfg                   # dependency paths
 ├── nimvba.nimble
 ├── config.nims
 └── README.md
@@ -496,7 +536,8 @@ compilation** — no separate post-build step.
 |---|---|
 | [winim](https://github.com/khchen/winim) ≥ 3.9.0 | SAFEARRAY / COM Variant ABI, BSTR |
 
-winim is managed automatically by atlas or nimble.
+The development checkout uses the winim commit in `atlas.lock`. Nimble and
+Atlas can also resolve winim when installing nimvba as a dependency.
 
 ---
 
@@ -512,7 +553,7 @@ winim is managed automatically by atlas or nimble.
 
 ## Contributing
 
-Pull requests are welcome.  Please run `nimble test` before submitting.
+Pull requests are welcome. Please run `nim test` before submitting.
 
 ---
 

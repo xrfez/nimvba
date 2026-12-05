@@ -1,0 +1,33 @@
+# nimvba: architecture
+
+nimvba turns Nim procedures into Windows DLL exports and generates the VBA declarations
+needed to call them.
+
+## Modules
+- `src/nimvba.nim`: re-exports the modules below.
+- `src/nimvba/types.nim`: parameter kinds and registry types.
+- `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
+- `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
+- `src/nimvba/registry.nim`: compile-time VBA `Declare` lines and `setVbaDllName`.
+- `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
+- `src/nimvba/init.nim`: `nimvbaSetup`, which emits the DLL's VBA lifecycle exports.
+
+## Build and test
+
+`config.nims` adds the library's source directory and selects ORC. `nim.cfg` contains the
+dependency paths from `atlas.lock`, which pins winim for checkout builds.
+`nim depsCheck` verifies configuration agreement and compiler path existence.
+`nim depsStatus` reports the locked and checked-out revisions. In a fresh clone,
+`nim depsSync` fetches the missing checkout at the locked revision.
+
+`nim test` builds the runner in a private directory and forwards compiler
+options that precede the task name. Use `nim test --` to pass runner options
+without naming a test. `tests/tester.nim` builds each test separately
+using the runner's build mode and C compiler. Each invocation has private
+binaries, compiler caches, and logs. Its per-test
+temporary directories isolate the declaration registry during parallel compilation.
+The runner returns status 1 for failures and flaky tests. The native tests exercise
+type mapping, export declarations, and VBA module generation on Linux and Windows.
+
+`nim docs` builds the API reference from the source comments. See the
+[README](../README.md#development) for checkout setup and commands.

@@ -1,21 +1,67 @@
 # Nim build artefacts
 nimcache/
+/.nimcache/
 *.exe
 *.dll
 *.so
 *.dylib
+bin/
+htmldocs/
+*.out
+*.o
+*.a
+/examples/ranges/ranges
+/tests/out_codegen_test.bas
+/tests/test_codegen
+/tests/test_exports
+/tests/test_types
+/tests/tester
 
-# Atlas dependency directory
+# Local dependencies
 deps/
-nim.cfg
-
-# nimble local installs
+.atlas/
 .nimble/
+.nimble-paths
+nimble.develop
+nimble.paths
+nimbledeps
+
+# Local project files
+/samples/
+/skills/
+/.agents/
+/.claude/
+/.codex/
+/.cursor/
+/.devcontainer/
+/.mcp/
+/.scratch/
+/STATE.md
+/AGENTS.md
+/CLAUDE.md
+/BRIEF.md
+/BUILD-RULES.md
+/REVIEW-RULES.md
+/DECISIONS.md
+/TASK.md
+/opencode.json
+/migration-input.tgz
+/libs/
 
 # Editor / OS
 .DS_Store
 *.swp
 *~
-nimble.develop
-nimble.paths
-nimbledeps
+.vscode/
+.idea/
+Thumbs.db
+/dist/
+auth.json
+.credentials.json
+hosts.yml
+.netrc
+.env
+*.pem
+*.key
+id_rsa*
+id_ed25519*
