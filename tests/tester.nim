@@ -9,23 +9,29 @@
 ## Options:
 ##   --jobs:N          parallel files (default: half the cores)
 ##   --timeout:S       seconds before a file counts as hung (default 300)
-##   --flags:'...'     extra compiler flags for every file (e.g. sanitizers)
+##   --flags:'...'     extra compiler flags for every file
+##                     --flags:'--path:"dir with space"' keeps the path in one argument
 ##   --no-display      leave out files marked `## Needs display` (CI on Windows, servers)
 ##   --no-timing       leave out files marked `## Runs alone` (timing-sensitive)
 ##   --only-timing     run only those
 ##   --once            no second try for a failing file
 ##   --compile-only    compile the selected files without running them
+##                     omit names to compile all files eligible under the filters
 ##
 ## A file's first comment lines can say:
 ##   ## Needs display: <why>     a window or GL context; under Xvfb when it exists
 ##   ## Runs alone: <why>        measures time: run after the others, one at a time
 ##   ## Not on Windows: <why>    POSIX-only (sockets, signals, modes): skipped on Windows
-## A failing file is run once more; if it then passes it is reported FLAKY (a bug
-## to chase, not noise). Prints "N of M passed, K FAILED, F flaky" and exits 1 on
-## any failure, 2 when the arguments match no test (a run that tested nothing is a
-## failure).
-## Each invocation gets its own build, log, and temporary directories. Test builds
-## inherit the runner's build mode and C compiler before applying `--flags`.
+## A failing file is retried once unless `--once` is set. The first failure is saved
+## as `<name>.fail.log`, and the retry writes `<name>.log`. A successful retry is
+## reported as FLAKY. The runner prints "N of M passed, K FAILED, F flaky" and exits
+## with status 1 for failures and flaky tests, or 2 for invalid or empty selections.
+## Each invocation gets its own build and log directories. Every compile and run
+## gets a fresh temporary directory through TMPDIR, TMP, and TEMP. The runner
+## removes those directories at the end. Test builds inherit the runner's build
+## mode and C compiler before applying `--flags`.
+## A process stopped by the runner's deadline is reported as timed out. A test
+## that returns status 124 is reported as "exit 124".
 
 import std/[algorithm, os, osproc, parseopt, strtabs, strutils, tempfiles, times]
 when defined(windows):
@@ -41,6 +47,9 @@ type
     idx: int
     p: Process
     started: float
+  Outcome = object
+    code: int
+    timedOut: bool
 
 const cCompiler =
   when defined(clang): "clang"
@@ -66,8 +75,28 @@ proc header(f: string): tuple[display, alone, notWindows: bool] =
     if l.startsWith("## runs alone"): result.alone = true
     if l.startsWith("## not on windows"): result.notWindows = true
 
+proc splitFlags(s: string): seq[string] =
+  # Quotes may start anywhere in a word. Keep backslashes as written for Windows paths.
+  var word = ""
+  var inWord = false
+  var quote = '\0'
+  for ch in s:
+    if quote != '\0':
+      if ch == quote: quote = '\0' else: word.add ch
+    elif ch in {'\'', '"'}:
+      quote = ch
+      inWord = true
+    elif ch in Whitespace:
+      if inWord: result.add word
+      word = ""
+      inWord = false
+    else:
+      word.add ch
+      inWord = true
+  if inWord: result.add word
+
 proc execMode() =
-  ## tester --exec <log> <exe> [args]: run exe, its output (stdout and stderr) to log, and exit
+  ## tester --exec <log> <exe> [args]: run exe, save stdout and stderr to log, and exit
   ## with its exit code. On POSIX it first leads a new process group, so a timeout can kill
   ## the whole tree (xvfb-run, Xvfb, the test).
   when not defined(windows):
@@ -147,6 +176,9 @@ proc main() =
   createDir(cacheRoot)
   let cache = createTempDir("run-", "", cacheRoot)
   let build = cache / "build"
+  let tempRoot = cache / "tmp"
+  let extraFlags = flags.splitFlags
+  createDir(tempRoot)
   for t in tests.mitems:
     t.log = cache / t.name & ".log"
 
@@ -156,9 +188,8 @@ proc main() =
     let env = newStringTable(modeCaseSensitive)
     for k, v in envPairs():
       if k != "WAYLAND_DISPLAY": env[k] = v
-    # VBA declaration generation uses a temporary file during compilation.
-    let temp = cache / "tmp" / t.name
-    createDir(temp)
+    # VBA declaration generation also uses a temporary file during compilation.
+    let temp = createTempDir(t.name & "-", "", tempRoot)
     for key in ["TMPDIR", "TEMP", "TMP"]:
       env[key] = temp
     startProcess(getAppFilename(), args = @["--exec", log, exe] & args, env = env,
@@ -173,7 +204,7 @@ proc main() =
       args.add "-d:danger"
     elif defined(release):
       args.add "-d:release"
-    for f in flags.splitWhitespace: args.add f
+    args.add extraFlags
     args.add t.file
     wrapped(t, cache / t.name & ".compile.log", nim, args)
 
@@ -194,8 +225,8 @@ proc main() =
 
   # Runs `step` for each index, `parallel` at a time; `limit` seconds each (0: none).
   proc runAll(idxs: seq[int]; parallel: int; step: proc(t: Test): Process;
-      limit: int): seq[int] =
-    result = newSeq[int](tests.len)
+      limit: int): seq[Outcome] =
+    result = newSeq[Outcome](tests.len)
     var queue = idxs
     var running: seq[Running]
     while queue.len > 0 or running.len > 0:
@@ -207,14 +238,14 @@ proc main() =
       while k < running.len:
         let r = running[k]
         if not r.p.running:
-          result[r.idx] = r.p.peekExitCode
+          result[r.idx] = Outcome(code: r.p.peekExitCode)
           r.p.close
           running.delete(k)
           continue
         if limit > 0 and epochTime() - r.started > limit.float:
           r.p.killTree
           r.p.close
-          result[r.idx] = 124
+          result[r.idx] = Outcome(code: 124, timedOut: true)
           let f = open(tests[r.idx].log, fmAppend)
           f.write "\n(timed out after " & $limit & "s)\n"
           f.close
@@ -225,11 +256,11 @@ proc main() =
 
   # Compile everything first (the timeout is for running, not compiling); a file that does
   # not compile fails with the compiler's output as its log.
-  proc test(idxs: seq[int]; parallel: int): seq[int] =
+  proc test(idxs: seq[int]; parallel: int): seq[Outcome] =
     result = runAll(idxs, parallel, compile, 0)
     var ok: seq[int]
     for i in idxs:
-      if result[i] == 0: ok.add i
+      if result[i].code == 0: ok.add i
       else: copyFile(cache / tests[i].name & ".compile.log", tests[i].log)
     if compileOnly:
       return
@@ -241,33 +272,47 @@ proc main() =
   for i, t in tests:
     if t.alone or (t.display and xvfb.len == 0): serial.add i else: normal.add i
   let t0 = epochTime()
-  var codes = test(normal, jobs)
-  let serialCodes = test(serial, 1)
-  for i in serial: codes[i] = serialCodes[i]
+  var outcomes = test(normal, jobs)
+  let serialOutcomes = test(serial, 1)
+  for i in serial: outcomes[i] = serialOutcomes[i]
 
   var failed, flaky: seq[int]
-  for i, c in codes:
-    if c != 0: failed.add i
+  for i, outcome in outcomes:
+    if outcome.code != 0: failed.add i
+  let firstOutcomes = outcomes
+  proc failLog(t: Test): string = cache / t.name & ".fail.log"
   if failed.len > 0 and not once and not compileOnly:
+    for i in failed: moveFile(tests[i].log, tests[i].failLog)
     let again = test(failed, 1)
     var still: seq[int]
     for i in failed:
-      if again[i] == 0: flaky.add i else: still.add i
+      outcomes[i] = again[i]
+      if again[i].code == 0: flaky.add i else: still.add i
     failed = still
+
+  proc why(outcome: Outcome): string =
+    if outcome.timedOut: "timed out after " & $timeout & "s" else: "exit " & $outcome.code
+
+  proc tail(log: string) =
+    let lines = readFile(log).strip.splitLines
+    for line in lines[max(0, lines.len - 20) .. ^1]:
+      echo "       ", line
 
   for i, t in tests:
     if i in failed:
-      let why = if codes[i] == 124: "timed out after " & $timeout & "s" else: "exit " & $codes[i]
-      echo "FAIL   ", t.name, " (", why, ", log ", t.log, ")"
-      let lines = readFile(t.log).strip.splitLines
-      for l in lines[max(0, lines.len - 20) .. ^1]:
-        echo "       ", l
+      echo "FAIL   ", t.name, " (", why(outcomes[i]), ", log ", t.log, ")"
+      tail t.log
+      if fileExists(t.failLog):
+        echo "       first run: ", why(firstOutcomes[i]), ", log ", t.failLog
+        tail t.failLog
     elif i in flaky:
-      echo "FLAKY  ", t.name, " (failed, then passed; log ", t.log, ")"
+      echo "FLAKY  ", t.name, " (first run ", why(firstOutcomes[i]), ", log ", t.failLog,
+        "; passed on retry, log ", t.log, ")"
+      tail t.failLog
     else:
       echo (if compileOnly: "BUILT  " else: "PASS   "), t.name
   removeDir(build)
-  removeDir(cache / "tmp")
+  removeDir(tempRoot)
   if compileOnly:
     echo tests.len - failed.len, " of ", tests.len, " compiled, ", failed.len, " FAILED (",
       formatFloat(epochTime() - t0, ffDecimal, 1), "s; nothing was run)"

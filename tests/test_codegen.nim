@@ -1,4 +1,4 @@
-## Restoring checkout-relative output leaves the expected temporary .bas file missing.
+## Checking runtime TMPDIR instead of basPath misses the generated .bas file when TMPDIR differs.
 
 import std/[math, os, strutils]
 import nimvba/registry
@@ -28,7 +28,7 @@ generateVbaModule(basPath, dllName = "codegen_test.dll")
 let basContent = readFile(basPath)
 
 block output_file_exists:
-  doAssert fileExists(getTempDir() / "out_codegen_test.bas")
+  doAssert fileExists(basPath)
 
 block file_contains_option_explicit:
   doAssert "Option Explicit" in basContent

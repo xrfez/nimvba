@@ -28,8 +28,17 @@ trailing comments and unselected feature blocks.
 options that precede the task name. Use `nim test --` to pass runner options
 without naming a test. `tests/tester.nim` builds each test separately
 using the runner's build mode and C compiler. Each invocation has private
-binaries, compiler caches, and logs. Its per-test
-temporary directories isolate the declaration registry during parallel compilation.
+binaries, compiler caches, and logs. Each compilation and execution gets a fresh
+temporary directory through `TMPDIR`, `TMP`, and `TEMP`. This isolates the declaration
+registry during parallel compilation and files written during each retry. The
+runner removes these temporary directories at the end of the invocation.
+With `--compile-only`, the runner builds the same selection it would normally
+run and skips execution.
+Quoted spans in `--flags` keep spaces inside compiler arguments and preserve
+backslashes in Windows paths. Before retrying a failure, the runner saves its
+output in `<name>.fail.log` and reports it alongside the retry result.
+Timeouts are recorded when the runner terminates a process. Programs that
+return status 124 are reported with that exit code.
 The runner returns status 1 for failures and flaky tests. The native tests exercise
 type mapping, export declarations, and VBA module generation on Linux and Windows.
 

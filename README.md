@@ -451,11 +451,22 @@ nim test -- --compile-only
 Put compiler options such as `-d:release` and `--cc:clang` before `test`. Put
 `--` before runner options when invoking the task without a test name. The
 runner carries the build mode and compiler through to each test. Each task
-builds a private runner executable, and each run has private test build, log,
-and temporary directories. The runner exits
-with status 1 for failures, including tests that pass on retry. The tests cover
-type mapping, exported declarations, and VBA module generation. Testing the DLL
-from Excel requires Windows.
+builds a private runner executable, and each invocation has private build and
+log directories. Every test compile and run, including retries, gets a fresh
+temporary directory that the runner removes at the end.
+
+Use `--compile-only` to build the selected tests without running them. Omit the
+names to build every test eligible on the platform and under the requested filters.
+Use quotes inside `--flags` to keep spaces in a compiler argument. For example,
+`nim test test_codegen --flags:'--path:"dir with space"'` passes one path argument.
+When the runner retries a failed test, it saves the first failure as
+`<name>.fail.log` and writes the retry to `<name>.log`. It exits with status 1 for
+failures, including tests that pass on retry. A test stopped by the runner's
+`--timeout` is reported as timed out. A program that returns status 124 is
+reported as `exit 124`.
+
+The tests cover type mapping, exported declarations, and VBA module generation.
+Testing the DLL from Excel requires Windows.
 
 ```sh
 nim fmt   # Format the library, tests, and tools with nimpretty on Linux

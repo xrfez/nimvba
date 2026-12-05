@@ -5,6 +5,7 @@
 ## the option separator to the runner breaks options-only task invocations.
 ## Removing selection checks accepts a typo or an empty run. Removing the compile-only
 ## return executes the deliberately failing artifact probe.
+## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
 
 import std/[os, osproc, strutils, tempfiles]
 
@@ -57,7 +58,7 @@ quit 1
   block flakyExit:
     writeFile(root / "tFlakyProbe.nim", """
 import std/os
-let stamp = getTempDir() / "first-try"
+let stamp = getAppFilename().parentDir / "first-try"
 if not fileExists(stamp):
   writeFile(stamp, "")
   quit 1
