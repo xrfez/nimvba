@@ -12,7 +12,8 @@
 ##
 ##   nim r tools/deps.nim status   # each lock entry: locked vs checked-out commit, mounts, dirt
 ##   nim r tools/deps.nim sync     # clone or check out each unmounted entry at its locked commit
-##   nim r tools/deps.nim check    # nim.cfg matches the lock, paths exist, nimble copy current
+##   nim r tools/deps.nim check    # nim.cfg matches the lock, paths exist, nimble copy current,
+##                                 # every `requires` locked, every lock entry required
 ##   nim r tools/deps.nim regen    # rewrite nim.cfg's Atlas section and the lock's nimble copy
 ##   nim r tools/deps.nim add <git-url> [--ref:TAG|COMMIT] [--dir:NAME] [--path:SUBDIR] [--dry]
 ##
@@ -181,12 +182,57 @@ func normName(s: string): string =
   for p in ["-nim", "_nim", ".nim"]:
     if result.endsWith(p) and result.len > p.len: result.setLen(result.len - p.len)
 
-proc isLocked(c: Ctx, pkg: string): bool =
+proc lockKeyOf(c: Ctx, pkg: string): string =
+  ## The lock entry `pkg` (a package name or URL's last part) names; "" when none does.
   let want = pkg.normName
   for key, item in c.lock["items"]:
     if key.normName == want or packageOf(item["url"].getStr).normName == want or
         item.dirOf.lastPathPart.normName == want:
-      return true
+      return key
+
+proc isLocked(c: Ctx, pkg: string): bool =
+  c.lockKeyOf(pkg).len > 0
+
+proc requiresAgree(c: Ctx): bool =
+  ## The nimble file's `requires` and the lock agree: every requirement is locked, and every
+  ## lock entry is required by the nimble file or, transitively, by a locked package's own
+  ## nimble file (Atlas locks those too). Prints every problem.
+  result = true
+  let own = nimbleFile(c.root)
+  if own.len == 0: return
+  var reached: seq[string]
+  var todo: seq[string]
+  for req in requiresOf(own):
+    let pkg = packageOf(req)
+    if pkg.toLowerAscii == "nim": continue
+    let key = c.lockKeyOf(pkg)
+    if key.len == 0:
+      echo own.lastPathPart, " requires ", req, " but the lock has no ", pkg,
+        " (fix: deps add <git-url> --ref:<tag>)"
+      result = false
+    elif key notin todo:
+      todo.add key
+  var unread = false # a locked checkout is missing: its requirements are unknown
+  while todo.len > 0:
+    let key = todo.pop
+    if key in reached: continue
+    reached.add key
+    let dir = c.root / c.lock["items"][key].dirOf
+    if not dirExists(dir):
+      unread = true
+      continue
+    for req in requiresOf(nimbleFile(dir)):
+      let pkg = packageOf(req)
+      if pkg.toLowerAscii == "nim": continue
+      let sub = c.lockKeyOf(pkg)
+      if sub.len > 0 and sub notin reached: todo.add sub
+  if unread: return # "missing path" already failed; deps sync, then check again
+  for key, item in c.lock["items"]:
+    if key notin reached:
+      echo "entry ", key, " is in the lock but nothing requires it: add `requires \"",
+        item["url"].getStr, " >= <version>\"` to ", own.lastPathPart,
+        " if the code imports it, else remove it from the lock"
+      result = false
 
 # ------------------------------------------------------------------ commands --
 
@@ -262,8 +308,10 @@ proc check(c: Ctx): bool =
   if not c.nimbleCopyCurrent:
     echo "the lock's nimbleFile.content is stale (fix: deps regen)"
     result = false
+  if not c.requiresAgree:
+    result = false
   if result:
-    echo "deps: lock, nim.cfg and deps/ agree"
+    echo "deps: lock, nim.cfg, the nimble requires and deps/ agree"
 
 proc regen(c: var Ctx) =
   c.writeCfg
