@@ -1,11 +1,10 @@
 Attribute VB_Name = "VM_Checks"
 Option Explicit
 
-' Run from the acceptance workbook. Copy the selected Example!A1:C8 after it finishes.
+' Run from the acceptance workbook. Copy the selected Example!A1:C9 after it finishes.
 Public Sub RunAllChecks()
-    Dim main As Worksheet, table As Range, report(1 To 8, 1 To 3) As Variant
-    Set main = ThisWorkbook.Worksheets("Example")
-    Set table = main.Range("A1:C8")
+    Dim table As Range, report(1 To 9, 1 To 3) As Variant
+    Dim row As Long, details As String
 
     report(1, 1) = "Test"
     report(1, 2) = "Result"
@@ -17,22 +16,43 @@ Public Sub RunAllChecks()
     report(6, 1) = "Mixed row (1 x 4)"
     report(7, 1) = "Mixed column (4 x 1)"
     report(8, 1) = "Mixed rectangle (2 x 5)"
+    report(9, 1) = "Worksheet DLL cleanup"
 
+    On Error GoTo ChecksFailed
     CheckExcel report
 #If Win64 Then
-    CheckBasic main, report
+    CheckBasic ThisWorkbook.Worksheets("Example"), report
     CheckWriter report
     CheckMixed report
 #Else
-    Dim row As Long
     For row = 3 To 8
         SaveResult report, row, "NOT RUN", "Requires 64-bit Windows Excel."
     Next row
 #End If
 
+CompleteChecks:
+    On Error GoTo CleanupFailed
+    Worksheet_Usage.FinishWorksheetChecks
+    SaveResult report, 9, "PASS", "Worksheet finalizer returned without error."
+
+PublishReport:
+    On Error GoTo 0
+    Set table = ThisWorkbook.Worksheets("Example").Range("A1:C9")
     table.NumberFormat = "@"
     table.Value2 = report
     Application.Goto table
+    Exit Sub
+
+ChecksFailed:
+    details = "Checks interrupted | " & ErrorDetails(Err.Number, Err.Description)
+    For row = 2 To 8
+        If IsEmpty(report(row, 2)) Then SaveResult report, row, "INCOMPLETE", details
+    Next row
+    Resume CompleteChecks
+
+CleanupFailed:
+    SaveResult report, 9, "FAIL", ErrorDetails(Err.Number, Err.Description)
+    Resume PublishReport
 End Sub
 
 Private Sub CheckExcel(ByRef report() As Variant)
