@@ -3,6 +3,7 @@
 ## or dropping options before `nim test` fails the task probes. Ignoring a failed
 ## directory reservation runs the test using an unreserved directory. Forwarding
 ## the option separator to the runner breaks options-only task invocations.
+## Matching only lowercase `test` loses the arguments to `Test` and `te_ST`.
 ## Removing selection checks accepts a typo or an empty run. Removing the compile-only
 ## return executes the deliberately failing artifact probe.
 ## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
@@ -94,14 +95,14 @@ when defined(expectClang):
     copyFile(testDir.parentDir / "config.nims", root / "config.nims")
     copyFile(source, taskTests / "tester.nim")
     copyFile(root / "tModeProbe.nim", taskTests / "tModeProbe.nim")
-    for mode in ["release", "danger"]:
+    for (taskName, mode) in [("Test", "release"), ("te_ST", "danger")]:
       let compiler = if mode == "release" and clang: @["--cc:clang"] else: @[]
       let extra = if compiler.len > 0: " -d:expectClang" else: ""
       let args = @[getCurrentCompilerExe(), "--skipParentCfg:on", "-d:" & mode] & compiler &
-        @["test", "tModeProbe", "--once", "--flags:-d:expected=" & mode & extra]
+        @[taskName, "tModeProbe", "--once", "--flags:-d:expected=" & mode & extra]
       let (output, code) = execCmdEx(quoteShellCommand(args), workingDir = root)
       if code != 0 or "1 of 1 passed, 0 FAILED, 0 flaky" notin output:
-        errors.add "nim test did not forward " & mode & " flags: " & output
+        errors.add "nim " & taskName & " did not forward " & mode & " flags: " & output
 
     let (output, code) = execCmdEx(quoteShellCommand([getCurrentCompilerExe(),
       "--skipParentCfg:on", "test", "--", "--no-display", "--compile-only"]), workingDir = root)

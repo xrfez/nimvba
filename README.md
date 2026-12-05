@@ -448,8 +448,9 @@ nim -d:release test test_codegen
 nim test -- --compile-only
 ```
 
-Put compiler options such as `-d:release` and `--cc:clang` before `test`. Put
-`--` before runner options when invoking the task without a test name. The
+Put compiler options such as `-d:release` and `--cc:clang` before `test`. Nim
+also accepts task spellings such as `Test`. Put `--` before runner options when
+invoking the task without a test name. The
 runner carries the build mode and compiler through to each test. Each task
 builds a private runner executable, and each invocation has private build and
 log directories. Every test compile and run, including retries, gets a fresh

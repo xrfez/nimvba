@@ -25,7 +25,8 @@ trailing comments and unselected feature blocks.
 `nim depsSync` fetches the missing checkout at the locked revision.
 
 `nim test` builds the runner in a private directory and forwards compiler
-options that precede the task name. Use `nim test --` to pass runner options
+options that precede the task name. It follows Nim's convention of ignoring case
+and underscores in task names. Use `nim test --` to pass runner options
 without naming a test. `tests/tester.nim` builds each test separately
 using the runner's build mode and C compiler. Each invocation has private
 binaries, compiler caches, and logs. Each compilation and execution gets a fresh

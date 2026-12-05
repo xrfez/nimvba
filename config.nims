@@ -35,7 +35,7 @@ task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
     if seen:
       if paramStr(i) != "--":
         testArgs.add " " & quoteShell(paramStr(i))
-    elif paramStr(i) == "test": seen = true
+    elif cmpIgnoreStyle(paramStr(i), "test") == 0: seen = true
     else: compilerArgs.add " " & quoteShell(paramStr(i))
 
   # Reserve a directory before building the runner so simultaneous tasks cannot share it.
