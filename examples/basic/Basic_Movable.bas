@@ -31,19 +31,26 @@ Public Sub RunExample()
     Static dllModule As LongPtr
     Static nimInitialized As Boolean
     Dim dllPath As String, resolvedPath As String, sum As Long
+    Dim exampleSheet As Worksheet, failureMessage As String
+
+    On Error GoTo SheetUnavailable
+    Set exampleSheet = ThisWorkbook.Worksheets("Example")
+    exampleSheet.Range("C11").Value2 = Empty
+    exampleSheet.Range("C12").Value2 = Empty
+    exampleSheet.Range("C13").Value2 = "Running..."
 
     On Error GoTo Failed
-    With ThisWorkbook.Worksheets("Example")
-        .Range("C11").Value2 = Empty
-        .Range("C12").Value2 = Empty
-        .Range("C13").Value2 = "Running..."
-    End With
     dllPath = WorkbookDllPath()
     CheckDllFile dllPath
     RefuseOtherCopies dllPath
 
     ' Keep the loader reference until Excel exits because the Declare calls can cache it.
     If dllModule = 0 Then
+        ' Closing the workbook or resetting VBA can lose the handle while the DLL stays loaded.
+        If GetModuleHandleW(StrPtr(dllPath)) <> 0 Then
+            Err.Raise DemoError, , DllName & " is already loaded. " & _
+                "Quit Excel completely, then reopen this workbook."
+        End If
         dllModule = LoadLibraryExW(StrPtr(dllPath), 0, LoadFromDllFolder Or LoadFromSystem32)
         If dllModule = 0 Then RaiseLoadError dllPath, Err.LastDllError
     End If
@@ -61,15 +68,24 @@ Public Sub RunExample()
     sum = NimBridge.nimAdd(3, 4)
     ' Deinit collects garbage and releases COM resources. Nim remains initialized.
     NimBridge.nimvbaDeinit
-    With ThisWorkbook.Worksheets("Example")
-        .Range("C11").Value2 = sum
-        .Range("C12").Value2 = resolvedPath
-        .Range("C13").Value2 = "DLL call completed."
-    End With
+    On Error GoTo SheetUnavailable
+    exampleSheet.Range("C11").Value2 = sum
+    exampleSheet.Range("C12").Value2 = resolvedPath
+    exampleSheet.Range("C13").Value2 = "DLL call completed."
     Exit Sub
 
 Failed:
-    ThisWorkbook.Worksheets("Example").Range("C13").Value2 = Err.Description
+    failureMessage = Err.Description
+    Resume ReportFailure
+
+ReportFailure:
+    On Error GoTo SheetUnavailable
+    exampleSheet.Range("C13").Value2 = failureMessage
+    Exit Sub
+
+SheetUnavailable:
+    MsgBox "Add a worksheet named Example to this workbook and make sure C11, C12 and C13 can be edited.", _
+           vbExclamation, "Nim Basic"
 #Else
     MsgBox "Open this workbook in 64-bit desktop Excel for Windows to use the supplied x64 DLL.", _
            vbExclamation, "Nim Basic"

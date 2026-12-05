@@ -447,8 +447,10 @@ Each folder contains:
 In 64-bit desktop Excel for Windows, import `Basic.bas` and `Basic_Movable.bas`
 for the movable Basic demo. `RunExample` loads `NimBasic.dll` from the saved
 workbook's folder. On the **Example** sheet, C11 shows `7`, C12 shows the loaded
-DLL path, and C13 shows `DLL call completed.` or an error. Quit Excel completely
-before moving the workbook and DLL together or replacing the DLL.
+DLL path, and C13 shows `DLL call completed.` or an error. If **Example** is
+missing or its result cells cannot be edited, a dialog explains how to fix them.
+Quit Excel completely after closing the workbook or resetting VBA, and before
+moving the workbook and DLL together or replacing the DLL.
 [Movable Basic setup and checks](examples/basic/README.md)
 
 The range example's `WriteResult` clears the anchor cell for scalar `Empty`.
