@@ -10,9 +10,6 @@ Public Sub VerifyMixedRange()
 End Sub
 
 Public Sub VerifyMixedRangeWithCallback(ByVal callbackName As String)
-    Dim macroName As String
-    macroName = "'" & Replace(ThisWorkbook.Name, "'", "''") & "'!" & callbackName
-
     Dim wb As Workbook, ws As Worksheet
     Set wb = Application.Workbooks.Add(xlWBATWorksheet)
     Set ws = wb.Worksheets(1)
@@ -26,45 +23,35 @@ Public Sub VerifyMixedRangeWithCallback(ByVal callbackName As String)
     ws.Range("O2").Value2 = "Details"
     ws.Range("O4:O17").WrapText = True
 
-    ws.Range("B5").Value2 = -2.5
-
-    ws.Range("B8").Value2 = 3
-    ws.Range("C8").Value2 = "plain text"
-    ws.Range("D8").Value2 = True
-    ws.Range("E8").Value2 = CVErr(xlErrNA)
-
-    ws.Range("B11").Value2 = -4.25
-    ws.Range("B13").Value2 = False
-    ws.Range("B14").Value2 = CVErr(xlErrDiv0)
-
-    ws.Range("B17").Value2 = 1.25
-    ws.Range("C17").Value2 = ChrW(&H96EA) & " caf" & ChrW(&HE9)
-    ws.Range("D17").Value2 = CVErr(xlErrValue)
-    ws.Range("F17").Value2 = -7
-    ws.Range("B18").Value2 = False
-    ws.Range("C18").Value2 = 0
-    ws.Range("D18,J18").NumberFormat = "@"
-    ws.Range("D18").Value2 = "00123"
-    ws.Range("E18").Value2 = CVErr(xlErrRef)
-    ws.Range("F18").Value2 = 9.5
-
-    VerifyCase ws, macroName, "Scalar", "B5", "H5", 4
-    VerifyCase ws, macroName, "1 x 4", "B8:E8", "H8", 7
-    VerifyCase ws, macroName, "4 x 1", "B11:B14", "H11", 10
-    VerifyCase ws, macroName, "2 x 5", "B17:F18", "H17", 16
+    ShowCase ws, callbackName, "Scalar", 4
+    ShowCase ws, callbackName, "1 x 4", 7
+    ShowCase ws, callbackName, "4 x 1", 10
+    ShowCase ws, callbackName, "2 x 5", 16
 
     ws.Range("B1").Value2 = "Cases passed: " & _
         Application.CountIf(ws.Range("N4:N16"), "PASS") & " / 4"
     ws.Rows("4:17").AutoFit
 End Sub
 
-Private Sub VerifyCase(ByVal ws As Worksheet, ByVal macroName As String, ByVal caseName As String, _
-        ByVal sourceAddress As String, ByVal outputAddress As String, ByVal reportRow As Long)
+Private Sub ShowCase(ByVal ws As Worksheet, ByVal callbackName As String, _
+        ByVal caseName As String, ByVal reportRow As Long)
+    Dim details As String, passed As Boolean
+    ws.Cells(reportRow, 2).Value2 = caseName
+    passed = VerifyMixedRangeCase(ws, callbackName, caseName, details)
+    ws.Cells(reportRow, 14).Value2 = IIf(passed, "PASS", "FAIL")
+    ws.Cells(reportRow, 15).Value2 = details
+End Sub
+
+' Use a fresh scratch sheet. Each case prepares its own cells and returns its own outcome.
+Public Function VerifyMixedRangeCase(ByVal ws As Worksheet, ByVal callbackName As String, _
+        ByVal caseName As String, ByRef details As String) As Boolean
     Dim source As Range, destination As Range, rows As Long, columns As Long
     Dim original As Variant, inputValue As Variant, result As Variant, phase As String
+    Dim macroName As String, sourceAddress As String, outputAddress As String
     On Error GoTo Failed
     phase = "Prepare fixture"
-    ws.Cells(reportRow, 2).Value2 = caseName
+    PrepareFixture ws, caseName, sourceAddress, outputAddress
+    macroName = "'" & Replace(ThisWorkbook.Name, "'", "''") & "'!" & callbackName
     Set source = ws.Range(sourceAddress)
     rows = source.Rows.Count
     columns = source.Columns.Count
@@ -104,14 +91,50 @@ Private Sub VerifyCase(ByVal ws As Worksheet, ByVal macroName As String, ByVal c
         Next columnIndex
     Next rowIndex
 
-    ws.Cells(reportRow, 14).Value2 = "PASS"
-    Exit Sub
+    details = sourceAddress & " -> " & destination.Address(False, False)
+    VerifyMixedRangeCase = True
+    Exit Function
 
 Failed:
-    Dim details As String
     details = phase & " (" & Err.Number & "): " & Err.Description
-    ws.Cells(reportRow, 14).Value2 = "FAIL"
-    ws.Cells(reportRow, 15).Value2 = details
+End Function
+
+Private Sub PrepareFixture(ByVal ws As Worksheet, ByVal caseName As String, _
+        ByRef sourceAddress As String, ByRef outputAddress As String)
+    Select Case caseName
+        Case "Scalar"
+            sourceAddress = "B5"
+            outputAddress = "H5"
+            ws.Range("B5").Value2 = -2.5
+        Case "1 x 4"
+            sourceAddress = "B8:E8"
+            outputAddress = "H8"
+            ws.Range("B8").Value2 = 3
+            ws.Range("C8").Value2 = "plain text"
+            ws.Range("D8").Value2 = True
+            ws.Range("E8").Value2 = CVErr(xlErrNA)
+        Case "4 x 1"
+            sourceAddress = "B11:B14"
+            outputAddress = "H11"
+            ws.Range("B11").Value2 = -4.25
+            ws.Range("B13").Value2 = False
+            ws.Range("B14").Value2 = CVErr(xlErrDiv0)
+        Case "2 x 5"
+            sourceAddress = "B17:F18"
+            outputAddress = "H17"
+            ws.Range("B17").Value2 = 1.25
+            ws.Range("C17").Value2 = ChrW(&H96EA) & " caf" & ChrW(&HE9)
+            ws.Range("D17").Value2 = CVErr(xlErrValue)
+            ws.Range("F17").Value2 = -7
+            ws.Range("B18").Value2 = False
+            ws.Range("C18").Value2 = 0
+            ws.Range("D18,J18").NumberFormat = "@"
+            ws.Range("D18").Value2 = "00123"
+            ws.Range("E18").Value2 = CVErr(xlErrRef)
+            ws.Range("F18").Value2 = 9.5
+        Case Else
+            Fail "Unknown mixed case " & caseName
+    End Select
 End Sub
 
 Private Sub CheckShape(ByRef value As Variant, ByVal rows As Long, ByVal columns As Long)
