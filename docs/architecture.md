@@ -4,13 +4,19 @@ nimvba turns Nim procedures into Windows DLL exports and generates the VBA decla
 needed to call them.
 
 ## Modules
-- `src/nimvba.nim`: re-exports the modules below.
+- `src/nimvba.nim`: re-exports the VBA interop modules.
+- `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values.
 - `src/nimvba/types.nim`: parameter kinds and registry types.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
 - `src/nimvba/registry.nim`: compile-time VBA `Declare` lines and `setVbaDllName`.
 - `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
 - `src/nimvba/init.nim`: `nimvbaSetup`, which emits the DLL's VBA lifecycle exports.
+
+Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
+selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
+worksheet error code. Strings retain their bytes, and errors retain their codes.
+`Cell` is independent of `VbaVariant` and numeric-only worksheet coercion.
 
 ## Build and test
 
@@ -42,5 +48,6 @@ return status 124 are reported with that exit code.
 The runner returns status 1 for failures and flaky tests. The native tests exercise
 type mapping, export declarations, and VBA module generation on Linux and Windows.
 
-`nim docs` builds the API reference from the source comments. See the
+`nim docs` builds the VBA interop API reference from the source comments.
+`nim doc src/nimvba/cell.nim` builds the standalone `Cell` reference. See the
 [README](../README.md#development) for checkout setup and commands.
