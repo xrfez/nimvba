@@ -14,8 +14,8 @@
 ## generateVbaModule("MyLib.bas")
 ## ```
 ##
-## On Windows, build the DLL for the same architecture as Excel. The build also
-## generates ``MyLib.bas`` with the VBA declarations for the DLL.
+## On Windows, build a Windows x64 DLL for 64-bit Excel. The build also generates
+## ``MyLib.bas`` with the VBA declarations for the DLL.
 ##
 ## ```
 ## nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
