@@ -1,5 +1,6 @@
 ## Returning Empty breaks the numeric callback check. Skipping tag or descriptor checks,
-## ignoring text conversion failures, or omitting the array unlock breaks the rejection cases.
+## accepting odd-byte BSTRs, ignoring text conversion failures, or omitting array unlock breaks
+## the rejection cases.
 import std/assertions
 import winim/inc/[objbase, windef]
 import nimvba/[cell, worksheet]
@@ -189,6 +190,15 @@ block conversions:
   input.bstrVal = SysAllocStringLen(addr unpaired, 1)
   expectFailure(mapWorksheetCells(addr input, twice), "invalid UTF-16")
   clear(input)
+  var grid = rectangle(1, 2)
+  let odd = at(grid, -2, 8)
+  var oddBytes = [byte('A'), 0'u8, byte('B')]
+  odd[].vt = VT_BSTR
+  odd[].bstrVal = SysAllocStringByteLen(cast[LPCSTR](addr oddBytes[0]), 3)
+  doAssert cast[pointer](odd[].bstrVal) != nil, "odd-byte BSTR setup"
+  expectFailure(mapWorksheetCells(odd, twice), "odd-byte BSTR")
+  expectFailure(mapWorksheetCells(addr grid, twice), "odd-byte BSTR in rectangle")
+  clear(grid)
   proc invalidText(cell: Cell): Cell {.raises: [].} = stringCell("\xff")
   expectFailure(mapWorksheetCells(addr input, invalidText), "invalid UTF-8")
 

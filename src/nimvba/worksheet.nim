@@ -21,6 +21,7 @@ when defined(windows) and defined(amd64):
     result = LONG(length)
 
   proc readText(text: BSTR): string =
+    require(SysStringByteLen(text) mod 2 == 0)
     let units = SysStringLen(text)
     if units == 0: return ""
     let data = cast[ptr WCHAR](text)
