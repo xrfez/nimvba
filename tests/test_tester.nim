@@ -4,6 +4,8 @@
 ## directory reservation runs the test using an unreserved directory. Forwarding
 ## the option separator to the runner breaks options-only task invocations.
 ## Matching only lowercase `test` loses the arguments to `Test` and `te_ST`.
+## Restoring the standalone `asan` build shares the runner executable and cache and
+## drops the selected tests. Skipping reservation failure handling lets `asan` build.
 ## Removing selection checks accepts a typo or an empty run. Removing the compile-only
 ## return executes the deliberately failing artifact probe.
 ## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
@@ -115,17 +117,29 @@ import std/[compilesettings, os]
 const cache = querySetting(SingleValueSetting.nimcacheDir)
 echo getAppFilename()
 echo cache
+for arg in commandLineParams(): echo arg
 """)
-    let args = @["--skipParentCfg:on", "--hints:off", "test"]
+    let selection = @["tModeProbe", "--once"]
+    let sanitizerFlags = "--flags:--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
+      "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address"
     let nim = getCurrentCompilerExe()
-    let first = startProcess(nim, workingDir = root, args = args, options = {poStdErrToStdOut})
-    let second = startProcess(nim, workingDir = root, args = args, options = {poStdErrToStdOut})
-    let (a, aCode) = first.readLines()
-    let (b, bCode) = second.readLines()
-    first.close()
-    second.close()
-    if aCode != 0 or bCode != 0 or a.len != 2 or b.len != 2 or a[0] == b[0] or a[1] == b[1]:
-      errors.add "concurrent nim test tasks shared the runner executable: " & $a & " / " & $b
+    for (taskName, runnerArgs, expected) in [
+        ("ASan", selection, selection & @[sanitizerFlags]), ("test", @[], @[])]:
+      let args = @["--skipParentCfg:on", "--hints:off", taskName] & runnerArgs
+      let first = startProcess(nim, workingDir = root, args = args, options = {poStdErrToStdOut})
+      let second = startProcess(nim, workingDir = root, args = args, options = {poStdErrToStdOut})
+      let (a, aCode) = first.readLines()
+      let (b, bCode) = second.readLines()
+      first.close()
+      second.close()
+      let output = $a & " / " & $b
+      if aCode != 0 or bCode != 0 or a.len < 2 or b.len < 2:
+        errors.add "concurrent nim " & taskName & " tasks failed: " & output
+      else:
+        if a[0] == b[0] or a[1] == b[1]:
+          errors.add "concurrent nim " & taskName & " tasks shared runner paths: " & output
+        if a[2..^1] != expected or b[2..^1] != expected:
+          errors.add "nim " & taskName & " did not forward the expected runner arguments: " & output
 
   when defined(posix):
     block failedReservation:
@@ -139,10 +153,12 @@ echo cache
       let path = getEnv("PATH")
       putEnv("PATH", bin & PathSep & path)
       defer: putEnv("PATH", path)
-      let (output, code) = execCmdEx(quoteShellCommand(
-        [getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "test"]), workingDir = root)
-      if code == 0 or "could not create a temporary test runner directory" notin output:
-        errors.add "nim test ignored a failed runner directory reservation: " & output
+      for taskName in ["test", "asan"]:
+        let (output, code) = execCmdEx(quoteShellCommand(
+          [getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", taskName]),
+              workingDir = root)
+        if code == 0 or "could not create a temporary test runner directory" notin output:
+          errors.add "nim " & taskName & " ignored a failed runner directory reservation: " & output
 
   doAssert errors.len == 0, errors.join("\n")
 

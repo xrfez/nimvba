@@ -28,15 +28,17 @@ task winRelease, "Cross-compile the basic example as a Windows x64 DLL with Zig"
     "--passC:'-include tools/nimmain.h' --passC:'-target x86_64-windows-gnu' " &
     "--passL:'-target x86_64-windows-gnu' -o:bin/NimBasic.dll examples/basic/basic.nim"
 
-task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
+proc runTests(taskName: string; extraRunnerArgs = "") =
+  ## Build the runner with private artifacts and forward the task arguments.
   var compilerArgs, testArgs: string
   var seen = false
   for i in 1 .. paramCount():
+    let arg = paramStr(i)
     if seen:
-      if paramStr(i) != "--":
-        testArgs.add " " & quoteShell(paramStr(i))
-    elif cmpIgnoreStyle(paramStr(i), "test") == 0: seen = true
-    else: compilerArgs.add " " & quoteShell(paramStr(i))
+      if arg != "--":
+        testArgs.add " " & quoteShell(arg)
+    elif cmpIgnoreStyle(arg, taskName) == 0: seen = true
+    else: compilerArgs.add " " & quoteShell(arg)
 
   # Reserve a directory before building the runner so simultaneous tasks cannot share it.
   let makeTempDir =
@@ -53,12 +55,16 @@ task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
   defer: rmDir(privateDir)
   selfExec "c -r --hints:off --warnings:off" & compilerArgs &
     " --nimcache:" & quoteShell(privateDir / "cache") &
-    " -o:" & quoteShell(privateDir / toExe("tester")) & " tests/tester.nim" & testArgs
+    " -o:" & quoteShell(privateDir / toExe("tester")) & " tests/tester.nim" &
+    testArgs & extraRunnerArgs
 
-task asan, "Run the tests under AddressSanitizer (clang)":
-  selfExec "c -r --hints:off --warnings:off tests/tester.nim " &
-    "--flags:'--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
-    "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address'"
+task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
+  runTests("test")
+
+task asan, "Run the tests under AddressSanitizer (clang; names narrow it)":
+  let flags = "--flags:--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
+    "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address"
+  runTests("asan", " " & quoteShell(flags))
 
 task fmt, "Format every Nim file with nimpretty":
   exec "find src tests tools -name '*.nim' -exec nimpretty --indent:2 --maxLineLen:100 {} +"
