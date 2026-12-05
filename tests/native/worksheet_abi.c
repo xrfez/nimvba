@@ -1,7 +1,9 @@
 /*
  * Standalone Windows x64 check for NimWorksheet.dll. See tests/native/README.md.
  * Controls: wrong cell placement, truncated or shared BSTRs, and raw Excel
- * error numbers in place of native SCODEs must fail.
+ * error numbers in place of native SCODEs must fail. On late rejection,
+ * replacing the source with Empty cells, widening either axis, or redirecting
+ * the last ByRef cell to an equal Double must fail.
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -202,7 +204,7 @@ static void expectBounds(const char *label, SAFEARRAY *array, UINT dimension,
              dimension, first, last, low, high);
 }
 
-static void expectGrid(const char *label, VARIANT *value, const Grid *grid, double factor)
+static SAFEARRAY *expectGridShape(const char *label, VARIANT *value, const Grid *grid)
 {
     expectHex(label, VT_ARRAY | VT_VARIANT, V_VT(value));
     SAFEARRAY *array = V_ARRAY(value);
@@ -212,7 +214,12 @@ static void expectGrid(const char *label, VARIANT *value, const Grid *grid, doub
     expectHex(label, VT_VARIANT, elementType);
     expectBounds(label, array, 1, grid->row, grid->rows);
     expectBounds(label, array, 2, grid->column, grid->columns);
+    return array;
+}
 
+static void expectGrid(const char *label, VARIANT *value, const Grid *grid, double factor)
+{
+    SAFEARRAY *array = expectGridShape(label, value, grid);
     lock(array);
     for (ULONG r = 0; r < grid->rows; ++r) {
         for (ULONG c = 0; c < grid->columns; ++c) {
@@ -326,22 +333,19 @@ static void testUnsupported(DoubleCells call)
 static void testLateUnsupported(DoubleCells call)
 {
     VARIANT source = makeGrid(&oneBasedMixedGrid);
-    SAFEARRAY *array = V_ARRAY(&source);
-    lock(array);
-    VARIANT *last = at(array, 2, 3);
+    lock(V_ARRAY(&source));
+    VARIANT *last = at(V_ARRAY(&source), 2, 3);
     VariantInit(last);
     V_VT(last) = VT_BYREF | VT_R8;
     double referent = 29.25;
     V_R8REF(last) = &referent;
-    unlock(array);
+    unlock(V_ARRAY(&source));
 
     VARIANT result = call(&source);
     expectHex("late unsupported whole-call tag", VT_ERROR, V_VT(&result));
     expectHex("late unsupported whole-call SCODE", (ULONG)XL_ERR_VALUE,
               (ULONG)V_ERROR(&result));
-    expectHex("late unsupported source remains an array", VT_ARRAY | VT_VARIANT,
-              V_VT(&source));
-    expectHex("late unsupported source remains rank two", 2, SafeArrayGetDim(V_ARRAY(&source)));
+    SAFEARRAY *array = expectGridShape("late unsupported source", &source, &oneBasedMixedGrid);
     lock(array);
     for (ULONG i = 0; i < 5; ++i) {
         char coordinate[64];
@@ -349,9 +353,11 @@ static void testLateUnsupported(DoubleCells call)
         expectCell(coordinate, &mixed[i], at(array, 1 + (LONG)(i / 3),
                                             1 + (LONG)(i % 3)), 1);
     }
-    expectHex("late unsupported source last tag", VT_BYREF | VT_R8, V_VT(at(array, 2, 3)));
-    if (V_R8REF(at(array, 2, 3)) != &referent)
-        fail("late unsupported source referent", "source was changed");
+    last = at(array, 2, 3);
+    expectHex("late unsupported source last tag", VT_BYREF | VT_R8, V_VT(last));
+    if (V_R8REF(last) != &referent)
+        fail("late unsupported source referent", "expected %p, got %p",
+             (void *)&referent, (void *)V_R8REF(last));
     expectDouble("late unsupported referent", 29.25, referent);
     unlock(array);
     clear(&result);
