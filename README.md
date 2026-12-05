@@ -411,12 +411,17 @@ Then: `nim c -d:dll -o:MyLib.dll mylib.nim`
 |---|---|
 | [`examples/basic/`](examples/basic/) | Scalars, `func`, UDTs, `seq[T]`, `seq[seq[T]]`, `VbaVariant` dispatch |
 | [`examples/arrays/`](examples/arrays/) | Array ops: sum, mean, dot product, 2-D transforms |
-| [`examples/ranges/`](examples/ranges/) | Excel range round-trips: scale, row/col sums, statistics |
+| [`examples/ranges/`](examples/ranges/) | Excel range round-trips, statistics, and the worksheet result writer |
 
 Each folder contains:
 - `*.nim` — the Nim DLL source
-- `*.bas` — auto-generated VBA module (import this into Excel)
+- A generated `.bas` declaration module to import into Excel
 - `*_Usage.bas` — hand-written VBA demo Subs you can run immediately
+
+The range example's `WriteResult` clears the anchor cell for scalar `Empty`.
+A rank-two result with known bounds and zero rows raises Excel's native
+`Resize` error before changing any cell. See the
+[worksheet writer example](examples/ranges/README.md) for the Excel checks.
 
 ---
 
