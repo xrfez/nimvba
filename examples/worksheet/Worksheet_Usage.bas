@@ -30,6 +30,8 @@ Private Const CallerSource As String = "DoubleWorksheetNumbers"
 
 ' Import alongside the generated Worksheet.bas. Keep NimWorksheet.dll beside the workbook.
 ' The bridge reads values and returns a separate Variant.
+' After the DLL loads, closing the workbook or resetting VBA clears the caller state while
+' the DLL stays loaded. Quit Excel completely, then reopen the workbook to recover.
 Public Function DoubleWorksheetNumbers(ByRef values As Variant) As Variant
 #If Win64 Then
     EnsureWorksheetDll
@@ -47,11 +49,10 @@ Private Sub EnsureWorksheetDll()
 
     dllPath = WorkbookDllPath()
     CheckDllFile dllPath
-    RefuseOtherCopies dllPath
+    If Not nimInitialized Then RefuseOtherCopies dllPath
 
     ' Keep the loader reference until Excel exits because the Declare calls can cache it.
     If dllModule = 0 Then
-        ' Reopening the workbook or resetting VBA can lose the handle while the DLL stays loaded.
         If GetModuleHandleW(StrPtr(dllPath)) <> 0 Then
             Err.Raise CallerError, CallerSource, DllName & " is already loaded. " & _
                 "Quit Excel completely, then reopen this workbook."
