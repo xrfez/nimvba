@@ -177,6 +177,19 @@ Dim data As Variant : data = Range("A1:F50").Value
 Range("H1:M50").Value = nimZScore(data)
 ```
 
+### Mixed worksheet cells in Nim
+
+Import `nimvba/cell` to use `Cell` in a pure Nim callback. Build values with
+`emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
+or `errorCell(2042)`. Use `case cell.kind` to select the corresponding field
+(`number`, `boolean`, `text`, or `errorCode`). `ckEmpty` has no payload.
+
+`Cell` owns its text, including Unicode and embedded NUL bytes. `stringCell("")`
+is a string cell distinct from Empty, and `errorCell` stores the supplied 32-bit
+code exactly. A mixed callback can return a cell unchanged to preserve its kind
+and value. Numeric-only worksheet arithmetic and its coercion rules are separate.
+See the [mixed callback test](tests/tcell.nim) for an example.
+
 ### Raw Variant — `VbaVariant`
 
 When you need full COM Variant flexibility (mixed types, arrays, IDispatch),
@@ -489,8 +502,9 @@ on Linux, `nim winRelease` cross-compiles the same Windows x64 DLL.
 ```
 nimvba/
 ├── src/
-│   ├── nimvba.nim            # main module (re-exports everything)
+│   ├── nimvba.nim            # main VBA interop module
 │   └── nimvba/
+│       ├── cell.nim           # standalone worksheet cell values
 │       ├── types.nim         # Nim→VBA type mapping
 │       ├── variant.nim       # VbaVariant, seq pack/unpack helpers
 │       ├── registry.nim      # compile-time declaration accumulator
