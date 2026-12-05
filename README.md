@@ -430,9 +430,13 @@ nim depsSync
 nim depsCheck
 ```
 
-`nim depsCheck` compares the Atlas section and nimble metadata with the lock and
-checks that the configured compiler path directories exist. Use `nim depsStatus`
-to compare the locked and checked-out revisions.
+`nim depsCheck` compares the Atlas section and Nimble metadata with the lock,
+checks that the configured compiler paths exist, and reports a missing project
+manifest when the lock records one. It checks that direct and transitive
+requirements account for the lock entries. URL requirements must match the
+locked repository, including its owner. The check ignores trailing comments and
+unselected feature blocks. Use `nim depsStatus` to compare the locked and
+checked-out revisions.
 
 Run the native tests on Linux or Windows. Pass a test filename without the
 extension to run it individually.
