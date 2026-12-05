@@ -18,6 +18,14 @@ selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
 worksheet error code. Strings retain their bytes, and errors retain their codes.
 `Cell` is independent of `VbaVariant` and numeric-only worksheet coercion.
 
+On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
+It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
+returned cell to independently owned storage. Text conversion uses explicit UTF-16 and
+UTF-8 lengths. For rank-two Variant SAFEARRAYs, the adapter checks the element type, size
+and extents, then traverses locked source and destination data in the same storage order.
+The result starts at (1, 1) regardless of the source bounds. An unsupported tag or failed
+conversion clears partial output and returns `VT_ERROR` with SCODE `0x800A07DF`.
+
 ## Build and test
 
 `config.nims` adds the library's source directory and selects ORC. `nim.cfg` contains the
