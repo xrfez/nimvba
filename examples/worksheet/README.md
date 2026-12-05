@@ -30,39 +30,18 @@ nim c --os:windows --cpu:amd64 -d:dll \
 
 ## Use in 64-bit Excel
 
-Save a local macro-enabled workbook (`.xlsm`) and put `NimWorksheet.dll` next
-to it. Import `Worksheet.bas` and `Worksheet_Usage.bas` using **File > Import
-File** in the VBA editor. Also import `examples/ranges/WorksheetWriter.bas`
-to write scalar and rectangular results with `WriteResult`.
+Use the worksheet caller supplied with the main kit. It provides
+`DoubleWorksheetNumbers(ByRef values As Variant) As Variant`, loads the DLL
+beside the workbook, and forwards the supplied Variant to
+`NimBridge.nimDoubleWorksheetCells`. Keep the macro-enabled workbook (`.xlsm`)
+and `NimWorksheet.dll` together when moving or sharing them. If assembling a
+workbook, import the generated `Worksheet.bas` as `NimBridge` and use
+`examples/ranges/WorksheetWriter.bas` for `WriteResult`.
 
-Add the following to `ThisWorkbook`. Reopen the workbook with macros enabled
-so Excel loads the adjacent DLL by its full path before calling `nimvbaInit`.
-Keep the workbook and DLL together when moving or sharing them.
-
-```vb
-Option Explicit
-
-Private Declare PtrSafe Function LoadLibraryW Lib "kernel32" ( _
-    ByVal fileName As LongPtr) As LongPtr
-Private Declare PtrSafe Function FreeLibrary Lib "kernel32" ( _
-    ByVal moduleHandle As LongPtr) As Long
-
-Private worksheetDll As LongPtr
-
-Private Sub Workbook_Open()
-    worksheetDll = LoadLibraryW(StrPtr(ThisWorkbook.Path & "\NimWorksheet.dll"))
-    If worksheetDll = 0 Then Err.Raise vbObjectError + 1, , "Could not load NimWorksheet.dll."
-    NimBridge.nimvbaInit
-End Sub
-
-Private Sub Workbook_BeforeClose(Cancel As Boolean)
-    If worksheetDll <> 0 Then
-        NimBridge.nimvbaDeinit
-        FreeLibrary worksheetDll
-        worksheetDll = 0
-    End If
-End Sub
-```
+The workbook author ensures `nimvbaInit` runs before first use and
+`nimvbaDeinit` runs after the last use of that loaded DLL instance. Authors
+whose workbooks share an instance in Excel coordinate initialization and
+cleanup across those workbooks.
 
 With data in `Sheet1!A1:C2`, run this macro from a standard module. It writes
 the doubled scalar to `E4` and the mixed rectangle to `E1:G2`.
@@ -85,3 +64,27 @@ Leave `A2` empty, enter `=NA()` in `B2`, and enter `-3.25` in `C2`. Format
 `F1` as Text so Excel stores the returned `007` as text. The scalar result is
 `5`, and the rectangle contains `5`, text `007`, and `FALSE` in its first
 row, followed by Empty, `#N/A`, and `-6.5` in its second row.
+
+## Verification
+
+Run the callback regression from the repository root. It exercises the same
+Nim callback the DLL uses, covering Number, text, Boolean, Empty, and error.
+
+```text
+nim c -r examples/worksheet/tworksheet_callback.nim
+```
+
+For the DLL regression, use an integrated checkout containing the worksheet
+adapter and `tests/native/worksheet_abi.c`. Build the example with the Windows
+command above. From the repository root in PowerShell with x64 GCC on `PATH`,
+build and run the native check against that DLL.
+
+```powershell
+gcc -std=c11 -municode tests/native/worksheet_abi.c -o examples/worksheet/worksheet_abi.exe -loleaut32
+.\examples\worksheet\worksheet_abi.exe (Resolve-Path .\examples\worksheet\NimWorksheet.dll).Path
+```
+
+The native check calls `nimDoubleWorksheetCells` through the Windows ABI and
+checks scalar and rectangular results. In the packaged Excel VM workbook, run
+the checks from the main sheet. The workbook handles DLL initialization and
+cleanup and puts the check names and results together on that sheet.
