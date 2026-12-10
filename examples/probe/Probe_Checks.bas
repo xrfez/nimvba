@@ -4,6 +4,7 @@ Option Explicit
 ' Set False to skip the 200000 x 96 timing rows.
 Public Const RunLargeTiming As Boolean = True
 
+Private Const ResultName As String = "ProbeResults"
 Private Const ProbeDll As String = "NimProbe.dll"
 Private Const MissingDll As String = "NimProbeMissing.dll"
 Private Const WrongDll As String = "NimProbe32.dll"
@@ -42,7 +43,8 @@ Public Sub RunProbes()
     updating = Application.ScreenUpdating
     writeFailure = ""
     On Error GoTo Boom
-    Set report = ActiveSheet
+    Set report = Nothing
+    Set report = ResultSheet()
     Application.ScreenUpdating = False
     dllPath = ThisWorkbook.Path & "\" & ProbeDll
     StartTable
@@ -60,6 +62,7 @@ Public Sub RunProbes()
     GroupJ
     Note "runner", "ok", "every group returned"
     NotRun "", "its group returned without writing it"
+    ShowReport
     ReportWriteFailure
     Exit Sub
 Boom:
@@ -70,7 +73,28 @@ Stopped:
     NotRun "", "runner stopped: " & reason
     Note "runner", reason, "unhandled in RunProbes"
     Application.ScreenUpdating = updating
+    ShowReport
     ReportWriteFailure
+End Sub
+
+' The table's own sheet of this workbook, never the sheet that happens to be active.
+Private Function ResultSheet() As Worksheet
+    Dim sheet As Worksheet
+    For Each sheet In ThisWorkbook.Worksheets
+        If sheet.Name = ResultName Then
+            Set ResultSheet = sheet
+            Exit Function
+        End If
+    Next sheet
+    Set sheet = ThisWorkbook.Worksheets.Add(Before:=ThisWorkbook.Worksheets(1))
+    sheet.Name = ResultName
+    Set ResultSheet = sheet
+End Function
+
+Private Sub ShowReport()
+    On Error Resume Next
+    ThisWorkbook.Activate
+    report.Activate
 End Sub
 
 ' Every row the table can hold. Each is written as NOT RUN before any probe.

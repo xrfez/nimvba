@@ -247,6 +247,17 @@ def row_problems(text):
     return problems
 
 
+def active_problems(text):
+    """The table belongs to this workbook, whichever one the user is looking at."""
+    problems = []
+    for line_no, code in logical_lines(text):
+        found = re.search(r"\bactive(sheet|workbook|cell)\b", code, re.I)
+        # guard: active. An active sheet can belong to another, unsaved workbook.
+        if found:
+            problems.append(f"line {line_no} uses {found.group(0)}")
+    return problems
+
+
 # Planted defects: each checker must report the text beside its snippet.
 PLANTED = [
     (name_problems, "Private Sub ProbeX()\nEnd Sub\nPrivate Declare PtrSafe Function probeX "
@@ -270,6 +281,7 @@ PLANTED = [
      'Note "a", "", ""\nNote "b", "", ""', "row b is written but not listed"),
     (row_problems, 'Function RowNames() As String\n    RowNames = "a|c"\nEnd Function\n'
      'Note "a", "", ""', "row c is listed but never written"),
+    (active_problems, "Set report = ActiveSheet", "uses ActiveSheet"),
 ]
 
 
@@ -407,7 +419,8 @@ def main():
         fail("Option Explicit is missing")
     if "Public Sub RunProbes(" not in text:
         fail("Public Sub RunProbes is missing")
-    for check in (name_problems, handler_problems, strptr_problems, row_problems):
+    for check in (name_problems, handler_problems, strptr_problems, row_problems,
+                  active_problems):
         for problem in check(text):
             fail(problem)
     if not NIM.is_file() or not DLL.is_file():
