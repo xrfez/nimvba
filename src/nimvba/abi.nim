@@ -6,6 +6,11 @@
 ## The stub returns `StatusOk` with the value in `result`, or another status with the text
 ## `<proc>: <message>` in `result`. Only raw VARIANT and OleAut calls are used here: the stub
 ## borrows its arguments and writes `result` in place.
+##
+## The stub starts the Nim runtime itself on the first call into the DLL (`startNim`), so a
+## DLL built with `--noMain` needs no start-up call from VBA. It catches every exception,
+## Defects included: after an overflow or an index error the next call works. A nil
+## dereference or a stack overflow in the proc still ends the process.
 
 when defined(windows):
   import winim/inc/[objbase, windef]
@@ -14,6 +19,24 @@ when defined(windows):
     StatusOk* = 0'i32          ## `result` holds the value (Empty for a proc with no result)
     StatusBadArgument* = 1'i32 ## an argument could not be read; `result` holds the message
     StatusRaised* = 2'i32      ## the proc raised a `CatchableError`; `result` holds the message
+    StatusDefect* = 3'i32      ## the proc raised a Defect; `result` holds the message
+
+  proc NimMain() {.importc, cdecl, codegenDecl: "N_LIB_EXPORT N_CDECL($1, $2)$3".}
+    # Declared exactly as the compiler defines it in a DLL's main module, so the C compiler
+    # accepts this declaration in the same file as the definition.
+
+  var started {.noinit.}: bool
+    # Static C data, zero before anything runs. This module's own initialisation sets it,
+    # and NimMain runs that initialisation: whether NimMain ran from a stub or from DllMain
+    # (a build without --noMain), it is true afterwards and NimMain never runs twice.
+
+  proc startNim*() {.inline, raises: [].} =
+    ## Starts the Nim runtime on the first call into the DLL. Not thread-safe: Excel makes
+    ## every VBA call into a DLL on its main thread.
+    if not started:
+      NimMain()
+
+  started = true
 
   type Units = ptr UncheckedArray[uint16]
 

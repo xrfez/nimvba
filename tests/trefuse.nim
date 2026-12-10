@@ -4,6 +4,7 @@
 ## Saw fail first: with the name-matching macro, uint32 compiled and the alias was refused.
 ## Removing the refusal in the macro (src/nimvba/exports.nim) makes every refused fixture
 ## compile; matching the written type name instead of the resolved one refuses `aliases.nim`.
+## Removing the -d:danger or the --panics:on check lets `danger.nim` or `panics.nim` compile.
 
 import std/[os, osproc, strutils]
 
@@ -12,7 +13,7 @@ const
   head = "import nimvba/exports\n\n"
 
 type Case = object
-  name, source, needle: string
+  name, source, needle, flags: string
   line: int
 
 proc refused(name, param, typ: string; line = 3; source = ""): Case =
@@ -38,19 +39,19 @@ proc nimCheck(nim, cache, path: string; flags = ""): (string, int) =
   execCmdEx(nim & " check --hints:off --warnings:off " & flags & " --nimcache:" &
     quoteShell(cache) & " " & quoteShell(path))
 
-proc expectRefused(nim, cache, dir: string; c: Case; flags = "") =
+proc expectRefused(nim, cache, dir: string; c: Case) =
   let path = dir / c.name & ".nim"
   writeFile(path, head & c.source)
-  let (output, code) = nimCheck(nim, cache / c.name, path, flags)
+  let (output, code) = nimCheck(nim, cache / c.name, path, c.flags)
   doAssert code != 0, c.name & ".nim compiled:\n" & output
   doAssert c.needle in output, c.name & ".nim missing '" & c.needle & "':\n" & output
   let at = c.name & ".nim(" & $c.line & ", "
   doAssert at in output, c.name & ".nim error not on line " & $c.line & ":\n" & output
 
-proc expectAccepted(nim, cache, dir, name, source: string) =
+proc expectAccepted(nim, cache, dir, name, source: string; flags = "") =
   let path = dir / name & ".nim"
   writeFile(path, head & source)
-  let (output, code) = nimCheck(nim, cache / name, path)
+  let (output, code) = nimCheck(nim, cache / name, path, flags)
   doAssert code == 0, name & ".nim refused:\n" & output
 
 proc main() =
@@ -96,9 +97,19 @@ proc main() =
     Case(name: "generic", line: 3,
       source: "proc bad[T](a: T) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} bad: a generic proc cannot be exported"),
+    Case(name: "danger", line: 3, flags: "--app:lib -d:danger",
+      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+      needle: "{.vbaExport.} ok: -d:danger turns off the overflow and index checks"),
+    Case(name: "panics", line: 3, flags: "--app:lib --panics:on",
+      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+      needle: "{.vbaExport.} ok: --panics:on makes a Defect end the process (Excel)"),
   ]
   for c in cases:
     expectRefused(nim, cache, dir, c)
+
+  # Outside a DLL there is no stub whose catch the switches would take away.
+  expectAccepted(nim, cache, dir, "dangerExe", "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+    "-d:danger")
 
   # Every name of the message is accepted, as parameter and as result, and so is no result.
   var all = "proc everything("

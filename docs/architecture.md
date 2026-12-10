@@ -19,12 +19,18 @@ needed to call them.
   written; on Windows the macro adds a stub `<name>_<hash8>` with the one export shape
   `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
   text as a pointer to a BSTR's UTF-16 data. Status 0 leaves the value in `result`; 1 (an
-  argument could not be read) and 2 (the proc raised) leave `<proc>: <message>` there.
-- `src/nimvba/abi.nim`: the stubs' run-time side on Windows: strict UTF-16/UTF-8 text
+  argument could not be read), 2 (the proc raised a `CatchableError`) and 3 (a Defect)
+  leave `<proc>: <message>` there. Building a DLL with `-d:danger` or `--panics:on` from a
+  module that uses the macro is a compile error: both take Defects away from the stub.
+- `src/nimvba/abi.nim`: the stubs' run-time side on Windows: starting the runtime on the
+  first call (one flag in static C data that this module's own initialisation sets, so
+  NimMain runs once whether a stub or DllMain ran it), strict UTF-16/UTF-8 text
   conversion and the raw VARIANT writes of results and messages.
 - `src/nimvba/registry.nim`: compile-time VBA `Declare` lines and `setVbaDllName`.
 - `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
-- `src/nimvba/init.nim`: `nimvbaSetup`, which emits the DLL's VBA lifecycle exports. Only the
+- `src/nimvba/init.nim`: `nimvbaSetup`, which emits the older VBA lifecycle exports, which
+  `{.vbaExport.}` stubs do not need; a `nimvbaInit` after a stub started the runtime starts
+  it again. Only the
   first `nimvbaInit` runs `NimMain`, so a repeat call keeps the library's state. The movable
   Basic demo calls `nimvbaDeinit` after every run and keeps using the DLL; that is safe
   because the runtime stays up.

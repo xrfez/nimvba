@@ -40,7 +40,7 @@ proc buildFixture(name, flags: string): string {.compileTime.} =
 
 const
   mainDll = buildFixture("abifixture", "--noMain")
-  retypedDll = buildFixture("abiretyped", "--noMain -d:retyped")
+  retypedDll = buildFixture("abiretyped", "-d:retyped")
 
 type
   Status = int32
@@ -91,9 +91,14 @@ proc expectText(v: var VARIANT; expected: string; context: string) =
 proc main() =
   let lib = loadLib(mainDll)
   doAssert lib != nil, "load " & mainDll
-  let nimMain = load[proc() {.cdecl.}](lib, "NimMain")
-  nimMain()
   var r: VARIANT
+
+  block startsItself:
+    # No NimMain or init call anywhere: the first stub call starts the runtime, once.
+    let initCount = load[proc(r: Out): Status {.stdcall.}](lib,
+        symbol("initCount", [], [etInt32]))
+    doAssert initCount(addr r) == 0
+    doAssert r.vt == VT_I4 and r.lVal == 1, "runtime started once, got " & $r.lVal
 
   block numbers:
     let echoI16 = load[proc(a: int16; r: Out): Status {.stdcall.}](lib,
@@ -207,6 +212,22 @@ proc main() =
     doAssert touch(addr r) == 0
     doAssert callCount(addr r) == 0 and r.lVal == 2, "state kept between calls"
 
+  block defects:
+    let addInts = load[proc(a, b: int32; r: Out): Status {.stdcall.}](lib,
+        symbol("addInts", [etInt32, etInt32], [etInt32]))
+    doAssert addInts(high(int32), 1, addr r) == 3, "an overflow is status 3"
+    expectText(r, "addInts: over- or underflow", "overflow message")
+    doAssert addInts(1, 2, addr r) == 0, "the call after a Defect works"
+    doAssert r.vt == VT_I4 and r.lVal == 3
+    let charAt = load[proc(a: ptr uint16; b: int32; r: Out): Status {.stdcall.}](lib,
+        symbol("charAt", [etString, etInt32], [etInt32]))
+    let s = bstr(unitsOf("abc"))
+    doAssert charAt(cast[ptr uint16](s), 5, addr r) == 3, "an index error is status 3"
+    doAssert textUnits(r)[0 ..< 23] == unitsOf("charAt: index 5 not in "), "index message"
+    doAssert VariantClear(addr r) == 0
+    doAssert charAt(cast[ptr uint16](s), 1, addr r) == 0 and r.lVal == ord('b')
+    SysFreeString(s)
+
   block nilResult:
     let echoI32 = load[proc(a: int32; r: Out): Status {.stdcall.}](lib,
         symbol1("echoI32", etInt32))
@@ -227,6 +248,12 @@ proc main() =
     doAssert wide != narrow
     doAssert retyped.symAddr(wide) != nil, "retyped DLL exports " & wide
     doAssert retyped.symAddr(narrow) == nil, "retyped DLL has no " & narrow
+    # Built without --noMain: DllMain ran NimMain, so the stubs must not run it again.
+    let initCount = load[proc(r: Out): Status {.stdcall.}](retyped,
+        symbol("initCount", [], [etInt32]))
+    for _ in 1..2:
+      doAssert initCount(addr r) == 0
+      doAssert r.lVal == 1, "a DllMain-started DLL is not started again, got " & $r.lVal
     doAssert lib.symAddr(wide) == nil, "the int32 DLL has no " & wide
     unloadLib(retyped)
 

@@ -12,6 +12,8 @@ type
   Name = distinct string
 
 var calls = 0
+var inits {.noinit.}: int32 # zero before NimMain; NimMain runs the next line once
+inc inits
 
 proc echoI16(a: int16): int16 {.vbaExport.} = a
 proc echoI32(a: int32): int32 {.vbaExport.} = a
@@ -35,3 +37,6 @@ proc badText(): string {.vbaExport.} = "a\xffb"
 proc aliases(a: Num; b: Id): Num {.vbaExport.} = a + Num(int64(b))
 proc touch() {.vbaExport.} = inc calls
 proc callCount(): int32 {.vbaExport.} = int32(calls)
+proc initCount(): int32 {.vbaExport.} = inits
+proc addInts(a, b: int32): int32 {.vbaExport.} = a + b
+proc charAt(a: string; b: int32): int32 {.vbaExport.} = int32(ord(a[b]))

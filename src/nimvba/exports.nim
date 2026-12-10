@@ -42,10 +42,23 @@ proc refuse(procDef: NimNode; what, typ, reason: string) =
   error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & typ & reason &
     "; supported: " & supportedTypes(), procDef)
 
+proc refuseUncaughtDefects(procDef: NimNode) =
+  ## In a DLL the stub turns a Defect into status 3; both switches take that away.
+  if appType == "lib":
+    if defined(danger):
+      error("{.vbaExport.} " & $procDef.name & ": -d:danger turns off the overflow and " &
+        "index checks, so a bad value gives a wrong result instead of an error the stub " &
+        "reports; build the DLL without it (-d:release keeps the checks)", procDef)
+    if compileOption("panics"):
+      error("{.vbaExport.} " & $procDef.name & ": --panics:on makes a Defect end the " &
+        "process (Excel) instead of reaching the stub, which reports it as status 3; " &
+        "build the DLL without it", procDef)
+
 proc parseSignature(procDef: NimNode): Signature =
   ## Reads and checks the exported proc's signature; a refusal stops the compile.
   if procDef.kind notin {nnkProcDef, nnkFuncDef}:
     error("{.vbaExport.} applies to a proc or a func", procDef)
+  refuseUncaughtDefects(procDef)
   result = Signature(name: $procDef.name)
   if procDef[2].kind != nnkEmpty:
     error("{.vbaExport.} " & result.name & ": a generic proc cannot be exported", procDef)
@@ -105,8 +118,8 @@ proc exportInfo(sig: Signature): ExportInfo =
 
 proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
-  ## reads the arguments (status 1 on failure), calls the proc and writes its result
-  ## (status 2 when it raises).
+  ## starts the runtime, reads the arguments (status 1 on failure), calls the proc and writes
+  ## its result (status 2 when it raises a `CatchableError`, 3 for a Defect).
   when defined(windows):
     let output = genSym(nskParam, "result")
     let name = newLit(sig.name)
@@ -137,6 +150,7 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
       if sig.hasResult: newCall(bindSym"putResult", output, newCall(baseType(sig.resultKind), call))
       else: call
     let body = quote do:
+      startNim()
       if `output` == nil:
         return StatusBadArgument
       `reads`
@@ -145,6 +159,8 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
         result = StatusOk
       except CatchableError as e:
         result = fail(`output`, StatusRaised, `name`, e.msg)
+      except Exception as e:
+        result = fail(`output`, StatusDefect, `name`, e.msg)
     result = newProc(genSym(nskProc, sig.name), body = body)
     result.params = formals
     result.addPragma newColonExpr(ident"exportc", newLit(info.symbol))
@@ -160,9 +176,12 @@ macro vbaExport*(procDef: typed): untyped =
   ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and registers its VBA
   ## `Declare`. Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a
   ## pointer to a BSTR's UTF-16 data (VBA's `StrPtr`). The stub returns 0 with the value in
-  ## `result`, 1 when an argument cannot be read (text that is not valid UTF-16) and 2 when
-  ## the proc raises a `CatchableError` (or returns text that is not valid UTF-8); on
-  ## failure `result` holds the text `<proc>: <message>`.
+  ## `result`, 1 when an argument cannot be read (text that is not valid UTF-16), 2 when
+  ## the proc raises a `CatchableError` (or returns text that is not valid UTF-8) and 3 when
+  ## it raises a Defect (an overflow, an index out of bounds); on failure `result` holds the
+  ## text `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no
+  ## start-up call is needed. Building the DLL (`--app:lib`) with `-d:danger` or
+  ## `--panics:on` is a compile error: both take the Defect away from the stub.
   let sig = parseSignature(procDef)
   let info = exportInfo(sig)
   appendVbaDecl(stubDeclare(info, vbaModuleDllName))

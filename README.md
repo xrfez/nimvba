@@ -25,7 +25,9 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 - **A closed list of types, checked at compile time** — numbers, `bool` and `string`;
   anything else is a compile error at the proc's line that says what is supported.
 - **Failures are values, not crashes** — every stub returns a status; when your proc
-  raises, VBA gets the status and the message text instead of a crash.
+  raises, or overflows or indexes out of bounds, VBA gets the status and the message
+  text, and the next call works.
+- **No start-up call** — the first call into the DLL starts the Nim runtime.
 - **Stale declarations cannot bind** — each stub's symbol carries a hash of its resolved
   signature, so a declaration written for an older signature names a symbol the DLL no
   longer has.
@@ -45,7 +47,6 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 import nimvba
 
 setVbaDllName("MyLib.dll")   # name embedded in every Declare statement
-nimvbaSetup()                # injects nimvbaInit / nimvbaDeinit exports
 
 proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
   a + b
@@ -79,11 +80,9 @@ nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
 Each declaration calls the stub directly: the arguments, then a Variant that receives
 the result, and a status as the function's value (see [The stub](#the-stub)).
 
-```vba
-Private Sub Workbook_Open()
-    nimvbaInit          ' initialise the Nim runtime (a repeat call is harmless)
-End Sub
+No start-up call is needed: the first call into the DLL starts the Nim runtime.
 
+```vba
 Sub Demo()
     Dim r As Variant
     If nimAdd(3, 4, r) <> 0 Then Err.Raise vbObjectError + 1, "MyLib", r
@@ -173,32 +172,16 @@ parameters and default values are refused as "not supported yet".
 
 ## Initialisation Pattern
 
-Every DLL must initialise the Nim runtime before any exported procedure is
-called.  `nimvbaSetup()` injects two procs into the DLL:
-
-| Proc | When to call from VBA |
-|---|---|
-| `nimvbaInit` | Before any other Nim function (e.g. `Workbook_Open`) |
-| `nimvbaDeinit` | When the workbook closes (`Workbook_BeforeClose`) |
-
-```vba
-Private Sub Workbook_Open()
-    nimvbaInit
-End Sub
-
-Private Sub Workbook_BeforeClose(Cancel As Boolean)
-    nimvbaDeinit
-End Sub
-```
-
-Only the first `nimvbaInit` initialises the runtime. A repeat call returns at
-once and keeps the DLL's state, so a workbook can call it again after it is
-reopened or VBA is reset while Excel keeps the DLL loaded. `nimvbaDeinit`
-releases COM objects and collects memory but leaves the runtime initialised:
-exported functions keep working, and a later `nimvbaInit` does nothing. The
-movable Basic demo calls `nimvbaDeinit` after every run and keeps using the
-DLL; that is safe because the runtime stays up. Both calls are meant for
+Nothing to call: every `{.vbaExport.}` stub starts the Nim runtime on the first call into
+the DLL, once, also in a DLL built with `--noMain`; a build without `--noMain`, which
+starts it when Windows loads the DLL, is not started again. All calls are meant for
 Excel's main thread, which makes every VBA call into the DLL.
+
+`nimvbaSetup()` still injects the older `nimvbaInit` and `nimvbaDeinit` exports, and the
+module `generateVbaModule` writes still declares them. A DLL whose exports all use
+`{.vbaExport.}` does not need them. Do not call `nimvbaInit` after an export has already
+been called: its own flag does not know that the stub started the runtime, and it starts
+it a second time, which runs your module's top-level code again.
 
 ---
 
@@ -450,6 +433,14 @@ BSTR's UTF-16 data (`StrPtr`), converted strictly to UTF-8. `result` arrives Emp
 | 0 | success | the value (Empty for a proc with no result) |
 | 1 | an argument could not be read (text that is not valid UTF-16) | `<proc>: <message>` |
 | 2 | the proc raised a `CatchableError`, or returned text that is not valid UTF-8 | `<proc>: <message>` |
+| 3 | the proc raised a Defect (an overflow, an index out of bounds) | `<proc>: <message>` |
+
+The stub starts the Nim runtime on the first call and catches every exception, Defects
+included; after a caught Defect the next call works. A nil dereference or a stack
+overflow in your proc still ends Excel. Because `-d:danger` turns off the checks that
+raise those Defects and `--panics:on` ends the process on one, building a DLL
+(`--app:lib`) from a module that uses `{.vbaExport.}` with either switch is a compile
+error.
 
 `<hash8>` is the FNV-1a hash of the resolved signature (name, parameter names and
 types, result type) in eight hex digits, so changing a parameter's type changes the
@@ -482,8 +473,9 @@ Atlas can also resolve winim when installing nimvba as a dependency.
 
 - **Windows x64 only** for DLL execution.  Nim source compiles on Linux / macOS
   (useful for CI), but the DLL only loads on Windows.
-- **No exception propagation** — the stub catches a `CatchableError` raised by your
-  proc and returns status 2 with its message.
+- **No exception propagation** — the stub catches what your proc raises, Defects
+  included, and returns status 2 or 3 with its message. A nil dereference or a stack
+  overflow still ends Excel.
 - **64-bit Office required** for `LongLong` parameters.
 
 ---
