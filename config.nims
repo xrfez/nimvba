@@ -37,6 +37,18 @@ task winRelease, "Cross-compile the basic example as a Windows x64 DLL with Zig"
 task winFlags, "Print the Windows x64 cross-compile flags, one per line":
   for flag in winX64Flags(): echo flag
 
+task probeDll, "Cross-compile the Excel probe as examples/probe/NimProbe.dll":
+  let temp = thisDir() / ".scratch" / "tmp"
+  exec "mkdir -p " & quoteShell(temp)
+  putEnv("TMPDIR", temp)
+  putEnv("TEMP", temp)
+  putEnv("TMP", temp)
+  if getEnv("XDG_CACHE_HOME").len == 0:
+    putEnv("XDG_CACHE_HOME", thisDir() / ".nimcache")
+  selfExec "c" & zig & "--os:windows --cpu:amd64 -d:dll " &
+    "--passC:'-include tools/nimmain.h' --passC:'-target x86_64-windows-gnu' " &
+    "--passL:'-target x86_64-windows-gnu' -o:examples/probe/NimProbe.dll examples/probe/probe.nim"
+
 proc runTests(taskName: string; extraCompilerArgs = "") =
   ## Build the runner with private artifacts and forward the task arguments.
   var compilerArgs, testArgs: string
