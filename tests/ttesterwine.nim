@@ -12,9 +12,10 @@
 ## files natively or running them without Wine, passing DISPLAY, a TMPDIR per Wine process,
 ## a pipe instead of `--exec-direct`, not waiting for the server to listen, ignoring the
 ## prefix's exit status or timeout, or stopping the server without `wineserver -k`.
-## SIGTERM, SIGINT or SIGHUP to the runner PID while a Wine test sleeps must stop that
-## prefix's server and remove the prefix (exit 128 + signal). Dropping the stop handler
-## leaves the wineserver and the prefix after SIGTERM.
+## SIGTERM, SIGINT or SIGHUP to the runner PID once a Wine test prints from its loop must
+## stop that prefix's server and remove the prefix (exit 128 + signal). Dropping the stop
+## handler leaves the wineserver and the prefix after SIGTERM; replacing the run loop's stop
+## check with `discard` keeps the runner until the test's timeout.
 ## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
@@ -239,19 +240,23 @@ while true: sleep 100
         for pdir in prefixesNamed(root):
           for p in wineProcesses(pdir):
             discard posix.kill(p[0].Pid, SIGKILL)
-      var sawServer = false
+      # Signal while the Wine test runs, not while the prefix is created: only then does the
+      # stop go through the run loop.
+      var looping = false
       for _ in 1 .. 1200:
         if not child.running: break
-        let found = prefixesNamed(cacheHome / "nim" / "nimvba-tests")
-        if found.len > 0:
-          prefix = found[0]
-          for p in wineProcesses(prefix):
-            if "wineserver" in p[1] and "-k" notin p[1].splitWhitespace:
-              sawServer = true
-        if sawServer: break
+        let root = cacheHome / "nim" / "nimvba-tests"
+        let found = prefixesNamed(root)
+        if found.len > 0: prefix = found[0]
+        for run in walkDirs(root / "run-*"):
+          try:
+            if "WINE-LOOP-STARTED" in readFile(run / "twloop.log"): looping = true
+          except IOError:
+            discard
+        if looping and prefix.len > 0: break
         sleep(100)
-      doAssert sawServer and child.running,
-        "runner did not start a wineserver before signal " & $sig.int
+      doAssert looping and prefix.len > 0 and child.running,
+        "the looping Wine test did not start before signal " & $sig.int
       discard posix.kill(child.processID.Pid, sig)
       for _ in 1 .. 300:
         if not child.running: break
