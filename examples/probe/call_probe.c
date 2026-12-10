@@ -144,7 +144,13 @@ int main(int argc, char **argv) {
   VariantInit(&slot);
   status = probePing(&slot);
   expect_status("probePing", status, 0, &slot);
-  expect_text("probePing", &slot, "pong");
+  /* The whole text: "pong-next" would otherwise pass for "pong". */
+  {
+    const char *want = argc > 2 ? argv[2] : "pong";
+    char got[64] = "";
+    if (slot.vt == VT_BSTR) ascii_bstr(slot.bstrVal, got, sizeof got);
+    if (strcmp(got, want) != 0) fail("probePing text", got);
+  }
   VariantClear(&slot);
 
   status = probePing(NULL);

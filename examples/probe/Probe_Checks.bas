@@ -6,6 +6,9 @@ Public Const RunLargeTiming As Boolean = True
 
 Private Const ProbeDll As String = "NimProbe.dll"
 Private Const MissingDll As String = "NimProbeMissing.dll"
+Private Const WrongDll As String = "NimProbe32.dll"
+Private Const NextDll As String = "NimProbeNext.dll"
+Private Const BackupDll As String = "NimProbe.original.dll"
 Private Const ProbeStatusFail As Long = 2
 
 Private report As Worksheet
@@ -16,6 +19,7 @@ Private dllPath As String
 Private Declare PtrSafe Function LoadLibraryW Lib "kernel32" (ByVal lpLibFileName As LongPtr) As LongPtr
 Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
 Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal hLibModule As LongPtr) As Long
+Private Declare PtrSafe Function SetDllDirectoryW Lib "kernel32" (ByVal lpPathName As LongPtr) As Long
 Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
 Private Declare PtrSafe Function probePing Lib "NimProbe.dll" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeText Lib "NimProbe.dll" (ByVal text As LongPtr, ByRef result As Variant) As Long
@@ -30,6 +34,7 @@ Private Declare PtrSafe Function probeEchoDoubles Lib "NimProbe.dll" (ByRef valu
 Private Declare PtrSafe Function probeFail Lib "NimProbe.dll" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeMissingExport Lib "NimProbe.dll" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probePingMissing Lib "NimProbeMissing.dll" (ByRef result As Variant) As Long
+Private Declare PtrSafe Function probePing32 Lib "NimProbe32.dll" Alias "probePing" (ByRef result As Variant) As Long
 
 Public Sub RunProbes()
     Dim updating As Boolean
@@ -74,7 +79,7 @@ Private Function RowNames() As String
     names = "A excel-version|A excel-bitness|A workbook-path|A workbook-fullname|"
     names = names & "A dll-at-path|A web-address|A onedrive|A onedrive-commercial|"
     names = names & "A onedrive-consumer|A dll-found|A dll-ambiguous|"
-    names = names & "B load-absolute|B bare-declare|B missing-dll|B missing-export|"
+    names = names & "B load-absolute|B bare-declare|B missing-dll|B missing-export|B wrong-bitness|"
     names = names & "C result-byref|C local-variant|"
     names = names & "D text-hello|D text-jorg|D text-surrogate|D text-nul|D text-empty|"
     names = names & "D text-null|D text-out|"
@@ -87,7 +92,7 @@ Private Function RowNames() As String
     names = names & "G raise-20003|"
     names = names & "H udf-range|H udf-raise|H udf-array|H udf-int64|H udf-nan|H udf-10000|"
     names = names & "I byref-result|I local-assign|I range-value2|"
-    names = names & "J about-to-unload|J after-unload|"
+    names = names & "J about-to-unload|J after-unload|J backup|J swap|J call-after-swap|"
     names = names & "runner"
     RowNames = names
 End Function
@@ -370,6 +375,41 @@ Private Sub GroupB()
     ProbeBare
     ProbeMissingDll
     ProbeAbsentExport
+    ProbeWrongBitness
+End Sub
+
+' The folder of a file, with its last separator.
+Private Function FolderOf(ByVal path As String) As String
+    FolderOf = Left$(path, InStrRev(path, "\"))
+End Function
+
+' A Declare takes no full path, so the folder joins the DLL search for this one call.
+Private Sub ProbeWrongBitness()
+    Dim slot As Variant
+    Dim status As Long
+    Dim folder As String
+    Dim path As String
+    Dim handle As LongPtr
+    Dim loadError As Long
+    Dim loaded As String
+    On Error GoTo Boom
+    folder = FolderOf(dllPath)
+    path = folder & WrongDll
+    handle = LoadLibraryW(StrPtr(path))
+    loadError = Err.LastDllError
+    loaded = "file=" & ExistsText(path) & "; LoadLibraryW=" & CStr(handle) & _
+        "; LastDllError=" & CStr(loadError)
+    SetDllDirectoryW StrPtr(folder)
+    status = probePing32(slot)
+    Note "B wrong-bitness", "called", "unexpected success status=" & CStr(status) & "; " & loaded
+ResetSearch:
+    On Error Resume Next
+    SetDllDirectoryW 0
+    Exit Sub
+Boom:
+    Note "B wrong-bitness", ErrorText(), "Declare Lib NimProbe32.dll number=" & _
+        CStr(Err.Number) & "; text=" & Err.Description & "; " & loaded
+    Resume ResetSearch
 End Sub
 
 Private Sub ProbeLoad()
@@ -1010,6 +1050,7 @@ Private Sub GroupJ()
         Exit Sub
     End If
     UnloadAndCall
+    SwapAndCall
     Exit Sub
 Boom:
     NotRun "J ", "group J raised before the unload: " & ErrorText()
@@ -1018,18 +1059,12 @@ End Sub
 Private Sub UnloadAndCall()
     On Error GoTo Boom
     Dim handle As LongPtr
-    Dim i As Long
     Dim freed As Long
     Dim slot As Variant
     Dim status As Long
     Dim dllName As String
     dllName = ProbeDll
-    For i = 1 To 32
-        handle = GetModuleHandleW(StrPtr(dllName))
-        If handle = 0 Then Exit For
-        If FreeLibrary(handle) = 0 Then Exit For
-        freed = freed + 1
-    Next i
+    freed = FreeProbe()
     handle = GetModuleHandleW(StrPtr(dllName))
     status = probePing(slot)
     Note "J after-unload", "ok", "freed=" & CStr(freed) & "; handleAfter=" & CStr(handle) & _
@@ -1042,3 +1077,62 @@ Boom:
     Note "J after-unload", ErrorText(), "call after FreeLibrary raised"
     Resume SaveAfter
 End Sub
+
+Private Function FreeProbe() As Long
+    Dim handle As LongPtr
+    Dim i As Long
+    Dim dllName As String
+    dllName = ProbeDll
+    For i = 1 To 32
+        handle = GetModuleHandleW(StrPtr(dllName))
+        If handle = 0 Then Exit For
+        If FreeLibrary(handle) = 0 Then Exit For
+        FreeProbe = FreeProbe + 1
+    Next i
+End Function
+
+' Copy NimProbeNext.dll over the loaded DLL's file, then ask which text answers.
+Private Sub SwapAndCall()
+    Dim source As String
+    Dim backup As String
+    Dim kept As String
+    Dim slot As Variant
+    Dim status As Long
+    Dim handle As LongPtr
+    Dim freed As Long
+    On Error GoTo BackupBoom
+    source = FolderOf(dllPath) & NextDll
+    backup = FolderOf(dllPath) & BackupDll
+    freed = FreeProbe()
+    If FileExists(backup) Then
+        kept = "a backup was already there and is kept: " & backup
+    Else
+        FileCopy dllPath, backup
+        kept = "copied to " & backup
+    End If
+    Note "J backup", "ok", kept
+    On Error GoTo SwapBoom
+    FileCopy source, dllPath
+    Note "J swap", "ok", "copied " & NextDll & " over " & dllPath & "; freed before=" & CStr(freed)
+CallAgain:
+    On Error GoTo CallBoom
+    SaveWorkbook
+    handle = LoadLibraryW(StrPtr(dllPath))
+    status = probePing(slot)
+    Note "J call-after-swap", "ok", "result=" & CStr(slot) & _
+        " (pong-next is the swapped file, pong the old one); status=" & CStr(status) & _
+        "; LoadLibraryW=" & CStr(handle)
+    SaveWorkbook
+    Exit Sub
+BackupBoom:
+    Note "J backup", ErrorText(), "no copy of NimProbe.dll could be kept"
+    NotRun "J ", "no backup of NimProbe.dll, so it was not overwritten"
+    Exit Sub
+SwapBoom:
+    Note "J swap", ErrorText(), "copy over " & dllPath & " refused or failed (70 is a file " & _
+        "still held); freed before=" & CStr(freed)
+    Resume CallAgain
+CallBoom:
+    Note "J call-after-swap", ErrorText(), "call after the swap raised"
+End Sub
+

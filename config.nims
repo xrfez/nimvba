@@ -37,7 +37,15 @@ task winRelease, "Cross-compile the basic example as a Windows x64 DLL with Zig"
 task winFlags, "Print the Windows x64 cross-compile flags, one per line":
   for flag in winX64Flags(): echo flag
 
-task probeDll, "Cross-compile the Excel probe as examples/probe/NimProbe.dll":
+proc buildProbe(dll, cpu, target: string; defines = "") =
+  ## One DLL from examples/probe/probe.nim, with a cache of its own.
+  let cache = thisDir() / ".nimcache" / "probe" / dll.changeFileExt("")
+  selfExec "c" & zig & "--os:windows --cpu:" & cpu & " -d:dll " & defines &
+    " --passC:'-include tools/nimmain.h' --passC:'-target " & target & "' " &
+    "--passL:'-target " & target & "' --nimcache:" & quoteShell(cache) &
+    " -o:examples/probe/" & dll & " examples/probe/probe.nim"
+
+task probeDll, "Cross-compile the three Excel probe DLLs into examples/probe/":
   let temp = thisDir() / ".scratch" / "tmp"
   exec "mkdir -p " & quoteShell(temp)
   putEnv("TMPDIR", temp)
@@ -45,9 +53,9 @@ task probeDll, "Cross-compile the Excel probe as examples/probe/NimProbe.dll":
   putEnv("TMP", temp)
   if getEnv("XDG_CACHE_HOME").len == 0:
     putEnv("XDG_CACHE_HOME", thisDir() / ".nimcache")
-  selfExec "c" & zig & "--os:windows --cpu:amd64 -d:dll " &
-    "--passC:'-include tools/nimmain.h' --passC:'-target x86_64-windows-gnu' " &
-    "--passL:'-target x86_64-windows-gnu' -o:examples/probe/NimProbe.dll examples/probe/probe.nim"
+  buildProbe("NimProbe.dll", "amd64", "x86_64-windows-gnu")
+  buildProbe("NimProbeNext.dll", "amd64", "x86_64-windows-gnu", "-d:probeNext")
+  buildProbe("NimProbe32.dll", "i386", "x86-windows-gnu")
 
 proc runTests(taskName: string; extraCompilerArgs = "") =
   ## Build the runner with private artifacts and forward the task arguments.

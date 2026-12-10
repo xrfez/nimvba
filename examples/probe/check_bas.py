@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parent
 BAS = ROOT / "Probe_Checks.bas"
 NIM = ROOT / "probe.nim"
 DLL = ROOT / "NimProbe.dll"
+NEXT = ROOT / "NimProbeNext.dll"
+WRONG = ROOT / "NimProbe32.dll"
 ABSENT = "probeMissingExport"
 MISSING_LIB = "NimProbeMissing.dll"
 
@@ -356,6 +358,12 @@ def dll_exports(path):
     return names
 
 
+def machine(path):
+    """The machine word of a PE file: 0x8664 is x64, 0x14C is x86."""
+    data = path.read_bytes()
+    return struct.unpack_from("<H", data, struct.unpack_from("<I", data, 0x3C)[0] + 4)[0]
+
+
 def vba_declares(text):
     found = []
     for line_no, line in enumerate(text.splitlines(), 1):
@@ -365,7 +373,8 @@ def vba_declares(text):
         if " PtrSafe " not in f" {stripped} ":
             fail(f"line {line_no} Declare is not PtrSafe")
         match = re.match(
-            r"Private Declare PtrSafe Function (\w+) Lib \"([^\"]+)\" \((.*)\) As (\w+)",
+            r"Private Declare PtrSafe Function (\w+) Lib \"([^\"]+)\"(?: Alias \"\w+\")?"
+            r" \((.*)\) As (\w+)",
             stripped,
         )
         if not match:
@@ -405,6 +414,14 @@ def main():
         fail("probe.nim or NimProbe.dll is missing; build the DLL first")
         print("FAILED", fails)
         return 1
+    for path, want in ((DLL, 0x8664), (NEXT, 0x8664), (WRONG, 0x14C)):
+        if not path.is_file():
+            fail(f"{path.name} is missing; build the DLLs first")
+        # guard: machine. The 32-bit row needs a DLL that 64-bit Excel cannot load.
+        elif machine(path) != want:
+            fail(f"{path.name} is machine {machine(path):#x}, not {want:#x}")
+        if f'"{path.name}"' not in text:
+            fail(f"bas does not name {path.name}")
     signatures = nim_exports(NIM.read_text())
     exports = dll_exports(DLL)
     if ABSENT in exports:
@@ -419,7 +436,7 @@ def main():
             if any(typ != "LongPtr" for _, _, typ in params):
                 fail(f"line {line_no} {name} handle or pointer is not LongPtr")
             continue
-        if lib == MISSING_LIB:
+        if lib in (MISSING_LIB, WRONG.name):
             continue
         if lib != "NimProbe.dll":
             fail(f"line {line_no} unexpected Lib {lib}")

@@ -5,9 +5,13 @@
 ## an argument is unusable, or 2 from ``probeFail``, and then ``result`` holds
 ## a message if it is not nil. The Nim runtime starts on the first call.
 ## ``probeMissingExport`` is intentionally not exported.
+##
+## The same source gives two more DLLs. A 32-bit build exists so that 64-bit
+## Excel can refuse to load it. With ``-d:probeNext`` ``probePing`` answers
+## ``pong-next``, so a DLL swapped on disk can be told from the first one.
 
-when not (defined(windows) and defined(amd64)):
-  {.error: "examples/probe/probe.nim is the Windows x64 probe DLL".}
+when not (defined(windows) and (defined(amd64) or defined(i386))):
+  {.error: "examples/probe/probe.nim is a Windows probe DLL".}
 
 import winim/inc/[objbase, windef]
 import std/[math, strutils]
@@ -23,6 +27,7 @@ const
   # J, o-umlaut, r, g, NUL, rocket surrogate pair, X.
   TextOutUnits = [0x004A'u16, 0x00F6, 0x0072, 0x0067, 0x0000, 0xD83D, 0xDE80, 0x0058]
   Int64Probe = 9223372036854775807'i64
+  PingText = when defined(probeNext): "pong-next" else: "pong"
 
 var runtimeReady = false
 
@@ -389,10 +394,10 @@ proc echoResolved(v: ptr VARIANT, dest: ptr VARIANT) =
 
 proc probePing(slot: ptr VARIANT): int32 {.exportc: "probePing", dynlib, stdcall,
     raises: [].} =
-  ## Writes the text ``pong`` into the result Variant.
+  ## Writes the text ``pong`` (``pong-next`` in that build) into the result Variant.
   exportBody("probePing", slot):
     requireResult(slot)
-    writeAscii(slot, "pong")
+    writeAscii(slot, PingText)
     StatusOk
 
 proc probeText(text: ptr uint16, slot: ptr VARIANT): int32 {.
