@@ -467,6 +467,9 @@ Building a library (`--app:lib`) writes, beside the output file and named after 
 (`-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`), the whole files for
 every `{.vbaExport.}` proc, with CRLF line ends and ASCII text. A non-ASCII character of
 a doc comment is `?` in the module and a `\uXXXX` escape in the manifest.
+The files are written while the compiler runs, so a build that fails afterwards can leave
+fresh files beside an older DLL. Such a module refuses to bind (error 20002, naming the
+function) until the build succeeds.
 
 `MyLib.bas` is a VBA module named `MyLib`: private `Declare`s of the stubs and a public
 `Function` or `Sub` per export, carrying its doc comment. Those, and the helpers, are
