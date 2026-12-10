@@ -287,10 +287,12 @@ against its manifest `<Name>.json`. Build it on Windows with
 
 ```sh
 nimvbacheck MyLib.dll [--manifest FILE]
+nimvbacheck MyLib.dll [--manifest FILE] call greet '["Jörg"]'
 ```
 
 Every command prints one JSON object on standard output and exits with 0 when all is
-good, 1 when a check failed, and 2 for a usage error or a file that cannot be read.
+good, 1 when a check failed or a call returned a status, and 2 for a usage error or a
+file that cannot be read.
 Each entry of `errors` has a `message` that names the file and what was expected, the
 `file`, and the `export` and `line` when they apply.
 
@@ -298,6 +300,20 @@ Each entry of `errors` has a `message` that names the file and what was expected
 file is reported in words, before any load. It then reads `MyLib.json` beside the DLL
 (or the `--manifest` file), loads the DLL and reports each export `ok`, or `missing`
 when its `symbol` does not resolve.
+
+`call <export> '<JSON array>'` calls the export's stub in the DLL through
+`DispCallFunc`, without a per-DLL host, and prints `{"status":0,"result":"héllo, Jörg"}`
+or `{"status":2,"error":"greet: name is empty"}`. The arguments are converted by the
+parameters' VBA types in the manifest: numbers (whole numbers in range for `Integer`,
+`Long`, `LongLong`, `Byte`), `true`/`false`, text as UTF-16 with a BSTR length prefix
+(`null` passes VBA's `vbNullString`). A `Variant` parameter takes `null` (Empty), a
+number, text, `true`/`false`, `{"error":2015}`, a JSON array as a 1-D Variant array
+starting at 0, or an array of equally long arrays as a 2-D one starting at (1, 1). A
+missing trailing argument takes the parameter's `default`. A wrong argument count or
+kind is refused before the DLL is loaded. The result Variant becomes JSON: numbers,
+text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, an error value as
+`{"error":2015}`; a write-back parameter's new value is printed under `writeBack`.
+Every Variant and string the tool made is freed.
 
 The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
 `form` (`function`, `sub` or `map`), `doc`, `params` (each `name`, `nim`, `vba`,

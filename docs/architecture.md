@@ -165,7 +165,13 @@ uses only winim's raw `inc` API. `tools/nimvbacheck/pe.nim` reads the PE headers
 signature, machine 0x8664, PE32+ magic, IMAGE_FILE_DLL) before any load;
 `tools/nimvbacheck/manifest.nim` reads `<Name>.json` and maps each parameter's VBA type to
 the kind of argument the stub takes. The DLL is loaded with `LoadLibraryExW` and each
-manifest symbol looked up with `GetProcAddress`.
+manifest symbol looked up with `GetProcAddress`. `call` reaches a stub from its address
+alone: `tools/nimvbacheck/variantjson.nim` turns the JSON arguments into VARIANTs
+(integers stored sign-extended in the 8 bytes `DispCallFunc` copies, `bool` as an `int32`
+0 or -1, text as a BSTR, a `Variant` parameter as `VT_BYREF | VT_VARIANT` to a Variant the
+tool owns), `DispCallFunc` calls the stub with `CC_STDCALL` and a `VT_I4` status, and the
+result Variant is read back to JSON in place (`SafeArrayPtrOfIndex`, no copies). Every
+Variant the tool made, and whatever the stub left in them, is cleared before it exits.
 
 ## Build and test
 

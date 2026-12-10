@@ -57,6 +57,48 @@
       "params": [],
       "result": null,
       "vbaSignature": "Public Sub touch()"
+    },
+    {
+      "name": "echoCell",
+      "symbol": "echoCell",
+      "form": "function",
+      "doc": "Returns its argument: a copy of the Variant.",
+      "params": [
+        {"name": "value", "nim": "Cell", "vba": "Variant", "writeBack": false, "default": null}
+      ],
+      "result": {"nim": "Cell", "vba": "Variant"},
+      "vbaSignature": "Public Function echoCell(ByRef value As Variant) As Variant"
+    },
+    {
+      "name": "describe",
+      "symbol": "describe",
+      "form": "function",
+      "doc": "The shape and the elements of its argument as text.",
+      "params": [
+        {"name": "value", "nim": "seq[seq[Cell]]", "vba": "Variant", "writeBack": false, "default": null}
+      ],
+      "result": {"nim": "string", "vba": "String"},
+      "vbaSignature": "Public Function describe(ByRef value As Variant) As String"
+    },
+    {
+      "name": "doubleTable",
+      "symbol": "doubleTable",
+      "form": "function",
+      "doc": "A 2 x 3 Double() array from (1, 1): row * 10 + column.",
+      "params": [],
+      "result": {"nim": "seq[seq[float64]]", "vba": "Variant"},
+      "vbaSignature": "Public Function doubleTable() As Variant"
+    },
+    {
+      "name": "negate",
+      "symbol": "negate",
+      "form": "sub",
+      "doc": "Write-back: replaces a number with its negation.",
+      "params": [
+        {"name": "values", "nim": "var Cell", "vba": "Variant", "writeBack": true, "default": null}
+      ],
+      "result": null,
+      "vbaSignature": "Public Sub negate(ByRef values As Variant)"
     }
   ]
 }

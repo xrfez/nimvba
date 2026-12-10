@@ -2,22 +2,32 @@
 ## Linux it runs under Wine.
 ##
 ##   nimvbacheck <dll> [--manifest FILE]
+##   nimvbacheck <dll> [--manifest FILE] call <export> ['<JSON array of arguments>']
 ##
 ## `<dll>` must be a 64-bit (x64, PE32+) DLL: the headers are read before any load, so a
 ## 32-bit or non-PE file is a failure in words. The manifest is `<Name>.json` beside the DLL
 ## unless `--manifest` names another. The DLL is loaded and every manifest `symbol` looked
 ## up; each export is reported `ok` or `missing`.
 ##
-## Output: one JSON object on standard output, `{"ok": true, ...}` or `{"ok": false,
-## "errors": [...]}`, where each error has `file`, `message` and, when they apply, `export`
-## and `line`. Exit code 0: all good; 1: a check failed; 2: a usage error or a file that
-## cannot be read.
+## `call` converts the arguments by the manifest's parameter types (see
+## `nimvbacheck/variantjson`; a missing trailing argument takes the parameter's `default`),
+## calls the stub through `DispCallFunc` with a `VARIANT *result` and prints
+## `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each write-back
+## parameter) or `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count
+## or kind is refused before the DLL is loaded. Every Variant and string the tool made is
+## freed before it exits.
+##
+## Output: one JSON object on standard output: the call's, or `{"ok": true, ...}` or
+## `{"ok": false, "errors": [...]}`, where each error has `file`, `message` and, when they
+## apply, `export` and `line`. Exit code 0: all good; 1: a check failed or the call
+## returned a status; 2: a usage error or a file that cannot be read.
 
 import std/[json, options, os, strutils, widestrs]
-import winim/inc/[windef, winbase]
-import nimvbacheck/[manifest, pe]
+import winim/inc/[objbase, windef, winbase, winerror]
+import nimvbacheck/[manifest, pe, variantjson]
 
-const usageText = "usage: nimvbacheck <dll> [--manifest FILE]"
+const usageText = "usage: nimvbacheck <dll> [--manifest FILE] " &
+  "[call <export> ['<JSON array of arguments>']]"
 
 type
   Exit = enum
@@ -31,6 +41,16 @@ type
 
   Command = object
     dll, manifest: string
+    call: bool     ## `call`: the other fields below apply
+    exportName: string
+    args: JsonNode ## the call's arguments, a JSON array
+
+  Frame = object
+    ## The arguments of one stub call; every Variant in it is the tool's and is cleared.
+    types: seq[VARTYPE]  ## how `DispCallFunc` passes each of `args`
+    args: seq[VARIANT]   ## the arguments, the reference to `res` last
+    values: seq[VARIANT] ## the Variant each `VARIANT *` parameter points at
+    res: VARIANT
 
   Run = object
     ## What one command found: printed as one JSON object at the end.
@@ -61,6 +81,7 @@ proc parseCommand(params: seq[string]): Command =
     if i >= params.len:
       usage(option & " needs a file name")
     params[i]
+  var positional: seq[string]
   while i < params.len:
     let p = params[i]
     if p == "--manifest":
@@ -69,13 +90,28 @@ proc parseCommand(params: seq[string]): Command =
       result.manifest = p["--manifest=".len .. ^1]
     elif p.startsWith("-"):
       usage("unknown option " & p)
-    elif result.dll.len == 0:
-      result.dll = p
     else:
-      usage("unexpected argument " & p)
+      positional.add p
     inc i
-  if result.dll.len == 0:
+  if positional.len == 0:
     usage("no DLL given")
+  result.dll = positional[0]
+  if positional.len > 1:
+    if positional[1] != "call":
+      usage("unexpected argument " & positional[1])
+    if positional.len < 3:
+      usage("call needs an export name")
+    if positional.len > 4:
+      usage("unexpected argument " & positional[4])
+    result.call = true
+    result.exportName = positional[2]
+    let text = if positional.len == 4: positional[3] else: "[]"
+    try:
+      result.args = parseJson(text)
+    except JsonParsingError, ValueError:
+      usage("the arguments are not JSON (" & getCurrentExceptionMsg() & "): " & text)
+    if result.args.kind != JArray:
+      usage("the arguments are not a JSON array: " & text)
   if result.manifest.len == 0:
     result.manifest = result.dll.changeFileExt("json")
 
@@ -120,6 +156,102 @@ proc checkExports(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
         e.name)
   r.output["exports"] = list
 
+func countText(e: Export): string =
+  ## "takes 2 arguments (a, b)", "takes 4 to 5 arguments (...)", "takes no arguments".
+  let required = e.requiredParams
+  if e.params.len == 0:
+    return "takes no arguments"
+  result = "takes " & (if required < e.params.len: $required & " to " else: "") &
+    $e.params.len & (if e.params.len == 1: " argument (" else: " arguments (")
+  for i, p in e.params:
+    result.add (if i > 0: ", " else: "") & p.name
+  result.add ")"
+
+proc prepare(f: var Frame; e: Export; args: JsonNode) =
+  ## Converts the arguments; raises `ArgumentError` for a wrong count or kind. What it made
+  ## before a refusal stays in `f` to be cleared.
+  if args.len < e.requiredParams or args.len > e.params.len:
+    raise newException(ArgumentError, e.name & " " & countText(e) & ", got " & $args.len)
+  let n = e.params.len
+  f.types = newSeq[VARTYPE](n + 1)
+  f.args = newSeq[VARIANT](n + 1)
+  f.values = newSeq[VARIANT](n)
+  for i, p in e.params:
+    let j = if i < args.len: args[i] else: p.default
+    let where = e.name & " argument " & $(i + 1) & " (" & p.name & ")"
+    if p.kind == akVariant:
+      toVariant(j, f.values[i], where)
+      f.types[i] = VT_BYREF or VT_VARIANT
+      f.args[i].pvarVal = addr f.values[i]
+      f.args[i].vt = f.types[i]
+    else:
+      f.types[i] = toArg(j, p.kind, f.args[i], where)
+  f.types[n] = VT_BYREF or VT_VARIANT
+  f.args[n].pvarVal = addr f.res
+  f.args[n].vt = f.types[n]
+
+proc clear(f: var Frame) =
+  ## Frees every string and array the tool or the stub left in `f`.
+  for v in f.args.mitems:
+    discard VariantClear(addr v)
+  for v in f.values.mitems:
+    discard VariantClear(addr v)
+  discard VariantClear(addr f.res)
+
+proc callStub(r: var Run; f: var Frame; fn: pointer; e: Export; c: Command) =
+  var refs = newSeq[ptr VARIANT](f.args.len)
+  for i in 0 ..< f.args.len:
+    refs[i] = addr f.args[i]
+  var ret: VARIANT
+  let hr = DispCallFunc(nil, cast[ULONG_PTR](fn), CC_STDCALL, VT_I4, UINT(f.args.len),
+    addr f.types[0], addr refs[0], addr ret)
+  if hr != S_OK:
+    r.fail(c.dll, "DispCallFunc could not call " & e.symbol & " in " & c.dll & ": HRESULT 0x" &
+      toHex(uint32(hr), 8), e.name)
+    return
+  let status = ret.lVal
+  r.output["status"] = %status
+  if status == 0:
+    r.output["result"] = toJson(addr f.res)
+    var back = newJObject()
+    for i, p in e.params:
+      if p.writeBack:
+        back[p.name] = toJson(addr f.values[i])
+    if back.len > 0:
+      r.output["writeBack"] = back
+  else:
+    r.output["error"] = %text(addr f.res)
+
+proc runCall(r: var Run; c: Command) =
+  let m = readManifest(c.manifest)
+  let index = m.find(c.exportName)
+  if index < 0:
+    var names: seq[string]
+    for e in m.exports:
+      names.add e.name
+    r.fail(c.manifest, c.manifest & " has no export " & c.exportName & "; it lists " &
+      names.join(", "))
+    return
+  let e = m.exports[index]
+  var f = Frame()
+  var dll: HMODULE = 0
+  try:
+    prepare(f, e, c.args)
+    dll = loadDll(r, c)
+    if dll != 0:
+      let fn = GetProcAddress(dll, cast[LPCSTR](e.symbol.cstring))
+      if fn == nil:
+        r.fail(c.dll, c.dll & " has no symbol " & e.symbol & " for export " & e.name &
+          " listed in " & m.path, e.name)
+      else:
+        callStub(r, f, fn, e, c)
+  except ArgumentError as x:
+    r.fail(c.manifest, x.msg & " (per " & c.manifest & ")", e.name)
+  finally:
+    clear(f)
+    if dll != 0:
+      discard FreeLibrary(dll)
+
 proc runCheck(r: var Run; c: Command) =
   r.output["dll"] = %c.dll
   r.output["manifest"] = %c.manifest
@@ -132,13 +264,18 @@ proc runCheck(r: var Run; c: Command) =
 proc main(): Exit =
   var r = Run(output: newJObject())
   try:
-    runCheck(r, parseCommand(commandLineParams()))
-    result = if r.errors.len == 0: exitOk else: exitFailed
+    let c = parseCommand(commandLineParams())
+    if c.call: runCall(r, c) else: runCheck(r, c)
+    let status = r.output.getOrDefault("status")
+    result =
+      if r.errors.len > 0 or (status != nil and status.getInt != 0): exitFailed
+      else: exitOk
   except UsageError as e:
     r = Run(output: newJObject())
     r.fail(e.file, e.msg)
     result = exitUsage
-  r.output["ok"] = %(result == exitOk)
+  if not r.output.hasKey("status"):
+    r.output["ok"] = %(result == exitOk)
   if r.errors.len > 0:
     r.output["errors"] = %r.errors
   stdout.writeLine($r.output)

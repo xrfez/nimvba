@@ -4,7 +4,9 @@
 ## JSON output and exit code.
 ## Saw fail first: before the tool existed it did not build. Dropping the machine check
 ## accepts the 32-bit header; dropping the IMAGE_FILE_DLL check accepts the tool's own .exe;
-## reporting every symbol `ok` misses the stale manifest's addInts.
+## reporting every symbol `ok` misses the stale manifest's addInts. Before `call` existed
+## every call was "unexpected argument call"; dropping one of its refusals (count, range,
+## kind, ragged or three-level table, error object, UTF-8) lets that call reach the stub.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
 
 proc parent(path: string): string =
@@ -84,7 +86,8 @@ proc main() =
     for e in o.json["exports"]:
       doAssert e["status"].getStr == "ok", $e
       names.add e["name"].getStr
-    doAssert names == @["greet", "addInts", "mix", "isOn", "touch"], $names
+    doAssert names == @["greet", "addInts", "mix", "isOn", "touch", "echoCell", "describe",
+      "doubleTable", "negate"], $names
 
   block thirtyTwoBit:
     # A DOS header pointing at a PE header for machine 0x014c (x86) with a PE32 magic.
@@ -144,5 +147,89 @@ proc main() =
   block usage:
     run().expectError(2, "no DLL given; usage: nimvbacheck")
     run(dll, "--frobnicate").expectError(2, "unknown option --frobnicate")
+
+  proc call(name: string; args = ""): Outcome =
+    if args.len == 0: run(dll, "call", name) else: run(dll, "call", name, args)
+
+  proc expectResult(o: Outcome; expected: string) =
+    doAssert o.code == 0, "exit " & $o.code & ": " & $o.json
+    doAssert o.json["status"].getInt == 0, $o.json
+    doAssert $o.json["result"] == expected, "result " & $o.json["result"] & ", expected " &
+      expected
+
+  proc expectStatus(o: Outcome; status: int; error: string) =
+    doAssert o.code == 1, "exit " & $o.code & ": " & $o.json
+    doAssert o.json["status"].getInt == status, $o.json
+    doAssert o.json["error"].getStr == error, $o.json
+
+  block callScalars:
+    call("greet", """["Jörg"]""").expectResult("\"héllo, Jörg\"")
+    call("greet", """["Jörg 😀"]""").expectResult("\"héllo, Jörg 😀\"")
+    call("addInts", "[2, 3]").expectResult("5")
+    call("mix", "[-2, 200, 1.5, 9000000000, 0.25]").expectResult("9000000199.75")
+    call("mix", "[1, 2, 0.5, 3]").expectResult("7.0") # e takes the manifest's default
+    call("isOn", "[true]").expectResult("true")
+    call("isOn", "[false]").expectResult("false")
+    call("touch").expectResult("null")
+    call("touch", "[]").expectResult("null")
+
+  block callStatus:
+    call("greet", """[""]""").expectStatus(2, "greet: name is empty")
+    call("greet", "[null]").expectStatus(2, "greet: name is empty") # vbNullString
+    call("addInts", "[2147483647, 1]").expectStatus(3, "addInts: over- or underflow")
+
+  block callVariants:
+    call("echoCell", "[[[1, 2, 3], [4, 5, 6]]]").expectResult("[[1.0,2.0,3.0],[4.0,5.0,6.0]]")
+    call("describe", "[[[1, 2, 3], [4, 5, 6]]]").expectResult(
+      "\"2-D (1 to 2, 1 to 3): 1.0 2.0 3.0 4.0 5.0 6.0\"")
+    call("echoCell", """[[1, "a", true, null, {"error": 2015}]]""").expectResult(
+      """[1.0,"a",true,null,{"error":2015}]""")
+    call("describe", """[[1, "a", true, null, {"error": 2015}]]""").expectResult(
+      "\"1-D (0 to 4): 1.0 a true Empty Error 2015\"")
+    call("echoCell", """["Jörg 😀"]""").expectResult("\"Jörg 😀\"")
+    call("echoCell", "[null]").expectResult("null")
+    call("describe", "[null]").expectResult("\"Empty\"")
+    call("echoCell", """[{"error": 2042}]""").expectResult("""{"error":2042}""")
+    call("echoCell", "[[]]").expectResult("[]")
+    call("doubleTable").expectResult("[[11.0,12.0,13.0],[21.0,22.0,23.0]]")
+    let o = call("negate", "[4.5]")
+    o.expectResult("null")
+    doAssert $o.json["writeBack"] == """{"values":-4.5}""", $o.json
+    call("negate", "[true]").expectStatus(1, "negate: values is not a number")
+
+  block callRefused:
+    call("addInts", "[1]").expectError(1, "addInts takes 2 arguments (a, b), got 1")
+    call("addInts", "[1, 2, 3]").expectError(1, "addInts takes 2 arguments (a, b), got 3")
+    call("mix", "[1, 2]").expectError(1, "mix takes 4 to 5 arguments (a, b, c, d, e), got 2")
+    call("addInts", "[1.5, 2]").expectError(1, "addInts argument 1 (a): expected a whole " &
+      "number from -2147483648 to 2147483647 (Long), got 1.5")
+    call("addInts", "[1, 3000000000]").expectError(1, "addInts argument 2 (b): expected a " &
+      "whole number from -2147483648 to 2147483647 (Long), got 3000000000")
+    call("mix", "[1, 256, 0, 0]").expectError(1, "mix argument 2 (b): expected a whole " &
+      "number from 0 to 255 (Byte), got 256")
+    call("mix", "[1, 2, 1e39, 0]").expectError(1, "mix argument 3 (c): expected a number " &
+      "a Single holds")
+    call("greet", "[5]").expectError(1, "greet argument 1 (name): expected text (String) or " &
+      "null, got 5")
+    call("isOn", "[1]").expectError(1, "isOn argument 1 (flag): expected true or false " &
+      "(Boolean), got 1")
+    call("echoCell", "[[[1, 2], [3]]]").expectError(1, "echoCell argument 1 (value) row 2: " &
+      "expected 2 values like row 1, got [3]")
+    call("echoCell", "[[[1, [2]]]]").expectError(1, "echoCell argument 1 (value) row 1 " &
+      "column 2: expected one value (a table has two levels), got [2]")
+    call("echoCell", "[[1, [2]]]").expectError(1, "echoCell argument 1 (value) row 1: " &
+      "expected an array like row 1 (a table), got 1")
+    call("echoCell", """[{"error": "x"}]""").expectError(1, "echoCell argument 1 (value): " &
+      "expected {\"error\": <code>} for an error value")
+    # Text from the command line is UTF-16 made UTF-8; a manifest's bytes are not checked.
+    let badDefault = work / "BadDefault.json"
+    writeFile(badDefault, manifestText.replace(
+      "\"vba\": \"String\", \"writeBack\": false, \"default\": null",
+      "\"vba\": \"String\", \"writeBack\": false, \"default\": \"a\xffb\""))
+    run(dll, "--manifest", badDefault, "call", "greet").expectError(1, "greet argument 1 " &
+      "(name): expected valid UTF-8 text")
+    call("nope", "[]").expectError(1, "has no export nope")
+    call("greet", "not json").expectError(2, "the arguments are not JSON")
+    call("greet", """{"name": 1}""").expectError(2, "the arguments are not a JSON array")
 
 main()

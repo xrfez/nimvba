@@ -21,3 +21,86 @@ proc isOn(flag: bool): bool {.vbaExport.} = flag
 var touched = 0
 
 proc touch() {.vbaExport.} = inc touched
+
+# Lists, tables and `Cell` are not export types yet: these take the stub's C signature by
+# hand (`VARIANT *` arguments, then `VARIANT *result`), so the checker's Variant arguments
+# and results have a stub to reach. Like a generated stub, each starts the runtime first:
+# the winim procs they call are loaded by it.
+import std/widestrs
+import winim/inc/[objbase, windef]
+import nimvba/abi
+
+proc setText(res: ptr VARIANT; text: string) =
+  let w = newWideCString(text)
+  res[].bstrVal = SysAllocString(cast[ptr OLECHAR](toWideCString(w)))
+  res[].vt = VT_BSTR
+
+proc echoCell(value, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Returns its argument: a copy of the Variant.
+  startNim()
+  int32(VariantCopy(res, value))
+
+proc cellText(v: ptr VARIANT): string =
+  case v[].vt
+  of VT_EMPTY: "Empty"
+  of VT_R8: $v[].dblVal
+  of VT_BSTR: $cast[WideCString](v[].bstrVal)
+  of VT_BOOL: $(v[].boolVal != 0)
+  of VT_ERROR: "Error " & $(v[].scode and 0xFFFF)
+  else: "VT " & $v[].vt
+
+proc addElement(text: var string; a: ptr SAFEARRAY; indices: openArray[LONG]) =
+  var e: VARIANT
+  discard SafeArrayGetElement(a, addr indices[0], addr e)
+  text.add " " & cellText(addr e)
+  discard VariantClear(addr e)
+
+proc describe(value, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## The shape and the elements of its argument as text, read by index: row by row for a
+  ## table, so a transposed table shows.
+  startNim()
+  var text = ""
+  if (value[].vt and VT_ARRAY) == 0:
+    text = cellText(value)
+  else:
+    let a = value[].parray
+    let dims = int(SafeArrayGetDim(a))
+    var lower, upper: array[2, LONG]
+    text = $dims & "-D ("
+    for d in 0 ..< dims:
+      discard SafeArrayGetLBound(a, UINT(d + 1), addr lower[d])
+      discard SafeArrayGetUBound(a, UINT(d + 1), addr upper[d])
+      text.add (if d > 0: ", " else: "") & $lower[d] & " to " & $upper[d]
+    text.add "):"
+    for r in lower[0] .. upper[0]:
+      if dims == 1:
+        text.addElement(a, [r])
+      else:
+        for c in lower[1] .. upper[1]:
+          text.addElement(a, [r, c])
+  setText(res, text)
+  0
+
+proc doubleTable(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## A 2 x 3 `Double()` array from (1, 1): row * 10 + column.
+  startNim()
+  var bounds = [SAFEARRAYBOUND(cElements: 2, lLbound: 1), SAFEARRAYBOUND(cElements: 3,
+      lLbound: 1)]
+  let a = SafeArrayCreate(VT_R8, 2, addr bounds[0])
+  for r in 1 .. 2:
+    for c in 1 .. 3:
+      var indices = [LONG(r), LONG(c)]
+      var d = float64(r * 10 + c)
+      discard SafeArrayPutElement(a, addr indices[0], addr d)
+  res[].parray = a
+  res[].vt = VT_ARRAY or VT_R8
+  0
+
+proc negate(values, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Write-back: replaces a number with its negation.
+  startNim()
+  if values[].vt != VT_R8:
+    setText(res, "negate: values is not a number")
+    return 1
+  values[].dblVal = -values[].dblVal
+  0
