@@ -8,8 +8,9 @@
 ## every call was "unexpected argument call"; dropping one of its refusals (count, range,
 ## kind, ragged or three-level table, error object, UTF-8) lets that call reach the stub.
 ## Before `--bas` existed it was an unknown option; dropping one module check (ASCII, line
-## length, LF, CR, VB_Name, alias, missing Declare, the `Lib` filter) misses its planted
-## defect or reports kernel32's aliases.
+## length, LF, CR, VB_Name, alias, missing Declare, the `Lib` filter, a Declare's parameters,
+## its `As Long`, a wrapper against `vbaSignature`, the wrapper's result type) misses its
+## planted defect or reports kernel32's aliases.
 ## Before `--usage` existed it was an unknown option; dropping one part of the call scan
 ## (counts, Optional, ParamArray, `<Module>.`, `<Module>_`, manifest names, strings,
 ## comments, continuations, `:`/`Then`/`Else`, declarations and shadowing names) misses a
@@ -286,6 +287,80 @@ proc main() =
     doAssert declare in basText
     checkBas(basText.replace(declare, "")).expectError(1, path & " declares no stub for " &
       "export touch (touch_b20633fb in ")
+
+  block basFewArgs:
+    # One argument of addInts is missing; the trailing result slot is still there.
+    let text = basText.replace(
+      "ByVal a As Long, ByVal b As Long, ByRef result As Variant",
+      "ByVal a As Long, ByRef result As Variant")
+    checkBas(text, "CheckLib_few.bas").expectError(1, "export addInts", "parameter b",
+      "expected ByVal b As Long")
+
+  block basByValVariant:
+    # echoCell's Variant is ByRef in the manifest; the planted Declare passes it ByVal.
+    let decl = "Alias \"echoCell\" ( _\r\n    ByRef value As Variant, ByRef result As Variant)"
+    doAssert decl in basText
+    let text = basText.replace(decl,
+      "Alias \"echoCell\" ( _\r\n    ByVal value As Variant, ByRef result As Variant)")
+    checkBas(text, "CheckLib_byval.bas").expectError(1, "export echoCell", "parameter value",
+      "expected ByRef value As Variant")
+
+  block basDeclareShape:
+    let longPtr = basText.replace("ByVal name As LongPtr, ByRef result As Variant",
+      "ByVal name As String, ByRef result As Variant")
+    checkBas(longPtr, "CheckLib_text.bas").expectError(1, "export greet", "parameter name",
+      "expected ByVal name As LongPtr")
+    let flag = basText.replace("ByVal flag As Long, ByRef result As Variant",
+      "ByVal flag As Boolean, ByRef result As Variant")
+    checkBas(flag, "CheckLib_bool.bas").expectError(1, "export isOn", "parameter flag",
+      "expected ByVal flag As Long")
+    let ret = basText.replace(
+      "Alias \"touch_b20633fb\" ( _\r\n    ByRef result As Variant) As Long",
+      "Alias \"touch_b20633fb\" ( _\r\n    ByRef result As Variant) As Integer")
+    doAssert "As Integer" in ret
+    checkBas(ret, "CheckLib_ret.bas").expectError(1, "export touch", "expected As Long",
+      "got As Integer")
+
+  block basWriteBack:
+    var m = parseJson(manifestText)
+    for e in m["exports"].elems:
+      if e["name"].getStr == "addInts":
+        e["params"][0]["writeBack"] = %true
+    let manifest = work / "WriteBack.json"
+    writeFile(manifest, $m)
+    checkBas(basText, manifest = manifest).expectError(1, "export addInts", "parameter a",
+      "expected ByRef a As Long")
+
+  block basResultSlot:
+    var m = parseJson(manifestText)
+    for e in m["exports"].elems:
+      if e["name"].getStr == "addInts":
+        e["params"][0]["name"] = %"result"
+    let manifest = work / "ResultName.json"
+    writeFile(manifest, $m)
+    checkBas(basText, manifest = manifest).expectError(1, "export addInts",
+      "parameter nv_result", "expected ByRef nv_result As Variant")
+
+  block basSignature:
+    let text = basText.replace(
+      "Public Function addInts(ByVal a As Long, ByVal b As Long) As Long",
+      "Public Function addInts(ByVal a As Integer, ByVal b As Long) As Long")
+    checkBas(text, "CheckLib_sig.bas").expectError(1, "export addInts", "vbaSignature",
+      "Public Function addInts(ByVal a As Long, ByVal b As Long) As Long")
+    let continued = basText.replace(
+      "Public Function addInts(ByVal a As Long, ByVal b As Long) As Long",
+      "Public Function addInts(ByVal a As Long, _\r\n        ByVal b As Long) As Long")
+    checkBas(continued, "CheckLib_cont.bas").expectResultOk()
+
+  block basResultType:
+    var m = parseJson(manifestText)
+    for e in m["exports"].elems:
+      if e["name"].getStr == "greet":
+        e["result"]["vba"] = %"Long"
+    let manifest = work / "GreetLong.json"
+    writeFile(manifest, $m)
+    checkBas(basText, manifest = manifest).expectError(1, "export greet", "result type",
+      "is String", "expected Long")
 
   block basFileRules:
     let path = work / "Planted.bas"

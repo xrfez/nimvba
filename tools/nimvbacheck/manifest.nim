@@ -1,5 +1,6 @@
-## The manifest `<Name>.json` beside a DLL: a JSON object whose `exports` array holds, per export, `name`, `symbol`, `form` (`function`, `sub` or `map`), `doc`,
-## `params` (each `name`, `nim`, `vba`, `writeBack`, `default`), `result` and
+## The manifest `<Name>.json` beside a DLL: a JSON object whose `exports` array holds, per
+## export, `name`, `symbol`, `form` (`function`, `sub` or `map`), `doc`, `params` (each
+## `name`, `nim`, `vba`, `writeBack`, `default`), `result` (`{nim, vba}` or null) and
 ## `vbaSignature`. `name`, `symbol`, `form` and each parameter's `name`, `nim` and `vba` are
 ## required; the others may be missing.
 
@@ -27,6 +28,14 @@ type
   Export* = object
     name*, symbol*, form*, doc*, vbaSignature*: string
     params*: seq[Param]
+    resultSeen*: bool ## `result` is present: null, or `{nim, vba}`
+    hasResult*: bool  ## `result` is `{nim, vba}`, not null
+    resultNim*, resultVba*: string
+
+  StubParam* = object
+    ## One parameter of the stub's `Declare`, derived from a manifest parameter.
+    byVal*: bool
+    name*, typ*: string
 
   Manifest* = object
     path*: string
@@ -55,6 +64,31 @@ func findSymbol*(m: Manifest; symbol: string): int =
     if e.symbol == symbol:
       return i
   -1
+
+func stubParam(p: Param): StubParam =
+  ## How the stub's `Declare` passes `p`: text is `ByVal ... As LongPtr`; a Variant is
+  ## `ByRef ... As Variant`; a Boolean is `As Long` (the stub takes an int32); `writeBack`
+  ## makes a non-text parameter `ByRef`.
+  if p.kind == akText:
+    StubParam(byVal: true, name: p.name, typ: "LongPtr")
+  elif p.kind == akBool:
+    StubParam(byVal: not p.writeBack, name: p.name, typ: "Long")
+  elif p.kind == akVariant or p.writeBack:
+    StubParam(byVal: false, name: p.name, typ: $p.kind)
+  else:
+    StubParam(byVal: true, name: p.name, typ: $p.kind)
+
+func stubParams*(e: Export): seq[StubParam] =
+  ## The stub `Declare`'s parameters: each of `e.params`, then `ByRef result As Variant`
+  ## (`nv_result` when a parameter is already named `result`). The `Declare` returns `Long`.
+  for p in e.params:
+    result.add stubParam(p)
+  var slot = "result"
+  for p in e.params:
+    if cmpIgnoreCase(p.name, "result") == 0:
+      slot = "nv_result"
+      break
+  result.add StubParam(byVal: false, name: slot, typ: "Variant")
 
 proc fail(path, where, what: string) {.noreturn.} =
   raise newException(ManifestError, path & ": " & where & ": " & what)
@@ -86,6 +120,19 @@ proc readParam(n: JsonNode; path, where: string): Param =
   if d != nil and d.kind != JNull:
     result.default = d
 
+proc readResult(n: JsonNode; path, where: string; e: var Export) =
+  let r = n.getOrDefault("result")
+  if r == nil:
+    return
+  e.resultSeen = true
+  if r.kind == JNull:
+    return
+  if r.kind != JObject:
+    fail(path, where, "field \"result\" is not an object or null")
+  e.hasResult = true
+  e.resultNim = text(r, "nim", path, where & " result")
+  e.resultVba = text(r, "vba", path, where & " result")
+
 proc readExport(n: JsonNode; path: string; index: int): Export =
   var where = "exports[" & $index & "]"
   if n.kind != JObject:
@@ -103,6 +150,7 @@ proc readExport(n: JsonNode; path: string; index: int): Export =
     fail(path, where, "field \"params\" is missing or not an array")
   for p in params:
     result.params.add readParam(p, path, where)
+  readResult(n, path, where, result)
 
 proc parseManifest*(content, path: string): Manifest =
   ## The manifest in `content`, read from `path` (named in every error).

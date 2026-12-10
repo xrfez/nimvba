@@ -1,7 +1,8 @@
 ## A VBA module (`.bas`) read as text: the rules a module file must keep to import into
 ## the VBA editor (ASCII, CRLF line ends, every line under 1,024 characters), its
-## `Attribute VB_Name`, its `Declare` statements, its public procedures with the argument
-## counts they take, and the calls another module makes to them.
+## `Attribute VB_Name`, its `Declare` statements (library, alias, each parameter and the
+## return type), its public procedures with the argument counts they take, and the calls
+## another module makes to them.
 ##
 ## This is a scanner, not a VBA parser. It joins ` _` line continuations, drops comments
 ## (`'` outside a string, and `Rem`), reads string literals as one token, so text inside a
@@ -35,10 +36,17 @@ type
     text*: string
     spaced*: bool ## white space comes before it
 
+  Formal* = object
+    ## One parameter of a `Declare`: `ByVal name As Type`, or `ByRef` when `byVal` is false.
+    byVal*: bool
+    name*, typ*: string
+
   Declare* = object
     ## `[Public|Private] Declare [PtrSafe] Function|Sub <name> Lib "<lib>" [Alias "<alias>"]`
     line*: int
     name*, lib*, alias*: string ## `alias` is "" when the statement has none
+    params*: seq[Formal]
+    returns*: string            ## the type after the parameter list; "" when the statement has none
 
   Signature* = object
     ## A public `Function`, `Sub` or `Declare` and the argument counts it takes.
@@ -172,8 +180,61 @@ func moduleName*(data: string): Option[(string, int)] =
       return some((t[3].text, l.line))
   none((string, int))
 
+func closing(s: seq[Token]; open: int): int =
+  ## The index of the `)` matching the `(` at `open`, or `s.len`.
+  var depth = 0
+  for i in open ..< s.len:
+    if s[i].text == "(" and s[i].kind == tkSymbol:
+      inc depth
+    elif s[i].text == ")" and s[i].kind == tkSymbol:
+      dec depth
+      if depth == 0:
+        return i
+  s.len
+
+func groups(s: seq[Token]; first, last: int): seq[(int, int)] =
+  ## The comma-separated parts of `s[first ..< last]` at parenthesis depth 0, as index
+  ## ranges; none for an empty range.
+  if first >= last:
+    return
+  var depth = 0
+  var start = first
+  for i in first ..< last:
+    if s[i].kind == tkSymbol:
+      case s[i].text
+      of "(": inc depth
+      of ")": dec depth
+      of ",":
+        if depth == 0:
+          result.add (start, i)
+          start = i + 1
+      else: discard
+  result.add (start, last)
+
+func formalAt(s: seq[Token]; first, last: int): Formal =
+  ## The parameter in `s[first ..< last]`: an optional `Optional`, `ByVal` or `ByRef`,
+  ## the name, then `As Type`.
+  var i = first
+  if i < last and s[i].isWord("Optional"):
+    inc i
+  if i < last and (s[i].isWord("ByVal") or s[i].isWord("ByRef")):
+    result.byVal = s[i].isWord("ByVal")
+    inc i
+  if i < last and s[i].kind == tkWord:
+    result.name = s[i].text
+    inc i
+  if i < last and s[i].isWord("As") and i + 1 < last and s[i + 1].kind == tkWord:
+    result.typ = s[i + 1].text
+
+func afterParen(s: seq[Token]; close: int): string =
+  ## The type after the `)` at `close`, or "" when the statement has none.
+  if close + 2 < s.len and s[close + 1].isWord("As") and s[close + 2].kind == tkWord:
+    s[close + 2].text
+  else:
+    ""
+
 func declares*(data: string): seq[Declare] =
-  ## Every `Declare` statement of the module.
+  ## Every `Declare` statement of the module, with its parameters and return type.
   for l in logicalLines(data):
     for s in statements(l.code):
       var i = 0
@@ -186,8 +247,17 @@ func declares*(data: string): seq[Declare] =
         if i + 4 < s.len and (s[i].isWord("Function") or s[i].isWord("Sub")) and
             s[i + 2].isWord("Lib") and s[i + 3].kind == tkText:
           var d = Declare(line: l.line, name: s[i + 1].text, lib: s[i + 3].text)
-          if i + 5 < s.len and s[i + 4].isWord("Alias") and s[i + 5].kind == tkText:
-            d.alias = s[i + 5].text
+          var j = i + 4
+          if j + 1 < s.len and s[j].isWord("Alias") and s[j + 1].kind == tkText:
+            d.alias = s[j + 1].text
+            j += 2
+          while j < s.len and s[j].text != "(":
+            inc j
+          if j < s.len:
+            let close = closing(s, j)
+            for (first, last) in groups(s, j + 1, close):
+              d.params.add formalAt(s, first, last)
+            d.returns = afterParen(s, close)
           result.add d
 
 func formatProblems*(data, file: string): seq[Problem] =
@@ -231,36 +301,15 @@ func formatProblems*(data, file: string): seq[Problem] =
     result.add Problem(line: firstCr, message: file & ": " & $loneCr &
       " CR(s) without LF, the first on line " & $firstCr & "; expected CRLF")
 
-func closing(s: seq[Token]; open: int): int =
-  ## The index of the `)` matching the `(` at `open`, or `s.len`.
-  var depth = 0
-  for i in open ..< s.len:
-    if s[i].text == "(" and s[i].kind == tkSymbol:
-      inc depth
-    elif s[i].text == ")" and s[i].kind == tkSymbol:
-      dec depth
-      if depth == 0:
-        return i
-  s.len
-
-func groups(s: seq[Token]; first, last: int): seq[(int, int)] =
-  ## The comma-separated parts of `s[first ..< last]` at parenthesis depth 0, as index
-  ## ranges; none for an empty range.
-  if first >= last:
-    return
-  var depth = 0
-  var start = first
-  for i in first ..< last:
-    if s[i].kind == tkSymbol:
-      case s[i].text
-      of "(": inc depth
-      of ")": dec depth
-      of ",":
-        if depth == 0:
-          result.add (start, i)
-          start = i + 1
-      else: discard
-  result.add (start, last)
+func signatureResult*(text: string): string =
+  ## The type after the parameter list of a procedure header, or "" when it has none.
+  let s = tokens(text)
+  var open = 0
+  while open < s.len and s[open].text != "(":
+    inc open
+  if open >= s.len:
+    return ""
+  afterParen(s, closing(s, open))
 
 func publicProcs*(data: string): seq[Signature] =
   ## The module's `Public` (or unmarked) `Function`, `Sub` and `Declare` statements.

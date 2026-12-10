@@ -320,7 +320,13 @@ Every Variant and string the tool made is freed.
 ends and lines under 1,024 characters, its `Attribute VB_Name` is the DLL's base name,
 every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
 stale alias is reported with its line and export), and every manifest export has a
-`Declare`.
+`Declare`. Each such `Declare` is checked against the manifest: parameter count, order,
+`ByVal`/`ByRef` and type, the trailing `ByRef result As Variant` (`nv_result` when a
+parameter is already named `result`) and `As Long`. Text is passed as `ByVal ... As
+LongPtr`, a Boolean as `As Long`, a Variant by `ByRef`, and `writeBack` makes a non-text
+parameter `ByRef`. Each `Public` wrapper, line continuations joined with single spaces,
+is compared with `vbaSignature`, and its result type with `result` when that field is
+present.
 
 `--usage Mine.bas` (with `--bas`) checks a hand-written module that calls the generated
 one: every call to a procedure the generated module declares `Public` passes an argument

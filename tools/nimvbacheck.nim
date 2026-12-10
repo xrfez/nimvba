@@ -13,6 +13,12 @@
 ## under 1,024 characters, its `Attribute VB_Name` is the DLL's base name, every `Alias`
 ## of a `Declare` from this DLL is a symbol of the DLL and of the manifest (a stale alias is
 ## reported with its export's name and line), and every manifest export has a `Declare`.
+## Each such `Declare`'s parameters are checked against the manifest: count, order,
+## `ByVal`/`ByRef` and type, then `ByRef result As Variant` (`nv_result` when a parameter
+## is already named `result`) and `As Long`. Text is `ByVal ... As LongPtr`; a Boolean is
+## `As Long`; a Variant is `ByRef`; `writeBack` makes a non-text parameter `ByRef`.
+## Each `Public` wrapper, continuations joined with single spaces, is checked against
+## `vbaSignature`, and its result type against `result` when that field is present.
 ##
 ## `--usage FILE` (with `--bas`) checks a hand-written module that calls the generated one:
 ## every call to a procedure the generated module declares `Public` passes an argument count
@@ -187,6 +193,10 @@ func exportOf(symbol: string): string =
   else:
     symbol
 
+func passed(byVal: bool; name, typ: string): string =
+  ## `ByVal name As Type` or `ByRef name As Type`.
+  (if byVal: "ByVal " else: "ByRef ") & name & " As " & typ
+
 func allowed(s: Signature): string =
   ## "2", "4 to 5", "at least 1".
   if s.maxArgs < 0: "at least " & $s.minArgs
@@ -224,8 +234,68 @@ proc checkUsage(r: var Run; c: Command; m: Manifest; bas, module: string) =
         " declares it with " & allowed(procs[k]) & ": " & procs[k].text, call.name, call.line)
   r.output["usage"] = %*{"file": c.usage, "calls": found.len}
 
+proc checkStub(r: var Run; c: Command; e: Export; d: Declare) =
+  ## The stub `Declare` matches the parameters the manifest derives, plus the trailing
+  ## result slot and `As Long`.
+  let expected = stubParams(e)
+  let at = c.bas & " line " & $d.line & ": Declare for export " & e.name
+  let n = min(d.params.len, expected.len)
+  for i in 0 ..< n:
+    let got = d.params[i]
+    let exp = expected[i]
+    if got.byVal != exp.byVal or cmpIgnoreCase(got.name, exp.name) != 0 or
+        cmpIgnoreCase(got.typ, exp.typ) != 0:
+      r.fail(c.bas, at & " parameter " & exp.name & ": expected " &
+        passed(exp.byVal, exp.name, exp.typ) & ", got " &
+        passed(got.byVal, got.name, got.typ), e.name, d.line)
+  if d.params.len < expected.len:
+    for i in d.params.len ..< expected.len:
+      let p = expected[i]
+      r.fail(c.bas, at & " parameter " & p.name & ": expected " &
+        passed(p.byVal, p.name, p.typ) & ", the Declare has no such parameter",
+        e.name, d.line)
+  elif d.params.len > expected.len:
+    for i in expected.len ..< d.params.len:
+      let p = d.params[i]
+      r.fail(c.bas, at & " parameter " & p.name & ": expected no such parameter, got " &
+        passed(p.byVal, p.name, p.typ), e.name, d.line)
+  if cmpIgnoreCase(d.returns, "Long") != 0:
+    let got = if d.returns.len == 0: "no return type" else: "As " & d.returns
+    r.fail(c.bas, at & ": expected As Long, got " & got, e.name, d.line)
+
+proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
+  ## Each export's `Public` wrapper matches `vbaSignature`, and its result type matches
+  ## `result` when that field is present.
+  let procs = publicProcs(data)
+  for e in m.exports:
+    var k = -1
+    for i, p in procs:
+      if cmpIgnoreCase(p.name, e.name) == 0:
+        k = i
+        break
+    let expected = e.vbaSignature.splitWhitespace.join(" ")
+    if k < 0:
+      r.fail(c.bas, c.bas & ": export " & e.name & " has no Public " & e.form &
+        "; expected " & (if expected.len > 0: expected else: "a vbaSignature"), e.name)
+      continue
+    let got = procs[k].text
+    let at = c.bas & " line " & $procs[k].line & ": export " & e.name
+    if expected.len == 0:
+      r.fail(c.bas, at & " has no vbaSignature in " & m.path & " to compare with \"" &
+        got & "\"", e.name, procs[k].line)
+    elif got != expected:
+      r.fail(c.bas, at & " wrapper is \"" & got & "\"; expected \"" & expected &
+        "\" (vbaSignature)", e.name, procs[k].line)
+    if e.resultSeen:
+      let gotType = signatureResult(got)
+      let expType = if e.hasResult: e.resultVba else: ""
+      if cmpIgnoreCase(gotType, expType) != 0:
+        r.fail(c.bas, at & " result type is " & (if gotType.len == 0: "nothing" else:
+          gotType) & "; expected " & (if expType.len == 0: "nothing" else: expType),
+          e.name, procs[k].line)
+
 proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
-  ## The generated module's file rules, name and `Declare` aliases.
+  ## The generated module's file rules, name, `Declare` aliases, stub shape and wrappers.
   let data = readText(c.bas, "VBA module")
   for p in formatProblems(data, c.bas):
     r.fail(c.bas, p.message, line = p.line)
@@ -244,7 +314,8 @@ proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
       let symbol = if d.alias.len > 0: d.alias else: d.name
       declared.add symbol
       let inDll = hasSymbol(dll, symbol)
-      let inManifest = m.findSymbol(symbol) >= 0
+      let symbolIndex = m.findSymbol(symbol)
+      let inManifest = symbolIndex >= 0
       if not (inDll and inManifest):
         let exportName = exportOf(symbol)
         var message = c.bas & " line " & $d.line & ": Alias \"" & symbol & "\" (export " &
@@ -257,10 +328,13 @@ proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
           message.add "; it lists " & exportName & " as " & m.exports[k].symbol &
             ": the module is stale, import the generated " & base & ".bas again"
         r.fail(c.bas, message, exportName, d.line)
+      if inManifest:
+        checkStub(r, c, m.exports[symbolIndex], d)
   for e in m.exports:
     if e.symbol notin declared:
       r.fail(c.bas, c.bas & " declares no stub for export " & e.name & " (" & e.symbol &
         " in " & m.path & "): import the generated " & base & ".bas again", e.name)
+  checkWrappers(r, c, m, data)
   r.output["bas"] = %*{"file": c.bas, "module": (if name.isSome: name.get[0] else: ""),
     "aliases": declared.len}
   if c.usage.len > 0:
