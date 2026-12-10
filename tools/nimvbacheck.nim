@@ -85,7 +85,10 @@ const
   usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]] " &
     "[--timeout SECONDS] [call <export> ['<JSON array>'|@<file>]]. Non-ASCII on the " &
     "command line needs a UTF-8 locale under Wine, or pass the arguments as @<file>. " &
-    "Loading a DLL runs its start code: check only a DLL you trust."
+    "Loading a DLL runs its start code: check only a DLL you trust. The tool needs Windows 8 " &
+    "or later (or Wine) and must be allowed to put its child in a job; where it cannot, " &
+    "every command answers with one JSON object saying so ('nimvbacheck could not start " &
+    "its child process: error <number>, <Windows' text>') and exit 2."
 
 type
   Exit = enum

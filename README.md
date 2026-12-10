@@ -285,6 +285,11 @@ against its manifest `<Name>.json`. Build it on Windows with
 `nim c -o:bin/nimvbacheck.exe tools/nimvbacheck.nim`, or on Linux with `nim winCheck`
 (Zig) and run it with Wine.
 
+The tool needs Windows 8 or later (or Wine) and must be allowed to put its child in a job;
+where it cannot, every command answers with one JSON object saying so,
+`{"ok":false,"errors":[{"message":"nimvbacheck could not start its child process: error 5,
+Access is denied."}]}` (with the number and text Windows gives), and exit 2.
+
 ```sh
 nimvbacheck MyLib.dll [--manifest FILE] [--timeout SECONDS]
 nimvbacheck MyLib.dll [--manifest FILE] call greet '["Jörg"]'
