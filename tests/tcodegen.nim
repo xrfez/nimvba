@@ -371,7 +371,9 @@ block readme_names_only_the_examples_there_are:
 
 block no_declared_name_is_reserved:
   # Saw fail first: without the keyword check of `nameProblem`, and with `Dim v` of
-  # MyLib_Usage.bas renamed `Dim local`.
+  # MyLib_Usage.bas renamed `Dim local`. A planted `local` as a line label, a `Type` or
+  # `Enum` name, a member of either, or `Attribute VB_Name` was not reported until
+  # `declaredNames` collected that form.
   const planted = [
     "Private Declare PtrSafe Function Local Lib \"a\" () As Long",
     "Private Declare PtrSafe Sub f Lib \"a\" (ByRef local As Long)",
@@ -381,6 +383,19 @@ block no_declared_name_is_reserved:
     "Public Function local() As Long\nEnd Function"]
   for text in planted:
     doAssert nameProblem(text) == "'local' is a VBA keyword", text
+  const forms = [
+    ("line label", "Public Sub S()\nlocal:\nEnd Sub"),
+    ("Type name", "Private Type local\n    x As Long\nEnd Type"),
+    ("Type member", "Private Type Pair\n    local As Long\nEnd Type"),
+    ("Enum name", "Public Enum local\n    Red = 1\nEnd Enum"),
+    ("Enum member", "Public Enum Color\n    local = 1\nEnd Enum"),
+    ("module name", "Attribute VB_Name = \"local\"\n")]
+  for (form, text) in forms:
+    doAssert nameProblem(text) == "'local' is a VBA keyword", form
+  # A `:=` is not a label, and neither is `Case x:` nor a `:` that separates statements.
+  doAssert keywordNames("local:=1\n").len == 0, ":="
+  doAssert keywordNames("Case local:\n").len == 0, "Case"
+  doAssert keywordNames("x = 1: local = 2\n").len == 0, "separator"
   let root = currentSourcePath().parentDir.parentDir
   for file in ["tests/golden/MyLib.bas", "tests/golden/MyLibDirect.bas",
       "examples/mylib/MyLib_Usage.bas"]:
