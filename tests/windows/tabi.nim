@@ -8,7 +8,13 @@
 ## `NimMain did not finish once: round 1 rc 0 status 0,0 value 2,2`). Dropping the idle
 ## claim let a DllMain-started DLL run NimMain again (init count 2). Dropping the wait
 ## crashed that race (page fault on execute access to 0). Mapping a failed assert to
-## status 2 failed `an assert is status 3, got 2`.
+## status 2 failed `an assert is status 3, got 2`. Before the thread-local starter flag, a
+## fixture whose top-level code calls its own stub never came back (`reentry`: timed out);
+## not setting or not testing the flag does the same. Not clearing it refuses the next
+## call (`echoI16(v, addr r) == 0`); a flag that is not thread-local crashes the race as
+## dropping the wait does; a stub that ignores the refusal fails `the re-entrant call is
+## status 3, got 0`. An assert without its message fails `assert message`; a proc whose
+## doAssert does not fail fails `a doAssert is status 3`.
 import std/[assertions, compilesettings, dynlib, os, strutils, unicode]
 import winim/inc/[objbase, windef]
 import nimvba/[registry, types]
@@ -48,6 +54,7 @@ const
   retypedDll = buildFixture("abiretyped", "-d:retyped")
   raceDll = buildFixture("abirace", "--noMain -d:raceStart")
   dllMainDll = buildFixture("abidllmain", "--noMain:off")
+  reentryDll = buildFixture("abireentry", "--noMain -d:reentry")
 
 type
   Status = int32
@@ -93,6 +100,17 @@ proc textUnits(v: VARIANT): seq[uint16] =
 proc expectText(v: var VARIANT; expected: string; context: string) =
   let got = textUnits(v)
   doAssert got == unitsOf(expected), context & ": got " & $got & ", expected " & expected
+  doAssert VariantClear(addr v) == 0
+
+proc expectTextEnds(v: var VARIANT; prefix, suffix, context: string) =
+  ## The text starts with `prefix` and ends with `suffix`: between them an assert message
+  ## holds a source position that differs from build to build.
+  let got = textUnits(v)
+  let head = unitsOf(prefix)
+  let tail = unitsOf(suffix)
+  doAssert got.len >= head.len + tail.len and got[0 ..< head.len] == head and
+    got[got.len - tail.len .. ^1] == tail,
+    context & ": got " & $got & ", expected " & prefix & " ... " & suffix
   doAssert VariantClear(addr v) == 0
 
 {.emit: """
@@ -305,6 +323,11 @@ proc main() =
         symbol("failedAssert", [], []))
     let asserted = failedAssert(addr r)
     doAssert asserted == 3, "an assert is status 3, got " & $asserted
+    expectTextEnds(r, "failedAssert: ", "`false` never true", "assert message")
+    let failedDoAssert = load[proc(r: Out): Status {.stdcall.}](lib,
+        symbol("failedDoAssert", [], []))
+    doAssert failedDoAssert(addr r) == 3, "a doAssert is status 3"
+    expectTextEnds(r, "failedDoAssert: ", "`false` never true either", "doAssert message")
 
   block nilResult:
     let echoI32 = load[proc(a: int32; r: Out): Status {.stdcall.}](lib,
@@ -348,6 +371,26 @@ proc main() =
       doAssert initCount(addr r) == 0
       doAssert r.lVal == 1, "a DllMain-started DLL is not started again, got " & $r.lVal
     unloadLib(started)
+
+  block reentry:
+    # The fixture's top-level code calls one of its own stubs, so the thread that runs
+    # NimMain comes back into the DLL before the start has finished. That call is refused
+    # with status 3 and a text, it does not wait for itself, and the start goes on.
+    let again = loadLib(reentryDll)
+    doAssert again != nil, "load " & reentryDll
+    let reentryStatus = load[proc(r: Out): Status {.stdcall.}](again,
+        symbol("reentryStatus", [], [etInt32]))
+    doAssert reentryStatus(addr r) == 0, "the call that starts the DLL works"
+    doAssert r.vt == VT_I4 and r.lVal == 3, "the re-entrant call is status 3, got " & $r.lVal
+    let reentryText = load[proc(r: Out): Status {.stdcall.}](again,
+        symbol("reentryText", [], [etString]))
+    doAssert reentryText(addr r) == 0
+    expectText(r, "initCount: called while the library is starting", "re-entry text")
+    let initCount = load[proc(r: Out): Status {.stdcall.}](again,
+        symbol("initCount", [], [etInt32]))
+    doAssert initCount(addr r) == 0, "the call after the start works"
+    doAssert r.lVal == 1, "the runtime started once, got " & $r.lVal
+    unloadLib(again)
 
   block raceStart:
     # Two C threads (CreateThread) race the first call of a fresh DLL load. A copy per

@@ -10,8 +10,11 @@
 ## The stub starts the Nim runtime itself on the first call into the DLL (`startNim`), so a
 ## DLL built with `--noMain` needs no start-up call from VBA. Two calls that both arrive
 ## before that start has finished do not both run it: one runs `NimMain`, the other waits.
-## Calls come from the host's one thread (VBA). A call from another thread is not supported
-## beyond not corrupting the start. The stub catches every exception, Defects included:
+## A call the starting thread itself makes while `NimMain` runs (a module's top-level code
+## calling back into the DLL) returns `StatusDefect` with the text
+## `<proc>: called while the library is starting`. Calls come from the host's one thread
+## (VBA). A call from another thread is not supported beyond not corrupting the start.
+## The stub catches every exception, Defects included:
 ## after an overflow or an index error the next call works. A nil dereference or a stack
 ## overflow in the proc still ends the process.
 
@@ -22,7 +25,8 @@ when defined(windows):
     StatusOk* = 0'i32          ## `result` holds the value (Empty for a proc with no result)
     StatusBadArgument* = 1'i32 ## an argument could not be read; `result` holds the message
     StatusRaised* = 2'i32      ## the proc raised a `CatchableError`; `result` holds the message
-    StatusDefect* = 3'i32      ## the proc raised a Defect; `result` holds the message
+    StatusDefect* = 3'i32      ## the proc raised a Defect, or the call came while the
+                               ## library was starting; `result` holds the message
 
   proc NimMain() {.importc, cdecl, codegenDecl: "N_LIB_EXPORT N_CDECL($1, $2)$3".}
     # Declared exactly as the compiler defines it in a DLL's main module, so the C compiler
@@ -41,21 +45,33 @@ when defined(windows):
   proc pauseSpin() {.importc: "__builtin_ia32_pause", nodecl.}
 
   var startState {.noinit.}: int32
-    # Static C data, zero before anything runs. 0 idle, 1 inside NimMain, 2 NimMain has
-    # returned. This module's own initialisation claims 2 if it is still 0, and NimMain
-    # runs that initialisation: a build without --noMain (DllMain ran NimMain) is not
-    # started again.
+    # Static C data, zero before anything runs. 0 idle, 1 a stub is inside NimMain, 2
+    # started. This module's own initialisation claims 2 if it is still 0, and NimMain
+    # runs that initialisation: a build without --noMain, whose DllMain runs NimMain when
+    # Windows loads the DLL, is not started again.
 
-  proc startNim*() {.inline, raises: [].} =
-    ## Starts the Nim runtime on the first call into the DLL. If two calls both arrive
-    ## before that start has finished, one runs `NimMain` and the other waits until it
-    ## has returned. Calls come from the host's one thread (VBA). A call from another
-    ## thread is not supported beyond not corrupting the start.
+  var starter {.threadvar.}: bool
+    # True on the thread whose stub call is inside NimMain. Thread-local C data, false
+    # before anything runs: it tells that thread's own call back into the DLL from a
+    # second thread, which may wait.
+
+  proc startNim*(): bool {.inline, raises: [].} =
+    ## Starts the Nim runtime on the first call into the DLL; true when it has started.
+    ## If two threads both arrive before that start has finished, one runs `NimMain` and
+    ## the other waits until it has returned. False when the caller is the thread that is
+    ## running `NimMain` (top-level code that calls back into the DLL): the start has not
+    ## finished, and waiting for it would never end. Calls come from the host's one thread
+    ## (VBA). A call from another thread is not supported beyond not corrupting the start.
+    result = true
     var expected: int32 = 0
     discard atomicCas(addr startState, addr expected, 1, 0, orderAcqRel, orderAcquire)
     if expected == 0:
+      starter = true
       NimMain()
+      starter = false
       atomicStore(addr startState, 2, orderRelease)
+    elif starter:
+      result = false
     else:
       while atomicLoad(addr startState, orderAcquire) != 2:
         pauseSpin()

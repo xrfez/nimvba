@@ -172,8 +172,9 @@ proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
 
 proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
-  ## starts the runtime, reads the arguments (status 1 on failure), calls the proc and writes
-  ## its result (status 2 when it raises a `CatchableError`, 3 for a Defect).
+  ## starts the runtime (status 3 when the call comes from the thread that is starting it),
+  ## reads the arguments (status 1 on failure), calls the proc and writes its result (status
+  ## 2 when it raises a `CatchableError`, 3 for a Defect).
   when defined(windows):
     let output = genSym(nskParam, "result")
     let name = newLit(sig.name)
@@ -204,9 +205,11 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
       if sig.hasResult: newCall(bindSym"putResult", output, newCall(baseType(sig.resultKind), call))
       else: call
     let body = quote do:
-      startNim()
+      let started = startNim()
       if `output` == nil:
         return StatusBadArgument
+      if not started:
+        return fail(`output`, StatusDefect, `name`, "called while the library is starting")
       `reads`
       try:
         `run`

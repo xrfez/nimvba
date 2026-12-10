@@ -55,5 +55,29 @@ proc initCount(): int32 {.vbaExport.} =
   else:
     inits
 proc addInts(a, b: int32): int32 {.vbaExport.} = a + b
-proc failedAssert() {.vbaExport.} = assert false
+proc failedAssert() {.vbaExport.} = assert false, "never true"
+proc failedDoAssert() {.vbaExport.} = doAssert false, "never true either"
 proc charAt(a: string; b: int32): int32 {.vbaExport.} = int32(ord(a[b]))
+
+when defined(reentry):
+  # This module's own top-level code calls one of its stubs: the thread that started the
+  # runtime comes back into the DLL while NimMain is still running.
+  import winim/inc/objbase
+  import nimvba/[registry, types]
+
+  const ownStub = symbolFor(ExportInfo(name: "initCount", hasResult: true,
+    resultKind: etInt32))
+  proc callOwnStub(r: ptr VARIANT): int32 {.importc: ownStub, stdcall, nodecl.}
+
+  var reentered = -1'i32
+  var reenteredText = ""
+
+  block:
+    var v: VARIANT
+    reentered = callOwnStub(addr v)
+    if v.vt == VT_BSTR:
+      reenteredText = $cast[WideCString](v.bstrVal)
+    discard VariantClear(addr v)
+
+  proc reentryStatus(): int32 {.vbaExport.} = reentered
+  proc reentryText(): string {.vbaExport.} = reenteredText
