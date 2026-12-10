@@ -107,8 +107,24 @@ proc abiType(t: ExportType): NimNode =
   of etString: nnkPtrTy.newTree(bindSym"uint16")
   else: baseType(t)
 
-proc exportInfo(sig: Signature): ExportInfo =
-  result = ExportInfo(name: sig.name, hasResult: sig.hasResult)
+proc docComment(procDef: NimNode): string =
+  ## The proc's doc comment: the comment that opens its body, "" when there is none.
+  var n = procDef.body
+  while true:
+    case n.kind
+    of nnkCommentStmt:
+      return n.strVal
+    of nnkStmtList, nnkStmtListExpr:
+      if n.len == 0:
+        return ""
+      n = n[0]
+    of nnkAsgn:
+      n = n[1] # a typed body that is one expression is `result = <body>`
+    else:
+      return ""
+
+proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
+  result = ExportInfo(name: sig.name, doc: docComment(procDef), hasResult: sig.hasResult)
   for p in sig.params:
     result.params.add ExportParam(name: p.name, nimType: p.typeNode.repr, kind: p.kind)
   if sig.hasResult:
@@ -173,8 +189,9 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
 macro vbaExport*(procDef: typed): untyped =
   ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim;
   ## the macro adds a stub `<name>_<hash8>` with the C signature
-  ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and registers its VBA
-  ## `Declare`. Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a
+  ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and adds the export to the
+  ## compile-time list of `nimvba/registry` (`vbaExports`). Two exports whose names differ
+  ## only in case are refused: VBA could not tell them apart. Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a
   ## pointer to a BSTR's UTF-16 data (VBA's `StrPtr`). The stub returns 0 with the value in
   ## `result`, 1 when an argument cannot be read (text that is not valid UTF-16), 2 when
   ## the proc raises a `CatchableError` (or returns text that is not valid UTF-8) and 3 when
@@ -183,6 +200,10 @@ macro vbaExport*(procDef: typed): untyped =
   ## start-up call is needed. Building the DLL (`--app:lib`) with `-d:danger` or
   ## `--panics:on` is a compile error: both take the Defect away from the stub.
   let sig = parseSignature(procDef)
-  let info = exportInfo(sig)
-  appendVbaDecl(stubDeclare(info, vbaModuleDllName))
+  let info = exportInfo(procDef, sig)
+  let same = findVbaExport(info.name)
+  if same >= 0:
+    error("{.vbaExport.} " & info.name & ": another export is already named " &
+      vbaExports()[same].name & " (VBA names ignore case)", procDef)
+  addVbaExport(info)
   result = newStmtList(procDef, stub(procDef, sig, info))

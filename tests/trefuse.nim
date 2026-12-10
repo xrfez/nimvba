@@ -4,7 +4,8 @@
 ## Saw fail first: with the name-matching macro, uint32 compiled and the alias was refused.
 ## Removing the refusal in the macro (src/nimvba/exports.nim) makes every refused fixture
 ## compile; matching the written type name instead of the resolved one refuses `aliases.nim`.
-## Removing the -d:danger or the --panics:on check lets `danger.nim` or `panics.nim` compile.
+## Removing the -d:danger or the --panics:on check lets `danger.nim` or `panics.nim` compile;
+## removing the duplicate-name check lets `duplicate.nim` compile.
 
 import std/[os, osproc, strutils]
 
@@ -97,6 +98,10 @@ proc main() =
     Case(name: "generic", line: 3,
       source: "proc bad[T](a: T) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} bad: a generic proc cannot be exported"),
+    Case(name: "duplicate", line: 4,
+      source: "proc addInts(a: int32) {.vbaExport.} = discard\n" &
+        "proc AddInts(a: int64) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case)"),
     Case(name: "danger", line: 3, flags: "--app:lib -d:danger",
       source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
       needle: "{.vbaExport.} ok: -d:danger turns off the overflow and index checks"),

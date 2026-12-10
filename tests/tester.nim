@@ -346,9 +346,6 @@ proc main() =
     var args = @["c", "--hints:off", "--warnings:off", "--nimcache:" & build / t.name,
       "-o:" & t.binary]
     if t.wine:
-      # For a Windows target the compile-time getTempDir() of src/nimvba/registry.nim yields
-      # `<TMPDIR>\` (`/tmp\` without TMPDIR, outside any writable folder), so its declaration
-      # file lands beside this compile's own TMPDIR from `wrapped`, inside tempRoot.
       args.add crossFlags
     else:
       args.add "--cc:" & cCompiler

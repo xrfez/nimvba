@@ -26,7 +26,12 @@ needed to call them.
   first call (one flag in static C data that this module's own initialisation sets, so
   NimMain runs once whether a stub or DllMain ran it), strict UTF-16/UTF-8 text
   conversion and the raw VARIANT writes of results and messages.
-- `src/nimvba/registry.nim`: compile-time VBA `Declare` lines and `setVbaDllName`.
+- `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
+  symbol `<name>_<hash8>` (FNV-1a of the resolved signature: name, parameter names and
+  types, result type), doc comment, parameters with their Nim and VBA types, result. The
+  compiler holds it for the whole compilation, so exports of every module are in it, and
+  nothing is written to disk while it fills. `readVbaDecls` renders each stub's `Declare`
+  from it for `generateVbaModule`; `setVbaDllName` names the DLL in those lines.
 - `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
 - `src/nimvba/init.nim`: `nimvbaSetup`, which emits the older VBA lifecycle exports, which
   `{.vbaExport.}` stubs do not need; a `nimvbaInit` after a stub started the runtime starts
@@ -125,8 +130,7 @@ Zig. The ASan task adds required Clang sanitizer flags after the caller's
 `--flags` in each test compilation. Each invocation has private
 binaries, compiler caches, and logs. Each compilation and execution gets a fresh
 temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
-through which Wine finds its server). This isolates the declaration
-registry during parallel compilation and files written during each retry. The
+through which Wine finds its server). This isolates files written during each retry. The
 runner removes these temporary directories at the end of the invocation and when
 it dies from an unhandled exception. On Linux, when the runner or its process
 group receives SIGTERM, SIGINT or SIGHUP, it also kills every running compile and

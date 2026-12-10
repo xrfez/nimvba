@@ -1,58 +1,12 @@
-## nimvba/registry — declaration accumulator via temp-file channel.
+## nimvba/registry — the compile-time list of every `{.vbaExport.}` proc.
 ##
-## Because Nim pragma macros and statement macros run in separate vm instances,
-## we use a temp file as a communication channel instead of a {.compileTime.}
-## variable.  Each {.vbaExport.} invocation appends one VBA Declare line.
-## generateVbaModule reads the channel to assemble the .bas output.
+## Each `{.vbaExport.}` adds one `ExportInfo` (name, symbol, doc comment, parameters with
+## their Nim and VBA types, result) to one list held in the compiler for the whole
+## compilation, so exports from every module of a DLL are in it. Generators read it with
+## `vbaExports()`; nothing is written to disk while exports are collected.
 
-import std/[macros, os, strutils]
+import std/[macros, strutils]
 import nimvba/types
-
-# ---------------------------------------------------------------------------
-# Temp-file channel helpers — defined FIRST so macros below can use them
-# ---------------------------------------------------------------------------
-
-const SEP = "<<<NIMVBA_SEP>>>"
-
-proc vbaChannelFile(): string {.compileTime.} =
-  getTempDir() & "nimvba_decls.tmp"
-
-proc clearVbaChannel*() {.compileTime.} =
-  ## Clear the declaration channel (stale data from a previous build).
-  writeFile(vbaChannelFile(), "")
-
-proc appendVbaDecl*(decl: string) {.compileTime.} =
-  ## Persist one VBA Declare line to the channel.
-  let path = vbaChannelFile()
-  var existing = ""
-  if fileExists(path): existing = readFile(path)
-  writeFile(path, existing & decl & "\n" & SEP & "\n")
-
-proc readVbaDecls*(): seq[string] {.compileTime.} =
-  ## Read all accumulated declarations from the channel.
-  let path = vbaChannelFile()
-  if not fileExists(path): return @[]
-  let content = readFile(path)
-  for part in content.split(SEP):
-    let trimmed = part.strip()
-    if trimmed.len > 0:
-      result.add trimmed
-
-# ---------------------------------------------------------------------------
-# DLL name (compile-time state within a single macro vm)
-# ---------------------------------------------------------------------------
-
-var vbaModuleDllName* {.compileTime.} = "mylib.dll"
-
-proc setVbaDllNameImpl(name: string) {.compileTime.} =
-  vbaModuleDllName = name
-
-macro setVbaDllName*(name: static[string]): untyped =
-  ## Set the DLL filename and clear any stale declarations from previous builds.
-  ## Call this before the first ``{.vbaExport.}`` definition.
-  setVbaDllNameImpl(name)
-  clearVbaChannel()
-  result = newEmptyNode()
 
 # ---------------------------------------------------------------------------
 # Exports: resolved signature, symbol and declaration
@@ -105,6 +59,61 @@ func stubDeclare*(e: ExportInfo; dllName: string): string =
   for p in e.params:
     result.add "        ByVal " & p.name & " As " & ExportTypes[p.kind].declareType & ", _\n"
   result.add "        ByRef result As Variant) As Long"
+
+# ---------------------------------------------------------------------------
+# The list
+# ---------------------------------------------------------------------------
+
+var exportList {.compileTime.}: seq[ExportInfo]
+var handDeclares {.compileTime.}: seq[string]
+
+template vbaExports*(): seq[ExportInfo] =
+  ## Every export seen so far in this compilation, in the order the compiler met them.
+  ## Use it at compile time (a macro, a `static` block). A template, not a proc: the compiler
+  ## folds a call of an argument-less compile-time proc into the value it has where the
+  ## calling macro is defined.
+  exportList
+
+proc findVbaExport*(name: string): int {.compileTime.} =
+  ## The index in `vbaExports()` of the export VBA would call `name` (VBA ignores case),
+  ## or -1.
+  for i, e in exportList:
+    if cmpIgnoreCase(e.name, name) == 0:
+      return i
+  -1
+
+proc addVbaExport*(e: ExportInfo) {.compileTime.} =
+  ## Adds `e` to the list. `{.vbaExport.}` calls this after refusing a duplicate name.
+  exportList.add e
+
+# ---------------------------------------------------------------------------
+# DLL name and declarations for generateVbaModule
+# ---------------------------------------------------------------------------
+
+var vbaModuleDllName* {.compileTime.} = "mylib.dll"
+  ## The DLL name the `Declare` lines of `readVbaDecls` use; set by `setVbaDllName`.
+
+proc setVbaDllNameImpl(name: string) {.compileTime.} =
+  vbaModuleDllName = name
+
+macro setVbaDllName*(name: static[string]): untyped =
+  ## Sets the DLL filename the generated `Declare` lines name.
+  setVbaDllNameImpl(name)
+  result = newEmptyNode()
+
+proc appendVbaDecl*(decl: string) {.compileTime.} =
+  ## Adds a hand-written `Declare` line, for a proc exported without `{.vbaExport.}`.
+  handDeclares.add decl
+
+func declares(exports: seq[ExportInfo]; dllName: string; hand: seq[string]): seq[string] =
+  for e in exports:
+    result.add stubDeclare(e, dllName)
+  result.add hand
+
+template readVbaDecls*(): seq[string] =
+  ## The `Declare` line of every export's stub (with `vbaModuleDllName`), then the
+  ## hand-written ones. Use it at compile time; a template for the reason `vbaExports` is.
+  declares(exportList, vbaModuleDllName, handDeclares)
 
 # ---------------------------------------------------------------------------
 # Pure declaration builder (works at runtime and compileTime)

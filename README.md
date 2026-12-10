@@ -368,7 +368,7 @@ nimvba/
 │       ├── types.nim         # the closed list of export types
 │       ├── abi.nim           # run-time side of the stubs (Windows)
 │       ├── variant.nim       # VbaVariant, seq pack/unpack helpers
-│       ├── registry.nim      # compile-time declaration accumulator
+│       ├── registry.nim      # compile-time list of exports
 │       ├── exports.nim       # {.vbaExport.} macro
 │       ├── codegen.nim       # generateVbaModule template
 │       └── init.nim          # nimvbaSetup template
@@ -452,7 +452,9 @@ symbol and a declaration written for the old signature no longer binds.
 generateVbaModule("MyLib.bas", dllName = "MyLib.dll")
 ```
 
-Pulls all registered declarations, wraps them in a VBA module header with
+Renders the `Declare` of every export in the compile-time list (`vbaExports` in
+`nimvba/registry`, which holds each export's name, symbol, doc comment, parameters with
+their Nim and VBA types, and result), wraps them in a VBA module header with
 `Option Explicit`, and writes the file via `static: writeFile(…)` **during
 compilation** — no separate post-build step.
 
