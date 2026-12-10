@@ -41,7 +41,12 @@
 ## `\xE0\x81\x81`, `\xED\xA0\x80` or `\xF4\x90\x80\x80` reaches the stub and returns
 ## status 0. Wine converts the command line, so those bytes are tested as `@file`; the
 ## same walk checks the command-line text.
+## Wine can return 1359 when this test starts the tool, before the tool runs. That start
+## is tried again, three times with 400 ms between, the same bound the tool uses for its
+## child. Saw fail first: a loop's fourth `nim test tcheck` raised `Internal error` from
+## `execCmdEx` on `call badUtf8`.
 import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
+import ../../tools/nimvbacheck/retry
 from winim/inc/windef import DWORD, FALSE, LPCCH, PROCESS_TERMINATE,
   SYNCHRONIZE
 from winim/inc/winbase import CloseHandle, OpenProcess, TerminateProcess,
@@ -94,9 +99,19 @@ type Outcome = object
   json: JsonNode
 
 proc run(args: varargs[string]): Outcome =
-  ## Runs the tool; its standard output must be one JSON object.
+  ## Runs the tool; its standard output must be one JSON object. Error 1359 from starting
+  ## the tool is tried again: Wine returns it while the previous tool's job is torn down.
   let cmd = quoteShellCommand(@[getAppDir() / toolExe] & @args)
-  let (output, code) = execCmdEx(cmd, options = {poUsePath})
+  var output = ""
+  var code = 0
+  for attempt in 1 .. startAttempts:
+    try:
+      (output, code) = execCmdEx(cmd, options = {poUsePath})
+      break
+    except OSError as e:
+      if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
+        raise
+      sleep(startRetryPauseMs)
   let j =
     try:
       parseJson(output)
@@ -698,8 +713,16 @@ proc main() =
     let manifest = work / "hang-parent.json"
     writeFile(manifest,
       """{"exports":[{"name":"hang","symbol":"hang","form":"sub","params":[]}]}""")
-    let parent = startProcess(getAppDir() / toolExe, args = @[dll, "call", "hang",
-      "--timeout", "40", "--manifest", manifest])
+    var parent: Process = nil
+    for attempt in 1 .. startAttempts:
+      try:
+        parent = startProcess(getAppDir() / toolExe, args = @[dll, "call", "hang",
+          "--timeout", "40", "--manifest", manifest])
+        break
+      except OSError as e:
+        if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
+          raise
+        sleep(startRetryPauseMs)
     defer:
       putEnv("TMP", oldTemp[0])
       putEnv("TEMP", oldTemp[1])
