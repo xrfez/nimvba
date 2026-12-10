@@ -94,10 +94,10 @@ block shapes_of_got:
   doAssert judge("i-missing", caught) == @["ok", ""]
   clear(caught)
   var errorValue = scalar(errorCell(0x800A07DF'i32))
-  doAssert judge("c-greet-empty", errorValue) == @["ok", ""]
+  doAssert judge("c-greet", errorValue) == @["ok", ""]
   var empty = scalar(emptyCell())
   let none = judge("c-greet", empty)
-  doAssert none == @["FAIL", "row 1, column 1: got Empty, want \"hello, Jörg\""], $none
+  doAssert none == @["FAIL", "row 1, column 1: got Empty, want #VALUE!"], $none
   var list = row(@[stringCell("Double()"), numberCell(0.25), numberCell(0.75)])
   doAssert judge("d-list", list) == @["ok", ""]
   clear(list)

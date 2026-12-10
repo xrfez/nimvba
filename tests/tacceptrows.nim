@@ -8,7 +8,8 @@
 ## `ok`; with the `#NUM!` compare removed, g-special's was; with the prefix compare removed,
 ## h-selfcheck's was. With `r`, `specials` or `MyLib.addInts` marked `{.vbaExport.}`, or
 ## `sample` marked `{.vbaFormula.}`, `rows_and_cell_marks_agree` failed; so did it with
-## `c-greet` taken off the refusal list.
+## `c-greet` taken off the refusal list. With `c-greet` expecting greet's text, its planted
+## bad `got` was judged `ok`; with `b-greet`'s call renamed, no row called `greet` from VBA.
 import std/[assertions, json, os, osproc, strutils]
 import nimvba
 import ../examples/acceptance/kit
@@ -103,10 +104,8 @@ let
     Plant(id: "c-scale", good: times3, bad: times3[0 .. 8], says: "shape: got 9 x 4, want 10 x 4"),
     Plant(id: "c-summarize", good: summary, bad: summary[0 .. 0],
       says: "shape: got 1 x 2, want 2 x 2"),
-    Plant(id: "c-greet", good: @[@[t"hello, Jörg"]], bad: @[@[t"hello, J"]],
-      says: "row 1, column 1: got \"hello, J\", want \"hello, Jörg\""),
-    Plant(id: "c-greet-empty", good: @[@[err(valueCode)]], bad: @[@[t"hello, "]],
-      says: "row 1, column 1: got \"hello, \", want #VALUE!"),
+    Plant(id: "c-greet", good: @[@[err(valueCode)]], bad: @[@[t"hello, Jörg"]],
+      says: "row 1, column 1: got \"hello, Jörg\", want #VALUE!"),
     Plant(id: "c-twice", good: times2, bad: @[@[e()]], says: "shape: got 1 x 1, want 10 x 4"),
     Plant(id: "c-r", good: @[@[n(2)]], bad: @[@[err(nameCode)]],
       says: "row 1, column 1: got #NAME?, want 2"),
@@ -347,7 +346,7 @@ block order_and_budgets:
   doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
     "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 48 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
+  doAssert kitRows.len == 47 and kitRows[37].id == "z-special" and kitRows[38].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -361,7 +360,7 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[38]
+  let row = kitRows[37]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -670,8 +669,8 @@ block runner:
   doAssert goldenDiff(text & "x", want).startsWith("line ")
 
 const
-  refusalRows = ["c-greet", "c-greet-empty"]
-    ## The rows that type a VBA-only function into a cell on purpose.
+  refusalRows = [("c-greet", "MyLib.greet(")]
+    ## The rows that type a VBA-only function into a cell on purpose, and the VBA call of it.
   libraries = {"Accept": "examples/acceptance/accept.nim",
     "MyLib": "examples/mylib/mylib.nim", "Gone": "examples/acceptance/side.nim"}
 
@@ -717,7 +716,10 @@ block rows_and_cell_marks_agree:
             found = true
             marked = marked or m.cell
         doAssert found, row.id & " types " & name & ", which no library exports"
-        if row.id in refusalRows:
+        var refused = false
+        for (id, _) in refusalRows:
+          if row.id == id: refused = true
+        if refused:
           doAssert not marked, row.id & ": " & name & " is marked for cells"
         else:
           doAssert marked, row.id & ": " & name & " is not marked for cells"
@@ -725,5 +727,19 @@ block rows_and_cell_marks_agree:
   for m in marks:
     if m.cell:
       doAssert m.name in used, m.name & " is marked for cells and no row types it into a cell"
+  for (id, call) in refusalRows:
+    # The refused row expects `#VALUE!`; the same function called by VBA expects its value.
+    var refusal, fromVba = false
+    for row in kitRows:
+      if row.id == id:
+        let cells = row.expect.cells
+        refusal = row.expect.kind == ekValues and cells.len == 1 and cells[0].len == 1 and
+          cells[0][0].kind == ckError and cells[0][0].errorCode == valueCode
+      for line in row.vba:
+        if call in line and row.expect.kind == ekValues and
+            row.expect.cells[0][0].kind == ckString:
+          fromVba = true
+    doAssert refusal, id & " does not expect #VALUE!"
+    doAssert fromVba, id & ": no row calls " & call & ") from VBA and expects its text"
   doAssert cellCalls("work.Range(\"T1\").Formula2 = \"=S1*2\"").len == 0
   doAssert cellCalls("work.Range(\"F1\").Formula2 = \"=a(b(1))\"") == @["a", "b"]
