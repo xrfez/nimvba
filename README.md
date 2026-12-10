@@ -151,6 +151,9 @@ A `{.vbaExport.}` function typed into a cell raises `<name> cannot be used in a 
 not marked vbaFormula` before the DLL is called. VBA offers no way to tell a cell from the VBA
 function a cell calls, so a call through your own VBA function in a cell is refused too.
 
+A formula cannot change its arguments and must return a value, so `{.vbaFormula.}` on a proc
+with a `var` parameter or with no result is a compile error.
+
 ### Mixed worksheet cells in Nim
 
 `import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds, constructors and

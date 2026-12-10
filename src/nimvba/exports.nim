@@ -445,8 +445,16 @@ proc exportProc(procDef: NimNode; pragma: string; cell: bool): NimNode =
   ## What `{.vbaExport.}` and `{.vbaFormula.}` do, each under its own name in messages;
   ## `cell` says whether a worksheet cell may use the function.
   let sig = parseSignature(procDef, pragma)
+  if cell:
+    for p in sig.params:
+      if p.writeBack:
+        error(pragma & " " & sig.name & ": parameter '" & p.name & "' is var, but a formula " &
+          "cannot change its arguments; use vbaExport", procDef)
+    if not sig.hasResult:
+      error(pragma & " " & sig.name & ": the proc has no result, but a formula must return " &
+        "a value; use vbaExport", procDef)
   var info = exportInfo(procDef, sig)
-  info.cell = cell and sig.hasResult
+  info.cell = cell
   register(procDef, info, pragma)
   result = newStmtList(procDef, checksGuard(procDef, pragma), stub(procDef, sig, info))
 
@@ -502,7 +510,8 @@ macro vbaFormula*(procDef: typed): untyped =
   ## Exports a proc to VBA as a function a worksheet formula may call, and VBA code too.
   ## It differs from `vbaExport` only in that its function does not refuse a call from a
   ## cell: the proc, its stub, the signatures accepted, the refusals and the DLL rules are
-  ## those of `vbaExport`.
+  ## those of `vbaExport`. A formula cannot change its arguments and must return a value, so
+  ## a `var` parameter or a proc with no result is a compile error.
   exportProc(procDef, "{.vbaFormula.}", cell = true)
 
 proc mapSignature(procDef: NimNode): ExportInfo =

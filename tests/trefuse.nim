@@ -24,6 +24,9 @@
 ## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
 ## Saw fail first: while the macro skipped the whole of `writeVbaFiles` for an empty output
 ## name, `keywordName.nim` and `cellName.nim` compiled.
+## Saw fail first: `{.vbaFormula.}` took a `var` parameter and a proc with no result; each
+## of its two guards removed compiles its fixtures (`formulaVar`, `formulaVarCell`,
+## `formulaSub`).
 ## Saw fail first: with a checks guard on the built-in exports (src/nimvba/builtins.nim),
 ## the checks-off fixture `mapChecks.nim` got that module's error first. `nim check` goes
 ## on after an error, so the fixture's own line was in the output too and the case passed;
@@ -83,6 +86,12 @@ proc varScalar(name, param, typ: string; line = 3; source = ""): Case =
     needle: "{.vbaExport.} bad: parameter '" & param & "' has type " & typ &
       ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
       "replaces the caller's Variant")
+
+proc formula(name, signature, why: string; line = 3; top = ""): Case =
+  ## A `{.vbaFormula.}` fixture the pragma refuses.
+  Case(name: name, line: line,
+    source: top & "proc bad" & signature & " {.vbaFormula.} = discard\n",
+    needle: "{.vbaFormula.} bad: " & why)
 
 proc checkOff(name, check, flags: string; line = 3; source = okProc; top = ""): Case =
   ## A DLL fixture whose exported proc `ok` is compiled with `check` off.
@@ -189,6 +198,23 @@ proc main() =
       source: "proc addInts(a: int32) {.vbaExport.} = discard\n" &
         "proc AddInts(a: int64) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case)"),
+    formula("formulaVar", "(a: var seq[float64]): float64", "parameter 'a' is var, but a " &
+      "formula cannot change its arguments"),
+    formula("formulaVarCell", "(c: var Cell): float64", "parameter 'c' is var, but a " &
+      "formula cannot change its arguments", 4, "import nimvba/cell\n"),
+    formula("formulaSub", "(a: int32)", "the proc has no result, but a formula must return " &
+      "a value"),
+    formula("formulaType", "(a: uint32): int32", "parameter 'a' has type uint32; supported: " &
+      supported),
+    Case(name: "formulaKeyword", line: 3, flags: "--app:lib",
+      source: "proc `end`(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} 'end' is a VBA keyword; rename the proc"),
+    Case(name: "formulaPanics", line: 3, flags: "--app:lib --panics:on",
+      source: "proc ok(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} ok: --panics:on, -d:nimPanics or --exceptions:quirky"),
+    Case(name: "formulaChecks", line: 3, flags: "--app:lib --overflowChecks:off",
+      source: "proc ok(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} ok: overflowChecks is off at this proc"),
     mapCase("mapTwo", "(a, b: float64): float64", "takes 2 parameters"),
     mapCase("mapNone", "(): Cell", "takes 0 parameters"),
     mapCase("mapVar", "(c: var Cell): Cell", "parameter 'c' is var, but a per-cell proc " &
