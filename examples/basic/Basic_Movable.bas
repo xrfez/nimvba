@@ -29,7 +29,6 @@ Option Explicit
 Public Sub RunExample()
 #If Win64 Then
     Static dllModule As LongPtr
-    Static nimInitialized As Boolean
     Dim dllPath As String, resolvedPath As String, sum As Long
     Dim exampleSheet As Worksheet, failureMessage As String
 
@@ -45,12 +44,9 @@ Public Sub RunExample()
     RefuseOtherCopies dllPath
 
     ' Keep the loader reference until Excel exits because the Declare calls can cache it.
+    ' A reset or a reopened workbook clears that reference while Excel may still
+    ' have this folder's DLL loaded; loading the same path again is safe.
     If dllModule = 0 Then
-        ' Closing the workbook or resetting VBA can lose the handle while the DLL stays loaded.
-        If GetModuleHandleW(StrPtr(dllPath)) <> 0 Then
-            Err.Raise DemoError, , DllName & " is already loaded. " & _
-                "Quit Excel completely, then reopen this workbook."
-        End If
         dllModule = LoadLibraryExW(StrPtr(dllPath), 0, LoadFromDllFolder Or LoadFromSystem32)
         If dllModule = 0 Then RaiseLoadError dllPath, Err.LastDllError
     End If
@@ -61,12 +57,10 @@ Public Sub RunExample()
     End If
     resolvedPath = LoadedModulePath(dllModule)
 
-    If Not nimInitialized Then
-        NimBridge.nimvbaInit
-        nimInitialized = True
-    End If
+    NimBridge.nimvbaInit
     sum = NimBridge.nimAdd(3, 4)
-    ' Deinit collects garbage and releases COM resources. Nim remains initialized.
+    ' Call cleanup after this run, then keep using the DLL. That is harmless:
+    ' nimvbaDeinit releases COM resources and collects garbage, and the runtime stays up.
     NimBridge.nimvbaDeinit
     On Error GoTo SheetUnavailable
     exampleSheet.Range("C11").Value2 = sum
