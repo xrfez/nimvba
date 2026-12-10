@@ -32,17 +32,17 @@
 ## are not one JSON object, and `--timeout` is unknown. Without `TerminateProcess` the
 ## hanging child keeps the test waiting. With the doubled-quote rule always true, the
 ## defaults `"a"b"` and `"ab""` are accepted.
-## When the child leaves its result and output files inheritable, the suspended cmd.exe
-## that `spawns` starts keeps both temporary files; when the parent passes its own
-## standard output on, that process holds the test's pipe open and the test hangs.
 ## Without the job (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigned before the child
 ## runs), killing the parent of `call hang --timeout 40` leaves the child and its
-## `nvc*` files. With a `validateUtf8` loop as the replacement, a stub that writes
+## `nvc*` files, and the suspended cmd.exe that `spawns` starts holds the test's pipe
+## open, so the test hangs there. With a `validateUtf8` loop as the replacement, a stub that writes
 ## `ok\xff\xfe\x80 mid\xed\xa0\x80 end` does not report `ok??? mid??? end`, and the
 ## tool's output is not UTF-8.
 import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
-from winim/inc/windef import DWORD, FALSE, LPCCH, PROCESS_TERMINATE
-from winim/inc/winbase import CloseHandle, OpenProcess, TerminateProcess
+from winim/inc/windef import DWORD, FALSE, LPCCH, PROCESS_TERMINATE,
+  SYNCHRONIZE
+from winim/inc/winbase import CloseHandle, OpenProcess, TerminateProcess,
+  WaitForSingleObject, WAIT_OBJECT_0
 from winim/inc/winnls import CP_UTF8, MB_ERR_INVALID_CHARS, MultiByteToWideChar
 from winim/inc/tlhelp32 import CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW,
   Process32NextW, TH32CS_SNAPPROCESS
@@ -641,14 +641,15 @@ proc main() =
     doAssert bad.json["output"].getStr == "ok??? mid??? end", $bad.json
     doAssert bad.text.isUtf8, "the output is not UTF-8: " & bad.text.escape
     stub("hang", "--timeout", "3").crashed("no result within 3 s: the command was stopped")
-    # A process the DLL leaves running (Wine starts its debugger so after a crash) must not
-    # keep the temporary files or the tool's output open.
+    # A process the DLL leaves running (Wine starts its debugger so after a crash) ends
+    # with the tool, so it keeps neither the temporary files nor the tool's output open.
     let spawned = stub("spawns")
     doAssert spawned.code == 0 and spawned.json["status"].getInt == 0, $spawned.json
-    defer:
-      let h = OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(spawned.json["result"].getInt))
-      discard TerminateProcess(h, 0)
+    let h = OpenProcess(SYNCHRONIZE, FALSE, DWORD(spawned.json["result"].getInt))
+    if h != 0:
+      let ended = WaitForSingleObject(h, 5000) == WAIT_OBJECT_0
       discard CloseHandle(h)
+      doAssert ended, "the process the DLL started outlived the tool"
     putEnv("TMP", oldTemp[0])
     putEnv("TEMP", oldTemp[1])
     var left: seq[string]

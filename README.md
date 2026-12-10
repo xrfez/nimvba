@@ -294,7 +294,8 @@ nimvbacheck MyLib.dll [--manifest FILE] --bas MyLib.bas [--usage Mine.bas]
 
 Every command runs in a child process of the tool, so the process that reports never
 loads the DLL. The child is in a job that ends when the parent dies, by any means, so
-a killed parent does not leave the child or its temporary files. It prints exactly one
+a killed parent does not leave the child or its temporary files. Every process the DLL
+starts during a command ends when the tool exits. It prints exactly one
 JSON object on standard output, whatever the DLL does, and exits with 0 when all is good,
 1 when a check failed, a call returned a status
 or the DLL crashed or was stopped, and 2 for a usage error or a file that cannot be read.
