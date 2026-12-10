@@ -26,8 +26,11 @@ needed to call them.
   `-d:release` keeps the checks. A nil dereference, a stack overflow and `quit()` still end
   the process; `{.push checks: off.}` in the author's own code is not refused.
 - `src/nimvba/abi.nim`: the stubs' run-time side on Windows: starting the runtime on the
-  first call (one flag in static C data that this module's own initialisation sets, so
-  NimMain runs once whether a stub or DllMain ran it), strict UTF-16/UTF-8 text
+  first call (static C data; an interlocked compare-and-swap so one caller runs NimMain
+  and another first call waits until it has returned; this module's own initialisation
+  claims the started state if it is still idle, so NimMain runs once whether a stub or
+  DllMain ran it). Calls come from the host's one thread (VBA); a call from another
+  thread is not supported beyond not corrupting the start. Also strict UTF-16/UTF-8 text
   conversion and the raw VARIANT writes of results and messages.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: name, parameter names and

@@ -174,8 +174,10 @@ parameters and default values are refused as "not supported yet".
 
 Nothing to call: every `{.vbaExport.}` stub starts the Nim runtime on the first call into
 the DLL, once, also in a DLL built with `--noMain`; a build without `--noMain`, which
-starts it when Windows loads the DLL, is not started again. All calls are meant for
-Excel's main thread, which makes every VBA call into the DLL.
+starts it when Windows loads the DLL, is not started again. Two first calls at the same
+time do not both start it. Calls come from Excel's main thread, which makes every VBA
+call into the DLL. A call from another thread is not supported beyond not corrupting
+that start.
 
 `nimvbaSetup()` still injects the older `nimvbaInit` and `nimvbaDeinit` exports, and the
 module `generateVbaModule` writes still declares them. A DLL whose exports all use

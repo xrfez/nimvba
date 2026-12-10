@@ -13,7 +13,19 @@ type
 
 var calls = 0
 var inits {.noinit.}: int32 # zero before NimMain; NimMain runs the next line once
+
+when defined(raceStart):
+  var duringInit {.noinit.}: int32
+  proc sleepMs(ms: int32) {.importc: "Sleep", dynlib: "kernel32", stdcall.}
+  duringInit = 1
+
 inc inits
+
+when defined(raceStart):
+  # Sleep so the other first call can enter while NimMain is still running.
+  for i in 1 .. 30:
+    sleepMs(1)
+  duringInit = 0
 
 proc echoI16(a: int16): int16 {.vbaExport.} = a
 proc echoI32(a: int32): int32 {.vbaExport.} = a
@@ -37,6 +49,10 @@ proc badText(): string {.vbaExport.} = "a\xffb"
 proc aliases(a: Num; b: Id): Num {.vbaExport.} = a + Num(int64(b))
 proc touch() {.vbaExport.} = inc calls
 proc callCount(): int32 {.vbaExport.} = int32(calls)
-proc initCount(): int32 {.vbaExport.} = inits
+proc initCount(): int32 {.vbaExport.} =
+  when defined(raceStart):
+    if duringInit != 0: 99 else: inits
+  else:
+    inits
 proc addInts(a, b: int32): int32 {.vbaExport.} = a + b
 proc charAt(a: string; b: int32): int32 {.vbaExport.} = int32(ord(a[b]))

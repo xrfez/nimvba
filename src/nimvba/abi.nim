@@ -8,9 +8,12 @@
 ## borrows its arguments and writes `result` in place.
 ##
 ## The stub starts the Nim runtime itself on the first call into the DLL (`startNim`), so a
-## DLL built with `--noMain` needs no start-up call from VBA. It catches every exception,
-## Defects included: after an overflow or an index error the next call works. A nil
-## dereference or a stack overflow in the proc still ends the process.
+## DLL built with `--noMain` needs no start-up call from VBA. Two calls that both arrive
+## before that start has finished do not both run it: one runs `NimMain`, the other waits.
+## Calls come from the host's one thread (VBA). A call from another thread is not supported
+## beyond not corrupting the start. The stub catches every exception, Defects included:
+## after an overflow or an index error the next call works. A nil dereference or a stack
+## overflow in the proc still ends the process.
 
 when defined(windows):
   import winim/inc/[objbase, windef]
@@ -25,18 +28,43 @@ when defined(windows):
     # Declared exactly as the compiler defines it in a DLL's main module, so the C compiler
     # accepts this declaration in the same file as the definition.
 
-  var started {.noinit.}: bool
-    # Static C data, zero before anything runs. This module's own initialisation sets it,
-    # and NimMain runs that initialisation: whether NimMain ran from a stub or from DllMain
-    # (a build without --noMain), it is true afterwards and NimMain never runs twice.
+  # C memory orders. No Nim runtime, and no Windows call: a dynlib load is not safe here.
+  const
+    orderAcquire = 2
+    orderRelease = 3
+    orderAcqRel = 4
+
+  proc atomicCas(p: ptr int32; expected: ptr int32; desired, weak, okOrd, failOrd: int32): int32 {.
+    importc: "__atomic_compare_exchange_n", nodecl.}
+  proc atomicStore(p: ptr int32; value, memorder: int32) {.importc: "__atomic_store_n", nodecl.}
+  proc atomicLoad(p: ptr int32; memorder: int32): int32 {.importc: "__atomic_load_n", nodecl.}
+  proc pauseSpin() {.importc: "__builtin_ia32_pause", nodecl.}
+
+  var startState {.noinit.}: int32
+    # Static C data, zero before anything runs. 0 idle, 1 inside NimMain, 2 NimMain has
+    # returned. This module's own initialisation claims 2 if it is still 0, and NimMain
+    # runs that initialisation: a build without --noMain (DllMain ran NimMain) is not
+    # started again.
 
   proc startNim*() {.inline, raises: [].} =
-    ## Starts the Nim runtime on the first call into the DLL. Not thread-safe: Excel makes
-    ## every VBA call into a DLL on its main thread.
-    if not started:
+    ## Starts the Nim runtime on the first call into the DLL. If two calls both arrive
+    ## before that start has finished, one runs `NimMain` and the other waits until it
+    ## has returned. Calls come from the host's one thread (VBA). A call from another
+    ## thread is not supported beyond not corrupting the start.
+    var expected: int32 = 0
+    discard atomicCas(addr startState, addr expected, 1, 0, orderAcqRel, orderAcquire)
+    if expected == 0:
       NimMain()
+      atomicStore(addr startState, 2, orderRelease)
+    else:
+      while atomicLoad(addr startState, orderAcquire) != 2:
+        pauseSpin()
 
-  started = true
+  proc markStartedIfIdle() {.inline, raises: [].} =
+    var idle: int32 = 0
+    discard atomicCas(addr startState, addr idle, 2, 0, orderRelease, orderAcquire)
+
+  markStartedIfIdle()
 
   type Units = ptr UncheckedArray[uint16]
 

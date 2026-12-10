@@ -3,7 +3,11 @@
 ## Saw fail first: before the stub existed no `<name>_<hash8>` symbol was exported. Writing the
 ## Nim `bool` (1) instead of VT_BOOL's -1 fails `bools`; dropping the unpaired-surrogate or the
 ## odd-length check accepts that text; a lenient result conversion returns U+FFFD for
-## `badText`; dropping the null `result` check crashes `nilResult`.
+## `badText`; dropping the null `result` check crashes `nilResult`. A plain bool for the first
+## call let two `CreateThread` callers of a fresh load both run NimMain (`raceStart`:
+## `NimMain did not finish once: round 1 rc 0 status 0,0 value 2,2`). Dropping the idle
+## claim let a DllMain-started DLL run NimMain again (init count 2). Dropping the wait
+## crashed that race (page fault on execute access to 0).
 import std/[assertions, compilesettings, dynlib, os, strutils, unicode]
 import winim/inc/[objbase, windef]
 import nimvba/[registry, types]
@@ -41,6 +45,8 @@ proc buildFixture(name, flags: string): string {.compileTime.} =
 const
   mainDll = buildFixture("abifixture", "--noMain")
   retypedDll = buildFixture("abiretyped", "-d:retyped")
+  raceDll = buildFixture("abirace", "--noMain -d:raceStart")
+  dllMainDll = buildFixture("abidllmain", "--noMain:off")
 
 type
   Status = int32
@@ -87,6 +93,73 @@ proc expectText(v: var VARIANT; expected: string; context: string) =
   let got = textUnits(v)
   doAssert got == unitsOf(expected), context & ": got " & $got & ", expected " & expected
   doAssert VariantClear(addr v) == 0
+
+{.emit: """
+typedef int (__stdcall *NimvbaFn)(void *);
+typedef int (__stdcall *NimvbaYield)(void);
+typedef void *(__stdcall *NimvbaCreate)(void *, unsigned long long,
+    unsigned long (__stdcall *)(void *), void *, unsigned long, unsigned long *);
+typedef unsigned long (__stdcall *NimvbaWait)(void *, unsigned long);
+typedef int (__stdcall *NimvbaClose)(void *);
+
+typedef struct {
+  NimvbaFn fn;
+  volatile long status;
+  volatile long lVal;
+} NimvbaSlot;
+
+static volatile long nimvbaGate;
+static volatile long nimvbaArrived;
+static NimvbaYield nimvbaYield;
+
+static unsigned long __stdcall nimvbaRaceThread(void *param) {
+  NimvbaSlot *s = (NimvbaSlot *)param;
+  unsigned char raw[16];
+  int i;
+  __sync_fetch_and_add(&nimvbaArrived, 1);
+  while (nimvbaGate == 0)
+    nimvbaYield();
+  for (i = 0; i < 16; ++i)
+    raw[i] = 0;
+  s->status = s->fn(raw);
+  s->lVal = (*(unsigned short *)raw == 3) ? *(long *)(raw + 8) : -1;
+  return 0;
+}
+
+int nimvbaRaceOnce(NimvbaFn fn, NimvbaYield yieldFn, NimvbaCreate createFn,
+    NimvbaWait waitFn, NimvbaClose closeFn, int *aStatus, int *aVal,
+    int *bStatus, int *bVal) {
+  NimvbaSlot a, b;
+  void *ta, *tb;
+  a.fn = fn;
+  a.status = 0;
+  a.lVal = 0;
+  b.fn = fn;
+  b.status = 0;
+  b.lVal = 0;
+  nimvbaYield = yieldFn;
+  nimvbaGate = 0;
+  nimvbaArrived = 0;
+  ta = createFn(0, 0, nimvbaRaceThread, &a, 0, 0);
+  tb = createFn(0, 0, nimvbaRaceThread, &b, 0, 0);
+  if (ta == 0 || tb == 0) return -1;
+  while (nimvbaArrived < 2)
+    nimvbaYield();
+  __sync_fetch_and_add(&nimvbaGate, 1);
+  if (waitFn(ta, 30000) != 0) return -2;
+  if (waitFn(tb, 30000) != 0) return -3;
+  closeFn(ta);
+  closeFn(tb);
+  *aStatus = (int)a.status;
+  *aVal = (int)a.lVal;
+  *bStatus = (int)b.status;
+  *bVal = (int)b.lVal;
+  return 0;
+}
+""".}
+
+proc raceOnce(fn, yieldFn, createFn, waitFn, closeFn: pointer; aStatus, aVal,
+    bStatus, bVal: ptr int32): int32 {.importc: "nimvbaRaceOnce", nodecl.}
 
 proc main() =
   let lib = loadLib(mainDll)
@@ -258,5 +331,52 @@ proc main() =
     unloadLib(retyped)
 
   unloadLib(lib)
+
+  block dllMainStartsOnce:
+    # config.nims turns --noMain on for a DLL. This build turns it off, so DllMain ran
+    # NimMain and the stub must not run it again.
+    let started = loadLib(dllMainDll)
+    doAssert started != nil, "load " & dllMainDll
+    let initCount = load[proc(r: Out): Status {.stdcall.}](started,
+        symbol("initCount", [], [etInt32]))
+    for _ in 1 .. 2:
+      doAssert initCount(addr r) == 0
+      doAssert r.lVal == 1, "a DllMain-started DLL is not started again, got " & $r.lVal
+    unloadLib(started)
+
+  block raceStart:
+    # Two C threads (CreateThread) race the first call of a fresh DLL load. A copy per
+    # round is a new mapping, so static data starts at zero even if an earlier copy stays
+    # loaded. 99 means the call ran while the DLL was still inside NimMain.
+    let dir = getAppFilename().parentDir
+    let src = dir / raceDll
+    doAssert fileExists(src), "race fixture beside the test: " & src
+    let k32 = loadLib("kernel32.dll")
+    doAssert k32 != nil, "kernel32"
+    proc k32sym(name: string): pointer =
+      result = k32.symAddr(name)
+      doAssert result != nil, "kernel32 exports " & name
+    let pYield = k32sym("SwitchToThread")
+    let pCreate = k32sym("CreateThread")
+    let pWait = k32sym("WaitForSingleObject")
+    let pClose = k32sym("CloseHandle")
+    let sym = symbol("initCount", [], [etInt32])
+    const rounds = 24
+    for i in 1 .. rounds:
+      let path = dir / ("abirace" & $i & ".dll")
+      copyFile(src, path)
+      let fresh = loadLib(path)
+      doAssert fresh != nil, "fresh load " & path
+      let fn = fresh.symAddr(sym)
+      doAssert fn != nil, "fresh dll exports " & sym
+      var aStatus, aVal, bStatus, bVal: int32
+      let rc = raceOnce(fn, pYield, pCreate, pWait, pClose, addr aStatus, addr aVal,
+        addr bStatus, addr bVal)
+      let detail = "round " & $i & " rc " & $rc & " status " & $aStatus & "," & $bStatus &
+        " value " & $aVal & "," & $bVal
+      doAssert rc == 0, "race did not finish: " & detail
+      doAssert aStatus == 0 and bStatus == 0, "race call failed: " & detail
+      doAssert aVal == 1 and bVal == 1, "NimMain did not finish once: " & detail
+      unloadLib(fresh)
 
 main()
