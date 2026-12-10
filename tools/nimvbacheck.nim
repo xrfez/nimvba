@@ -629,7 +629,7 @@ proc supervise(): int =
     result = ord(exitUsage)
   elif child.timedOut:
     o = crash("no result within " & $seconds & " s: the command was stopped")
-  elif parsed != nil and parsed.kind == JObject and child.code <= DWORD(exitUsage):
+  elif parsed != nil and parsed.kind == JObject and child.code <= uint32(exitUsage):
     o = parsed
     result = int(child.code)
   elif parsed != nil and parsed.kind == JObject:

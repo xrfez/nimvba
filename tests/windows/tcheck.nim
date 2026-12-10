@@ -27,7 +27,16 @@
 ## lone-surrogate pre-scan `["\\ud800"]` (plain text) is refused; a `writeBack` Long passes
 ## the manifest and expects `ByRef a As Long`.
 ## `@file` is parsed as JSON, not read as a UTF-8 argument file.
-import std/[assertions, compilesettings, json, os, osproc, strutils]
+## With the call in the tool's own process the crash stubs fail: `boom` is "access
+## violation", `oleCrash` "the stub called quit", `raised`, `quitPrinting` and `prints`
+## are not one JSON object, and `--timeout` is unknown. Without `TerminateProcess` the
+## hanging child keeps the test waiting. With the doubled-quote rule always true, the
+## defaults `"a"b"` and `"ab""` are accepted.
+import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
+from winim/inc/windef import DWORD
+from winim/inc/winbase import CloseHandle
+from winim/inc/tlhelp32 import CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW,
+  Process32NextW, TH32CS_SNAPPROCESS
 
 proc parent(path: string): string =
   ## The directory of `path` with either separator: at compile time the os module uses the
@@ -82,6 +91,17 @@ proc run(args: varargs[string]): Outcome =
       raiseAssert "not one JSON object from " & cmd & ":\n" & output
   doAssert j.kind == JObject, cmd & ": " & output
   Outcome(code: code, json: j)
+
+proc toolProcesses(): int =
+  ## How many processes of the tool's executable are running.
+  let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+  var e = PROCESSENTRY32W(dwSize: DWORD(sizeof(PROCESSENTRY32W)))
+  var more = Process32FirstW(snap, addr e) != 0
+  while more:
+    if cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
+      inc result
+    more = Process32NextW(snap, addr e) != 0
+  discard CloseHandle(snap)
 
 proc messages(o: Outcome): string =
   ## Every error message, one per line.
@@ -307,6 +327,19 @@ proc main() =
       "\"vba\": \"String\", \"writeBack\": false, \"default\": \"\"",
       "\"vba\": \"String\", \"writeBack\": false, \"default\": \"\\\"say \\\"\\\"hi\\\"\\\"\\\"\""))
     run(dll, "--manifest", quoted, "call", "greet", "[]").expectResult("\"héllo, say \\\"hi\\\"\"")
+    # A quote inside the literal must be doubled; the closing quote is not half of a pair.
+    for (literal, message) in [("\"x\"\"\"", ""), ("\"a\"b\"", "is not doubled"),
+        ("\"ab\"\"", "is not doubled")]:
+      let path = work / "Literal.json"
+      var m = parseJson(manifestText)
+      m["exports"][0]["params"][0]["default"] = %literal
+      writeFile(path, $m)
+      let o = run(dll, "--manifest", path, "call", "greet", "[]")
+      if message.len == 0:
+        o.expectResult("\"héllo, x\\\"\"")
+      else:
+        o.expectError(1, "greet argument 1 (name): default " & literal & " has a quote that " &
+          message)
     call("nope", "[]").expectError(1, "has no export nope")
     call("greet", "not json").expectError(2, "the arguments are not JSON")
     # std/json refuses a lone surrogate; an escaped backslash before "ud800" is plain text.
@@ -548,23 +581,39 @@ proc main() =
     run(dll, "--usage", usage).expectError(2, "--usage needs --bas")
 
   block callCrash:
-    let manifest = work / "Boom.json"
-    writeFile(manifest,
-      """{"exports":[{"name":"boom","symbol":"boom","form":"sub","params":[]}]}""")
-    let o = run(dll, "--manifest", manifest, "call", "boom")
-    doAssert o.code == 1, "exit " & $o.code & ": " & $o.json
-    doAssert o.json["status"].getStr == "crash", $o.json
-    doAssert "the DLL ended the process before a result: exit code 1" in
-      o.json["error"].getStr, $o.json
-    doAssert "SIGSEGV" in o.json["output"].getStr, $o.json
-    let stopped = work / "Stop.json"
-    writeFile(stopped,
-      """{"exports":[{"name":"stop","symbol":"stop","form":"sub","params":[]}]}""")
-    let q = run(dll, "--manifest", stopped, "call", "stop")
-    doAssert q.code == 1, "exit " & $q.code & ": " & $q.json
-    doAssert q.json["status"].getStr == "crash", $q.json
-    doAssert q.json["error"].getStr ==
-      "the DLL ended the process before a result: exit code 7", $q.json
+    # Each way a stub can end the process, one that prints and one that never returns: one
+    # JSON object each, and afterwards no process of the tool and no temporary file.
+    let temp = work / "temp"
+    createDir(temp)
+    let oldTemp = (getEnv("TMP"), getEnv("TEMP"))
+    putEnv("TMP", temp)
+    putEnv("TEMP", temp)
+    proc stub(name: string; options: varargs[string]): Outcome =
+      let manifest = work / name & ".json"
+      writeFile(manifest, """{"exports":[{"name":"""" & name & """","symbol":"""" & name &
+        """","form":"sub","params":[]}]}""")
+      run(@[dll, "--manifest", manifest] & @options & @["call", name])
+    proc crashed(o: Outcome; error: string; output = "") =
+      doAssert o.code == 1 and o.json["status"].getStr == "crash", $o.json
+      doAssert error in o.json["error"].getStr, $o.json
+      doAssert output in o.json{"output"}.getStr, $o.json
+    stub("boom").crashed("the DLL ended the process before a result: exit code 1", "SIGSEGV")
+    stub("raised").crashed("the DLL ended the process before a result: exit code 0xE06D7363")
+    stub("oleCrash").crashed("the DLL ended the process before a result: exit code")
+    stub("quitPrinting").crashed("the DLL ended the process before a result: exit code 4",
+      "exit proc ran")
+    let p = stub("prints")
+    doAssert p.code == 0 and p.json["status"].getInt == 0 and p.json["result"].getInt == 42,
+      $p.json
+    doAssert p.json["output"].getStr.strip == "noise from stub", $p.json
+    stub("hang", "--timeout", "3").crashed("no result within 3 s: the command was stopped")
+    putEnv("TMP", oldTemp[0])
+    putEnv("TEMP", oldTemp[1])
+    var left: seq[string]
+    for kind, path in walkDir(temp):
+      left.add path
+    doAssert left.len == 0, $left
+    doAssert toolProcesses() == 0
 
   block childOption:
     # `--child` is the tool's own spelling for its child: typed by hand it needs a handle the

@@ -26,8 +26,8 @@ proc touch() {.vbaExport.} = inc touched
 # hand (`VARIANT *` arguments, then `VARIANT *result`), so the checker's Variant arguments
 # and results have a stub to reach. Like a generated stub, each starts the runtime first:
 # the winim procs they call are loaded by it.
-import std/widestrs
-import winim/inc/[objbase, windef]
+import std/[exitprocs, widestrs]
+import winim/inc/[objbase, windef, winbase]
 import nimvba/abi
 
 proc setText(res: ptr VARIANT; text: string) =
@@ -101,9 +101,38 @@ proc boom(): int32 {.exportc, dynlib, stdcall.} =
   {.emit: "*(volatile int*)(void*)1 = 1;".}
   0
 
-proc stop(): int32 {.exportc, dynlib, stdcall.} =
-  ## Calls `quit`: the checker must report that as a crash, not let the process vanish.
-  quit(7)
+proc raised(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Raises a C++-style SEH exception from kernelbase, outside the DLL's own code.
+  startNim()
+  RaiseException(0xE06D7363'i32, 0, 0, nil)
+  0
+
+proc oleCrash(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Status 0 with a bad BSTR: the checker's own read of the result faults inside oleaut32.
+  startNim()
+  res[].bstrVal = cast[BSTR](0x10)
+  res[].vt = VT_BSTR
+  0
+
+proc quitPrinting(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Calls `quit(4)` after adding an exit proc that prints.
+  startNim()
+  addExitProc(proc () = echo "exit proc ran")
+  quit(4)
+
+proc prints(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Prints on standard output, then returns 42.
+  startNim()
+  echo "noise from stub"
+  res[].lVal = 42
+  res[].vt = VT_I4
+  0
+
+proc hang(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Never returns.
+  startNim()
+  while true:
+    Sleep(50)
 
 proc about(res: ptr VARIANT): int32 {.exportc: "nimvba_about", dynlib, stdcall.} =
   ## A support symbol of the library: the generated module declares it, the manifest does

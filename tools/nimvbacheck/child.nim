@@ -15,7 +15,7 @@ type ChildEnd* = object
   started*: bool  ## false when the child could not be started; `error` says why
   error*: DWORD   ## `GetLastError` when it was not started
   timedOut*: bool ## it was stopped at the time limit
-  code*: DWORD    ## its exit code
+  code*: uint32   ## its exit code (an NTSTATUS is above 0x7FFFFFFF)
   text*: string   ## what it wrote to the result file
   output*: string ## what it printed, its first `outputLimit` bytes, as valid UTF-8
 
@@ -80,7 +80,9 @@ proc runChild*(seconds: int): ChildEnd =
       result.timedOut = true
       discard TerminateProcess(pi.hProcess, 1)
       discard WaitForSingleObject(pi.hProcess, 5000)
-    discard GetExitCodeProcess(pi.hProcess, addr result.code)
+    var code: DWORD = 0 # signed in winim
+    discard GetExitCodeProcess(pi.hProcess, addr code)
+    result.code = cast[uint32](code)
     discard CloseHandle(pi.hThread)
     discard CloseHandle(pi.hProcess)
     result.text = readAll(res)
@@ -119,10 +121,10 @@ proc writeResult*(h: HANDLE; text: string) =
       addr wrote, nil) != 0 and wrote > 0:
     at += int(wrote)
 
-func exitText*(code: DWORD): string =
+func exitText*(code: uint32): string =
   ## An exit code as a reader knows it: decimal, or hex for an NTSTATUS.
-  let hex = "0x" & toHex(uint32(code), 8)
-  case uint32(code)
+  let hex = "0x" & toHex(code, 8)
+  case code
   of 0xC0000005'u32: hex & " (access violation)"
   of 0xC00000FD'u32: hex & " (stack overflow)"
   of 0xC0000094'u32: hex & " (integer divide by zero)"
