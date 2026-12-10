@@ -1041,6 +1041,14 @@ proc numberStep(fn: proc (x: float64): float64 {.nimcall.}; c: Cell): Cell {.inl
   let y = fn(x)
   if y != y or y == Inf or y == NegInf: errorCell(ExcelNumError) else: numberCell(y)
 
+template delivering(body: untyped): untyped =
+  # A result that cannot be built or handed over is the call's failure (status 2), not an
+  # argument's: MarshalError means an argument here.
+  try:
+    body
+  except MarshalError as e:
+    raise newException(ValueError, e.msg)
+
 template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
   ## Calls `step` (an expression of the cell `c`) once per cell of `src` and writes a
   ## fresh value of the same shape into the empty `dest`.
@@ -1050,8 +1058,8 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
     raise newException(MarshalError, "the result is not empty")
   var original: array[sizeof(VARIANT), byte]
   copyMem(addr original[0], dest, sizeof(VARIANT))
-  withBorrow(src, view):
-    try:
+  try:
+    withBorrow(src, view):
       if view.rank == 0:
         let c = mapAt(view, 0, 0)
         let made =
@@ -1059,17 +1067,15 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
           except Exception as e:
             e.msg = "the value: " & e.msg
             raise
-        try:
-          putCell(dest, made, 0, 0, false)
-        except MarshalError as e:
-          raise newException(ValueError, e.msg)
+        delivering(putCell(dest, made, 0, 0, false))
       else:
         let rows = if view.rank == 1: 1 else: view.rows
         let cols = view.cols
-        let sa = freshArray(VT_VARIANT, view.rank, rows, cols)
+        let sa = delivering(freshArray(VT_VARIANT, view.rank, rows, cols))
         attachArray(dest, VT_VARIANT, sa)
         if rows > 0 and cols > 0:
-          let slots = cast[ptr UncheckedArray[VARIANT]](lockData(sa))
+          let slots = cast[ptr UncheckedArray[VARIANT]](delivering(lockData(sa)))
+          var filled = false
           try:
             for col in 0 ..< cols:
               for row in 0 ..< rows:
@@ -1079,15 +1085,13 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
                   except Exception as e:
                     e.msg = place(row, col) & ": " & e.msg
                     raise
-                try:
-                  putCell(addr slots[col * rows + row], made, row, col, true)
-                except MarshalError as e:
-                  raise newException(ValueError, e.msg)
+                delivering(putCell(addr slots[col * rows + row], made, row, col, true))
+            filled = true
           finally:
-            discard SafeArrayUnaccessData(sa)
-    except Exception:
-      cleanupResult(dest, original)
-      raise
+            delivering(unlockData(sa, filled))
+  except Exception:
+    cleanupResult(dest, original)
+    raise
 
 proc mapCells*(src, dest: ptr VARIANT; fn: proc (c: Cell): Cell {.nimcall.}) =
   ## Calls `fn` once per cell of the Variant VBA passed (borrowed as by `withBorrow`: a
@@ -1098,8 +1102,9 @@ proc mapCells*(src, dest: ptr VARIANT; fn: proc (c: Cell): Cell {.nimcall.}) =
   ## a `Cell` raises `MarshalError` naming it (an argument error). What `fn` raises,
   ## Defects included, propagates with `row R, column C: ` (or `the value: `) put in
   ## front of its message; a returned cell that cannot be written (text that is not
-  ## valid UTF-8) raises `ValueError` naming the cell. Either way `dest` is left as it
-  ## arrived and the input is unlocked.
+  ## valid UTF-8) raises `ValueError` naming the cell, and so does a result Windows cannot
+  ## allocate, lock or unlock. Either way `dest` is left as it arrived and the input is
+  ## unlocked; an input whose unlock fails raises `MarshalError`.
   mapInto(src, dest, c, fn(c))
 
 proc mapNumbers*(src, dest: ptr VARIANT; fn: proc (x: float64): float64 {.nimcall.}) =
