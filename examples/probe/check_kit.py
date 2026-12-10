@@ -35,6 +35,10 @@ def problems(archive):
             if not path.is_file():
                 continue
             data = path.read_bytes()
+            # guard: zip-digest. The module in the zip is the one that ships, so it is pinned too.
+            changed = module_changed(data) if name == "Probe_Checks.bas" else None
+            if changed:
+                found.append(changed)
             bare = data.replace(b"\r\n", b"")
             # guard: line-ends. The VBA editor imports a file with LF ends wrongly.
             if b"\r\n" not in data or b"\n" in bare or b"\r" in bare:
@@ -254,6 +258,9 @@ def main():
         (planted(README_dot_txt=b"\xc3\xb6\r\n"), "ASCII"),
         (planted(NimProbe_dot_dll=pe_with_ping(0xA300),
                  NimProbeNext_dot_dll=pe_with_ping(0xA300)), "probePing address"),
+        # The zip is what ships, so its own copy of the module is pinned too.
+        (planted(Probe_Checks_dot_bas=module.replace(b"Attribute", b"Attributf", 1)),
+         "changed since it was reviewed"),
     ):
         got = problems(archive)
         if not any(want in problem for problem in got):
