@@ -1,6 +1,8 @@
 ## nimvba makes Nim procedures callable from Excel VBA through a Windows DLL.
 ##
-## Save this Nim code as ``mylib.nim``.
+## `import nimvba` gives an author `{.vbaExport.}`, `{.vbaMap.}` and `Cell`, one worksheet
+## value, with its kinds, constructors and `toNumber`. A complete library and the VBA that
+## calls it are in `examples/mylib/`. In short, save this Nim code as ``mylib.nim``.
 ##
 ## ```nim
 ## import nimvba
@@ -14,13 +16,13 @@
 ## after it.
 ##
 ## ```
-## nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
+## nim c --app:lib -d:release -o:MyLib.dll mylib.nim
 ## ```
 ##
 ## In the Excel VBA editor, import ``MyLib.bas`` using **File > Import File** and keep
 ## ``MyLib.dll`` beside the workbook. Put the following in a separate standard module and
 ## run ``Demo`` once to print ``7`` in the Immediate window. The module finds and loads the
-## DLL, the first call starts the Nim runtime, and a failure is a VBA error.
+## DLL, which starts the Nim runtime, and a failure is a VBA error.
 ##
 ## ```
 ## Sub Demo()

@@ -355,11 +355,13 @@ proc hostileExports(): seq[seq[ExportInfo]] =
     result.add one
   result.add goldenExports()
 
-block readme_does_not_tell_you_to_build_the_removed_examples:
+block readme_names_only_the_examples_there_are:
+  # Saw fail first: with the section that lists the removed examples still in README.md.
   let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
-  doAssert "nimble example_basic" notin readme
-  doAssert "replaced before 1.0" in readme
-  doAssert "examples/worksheet" in readme and "do not build" in readme
+  for gone in ["examples/basic", "examples/arrays", "examples/ranges", "examples/worksheet",
+      "nimble example_basic"]:
+    doAssert gone notin readme, gone
+  doAssert "examples/mylib" in readme
 
 block local_names_do_not_hide:
   for batch in hostileExports():

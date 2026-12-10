@@ -40,6 +40,9 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 
 ## Quick Start
 
+[`examples/mylib/`](examples/mylib/) is a complete library with the VBA that calls it. The
+shortest one goes like this.
+
 ### 1 — Write your DLL source
 
 ```nim
@@ -61,7 +64,7 @@ proc greet*(name: string): string {.vbaExport.} =
 ### 2 — Compile
 
 ```bat
-nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
+nim c --app:lib -d:release -o:MyLib.dll mylib.nim
 ```
 
 This also writes `MyLib.bas` and `MyLib.json` beside the DLL (see
@@ -91,7 +94,9 @@ No start-up call is needed. The same functions can be used in a cell: `=nimAdd(A
 
 ### Mixed worksheet cells in Nim
 
-`import nimvba` brings `Cell` (from `nimvba/cell`, which a pure Nim callback can import alone). Build values with
+`import nimvba` brings `vbaExport`, `vbaMap` and `Cell` with its kinds, constructors and
+`toNumber`, and nothing else. `Cell` comes from `nimvba/cell`, which a pure Nim callback can
+import alone. Build values with
 `emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
 or `errorCell(2042)`. Use `case cell.kind` to select the corresponding field
 (`number`, `boolean`, `text`, or `errorCode`). `ckEmpty` has no payload.
@@ -108,16 +113,9 @@ raise `ValueError`. A value too small to be a float64 rounds to 0. A number that
 is not finite and an error cell also raise `ValueError`.
 See the [mixed callback test](tests/tcell.nim) for an example.
 
-On 64-bit Windows, import `nimvba/worksheet` and call `mapWorksheetCells(addr value, transform)`
-with a nonraising `Cell -> Cell` callback. A scalar yields a scalar. A rectangular Variant
-array yields a one-based array with the same rows and columns. The input stays borrowed,
-and the caller owns the result and releases it with `VariantClear`. An unsupported value,
-including an object anywhere in the input, yields one scalar Excel `#VALUE!` error.
 An export takes and returns `Cell` directly (see [Lists, tables and
 cells](#lists-tables-and-cells)), and `{.vbaMap.}` calls a `Cell` proc once per cell (see
-[Per-cell functions](#per-cell-functions-vbamap)). `examples/worksheet/` used a hand-written
-`exportc` proc for that, but that example does not build with this version. It is replaced
-before 1.0.
+[Per-cell functions](#per-cell-functions-vbamap)).
 
 ---
 
@@ -238,13 +236,7 @@ the start and then runs normally. Built without `--noMain`, Windows starts the r
 the DLL is loaded and such a call runs normally. Calls come from Excel's
 main thread, which makes every VBA call
 into the DLL. A call from another thread is not supported beyond not corrupting that
-start. The older `nimvbaSetup`, `nimvbaInit` and `nimvbaDeinit` (src/nimvba/init.nim) still exist until the old surface is removed; an export needs none of them.
-
-`nimvbaSetup()` still injects the older `nimvbaInit` and `nimvbaDeinit` exports for
-hand-written `exportc` procs. A DLL whose exports all use `{.vbaExport.}` does not need
-them. Do not call `nimvbaInit` after an export has already been called: its own flag does
-not know that the stub started the runtime, and it starts it a second time, which runs
-your module's top-level code again.
+start.
 
 ---
 
@@ -253,17 +245,12 @@ your module's top-level code again.
 ```bat
 nim c ^
   --app:lib ^
-  --noMain ^
   --mm:orc ^
   -d:release ^
   --opt:speed ^
   -o:MyLib.dll ^
   mylib.nim
 ```
-
-That command is what builds a library today. Only `examples/basic` builds a DLL, so it
-has the one nimble example task that works; it writes into `bin/`. The other examples do
-not build with this version.
 
 ### config.nims shortcut
 
@@ -281,34 +268,13 @@ Then: `nim c -d:dll -o:MyLib.dll mylib.nim`
 
 ## Examples
 
-| Example | Description |
-|---|---|
-| [`examples/basic/`](examples/basic/) | Scalar procs; this example is being replaced |
-| [`examples/arrays/`](examples/arrays/) | Array ops: sum, mean, dot product, 2-D transforms |
-| [`examples/ranges/`](examples/ranges/) | Excel range round-trips, statistics, and the worksheet result writer |
-
-Each folder contains:
-- `*.nim` — the Nim DLL source
-- A generated `.bas` declaration module to import into Excel (not in `basic`, see below)
-- `*_Usage.bas` — hand-written VBA demo Subs (not in `basic`, see below)
-
-Only `basic` builds a DLL at present; its `.bas` files and the Excel demo in examples/basic/README.md predate the new export shape and do not work with it until the example is replaced. Arrays and ranges still use the `seq`,
-`VbaVariant` and `VbaString` exports that `{.vbaExport.}` no longer accepts, and
-do not build. `examples/worksheet/` exports through a hand-written `exportc` proc and
-calls `generateVbaModule`, which this version no longer has, so it does not build.
-
-The range example's `WriteResult` clears the anchor cell for scalar `Empty`.
-A rank-two result with known bounds and zero rows raises Excel's native
-`Resize` error before changing any cell. See the
-[worksheet writer example](examples/ranges/README.md) for the Excel checks.
-
-`examples/arrays`, `examples/ranges` and `examples/worksheet` are replaced before 1.0.
-The nimble tasks that compile them do not work; do not run those tasks.
-`examples/worksheet` calls `generateVbaModule`, which this version no longer has, so it
-does not build and does not produce `NimWorksheet.dll`. `tests/native` checks a worksheet
-DLL you pass on the command line; this tree does not build that DLL. A library build
-writes the `.bas` and `.json` beside the DLL. Check this tree with `nim test` (for example
-`nim test tcodegen`).
+[`examples/mylib/`](examples/mylib/) has one proc of each form: scalars, a table of numbers, a
+table of cells with a result of another shape, text, write-back and a per-cell function. It
+holds [`mylib.nim`](examples/mylib/mylib.nim), the VBA that calls it
+([`MyLib_Usage.bas`](examples/mylib/MyLib_Usage.bas)) and a
+[README](examples/mylib/README.md) with the build command and what each line shows. The build
+writes `MyLib.dll`, `MyLib.bas` and `MyLib.json` into `bin/`; none of them is kept in the
+repository.
 
 ---
 
@@ -398,16 +364,16 @@ The tests cover:
 - `tcodegen`: the generated VBA module and manifest against golden files, the name rules,
   and the files a library build writes.
 - `tcell`: standalone worksheet cell values.
-- `tinit`: repeated `nimvbaInit` and `nimvbaDeinit` calls.
-- `tbasic_movable`: required lines in the movable Basic demo's VBA.
+- `tpublic`: what `import nimvba` shows an author, and what it keeps to the library.
 - `tdeps`: the dependency checker.
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.
 - `ttesterwine`: the runner's `## Under Wine` tests.
 - `trunnercli`: the `nim test`, `nim asan` and `nimble test` tasks.
-- `tests/native/`: a C caller that checks the worksheet DLL's ABI.
-- `tworksheet` (`tests/windows/`): the Windows worksheet value adapter and its
-  failure paths, run under Wine on Linux.
+- `trefuse`: the compile-time refusals of export types.
+- `tabi`, `tforms`, `tmylib` (`tests/windows/`): the stubs of built DLLs, called under Wine
+  on Linux; `tmylib` builds the example.
+- `tmarshal_read`, `tmarshal_write` (`tests/windows/`): reading and writing worksheet values.
 
 Testing the DLL from Excel requires Windows.
 
@@ -416,9 +382,10 @@ nim fmt   # Format the library, tests, and tools with nimpretty on Linux
 nim docs  # Build the API reference in htmldocs/
 ```
 
-On Windows, build the basic example with
-`nim c -d:dll -o:bin/NimBasic.dll examples/basic/basic.nim`. With Zig and Bash
-on Linux, `nim winRelease` cross-compiles the same Windows x64 DLL.
+On Windows, build the example with
+`nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim`, or
+`nimble example_mylib`. With Zig and Bash on Linux, `nim winRelease` cross-compiles the same
+Windows x64 DLL.
 
 ---
 
@@ -427,43 +394,38 @@ on Linux, `nim winRelease` cross-compiles the same Windows x64 DLL.
 ```
 nimvba/
 ├── src/
-│   ├── nimvba.nim            # main VBA interop module
+│   ├── nimvba.nim            # what `import nimvba` gives
 │   └── nimvba/
-│       ├── cell.nim           # standalone worksheet cell values
-│       ├── worksheet.nim      # Windows x64 worksheet value adapter
+│       ├── cell.nim          # worksheet cell values
 │       ├── types.nim         # the closed list of export types
 │       ├── abi.nim           # run-time side of the stubs (Windows)
 │       ├── marshal.nim       # reading, writing and mapping worksheet values (Windows)
 │       ├── builtins.nim      # nimvba_about and nimvba_echo (Windows DLL)
-│       ├── variant.nim       # VbaVariant, seq pack/unpack helpers
 │       ├── registry.nim      # compile-time list of exports
 │       ├── exports.nim       # {.vbaExport.} and {.vbaMap.} macros
 │       ├── codegen.nim       # the generated .bas and .json
-│       ├── vbanames.nim      # names the VBA module can hold
-│       └── init.nim          # nimvbaSetup template
+│       └── vbanames.nim      # names the VBA module can hold
 ├── tests/
 │   ├── config.nims           # shared --path switch
 │   ├── ttypes.nim            # type mapping
 │   ├── texports.nim          # export macro and its list
 │   ├── trefuse.nim           # compile-time refusals of export types
+│   ├── tpublic.nim           # what `import nimvba` shows
 │   ├── tcodegen.nim          # generated VBA module and manifest
 │   ├── golden/               # their expected text
 │   ├── tcell.nim             # worksheet cell values
-│   ├── tinit.nim             # repeated init and deinit
-│   ├── tbasic_movable.nim    # movable Basic demo's VBA
 │   ├── tdeps.nim             # dependency checker
 │   ├── tformat.nim           # Nim file formatting
 │   ├── ttester.nim           # tests of the runner
 │   ├── ttesterwine.nim       # runner tests under Wine
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tester.nim            # test runner
-│   ├── native/               # C check of the worksheet DLL ABI
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
-│                             # design's six procs (tmylib), marshalling, worksheet adapter
-├── examples/                 # only basic builds; others are replaced before 1.0
-│   ├── basic/
-│   ├── arrays/
-│   └── ranges/
+│                             # example (tmylib), marshalling
+├── examples/
+│   ├── mylib/                # the example
+│   └── probe/                # probe DLLs and checks for desktop Excel
+├── tools/                    # dependency checker and cross-compiler wrapper
 ├── deps/                     # local dependency checkouts
 ├── atlas.lock                # locked development dependencies
 ├── nim.cfg                   # dependency paths
@@ -582,15 +544,6 @@ reference such as `A1` or `R1C1`, a name the module itself uses (including a nam
 `nim check --app:lib` refuses these too; without `-o` there is no DLL name yet, so the
 rules about the DLL's name (including a procedure named after it, such as `MyLib_Put`)
 wait for the build.
-
-### `generateVbaModule`
-
-`generateVbaModule` is no longer part of the library. A library build writes the VBA
-module and the manifest beside the DLL, as described above. The compile-time list those
-files are rendered from is `vbaExports` in `nimvba/registry`: each export's name, symbol,
-doc comment, parameters and result.
-
----
 
 ## Dependencies
 
