@@ -557,8 +557,10 @@ the build.
 `RunAcceptance`, whatever that sheet is named, as a table (Row, Result, Detail; numbers
 with 17 significant digits) and one line counting each result. The first line names the
 sheets read. It exits with 0 only when every row reads `ok` or `fact`; `--work` also
-prints the second sheet. Nim finds the task only for a workbook inside the project
-folder, such as `dist/`.
+prints the second sheet. A returned workbook on any path, including one outside this
+folder, is read with `python3 -B examples/acceptance/results.py <path> [--work]`.
+`nim acceptanceRead` is that same reading for a workbook inside the project folder,
+such as `dist/`.
 
 ---
 
