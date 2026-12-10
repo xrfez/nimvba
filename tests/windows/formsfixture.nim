@@ -2,6 +2,7 @@
 ## checks. `tforms` finds each stub through the manifest written beside the DLL.
 import std/strutils
 import nimvba/[cell, exports]
+import formsmore
 
 type
   Id = distinct int64

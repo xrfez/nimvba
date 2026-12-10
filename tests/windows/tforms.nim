@@ -16,7 +16,9 @@
 ## `#VALUE!` in its cell fails `worksheet_arithmetic` (`doubled(addr g, addr r) == 0`).
 ## Text parameters (abi.nim) and text cells (marshal.nim) share one converter: breaking its
 ## surrogate pairs fails `one_text_conversion` for both.
-import std/[assertions, json, strutils]
+## Before the built-in exports, `built_in_exports` failed with "the DLL exports
+## nimvba_about".
+import std/[assertions, dynlib, json, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/cell
 import formhelp
@@ -24,6 +26,8 @@ import formhelp
 const
   formsDll = buildFixture("formsfixture.nim", "formsfixture", "--noMain")
   formsManifest = staticRead(outDir & "/formsfixture.json")
+  formsModule = staticRead(outDir & "/formsfixture.bas")
+  debugDll = buildFixture("formsmore.nim", "formsdebug", "--skipParentCfg --noMain")
 
 type
   One = proc (a: ptr VARIANT; r: Out): Status {.stdcall.}
@@ -528,3 +532,55 @@ block one_text_conversion:
   SysFreeString(ok)
   clear(badCell)
   clear(good)
+
+block built_in_exports:
+  # Every DLL carries `nimvba_about` and `nimvba_echo`, once however many modules export
+  # (this one has two), and neither is in the manifest.
+  for e in f.manifest["exports"]:
+    doAssert not e["name"].getStr.startsWith("nimvba"), e["name"].getStr
+  doAssert f.entry("fromSecond")["symbol"].getStr.startsWith("fromSecond_")
+  let about = cast[NoArg](f.lib.symAddr("nimvba_about"))
+  doAssert about != nil, "the DLL exports nimvba_about"
+  doAssert about(addr r) == 0
+  let text = textOf(r)
+  clear(r)
+  doAssert text.startsWith("built ") and text.endsWith(", nimvba 0.2.0, Nim " & NimVersion &
+    ", release"), text
+  let stamp = text["built ".len ..< text.find(',')]
+  doAssert stamp.len == "2026-12-10 12:00:00".len and stamp[4] == '-' and stamp[10] == ' ' and
+    stamp[13] == ':', stamp
+  doAssert "nimvba_" notin formsModule, "a built-in export in the VBA module"
+  let debug = loadLib(debugDll)
+  doAssert debug != nil
+  let debugAbout = cast[NoArg](debug.symAddr("nimvba_about"))
+  doAssert debugAbout != nil and debugAbout(addr r) == 0
+  doAssert textOf(r).endsWith(", debug"), textOf(r)
+  clear(r)
+  let echo = cast[One](f.lib.symAddr("nimvba_echo"))
+  doAssert echo != nil, "the DLL exports nimvba_echo"
+  let cells = @[@[stringCell("a\0b"), errorCell(naError), emptyCell()],
+    @[booleanCell(false), numberCell(-0.0), stringCell("Jörg 😀")]]
+  var g = grid(cells, lo = 0)
+  keeps(g, "echo of a table"):
+    doAssert echo(addr g, addr r) == 0
+  doAssert dims(r) == @[2, 3] and sameCells(cellsOf(r), cells)
+  clear(r)
+  clear(g)
+  var l = row(@[numberCell(1), stringCell("x")])
+  doAssert echo(addr l, addr r) == 0
+  doAssert dims(r) == @[2] and sameCells(cellsOf(r), @[@[numberCell(1), stringCell("x")]])
+  clear(r)
+  clear(l)
+  var s = scalar(errorCell(naError))
+  doAssert echo(addr s, addr r) == 0
+  doAssert r.vt == VT_ERROR and r.scode == naError
+  clear(r)
+  var e = row(@[emptyCell()])
+  var data: pointer
+  doAssert SafeArrayAccessData(e.parray, addr data) == 0
+  cast[ptr UncheckedArray[VARIANT]](data)[0].vt = VT_NULL
+  doAssert SafeArrayUnaccessData(e.parray) == 0
+  keeps(e, "echo refused"):
+    expectFail(echo(addr e, addr r), r, 1, "nimvba_echo: value: row 1, column 1 holds " &
+      "Null, expected a number, text, a Boolean, an error or Empty")
+  clear(e)

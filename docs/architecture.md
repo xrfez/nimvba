@@ -45,6 +45,12 @@ calls them.
   VARIANT writes of scalar results and messages; text goes through marshal.nim's
   `decodeUtf16` and `toBstr`, the library's one UTF-16/UTF-8 conversion (strict, the same
   on every platform; `toBstr` is lenient only for a failure message).
+- `src/nimvba/builtins.nim`: the two exports every DLL carries for its self-check, with
+  fixed names and the one stub shape: `nimvba_about(result)` gives `built <date> <time>,
+  nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` an
+  exact copy of `value` in its shape (marshal.nim's `mapCells` with a proc returning its
+  cell). They are compiled with this module, so once per DLL however many modules export,
+  and are not in the export list, the manifest or the VBA module.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
   name, resolved type, shape, write-back and default, and the result's type and shape),

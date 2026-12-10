@@ -165,31 +165,6 @@ Any other type is a compile error at the proc's line that names the parameter (o
 `Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` on a scalar
 or text parameter is refused with what `var` supports.
 
-### Per-cell functions: `{.vbaMap.}`
-
-```nim
-proc twice*(c: Cell): Cell {.vbaMap.} =
-  if c.kind == ckNumber: numberCell(c.number * 2) else: c
-```
-
-A `{.vbaMap.}` proc is `(c: Cell): Cell` or `(x: float64): float64`; any other signature,
-`var` included, is a compile error showing these two. VBA passes one value, a row or a table
-(a Range's `Value2` too) and gets the same shape back: the proc is called once per cell and
-the input is not copied, so it is the form for very big ranges. The `float64` form follows
-worksheet arithmetic, as `=A1*2` does: Empty is 0, a Boolean 1 or 0, text a number only
-when it is a plain decimal number; an error cell passes through unchanged, a cell that is
-not a number becomes `#VALUE!` and a result that is not finite `#NUM!`, in that cell only.
-A raise inside the proc fails the whole call with `<proc>: row R, column C: <message>`.
-
-### Default values
-
-A literal default on a number, `bool` or `string` parameter (`factor = 2.0`, `name = "x"`,
-`flag = true`) makes the parameter `Optional` in VBA, with the same value; the DLL always
-receives a value. A default on a list, table, `Cell` or `var` parameter, a default that is
-not a literal (a constant's name, a call), a whole number beyond 2^53, a number that is not
-finite, text that is not printable ASCII, and a parameter without a default after one with
-a default are compile errors at the proc's line.
-
 ### Lists, tables and cells
 
 A `seq[T]`, `seq[seq[T]]` or `Cell` parameter is declared `ByRef As Variant`: the caller
@@ -221,6 +196,31 @@ have several `var` parameters: every new value is built and checked before the f
 variable changes, so either all change or none. A typed array (`Dim a() As Double`)
 takes a new value only of its own element type; otherwise the error says to declare the
 variable `As Variant`. A fixed-size array (`Dim a(1 To 3)`) cannot be replaced.
+
+### Default values
+
+A literal default on a number, `bool` or `string` parameter (`factor = 2.0`, `name = "x"`,
+`flag = true`) makes the parameter `Optional` in VBA, with the same value; the DLL always
+receives a value. A default on a list, table, `Cell` or `var` parameter, a default that is
+not a literal (a constant's name, a call), a whole number beyond 2^53, a number that is not
+finite, text that is not printable ASCII, and a parameter without a default after one with
+a default are compile errors at the proc's line.
+
+### Per-cell functions: `{.vbaMap.}`
+
+```nim
+proc twice*(c: Cell): Cell {.vbaMap.} =
+  if c.kind == ckNumber: numberCell(c.number * 2) else: c
+```
+
+A `{.vbaMap.}` proc is `(c: Cell): Cell` or `(x: float64): float64`; any other signature,
+`var` included, is a compile error showing these two. VBA passes one value, a row or a table
+(a Range's `Value2` too) and gets the same shape back: the proc is called once per cell and
+the input is not copied, so it is the form for very big ranges. The `float64` form follows
+worksheet arithmetic, as `=A1*2` does: Empty is 0, a Boolean 1 or 0, text a number only
+when it is a plain decimal number; an error cell passes through unchanged, a cell that is
+not a number becomes `#VALUE!` and a result that is not finite `#NUM!`, in that cell only.
+A raise inside the proc fails the whole call with `<proc>: row R, column C: <message>`.
 
 ---
 
@@ -432,9 +432,11 @@ nimvba/
 │       ├── worksheet.nim      # Windows x64 worksheet value adapter
 │       ├── types.nim         # the closed list of export types
 │       ├── abi.nim           # run-time side of the stubs (Windows)
+│       ├── marshal.nim       # reading, writing and mapping worksheet values (Windows)
+│       ├── builtins.nim      # nimvba_about and nimvba_echo (Windows DLL)
 │       ├── variant.nim       # VbaVariant, seq pack/unpack helpers
 │       ├── registry.nim      # compile-time list of exports
-│       ├── exports.nim       # {.vbaExport.} macro
+│       ├── exports.nim       # {.vbaExport.} and {.vbaMap.} macros
 │       ├── codegen.nim       # the generated .bas and .json
 │       ├── vbanames.nim      # names the VBA module can hold
 │       └── init.nim          # nimvbaSetup template
@@ -455,7 +457,8 @@ nimvba/
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tester.nim            # test runner
 │   ├── native/               # C check of the worksheet DLL ABI
-│   └── windows/              # Under Wine: worksheet adapter, stub ABI (tabi)
+│   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
+│                             # design's six procs (tmylib), marshalling, worksheet adapter
 ├── examples/                 # only basic builds; others are replaced before 1.0
 │   ├── basic/
 │   ├── arrays/
@@ -527,6 +530,14 @@ the DLL is loaded and such a call runs normally.
 the name, each parameter's name, resolved type, shape, write-back and default, and the
 result's type and shape. Changing any of those changes the symbol, so a declaration
 written for the old signature no longer binds. An alias of the same base type does not.
+
+### The built-in exports
+
+Every nimvba DLL also exports `nimvba_about` and `nimvba_echo`, with these fixed names and the
+stub shape above, for a self-check: `nimvba_about(result)` gives `built <date> <time>,
+nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` returns
+an exact copy of any value a function can take, cell by cell, in its shape. They are not in
+the VBA module or the manifest.
 
 ### The generated files
 

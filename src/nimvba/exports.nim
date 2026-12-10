@@ -15,7 +15,7 @@ import std/[macros, options, strutils]
 import nimvba/[cell, codegen, registry, types]
 when defined(windows):
   import winim/inc/objbase
-  import nimvba/[abi, marshal]
+  import nimvba/[abi, builtins, marshal]
 
 type
   Param = object
