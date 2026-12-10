@@ -162,13 +162,6 @@ proc hang(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   while true:
     Sleep(50)
 
-proc about(res: ptr VARIANT): int32 {.exportc: "nimvba_about", dynlib, stdcall.} =
-  ## A support symbol of the library: the generated module declares it, the manifest does
-  ## not list it.
-  discard startNim()
-  setText(res, "CheckLib")
-  0
-
 proc negate(values, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Write-back: replaces a number with its negation.
   discard startNim()
