@@ -26,6 +26,7 @@ type
     code*: string
 
   TokenKind* = enum
+    ## What a `Token` is; it says how to read the token's `text`.
     tkWord   ## an identifier or keyword, with its type suffix (`Left$`)
     tkText   ## a string literal; `text` is its content with `""` undone
     tkNumber

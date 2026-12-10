@@ -268,6 +268,10 @@ proc floatJson(x: float64): JsonNode =
   else: %x
 
 proc toJson*(v: ptr VARIANT): JsonNode
+  ## The JSON of the Variant at `v`, which stays as it is: nothing is cleared, freed or
+  ## converted in place, and a by-reference Variant is followed. A one- or two-dimensional
+  ## array becomes an array, or an array of rows, an error cell `{"error": code}`, and a
+  ## type with no JSON form `{"vartype": n}`.
 
 proc scalarJson(vt: VARTYPE; p: pointer): JsonNode =
   ## The JSON of a value of type `vt` stored at `p`.
@@ -313,7 +317,6 @@ proc arrayJson(a: ptr SAFEARRAY; vt: VARTYPE): JsonNode =
       result.add row
 
 proc toJson*(v: ptr VARIANT): JsonNode =
-  ## The JSON of the Variant at `v`, which stays as it is.
   let vt = v[].vt
   let base = VARTYPE(vt.uint16 and not (VT_ARRAY.uint16 or VT_BYREF.uint16))
   if (vt and VT_ARRAY) != 0:
