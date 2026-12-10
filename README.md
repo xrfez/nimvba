@@ -17,6 +17,9 @@ Excel is slow for heavy computation.  VBA is faster but still interpreted.
 Nim compiles to native machine code and is called directly from VBA via a
 standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed**.
 
+**Scope:** the generated module is for Excel, 64-bit desktop Excel on Windows
+([Limitations](#limitations)).
+
 ---
 
 ## Why nimvba?
@@ -924,6 +927,9 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   included, and returns status 2 or 3 with its message. What Nim has no check for (a nil
   dereference, a stack overflow, `quit()`) gives a wrong result or ends Excel.
 - **64-bit Office required** for `LongLong` parameters.
+- **Excel only** — the generated module is for 64-bit desktop Excel on Windows. The DLL
+  itself uses only value types every VBA host shares, and other Office programs are planned
+  for 2.0. Power BI and Office on the web have no VBA.
 
 ---
 
