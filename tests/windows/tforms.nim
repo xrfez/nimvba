@@ -11,8 +11,8 @@
 ## (status 1) fails `result_failures` ("status 1, expected 2"). Before write-back, `var`
 ## parameters were refused; committing each replacement right after preparing it changes
 ## the first variable before the second is refused (`the first of two: the Variant
-## changed`).
-import std/[assertions, strutils]
+## changed`). Before defaults, `scaleBy` (`factor = 2.0`) was refused.
+import std/[assertions, json, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/cell
 import formhelp
@@ -370,3 +370,23 @@ block several_write_backs:
   clear(a)
   clear(c)
   clear(typed)
+
+block defaults:
+  # The stub always receives a value; the default is recorded for the VBA module.
+  let scaleBy = load[proc (a: ptr VARIANT; b: float64; r: Out): Status {.stdcall.}](f,
+    "scaleBy")
+  var v = numberGrid(@[@[1.0, -2.0]])
+  keeps(v, "scaleBy reads its input"):
+    doAssert scaleBy(addr v, 3.0, addr r) == 0
+  doAssert sameCells(cellsOf(r), @[@[numberCell(3), numberCell(-6)]])
+  clear(r)
+  clear(v)
+  var got: seq[string]
+  for p in f.entry("scaleBy")["params"]:
+    got.add p["default"].getStr
+  doAssert got == @["", "2"], $got
+  got = @[]
+  for p in f.entry("defaults")["params"]:
+    got.add p["default"].getStr
+  doAssert got == @["\"say \"\"hi\"\"\"", "True", "-3", "0.1", "1E+300", "255",
+    "9007199254740992", "1.5", "False"], $got

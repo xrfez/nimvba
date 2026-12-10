@@ -161,8 +161,16 @@ Any other type is a compile error at the proc's line that names the parameter (o
 "result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
 `ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
 `Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` on a scalar
-or text parameter is refused with what `var` supports. Default values are refused as "not
-supported yet".
+or text parameter is refused with what `var` supports.
+
+### Default values
+
+A literal default on a number, `bool` or `string` parameter (`factor = 2.0`, `name = "x"`,
+`flag = true`) makes the parameter `Optional` in VBA, with the same value; the DLL always
+receives a value. A default on a list, table, `Cell` or `var` parameter, a default that is
+not a literal (a constant's name, a call), a whole number beyond 2^53, a number that is not
+finite, text that is not printable ASCII, and a parameter without a default after one with
+a default are compile errors at the proc's line.
 
 ### Lists, tables and cells
 

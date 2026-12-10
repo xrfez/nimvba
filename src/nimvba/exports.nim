@@ -5,11 +5,13 @@
 ## must resolve to `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`, `float`,
 ## `bool` or `string`, or the proc has no result. A parameter or the result may also be a
 ## `Cell`, a list `seq[T]` or a table `seq[seq[T]]` of those types or of `Cell`; such a
-## parameter may be `var`, and the call then replaces the caller's Variant with its new value. An alias or a `distinct`
+## parameter may be `var`, and the call then replaces the caller's Variant with its new value.
+## A literal default on a number, `bool` or `string` parameter is recorded as a VBA literal
+## (the parameter is `Optional` in VBA); any other default is a compile error. An alias or a `distinct`
 ## type of one of these resolves to its base. Anything else is a compile error at the proc's
 ## line that names the parameter (or "result"), its type and the supported list.
 
-import std/[macros, options]
+import std/[macros, options, strutils]
 import nimvba/[cell, codegen, registry, types]
 when defined(windows):
   import winim/inc/objbase
@@ -24,6 +26,7 @@ type
     shape: ValueShape
     retype: bool      ## a `distinct` type was followed to `kind`: the stub converts
     writeBack: bool
+    default: string   ## the default as a VBA literal, "" when there is none
 
   Signature = object
     name: string
@@ -125,6 +128,53 @@ proc checksGuard(procDef: NimNode): NimNode =
       newCall(bindSym"not", newCall(bindSym"compileOption", newLit(check))),
       nnkPragma.newTree(newColonExpr(ident"error", newLit(message))))
 
+const exactWhole = 9007199254740992'i64 # 2^53: beyond it a VBA number literal is rounded
+
+proc vbaLiteral(procDef: NimNode; what: string; kind: ExportType; value: NimNode): string =
+  ## The VBA literal of the literal default `value` of a `kind` parameter; anything else is
+  ## a compile error at the proc's line.
+  proc refuseDefault(why: string) =
+    error("{.vbaExport.} " & $procDef.name & ": " & what & " has the default " & value.repr &
+      ": " & why, procDef)
+  var n = value
+  while n.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and n.len == 2:
+    n = n[1]
+  case n.kind
+  of nnkIntLit..nnkUInt64Lit:
+    if kind in {etFloat32, etFloat64}:
+      result = $n.intVal
+    elif kind in {etInt64, etInt} and (n.intVal > exactWhole or n.intVal < -exactWhole):
+      refuseDefault("VBA has no exact literal for a whole number beyond 2^53")
+    elif kind notin {etInt16, etInt32, etInt64, etInt, etUInt8}:
+      refuseDefault("a default must be a literal of the parameter's type")
+    else:
+      result = $n.intVal
+  of nnkFloatLit..nnkFloat64Lit:
+    let x = n.floatVal
+    if x != x or x == Inf or x == NegInf:
+      refuseDefault("VBA has no literal for a number that is not finite")
+    result = if kind == etFloat32: $float32(x) else: $x
+    if result.endsWith(".0"):
+      result.setLen(result.len - 2)
+    result = result.replace("e", "E")
+  of nnkStrLit..nnkTripleStrLit:
+    result = "\""
+    for ch in n.strVal:
+      if ch notin {' ' .. '~'}:
+        refuseDefault("a text default must be printable ASCII, as the VBA module is")
+      if ch == '"':
+        result.add "\"\""
+      else:
+        result.add ch
+    result.add "\""
+  of nnkIdent, nnkSym:
+    if kind == etBool and n.strVal in ["true", "false"]:
+      result = if n.strVal == "true": "True" else: "False"
+    else:
+      refuseDefault("a default must be a literal: a number, true, false or a string")
+  else:
+    refuseDefault("a default must be a literal: a number, true, false or a string")
+
 proc parseParam(procDef: NimNode; sym, defs: NimNode): Param =
   ## One parameter, checked; a refusal stops the compile.
   let what = "parameter '" & $sym & "'"
@@ -140,11 +190,14 @@ proc parseParam(procDef: NimNode; sym, defs: NimNode): Param =
     error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & written &
       ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
       "replaces the caller's Variant", procDef)
+  var default = ""
   if defs[^1].kind != nnkEmpty:
-    error("{.vbaExport.} " & $procDef.name & ": " & what &
-      " has a default value: not supported yet", procDef)
+    if writeBack or c.get.shape notin {vsScalar, vsText}:
+      error("{.vbaExport.} " & $procDef.name & ": " & what & " has a default value: a " &
+        "default is supported only on a number, bool or string parameter", procDef)
+    default = vbaLiteral(procDef, what, c.get.kind, defs[^1])
   Param(name: $sym, written: written, typeNode: t, kind: c.get.kind, shape: c.get.shape,
-    retype: c.get.retype, writeBack: writeBack)
+    retype: c.get.retype, writeBack: writeBack, default: default)
 
 proc parseSignature(procDef: NimNode): Signature =
   ## Reads and checks the exported proc's signature; a refusal stops the compile.
@@ -155,10 +208,18 @@ proc parseSignature(procDef: NimNode): Signature =
   if realGeneric(procDef):
     error("{.vbaExport.} " & result.name & ": a generic proc cannot be exported", procDef)
   let formals = procDef.params
+  var optional = ""
   for i in 1 ..< formals.len:
     let defs = formals[i]
     for j in 0 ..< defs.len - 2:
-      result.params.add parseParam(procDef, defs[j], defs)
+      let p = parseParam(procDef, defs[j], defs)
+      if p.default.len > 0:
+        optional = p.name
+      elif optional.len > 0:
+        error("{.vbaExport.} " & result.name & ": parameter '" & p.name & "' has no default " &
+          "value but follows '" & optional & "', which has one; VBA's Optional parameters " &
+          "come last", procDef)
+      result.params.add p
   let ret = formals[0]
   if ret.kind != nnkEmpty and ret.typeKind != ntyVoid:
     let c = crossing(ret)
@@ -267,7 +328,7 @@ proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
     form: if sig.hasResult: efFunction else: efSub)
   for p in sig.params:
     result.params.add ExportParam(name: p.name, nimType: p.written, kind: p.kind,
-      shape: p.shape, writeBack: p.writeBack)
+      shape: p.shape, writeBack: p.writeBack, default: p.default)
   if sig.hasResult:
     result.resultNimType = sig.resultType.repr
     result.resultKind = sig.resultKind

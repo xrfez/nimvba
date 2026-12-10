@@ -110,3 +110,12 @@ proc takeAll(a: var seq[float64]): int32 {.vbaExport.} =
 
 proc raggedBack(a: var seq[seq[float64]]) {.vbaExport.} =
   a.add @[1.0, 2.0, 3.0]
+
+proc scaleBy(values: seq[seq[float64]]; factor = 2.0): seq[seq[float64]] {.vbaExport.} =
+  result = values
+  for row in result.mitems:
+    for x in row.mitems: x *= factor
+
+proc defaults(a = "say \"hi\""; b = true; c: int16 = -3; d: float32 = 0.1; e = 1e300;
+    f: uint8 = 255; g = 9007199254740992'i64; h = 1.5; i = false): string {.vbaExport.} =
+  a & " " & $b & " " & $c & " " & $d & " " & $e & " " & $f & " " & $g & " " & $h & " " & $i
