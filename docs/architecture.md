@@ -182,8 +182,10 @@ writes its JSON object to that inherited delete-on-close temporary file while it
 standard output and error go to a second one. The parent never loads the DLL; it prints
 the child's object (with what the child printed as `output`), or one
 `{"status":"crash",...}` object when the child ended
-without one or ran past `--timeout` (then `TerminateProcess`). There is no exception
-handler or hook in the tool: whatever ends the child, the parent still reports. The
+without one or ran past `--timeout` (then `TerminateProcess`). The tool's only handler
+is `onUnhandledException`, in the parent and in the child, for its own defects (one JSON
+object, exit 2); it is not a catcher for the DLL. Whatever ends the child, the parent
+still reports. The
 parent keeps its own standard output from the child, and the child makes the two files
 non-inheritable before it loads the DLL, so a process the DLL starts (Wine starts its
 debugger after an unhandled exception, whatever the error mode) cannot keep them open.
