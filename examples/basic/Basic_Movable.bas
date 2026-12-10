@@ -132,7 +132,7 @@ Private Sub RefuseOtherCopies(ByVal dllPath As String)
         If K32EnumProcessModules(CurrentProcess, modules(0), count * HandleBytes, _
                                  requiredBytes) = 0 Then
             Err.Raise DemoError, , "Excel could not check which DLLs are loaded. " & _
-                "Quit Excel completely and try again."
+                "Run the macro again."
         End If
         count = requiredBytes \ HandleBytes
     Loop While count > UBound(modules) + 1
@@ -155,7 +155,7 @@ Private Function LoadedModulePath(ByVal moduleHandle As LongPtr) As String
     length = GetModuleFileNameW(moduleHandle, StrPtr(pathBuffer), Len(pathBuffer))
     If length = 0 Or length >= Len(pathBuffer) Then
         Err.Raise DemoError, , "Excel could not read a loaded DLL's path. " & _
-            "Quit Excel completely and try again."
+            "Run the macro again."
     End If
     LoadedModulePath = Left$(pathBuffer, length)
 End Function
