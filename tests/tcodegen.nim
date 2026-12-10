@@ -201,7 +201,25 @@ func nameProblem(text: string): string =
   var moduleNames, declares, parameters: seq[string]
   var procs: seq[VbaProc]
   var inProc = false
+  var depth = 0
+  var skipElse = false
+  var skipAt = 0
   for line in logicalLines(text):
+    if line.startsWith("#If"):
+      inc depth
+      continue
+    if line.startsWith("#Else") and not line.startsWith("#ElseIf"):
+      skipElse = true
+      skipAt = depth
+      continue
+    if line.startsWith("#End If"):
+      if skipElse and depth == skipAt:
+        skipElse = false
+      if depth > 0:
+        dec depth
+      continue
+    if skipElse:
+      continue
     if line.len == 0 or line[0] == '\'' or line.startsWith("Attribute ") or line[0] == '#':
       continue
     if line.startsWith("End Sub") or line.startsWith("End Function"):
@@ -294,6 +312,100 @@ block local_names_do_not_hide:
     assertClean(batch[0].name, renderBas("MyLib", batch))
     assertClean(batch[0].name & " direct", renderBas("MyLib", batch, passResult = true))
 
+func conditionalBranch(text, head: string; wantElse: bool): string =
+  ## The body of the first `#If` line starting with `head`, or of its `#Else`.
+  ## Nested `#If` blocks stay in the branch that contains them.
+  var depth = 0
+  var target = 0
+  var capturing = false
+  for raw in text.splitLines:
+    let line = raw.strip
+    if line.startsWith("#If"):
+      inc depth
+      if target == 0 and line.startsWith(head):
+        target = depth
+        capturing = not wantElse
+    elif line.startsWith("#Else") and not line.startsWith("#ElseIf") and depth == target:
+      capturing = wantElse
+    elif line.startsWith("#End If"):
+      if depth == target:
+        break
+      if depth > 0:
+        dec depth
+    elif capturing:
+      if result.len > 0:
+        result.add "\n"
+      result.add line
+
+func publicProcNames(text: string): seq[string] =
+  for line in logicalLines(text):
+    if line.startsWith("Public Function ") or line.startsWith("Public Sub "):
+      result.add procStart(line)
+
+func elseProblem(text: string): string =
+  ## "" when the `#Else` of `#If Win64` is only Variant stubs that raise 20001, with no
+  ## `LongLong`, `LongPtr`, `PtrSafe` or `Declare`, and the same public names as `#If`.
+  let win = conditionalBranch(text, "#If Win64", false)
+  let other = conditionalBranch(text, "#If Win64", true)
+  if other.len == 0:
+    return "no #Else for #If Win64"
+  for banned in ["LongLong", "LongPtr", "PtrSafe", "Declare"]:
+    if banned in other:
+      return "#Else contains " & banned
+  let message = "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
+  if message notin other:
+    return "missing 20001 text"
+  let want = publicProcNames(win)
+  if want.len == 0:
+    return "no public procedure under #If Win64"
+  var name = ""
+  var signature = ""
+  var body: seq[string] = @[]
+  var seen: seq[string]
+  for line in logicalLines(other):
+    if line.startsWith("Public Function ") or line.startsWith("Public Sub "):
+      name = procStart(line)
+      signature = line
+      body = @[]
+      for kind in [" As Long", " As Double", " As String", " As Integer", " As Single",
+          " As Boolean", " As Range", " As Byte"]:
+        if kind in line:
+          return name & " stub is not all Variant"
+      if "(" in line and "()" notin line and "As Variant" notin line:
+        return name & " stub parameter is not Variant"
+      if line.startsWith("Public Function ") and not line.endsWith("As Variant"):
+        return name & " stub result is not Variant"
+    elif line.startsWith("End Function") or line.startsWith("End Sub"):
+      var statements: seq[string]
+      for statement in body:
+        if statement.len > 0 and statement[0] != '\'':
+          statements.add statement
+      if statements.len != 1 or not statements[0].startsWith("Err.Raise 20001,") or
+          message notin statements[0]:
+        return name & " does not only raise 20001"
+      seen.add name
+      name = ""
+    elif name.len > 0:
+      body.add line
+  if seen.len != want.len:
+    return "public names differ: " & $seen.len & " stubs, " & $want.len & " procedures"
+  for procName in want:
+    var found = false
+    for got in seen:
+      if sameName(got, procName):
+        found = true
+    if not found:
+      return procName & " has no 32-bit stub"
+  if "Optional" notin other:
+    return "Optional was dropped"
+  ""
+
+block thirty_two_bit_excel_raises_20001:
+  ## Saw fail first: the only `#Else` is the self-check bit label, so this fails with
+  ## `missing 20001 text`.
+  let problem = elseProblem(renderBas("MyLib", goldenExports()))
+  doAssert problem.len == 0, problem
+
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
 
@@ -312,7 +424,7 @@ block bind_messages_are_the_failure_table:
       "\". Close Excel, or keep one copy.\"",
       "\"MyLib.bas does not match MyLib.dll (\" & names & \" changed or \"",
       "Import the MyLib.bas built with this DLL.",
-      "Err.Raise 20002, \"MyLib\", StaleText(", "#If Not Win64 Then"]:
+      "Err.Raise 20002, \"MyLib\", StaleText(", "#If Win64 Then", "#Else"]:
     doAssert needle in text, needle
 
 block web_address_is_looked_up_in_the_onedrive_folders:

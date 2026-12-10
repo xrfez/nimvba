@@ -463,7 +463,11 @@ every `{.vbaExport.}` proc, with CRLF line ends and ASCII text. A non-ASCII char
 a doc comment is `?` in the module and a `\uXXXX` escape in the manifest.
 
 `MyLib.bas` is a VBA module named `MyLib`: private `Declare`s of the stubs and a public
-`Function` or `Sub` per export, carrying its doc comment. On first use it loads
+`Function` or `Sub` per export, carrying its doc comment. Those, and the helpers, are
+under `#If Win64`. The `#Else` repeats each public name, including `MyLib_Put`,
+`MyLib_Unload` and `MyLib_SelfCheck`, as a `Variant` stub that only raises 20001, so
+32-bit Excel compiles the module and every public call fails with the text below. On
+first use the 64-bit procedures load
 `MyLib.dll` from the workbook's folder; for a workbook opened from OneDrive or SharePoint
 (its folder is a web address) it looks under the local OneDrive folders at the same path.
 It raises these VBA errors, with source `MyLib`:
