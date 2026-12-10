@@ -641,8 +641,7 @@ nimvba/
 ├── examples/
 │   ├── acceptance/           # the Excel acceptance kit (nim acceptanceKit)
 │   ├── acceptance/book/      # writes an .xlsm with VBA modules; reads values back
-│   ├── mylib/                # the example
-│   └── probe/                # probe DLLs and checks for desktop Excel
+│   └── mylib/                # the example
 ├── tools/                    # dependency checker and cross-compiler wrapper
 │   ├── nimvbacheck.nim       # checks a DLL without Excel (Windows program)
 │   └── nimvbacheck/          # its PE, manifest and conversion modules

@@ -17,14 +17,10 @@ import nimvba/[cell, registry, selfcheck, types, vbanames]
 
 const
   NimvbaVersion* = "0.2.0" ## the version the generated files name
-  PassResultVariable* = false
-    ## How a wrapper gets a Variant result: false (always valid VBA) lets the stub fill a
-    ## local that is then assigned to the function's result, at the cost of one copy of an
-    ## array; true passes the function's own result variable to the `Declare`.
 
-  WrapWidth = 100 # preferred length of a generated line
-  MaxLineLen = 1023 # VBA's limit
-  MaxContinuations = 24 # VBA's limit for one logical line
+  WrapWidth = 100          # preferred length of a generated line
+  MaxLineLen = 1023        # VBA's limit
+  MaxContinuations = 24    # VBA's limit for one logical line
 
 # ---------------------------------------------------------------------------
 # Lines
@@ -201,7 +197,7 @@ func refusalLines(e: ExportInfo; module: string): seq[string] =
         " cannot be used in a cell: it is not marked vbaFormula\"",
       "    End If"]
 
-func wrapperLines(e: ExportInfo; module: string; passResult: bool): seq[string]
+func wrapperLines(e: ExportInfo; module: string): seq[string]
     {.raises: [ValueError].} =
   var params, names, objects: seq[string]
   var variants: seq[int]
@@ -213,8 +209,7 @@ func wrapperLines(e: ExportInfo; module: string; passResult: bool): seq[string]
   let kind = if e.form == efSub: "Sub" else: "Function"
   let tail = if e.form == efSub: ")" else: ") As " & resultType(e)
   let reads = variants.filterIt(not e.params[it].writeBack)
-  let direct = passResult and e.form != efSub and resultType(e) == "Variant"
-  let res = if direct: e.name else: freeName("r")
+  let res = freeName("r")
   let held = freeName("held")
 
   result = commentLines(e.doc)
@@ -222,8 +217,7 @@ func wrapperLines(e: ExportInfo; module: string; passResult: bool): seq[string]
   result.add refusalLines(e, module)
   if reads.len == 1 and variants.len == 1:
     result.add "    Dim " & held & " As Variant"
-  if not direct:
-    result.add "    Dim " & res & " As Variant"
+  result.add "    Dim " & res & " As Variant"
   result.add "    If Not ready Then Bind"
   for i in variants:
     let p = e.params[i]
@@ -245,7 +239,7 @@ func wrapperLines(e: ExportInfo; module: string; passResult: bool): seq[string]
     result.add statement("    If nvc_" & e.name & "(", args, ") <> 0 Then " & failCall(e, res))
   else:
     result.add checkedCall(e, "    ", "If", names, res)
-  if e.form != efSub and not direct:
+  if e.form != efSub:
     result.add "    " & e.name & " = " & res
   result.add "End " & kind
   if reads.len > 0 and variants.len > 1:
@@ -595,8 +589,7 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo]): seq[string]
     ["ByRef anchor As Variant", "ByRef value As Variant"])
   result.add publicStub(module, "Sub", module & "_Unload", [])
 
-func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
-    passResult = PassResultVariable): string =
+func renderBas*(name: string; exports: openArray[ExportInfo]; source = ""): string =
   ## The text of the VBA module `<name>` for `<name>.dll`, ASCII with CRLF line ends.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
   ## outside ASCII is written as `?`. Raises `ValueError` for a line VBA cannot hold.
@@ -626,7 +619,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   lines.add [
     "Private ready As Boolean"]
   for e in exports:
-    lines.add wrapperLines(e, name, passResult)
+    lines.add wrapperLines(e, name)
   lines.add bindLines(name, exports)
   lines.add messageLines(name)
   lines.add oneDriveLines(name)

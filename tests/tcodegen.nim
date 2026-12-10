@@ -422,7 +422,6 @@ block no_declared_name_is_reserved:
 block local_names_do_not_hide:
   for batch in hostileExports():
     assertClean(batch[0].name, renderBas("MyLib", batch))
-    assertClean(batch[0].name & " direct", renderBas("MyLib", batch, passResult = true))
 
 # ---------------------------------------------------------------------------
 # Blocks left open
@@ -607,9 +606,8 @@ block every_module_closes_its_blocks:
   var batches = hostileExports()
   batches.add scalars
   for batch in batches:
-    for passResult in [false, true]:
-      let problem = blockProblem(renderBas("MyLib", batch, passResult = passResult))
-      doAssert problem.len == 0, batch[0].name & ", passResult " & $passResult & ": " & problem
+    let problem = blockProblem(renderBas("MyLib", batch))
+    doAssert problem.len == 0, batch[0].name & ": " & problem
 
 func conditionalBranch(text, head: string; wantElse: bool): string =
   ## The body of the first `#If` line starting with `head`, or of its `#Else`.
@@ -707,10 +705,6 @@ block thirty_two_bit_excel_raises_20001:
 
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
-
-block passing_the_result_variable:
-  let direct = renderBas("MyLib", goldenExports(), "mylib.nim", passResult = true)
-  checkGolden("MyLibDirect.bas", direct)
 
 block another_copy_is_the_bound_file:
   ## Saw fail first: comparing paths with SameFile, this fails with
