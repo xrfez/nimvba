@@ -22,6 +22,15 @@ proc total(src: ptr VARIANT): float64 =
 discard total(nil)
 """
 
+const twoViews = """
+proc both(src: ptr VARIANT): float64 =
+  withBorrow(src, view):
+    result = numberAt(view, 0, 0)
+  withBorrow(src, view):
+    result += numberAt(view, 0, 0)
+discard both(nil)
+"""
+
 const escapes = [
   ("copy", """
 var kept: Borrow
@@ -55,7 +64,14 @@ proc leak(src: ptr VARIANT): Borrow =
   withBorrow(src, view):
     result = ensureMove(view)
 discard leak(nil)
-""", "cannot move")]
+""", "cannot move"),
+  ("after", """
+proc after(src: ptr VARIANT) =
+  withBorrow(src, view):
+    discard numberAt(view, 0, 0)
+  discard numberAt(view, 0, 0)
+after(nil)
+""", "undeclared identifier: 'view'")]
 
 proc compileFixture(dir, name, body: string): tuple[output: string, exitCode: int] =
   let root = currentSourcePath().parentDir.parentDir
@@ -73,6 +89,8 @@ proc main() =
   try:
     let ok = compileFixture(dir, "allowed", allowed)
     doAssert ok.exitCode == 0, ok.output
+    let named = compileFixture(dir, "twoViews", twoViews)
+    doAssert named.exitCode == 0, named.output
     for (name, body, expected) in escapes:
       let bad = compileFixture(dir, name, body)
       doAssert bad.exitCode != 0, name & " compiled: a view left its block"

@@ -256,17 +256,20 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   ## .. code-block:: nim
   ##   withBorrow(arg, view):
   ##     total = read[seq[seq[float64]]](view)
-  block:
+  # One try is the scope: break and return leave the caller, and the view
+  # is undeclared after this statement. locked is set before the body, so a
+  # raise from attach leaves it nil (Nim #26725).
+  var locked: ptr SAFEARRAY = nil
+  try:
     var viewStorage = default(Borrow)
-    let locked = attach(viewStorage, src)
+    locked = attach(viewStorage, src)
     # Reached through a pointer, the view is never a local's last read, so
-    # every copy or move of it out of the block is a compile error.
+    # every copy or move of it out of the statement is a compile error.
     let viewAddr = addr viewStorage
     template name(): var Borrow {.used.} = viewAddr[]
-    try:
-      body
-    finally:
-      release(locked)
+    body
+  finally:
+    release(locked)
 
 proc openVariant(start: ptr VARIANT; row, col: int): Elem =
   if start == nil:

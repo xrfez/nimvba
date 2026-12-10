@@ -831,6 +831,20 @@ block leavesUnlocked:
     doAssert input.parray.cLocks == 0
   clear(input)
 
+block breakLeavesLoop:
+  # Fails when withBorrow's block captures break: the body then runs 6 times
+  # and the caller's loop does not stop.
+  var input = vector(1, 0, VT_R8)
+  var visits = 0
+  for i in 0 ..< 6:
+    withBorrow(addr input, view):
+      inc visits
+      if i == 1:
+        break
+  doAssert visits == 2, "break visited " & $visits & ", not 2"
+  doAssert input.parray.cLocks == 0, "locked after break"
+  clear(input)
+
 block noData:
   # Fails when a lock that yields no data raises without unlocking first.
   var sa: ptr SAFEARRAY
