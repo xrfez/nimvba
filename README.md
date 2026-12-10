@@ -193,7 +193,8 @@ the variable, runs the proc on its own copy, builds the new value and only then 
 old one and moves the new one in. When the proc raises (a Defect included) or the new value
 cannot be built or stored, the call fails and the variable is exactly as it was. A proc may
 have several `var` parameters: every new value is built and checked before the first
-variable changes, so either all change or none. A typed array (`Dim a() As Double`)
+variable changes, so either all change or none. When the same VBA variable is passed for
+two write-back parameters, the last one written wins. A typed array (`Dim a() As Double`)
 takes a new value only of its own element type; otherwise the error says to declare the
 variable `As Variant`. A fixed-size array (`Dim a(1 To 3)`) cannot be replaced.
 
@@ -502,9 +503,9 @@ BSTR's UTF-16 data (`StrPtr`), converted strictly to UTF-8. `result` arrives Emp
 | Status | Meaning | `result` holds |
 |---|---|---|
 | 0 | success | the value (Empty for a proc with no result) |
-| 1 | an argument could not be read (text that is not valid UTF-16) | `<proc>: <message>` |
-| 2 | the proc raised a `CatchableError`, or returned text that is not valid UTF-8 | `<proc>: <message>` |
-| 3 | the proc raised a Defect, or, built with `--noMain`, was called by the starting thread while the library starts | `<proc>: <message>` |
+| 1 | an argument could not be used (invalid UTF-16 text; a cell of the wrong kind, `<proc>: <parameter>: row R, column C holds ...`; a shape the parameter cannot take) | `<proc>: <message>` |
+| 2 | the proc raised an ordinary error, or its result or a write-back could not be delivered (a ragged table, a whole number too large for a cell, invalid UTF-8 text, a typed VBA array that cannot hold the new value) | `<proc>: <message>` |
+| 3 | a bug Nim detected, or, built with `--noMain`, the starting thread called while the library starts | `<proc>: <message>` |
 
 The stub starts the Nim runtime on the first call and reports every exception that
 reaches it: a `CatchableError` as status 2, a Defect (an overflow, a division by zero, an

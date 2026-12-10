@@ -27,11 +27,14 @@ when defined(windows):
 
   const
     StatusOk* = 0'i32          ## `result` holds the value (Empty for a proc with no result)
-    StatusBadArgument* = 1'i32 ## an argument could not be read; `result` holds the message
-    StatusRaised* = 2'i32      ## the proc raised a `CatchableError`; `result` holds the message
-    StatusDefect* = 3'i32      ## the proc raised a Defect, or, built with `--noMain`, was
-                               ## called by the starting thread while the library starts;
+    StatusBadArgument* = 1'i32 ## an argument could not be used (invalid UTF-16; a cell of
+                               ## the wrong kind; a shape the parameter cannot take);
                                ## `result` holds the message
+    StatusRaised* = 2'i32      ## the proc raised an ordinary error, or a result or write-back
+                               ## could not be delivered; `result` holds the message
+    StatusDefect* = 3'i32      ## a bug Nim detected, or, built with `--noMain`, the starting
+                               ## thread called while the library starts; `result` holds the
+                               ## message
 
   proc NimMain() {.importc, cdecl, codegenDecl: "N_LIB_EXPORT N_CDECL($1, $2)$3".}
     # Declared exactly as the compiler defines it in a DLL's main module, so the C compiler

@@ -349,8 +349,9 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
   ## starts the runtime (status 3 with `--noMain` when the call comes from the thread that
   ## is starting it; without `--noMain` that call runs normally),
-  ## reads the arguments (status 1 on failure), calls the proc and writes its result (status
-  ## 2 when it raises a `CatchableError`, 3 for a Defect). A list, table or `Cell` is read
+  ## reads the arguments (status 1 when one could not be used), calls the proc and writes its
+  ## result or write-back (status 2 when that fails or the proc raises, 3 for a bug Nim
+  ## detected). A list, table or `Cell` is read
   ## with marshal.nim's `read`, which borrows the caller's Variant and never changes it.
   when defined(windows):
     let output = genSym(nskParam, "result")
@@ -454,12 +455,14 @@ macro vbaExport*(procDef: typed): untyped =
   ## parameter is `var`: after the proc returns, the new value of every `var` parameter is
   ## built and checked (`prepare`) before the first is swapped in (`commit`), so a raise, a
   ## Defect or a refused replacement (status 2, `<parameter>: <message>`) leaves every
-  ## caller variable as it was. The stub
-  ## returns 0 with the value in `result`, 1 when an argument cannot be read (text that is not
-  ## valid UTF-16; a cell, named `<parameter>: row R, column C`, that does not fit the element
-  ## type), 2 when the proc raises a `CatchableError` or its result cannot be written (text
-  ## that is not valid UTF-8; for a list, table or `Cell`, marshal.nim's `write`: a ragged
-  ## table, an inexact `int64`), and 3 when it raises a Defect
+  ## caller variable as it was. When the same VBA variable is passed for two write-back
+  ## parameters, the last one written wins. The stub
+  ## returns 0 with the value in `result`, 1 when an argument could not be used (invalid
+  ## UTF-16 text; a cell of the wrong kind, `<proc>: <parameter>: row R, column C holds ...`;
+  ## a shape the parameter cannot take), 2 when the proc raised an ordinary error, or its
+  ## result or a write-back could not be delivered (a ragged table, a whole number too large
+  ## for a cell, invalid UTF-8 text, a typed VBA array that cannot hold the new value), and
+  ## 3 when Nim detected a bug
   ## (an overflow, an index out of bounds, a failed assert); on failure `result` holds the
   ## text `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no
   ## start-up call is needed. Built with `--noMain`, a call that the starting thread itself

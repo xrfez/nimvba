@@ -20,10 +20,14 @@ calls them.
   `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
   text as a pointer to a BSTR's UTF-16 data, a list, table or `Cell` as a pointer to the
   caller's Variant, read with marshal.nim's `read` (an argument error names the parameter
-  before marshal.nim's `row R, column C holds ...`). Status 0 leaves the value in `result`; 1 (an
-  argument could not be read), 2 (the proc raised a `CatchableError`) and 3 (a Defect)
-  leave `<proc>: <message>` there. Building a DLL (`--app:lib`) is a compile error at the
-  exported proc in two cases. A Defect could not reach the stub (`--panics:on`,
+  before marshal.nim's `row R, column C holds ...`). Status 0 leaves the value in `result`.
+  Status 1 is an argument that could not be used: invalid UTF-16 text, a cell of the wrong
+  kind (`<proc>: <parameter>: row R, column C holds ...`), or a shape the parameter cannot
+  take. Status 2 is the proc raising an ordinary error, or a result or write-back that could
+  not be delivered (a ragged table, a whole number too large for a cell, invalid UTF-8 text,
+  a typed VBA array that cannot hold the new value). Status 3 is a bug Nim detected. On
+  failure `result` holds `<proc>: <message>`. Building a DLL (`--app:lib`) is a
+  compile error at the exported proc in two cases. A Defect could not reach the stub (`--panics:on`,
   `-d:nimPanics`, `--exceptions:quirky`): the switches are global, so the macro tests
   them itself. Or `overflowChecks`, `boundChecks`, `rangeChecks`, `objChecks`,
   `fieldChecks` or `assertions` is off at that proc: the macro emits a
@@ -156,7 +160,8 @@ with the cell's place put in front of its message; a cell that cannot be read ra
 `prepare` (build the replacement and check the caller's Variant can take it,
 changing nothing) followed by `commit` (free the old value, move the new one in).
 A stub with several write-back parameters prepares each before the first commit,
-so a refusal of any leaves every caller variable as it was (D42).
+so a refusal of any leaves every caller variable as it was (D42). When the same VBA
+variable is passed for two write-back parameters, the last one written wins.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
