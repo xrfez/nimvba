@@ -156,6 +156,95 @@ def name_problems(text):
     return problems
 
 
+
+def procedures(text):
+    """Each procedure's body as logical lines."""
+    body = None
+    for line_no, code in logical_lines(text):
+        if re.match(SCOPE + r"(?:static\s+)?(?:sub|function|property)\b", code, re.I):
+            body = []
+        elif re.match(r"end\s+(?:sub|function|property)\b", code, re.I):
+            if body is not None:
+                yield body
+            body = None
+        elif body is not None:
+            body.append((line_no, code.lower()))
+
+
+def handler_problems(text):
+    """`On Error` reachable from a handler label before a Resume or Exit.
+
+    VBA does not trap a second error while a handler is active.
+    """
+    problems = set()
+    for body in procedures(text):
+        labels, depths, depth = {}, [], 0
+        for i, (_, code) in enumerate(body):
+            label = re.match(r"(\w+):(?!=)", code)
+            if label:
+                labels[label.group(1)] = i
+            if re.match(r"(end if|next\b|loop\b|wend\b|end select|end with)", code):
+                depth -= 1
+            depths.append(depth)
+            if re.match(r"(if\b.*\bthen$|for\b|do\b|while\b|select case\b|with\b)", code):
+                depth += 1
+        todo = [labels[m.group(1)] for _, code in body
+                for m in re.finditer(r"on error goto (\w+)", code) if m.group(1) in labels]
+        seen = set()
+        while todo:
+            i = todo.pop()
+            if i in seen or i >= len(body):
+                continue
+            seen.add(i)
+            line_no, code = body[i]
+            # guard: active-handler. Re-arming inside a handler does not trap.
+            if re.search(r"\bon error\b", code):
+                problems.add(f"line {line_no} On Error inside an active handler")
+            if depths[i] == 0 and re.match(r"(resume\b|exit (sub|function|property)$)", code):
+                continue
+            jumps = [labels[m] for m in re.findall(r"\bgoto (\w+)", code) if m in labels]
+            if depths[i] == 0 and code.startswith("goto "):
+                todo += jumps
+            else:
+                todo += jumps + [i + 1]
+    return sorted(problems)
+
+
+def strptr_problems(text):
+    """StrPtr of anything but a variable points into a temporary."""
+    constants = {name.lower() for kind, name, _ in declared_names(text) if kind == "Const"}
+    problems = []
+    for line_no, code in logical_lines(text):
+        for m in re.finditer(r"\bstrptr\(((?:[^()]|\([^()]*\))*)\)", code, re.I):
+            arg = m.group(1).strip().lower()
+            if arg == "vbnullstring":
+                continue
+            # guard: strptr. An expression or a Const is copied into a temporary.
+            if not re.fullmatch(r"\w+", arg) or arg in constants:
+                problems.append(f"line {line_no} StrPtr of a temporary: {m.group(0)}")
+    return problems
+
+
+def row_problems(text):
+    """The rows listed up front are exactly the rows the module writes."""
+    body = re.search(r"Function RowNames\(\) As String(.*?)End Function", text, re.S)
+    if not body:
+        return ["RowNames is missing"]
+    listed = [name for name in "".join(re.findall(r'"([^"]*)"', body.group(1))).split("|") if name]
+    written = set(re.findall(
+        r'\b(?:Note|ProbeTextRow|ProbeVarRow|ProbeSpecialCell \d,)\s+"([^"]+)"', text))
+    problems = [f"row {name} is listed twice" for name in set(listed) if listed.count(name) > 1]
+    for name in sorted(written):
+        # guard: unlisted-row. A row not listed up front could go missing unseen.
+        if name not in listed:
+            problems.append(f"row {name} is written but not listed")
+    for name in listed:
+        # guard: unwritten-row. A listed row nothing writes always reads NOT RUN.
+        if name not in written:
+            problems.append(f"row {name} is listed but never written")
+    return problems
+
+
 # Planted defects: each checker must report the text beside its snippet.
 PLANTED = [
     (name_problems, "Private Sub ProbeX()\nEnd Sub\nPrivate Declare PtrSafe Function probeX "
@@ -169,6 +258,16 @@ PLANTED = [
      "local Len is a VBA reserved word"),
     (name_problems, "Private Sub Note()\nEnd Sub\nPrivate Sub S(ByVal note As String)\nEnd Sub",
      "parameter note shadows"),
+    (handler_problems, "Sub S()\n    On Error GoTo A\n    f\n    Exit Sub\nA:\n    On Error GoTo B\n"
+     "    f\n    Exit Sub\nB:\n    f\nEnd Sub", "line 6 On Error inside an active handler"),
+    (handler_problems, "Sub S()\n    On Error GoTo A\n    f\n    Exit Sub\nA:\n    GoTo C\nC:\n"
+     "    On Error Resume Next\nEnd Sub", "line 8 On Error inside an active handler"),
+    (strptr_problems, "x = f(StrPtr(CStr(v)))", "StrPtr of a temporary"),
+    (strptr_problems, 'Const Dll As String = "a"\nx = f(StrPtr(Dll))', "StrPtr of a temporary"),
+    (row_problems, 'Function RowNames() As String\n    RowNames = "a"\nEnd Function\n'
+     'Note "a", "", ""\nNote "b", "", ""', "row b is written but not listed"),
+    (row_problems, 'Function RowNames() As String\n    RowNames = "a|c"\nEnd Function\n'
+     'Note "a", "", ""', "row c is listed but never written"),
 ]
 
 
@@ -299,8 +398,9 @@ def main():
         fail("Option Explicit is missing")
     if "Public Sub RunProbes(" not in text:
         fail("Public Sub RunProbes is missing")
-    for problem in name_problems(text):
-        fail(problem)
+    for check in (name_problems, handler_problems, strptr_problems, row_problems):
+        for problem in check(text):
+            fail(problem)
     if not NIM.is_file() or not DLL.is_file():
         fail("probe.nim or NimProbe.dll is missing; build the DLL first")
         print("FAILED", fails)

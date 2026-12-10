@@ -9,7 +9,8 @@ Private Const MissingDll As String = "NimProbeMissing.dll"
 Private Const ProbeStatusFail As Long = 2
 
 Private report As Worksheet
-Private nextRow As Long
+Private rowCount As Long
+Private writeFailure As String
 
 Private Declare PtrSafe Function LoadLibraryW Lib "kernel32" (ByVal lpLibFileName As LongPtr) As LongPtr
 Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
@@ -30,13 +31,13 @@ Private Declare PtrSafe Function probePingMissing Lib "NimProbeMissing.dll" (ByR
 
 Public Sub RunProbes()
     Dim updating As Boolean
+    Dim reason As String
+    updating = Application.ScreenUpdating
+    writeFailure = ""
     On Error GoTo Boom
     Set report = ActiveSheet
-    updating = Application.ScreenUpdating
     Application.ScreenUpdating = False
-    report.Range("A1:C400").ClearContents
-    nextRow = 1
-    Note "Probe", "Result", "Detail"
+    StartTable
     GroupA
     GroupB
     GroupC
@@ -49,21 +50,102 @@ Public Sub RunProbes()
     GroupI
     Application.ScreenUpdating = updating
     GroupJ
+    Note "runner", "ok", "every group returned"
+    NotRun "", "its group returned without writing it"
+    ReportWriteFailure
     Exit Sub
 Boom:
-    Note "runner", "ERROR " & Err.Number & " " & Err.Description, "unhandled in RunProbes"
-    Application.ScreenUpdating = True
+    reason = ErrorText()
+    Resume Stopped
+Stopped:
+    On Error Resume Next
+    NotRun "", "runner stopped: " & reason
+    Note "runner", reason, "unhandled in RunProbes"
+    Application.ScreenUpdating = updating
+    ReportWriteFailure
 End Sub
 
+' Every row the table can hold. Each is written as NOT RUN before any probe.
+Private Function RowNames() As String
+    Dim names As String
+    names = "A excel-version|A excel-bitness|A workbook-path|A workbook-fullname|"
+    names = names & "A onedrive|A onedrive-commercial|A onedrive-consumer|A dll-at-path|"
+    names = names & "A dll-at-onedrive|A dll-at-onedrive-commercial|A dll-at-onedrive-consumer|"
+    names = names & "B load-absolute|B bare-declare|B missing-dll|B missing-export|"
+    names = names & "C result-byref|C local-variant|"
+    names = names & "D text-hello|D text-jorg|D text-surrogate|D text-nul|D text-empty|"
+    names = names & "D text-null|D text-out|"
+    names = names & "E scratch|E value2-cell|E value2-row|E value2-column|E value2-rect|"
+    names = names & "E double-1d|E double-2d|E variant-holds-double|E array-function|"
+    names = names & "E empty|E range-object|E error-value|E error-value2|E date-value|"
+    names = names & "E date-value2|E currency-value|E currency-value2|"
+    names = names & "F double-grid|F variant-grid|F int64|F nan|F inf|F neginf|"
+    names = names & "F zero-row-resize|F zero-row-assign|"
+    names = names & "G raise-20003|"
+    names = names & "H udf-range|H udf-raise|H udf-array|H udf-10000|"
+    names = names & "I byref-result|I local-assign|I range-value2|"
+    names = names & "J about-to-unload|J after-unload|"
+    names = names & "runner"
+    RowNames = names
+End Function
+
+Private Sub StartTable()
+    Dim names() As String
+    Dim i As Long
+    report.Range("A1:C400").ClearContents
+    report.Range("A1:C400").NumberFormat = "@"
+    report.Range("A1").Value = "Probe"
+    report.Range("B1").Value = "Result"
+    report.Range("C1").Value = "Detail"
+    names = Split(RowNames(), "|")
+    rowCount = 1
+    For i = LBound(names) To UBound(names)
+        rowCount = rowCount + 1
+        report.Cells(rowCount, 1).Value = names(i)
+        report.Cells(rowCount, 2).Value = "NOT RUN"
+        report.Cells(rowCount, 3).Value = "not reached"
+    Next i
+End Sub
+
+Private Function RowOf(ByVal probe As String) As Long
+    Dim i As Long
+    For i = 2 To rowCount
+        If report.Cells(i, 1).Value = probe Then
+            RowOf = i
+            Exit Function
+        End If
+    Next i
+    rowCount = rowCount + 1
+    report.Cells(rowCount, 1).Value = probe
+    RowOf = rowCount
+End Function
+
 Private Sub Note(ByVal probe As String, ByVal result As String, ByVal detail As String)
+    Dim i As Long
     On Error Resume Next
-    report.Cells(nextRow, 1).NumberFormat = "@"
-    report.Cells(nextRow, 2).NumberFormat = "@"
-    report.Cells(nextRow, 3).NumberFormat = "@"
-    report.Cells(nextRow, 1).Value = probe
-    report.Cells(nextRow, 2).Value = result
-    report.Cells(nextRow, 3).Value = detail
-    nextRow = nextRow + 1
+    i = RowOf(probe)
+    report.Cells(i, 2).Value = result
+    report.Cells(i, 3).Value = detail
+    If Err.Number <> 0 Then writeFailure = probe & ": " & Err.Description
+End Sub
+
+' Give the reason to every row that has not run and whose name starts with prefix.
+Private Sub NotRun(ByVal prefix As String, ByVal reason As String)
+    Dim i As Long
+    On Error Resume Next
+    For i = 2 To rowCount
+        If report.Cells(i, 3).Value = "not reached" Then
+            If Left$(report.Cells(i, 1).Value, Len(prefix)) = prefix Then
+                report.Cells(i, 3).Value = reason
+            End If
+        End If
+    Next i
+End Sub
+
+Private Sub ReportWriteFailure()
+    If Len(writeFailure) > 0 Then
+        MsgBox "The probe table could not be written: " & writeFailure, vbCritical
+    End If
 End Sub
 
 Private Function ErrorText() As String
@@ -149,7 +231,7 @@ Private Sub GroupA()
         "OneDriveConsumer\tail\NimProbe.dll=" & joined
     Exit Sub
 Boom:
-    Note "A environment", ErrorText(), "group A raised"
+    NotRun "A ", "group A raised: " & ErrorText()
 End Sub
 
 Private Function ExistsText(ByVal path As String) As String
@@ -198,8 +280,10 @@ Private Sub ProbeLoad()
     Dim handle As LongPtr
     Dim before As LongPtr
     Dim dllErr As Long
+    Dim dllName As String
     path = ResolveDll()
-    before = GetModuleHandleW(StrPtr(ProbeDll))
+    dllName = ProbeDll
+    before = GetModuleHandleW(StrPtr(dllName))
     handle = LoadLibraryW(StrPtr(path))
     dllErr = Err.LastDllError
     Note "B load-absolute", IIf(handle <> 0, "ok", "missing"), _
@@ -216,9 +300,11 @@ Private Sub ProbeBare()
     Dim status As Long
     Dim before As LongPtr
     Dim after As LongPtr
-    before = GetModuleHandleW(StrPtr(ProbeDll))
+    Dim dllName As String
+    dllName = ProbeDll
+    before = GetModuleHandleW(StrPtr(dllName))
     status = probePing(slot)
-    after = GetModuleHandleW(StrPtr(ProbeDll))
+    after = GetModuleHandleW(StrPtr(dllName))
     Note "B bare-declare", IIf(status = 0, "ok", "bad"), _
         "status=" & CStr(status) & "; result=" & CStr(slot) & _
         "; handleBefore=" & CStr(before) & "; handleAfter=" & CStr(after) & _
@@ -334,6 +420,7 @@ Private Sub ProbeTextOutRow()
     Dim slot As Variant
     Dim status As Long
     Dim asText As String
+    Dim cellString As String
     Dim fromVariant As Variant
     Dim fromCell As Variant
     Dim cellProbe As Variant
@@ -343,7 +430,8 @@ Private Sub ProbeTextOutRow()
     status = probeText(StrPtr(asText), fromVariant)
     report.Range("H2").Value = slot
     fromCell = report.Range("H2").Value
-    status = probeText(StrPtr(CStr(fromCell)), cellProbe)
+    cellString = CStr(fromCell)
+    status = probeText(StrPtr(cellString), cellProbe)
     Note "D text-out", "ok", "variant=" & CStr(fromVariant) & _
         "; cellText=" & report.Range("H2").Text & "; cellProbe=" & CStr(cellProbe)
     Exit Sub
@@ -366,6 +454,7 @@ Private Sub PrepareScratch()
     report.Range("H31").NumberFormat = "$#,##0.00"
     report.Range("H31").Value = CCur(12.34)
     report.Range("H32").Value = CVErr(xlErrNA)
+    Note "E scratch", "ok", "source cells for the rows below are written"
     Exit Sub
 Boom:
     Note "E scratch", ErrorText(), "scratch setup raised"
@@ -512,25 +601,29 @@ Boom:
 End Sub
 
 Private Sub ProbeZeroRow()
-    On Error GoTo ResizeBoom
     Dim slot As Variant
     Dim status As Long
     Dim dest As Range
+    On Error GoTo MakeBoom
     status = probeSpecial(4, slot)
     If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    On Error GoTo ResizeBoom
     Set dest = report.Range("H51").Resize(0, 2)
     Note "F zero-row-resize", "ok", "Resize(0,2).Address=" & dest.Address & _
         "; rows=" & CStr(dest.Rows.Count) & "; cols=" & CStr(dest.Columns.Count)
+TryAssign:
     On Error GoTo AssignBoom
+    If dest Is Nothing Then Set dest = report.Range("H51")
     dest.Value2 = slot
-    Note "F zero-row-assign", "ok", "assignment of 0-by-2 VT_R8 array was accepted"
+    Note "F zero-row-assign", "ok", "assignment of 0-by-2 VT_R8 array to " & _
+        dest.Address & " was accepted"
+    Exit Sub
+MakeBoom:
+    NotRun "F zero-row", "probeSpecial(4) failed: " & ErrorText()
     Exit Sub
 ResizeBoom:
     Note "F zero-row-resize", ErrorText(), "Range.Resize(0, 2) raised"
-    On Error GoTo AssignBoom
-    report.Range("H51").Value2 = slot
-    Note "F zero-row-assign", "ok", "direct Value2 assignment of 0-by-2 array was accepted"
-    Exit Sub
+    Resume TryAssign
 AssignBoom:
     Note "F zero-row-assign", ErrorText(), "assigning the 0-by-2 array raised"
 End Sub
@@ -623,7 +716,7 @@ Private Sub GroupH()
         "; sampleT1=" & sample & "; full Calculate of 10000 ProbeScaleUdf formulas"
     Exit Sub
 Boom:
-    Note "H formulas", ErrorText(), "group H raised"
+    NotRun "H ", "group H raised: " & ErrorText()
 End Sub
 
 Private Function SpillText(ByVal r As Range) As String
@@ -648,11 +741,11 @@ End Function
 Private Sub GroupI()
     On Error GoTo Boom
     If Not RunLargeTiming Then
-        Note "I timing", "skipped", "Set RunLargeTiming = True to time 200000 x 96 three ways"
+        NotRun "I ", "RunLargeTiming is False"
         Exit Sub
     End If
     If Not SaveWorkbook() Then
-        Note "I timing", "save-failed", "ThisWorkbook.Save failed; 200000 x 96 timing skipped"
+        NotRun "I ", "ThisWorkbook.Save failed, so the large timing was not tried"
         Exit Sub
     End If
     TimeByRef
@@ -660,7 +753,7 @@ Private Sub GroupI()
     TimeRange
     Exit Sub
 Boom:
-    Note "I timing", ErrorText(), "group I raised"
+    NotRun "I ", "group I raised: " & ErrorText()
 End Sub
 
 Private Sub TimeByRef()
@@ -721,6 +814,8 @@ Private Sub TimeRange()
     Exit Sub
 Boom:
     Note "I range-value2", ErrorText(), "Range.Value2 assignment of 200000 x 96 raised"
+    Resume Cleanup
+Cleanup:
     On Error Resume Next
     Application.DisplayAlerts = False
     If Not sheet Is Nothing Then sheet.Delete
@@ -748,13 +843,13 @@ Private Sub GroupJ()
         "table so far is written; saving, then FreeLibrary until GetModuleHandleW is 0"
     saved = SaveWorkbook()
     If Not saved Then
-        Note "J after-unload", "save-failed", "ThisWorkbook.Save failed; unload not attempted"
+        NotRun "J ", "ThisWorkbook.Save failed, so the unload was not tried"
         Exit Sub
     End If
     UnloadAndCall
     Exit Sub
 Boom:
-    Note "J about-to-unload", ErrorText(), "group J raised before unload"
+    NotRun "J ", "group J raised before the unload: " & ErrorText()
 End Sub
 
 Private Sub UnloadAndCall()
@@ -764,21 +859,23 @@ Private Sub UnloadAndCall()
     Dim freed As Long
     Dim slot As Variant
     Dim status As Long
+    Dim dllName As String
+    dllName = ProbeDll
     For i = 1 To 32
-        handle = GetModuleHandleW(StrPtr(ProbeDll))
+        handle = GetModuleHandleW(StrPtr(dllName))
         If handle = 0 Then Exit For
         If FreeLibrary(handle) = 0 Then Exit For
         freed = freed + 1
     Next i
-    handle = GetModuleHandleW(StrPtr(ProbeDll))
+    handle = GetModuleHandleW(StrPtr(dllName))
     status = probePing(slot)
     Note "J after-unload", "ok", "freed=" & CStr(freed) & "; handleAfter=" & CStr(handle) & _
         "; status=" & CStr(status) & "; result=" & CStr(slot)
+SaveAfter:
     On Error Resume Next
     ThisWorkbook.Save
     Exit Sub
 Boom:
     Note "J after-unload", ErrorText(), "call after FreeLibrary raised"
-    On Error Resume Next
-    ThisWorkbook.Save
+    Resume SaveAfter
 End Sub
