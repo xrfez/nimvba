@@ -337,25 +337,12 @@ Private Sub NeedsVariable(ByVal name As String, ByVal param As String)
         ": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)"
 End Sub
 Private Function IsList(ByRef value As Variant) As Boolean
-    Dim nvl_upper As Long, nvl_saved As Long, nvl_context As Long
-    Dim nvl_text As String, nvl_source As String, nvl_help As String
-    nvl_saved = Err.Number
-    nvl_text = Err.Description
-    nvl_source = Err.Source
-    nvl_help = Err.HelpFile
-    nvl_context = Err.HelpContext
+    Dim nvl_upper As Long
     On Error Resume Next
     Err.Clear
     nvl_upper = UBound(value, 2)
     IsList = Err.Number <> 0
     On Error GoTo 0
-    If nvl_saved <> 0 Then
-        Err.Number = nvl_saved
-        Err.Description = nvl_text
-        Err.Source = nvl_source
-        Err.HelpFile = nvl_help
-        Err.HelpContext = nvl_context
-    End If
 End Function
 ' Writes value at anchor: a scalar to that cell, a list as one row, a table as it is.
 Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)

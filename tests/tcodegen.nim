@@ -510,6 +510,16 @@ block a_path_of_260_characters_is_an_error:
   doAssert "the generated module uses" in
     exportNameProblem(anExport("TooLongText", @[]), "MyLib")
 
+block islist_does_not_save_or_restore_err:
+  ## Saw fail first: putting the save and restore back fails the golden compare.
+  let text = renderBas("MyLib", goldenExports())
+  let start = text.find("Private Function IsList(")
+  let stop = text.find("End Function", start)
+  let body = text[start ..< stop]
+  doAssert "Err.Clear" in body
+  doAssert "nvl_saved" notin body, "IsList still saves Err"
+  doAssert "Err.Number =" notin body, "IsList still restores Err"
+
 block web_address_is_looked_up_in_the_onedrive_folders:
   let text = renderBas("MyLib", goldenExports())
   for needle in [
