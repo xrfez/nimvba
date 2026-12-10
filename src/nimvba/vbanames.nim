@@ -32,8 +32,9 @@ const
     "unlock", "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
 
   # Used inside a wrapper, where a parameter of the same name would hide them.
-  WrapperNames = ["bind", "err", "fail", "isobject", "needsvariable", "rangevalues",
-    "ready", "strptr"]
+  # `application` and `typename` are how a function tells that a cell is calling it.
+  WrapperNames = ["application", "bind", "err", "fail", "isobject", "needsvariable",
+    "rangevalues", "ready", "strptr", "typename"]
 
   # The rest of the module's own procedures and the VBA and Excel names they use: an
   # export of the same name would hide them from the module.
@@ -41,7 +42,7 @@ const
     "getmodulefilenamew", "getmodulehandlew", "getprocaddress", "instr", "instrrev",
     "isarray", "islist", "lcase", "left", "loadlibraryw", "loadtext", "locationtext",
     "missingtext", "onedrivedll", "othercopytext", "range", "right", "split", "staletext",
-    "strcomp", "thisworkbook", "toolongtext", "typename", "urldecode", "vbnullchar",
+    "strcomp", "thisworkbook", "toolongtext", "urldecode", "vbnullchar",
     "vbtextcompare"]
 
 func isIdentifier(s: string): bool =

@@ -807,7 +807,7 @@ block put_and_unload_stay_the_vba_comparing_goes:
   for gone in ["SameTable", "EchoProblem", "nimvba_about", "nimvba_echo", "nvs_about",
       "nvs_echo", "MsgBox", "nvl_file"]:
     doAssert gone notin text, gone
-  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "Chr"]:
+  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Chr"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
   doAssert "the module generates" in
     exportNameProblem(anExport("mylib_selfcheck", @[]), "MyLib"), "MyLib_SelfCheck is refused"

@@ -28,6 +28,8 @@
 ## `localParam.nim` compiled.
 ## Saw fail first: without `lineinput` in the list `lineInputName.nim` compiled, and without
 ## the `vb_` rule the three `attribute*.nim` fixtures did.
+## Saw fail first: without `application` in `vbanames.WrapperNames` both `application*.nim`
+## compiled, and with `typename` only in `ModuleNames` `typeNameParam.nim` did.
 ## Saw fail first: with a checks guard on the built-in exports (src/nimvba/builtins.nim),
 ## the checks-off fixture `mapChecks.nim` got that module's error first. `nim check` goes
 ## on after an error, so the fixture's own line was in the output too and the case passed;
@@ -239,6 +241,21 @@ proc main() =
     Case(name: "attributeMap", line: 4, flags: "--app:lib",
       source: "import nimvba/cell\nproc VB_Twice(x: float64): float64 {.vbaMap.} = x\n",
       needle: "'VB_Twice' is a VBA keyword; rename the proc"),
+    # Names every function of the generated module may use.
+    Case(name: "applicationName", line: 3, flags: "--app:lib",
+      source: "proc Application(a: int32) {.vbaExport.} = discard\n",
+      needle: "'Application' is the name of a procedure or value the generated module uses"),
+    Case(name: "applicationParam", line: 3, flags: "--app:lib",
+      source: "proc total(application: int32) {.vbaExport.} = discard\n",
+      needle: "parameter 'application' is the name of a procedure or value the " &
+        "generated module uses"),
+    Case(name: "typeNameName", line: 3, flags: "--app:lib",
+      source: "proc TypeName(a: int32) {.vbaExport.} = discard\n",
+      needle: "'TypeName' is the name of a procedure or value the generated module uses"),
+    Case(name: "typeNameParam", line: 3, flags: "--app:lib",
+      source: "proc total(typeName: int32) {.vbaExport.} = discard\n",
+      needle: "parameter 'typeName' is the name of a procedure or value the " &
+        "generated module uses"),
     Case(name: "cellName", line: 3, flags: "--app:lib",
       source: "proc total(b2: int32) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} parameter 'b2' is a cell reference in Excel; rename it"),
