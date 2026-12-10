@@ -1,7 +1,9 @@
 ## The mixed-cell test fails without the Cell module, when errorCell always
 ## stores 2007, or when the callback reads a string without checking its kind.
 ## toNumber fails if Empty is not 0, a Boolean is not 1 or 0, numeric text is
-## left unchanged, or an error code is omitted from the failure.
+## left unchanged, or an error code is omitted from the failure. plainDecimal
+## failed with "1_000" giving 1000.0 under the old parseFloat-only rule, and
+## nonFinite failed with Inf passing through while the finite check was removed.
 
 import std/[assertions, sequtils]
 import nimvba/cell
@@ -47,15 +49,13 @@ block defaultCell:
 template valueError(body: untyped): string =
   try:
     discard body
-    doAssert false, "expected ValueError"
-    ""
+    "no ValueError"
   except ValueError as err:
     err.msg
 
 block worksheetNumber:
   doAssert toNumber(numberCell(1.25)) == 1.25
   doAssert toNumber(numberCell(-3.5)) == -3.5
-  doAssert toNumber(numberCell(Inf)) == Inf
   doAssert toNumber(emptyCell()) == 0.0
   doAssert toNumber(booleanCell(true)) == 1.0
   doAssert toNumber(booleanCell(false)) == 0.0
@@ -69,3 +69,19 @@ block worksheetNumber:
   doAssert valueError(toNumber(stringCell("inf"))) == "text is not a number"
   doAssert valueError(toNumber(stringCell("nan"))) == "text is not a number"
   doAssert valueError(toNumber(errorCell(2042))) == "worksheet error 2042"
+
+block plainDecimal:
+  for (text, number) in [("1.5", 1.5), ("+3", 3.0), ("-2", -2.0), ("007", 7.0), ("1.", 1.0),
+      (".5", 0.5), ("-.5", -0.5), ("1E+2", 100.0), ("2.5e-1", 0.25), ("   12   ", 12.0),
+      ("1e-400", 0.0)]:
+    doAssert toNumber(stringCell(text)) == number, text
+  for text in ["1,000", "$5", "50%", "1/2/2020", "1_000", "(5)", "\t5", "5\t", "0x10", "inf",
+      "-inf", "nan", "Infinity", ".", "-", "+", "+.", "e5", ".e5", "1e", "1e+", "1e5.0", "--1",
+      "+-1", "1 2", "- 1", "1.2.3", "1 e5", "\0" & "1", "1\0", "\u00a05"]:
+    doAssert valueError(toNumber(stringCell(text))) == "text is not a number", text
+
+block nonFinite:
+  for number in [Inf, NegInf, NaN]:
+    doAssert valueError(toNumber(numberCell(number))) == "the number is not finite"
+  for text in ["1e400", "-1e400", "  1e309 "]:
+    doAssert valueError(toNumber(stringCell(text))) == "text is a number too large for a cell"

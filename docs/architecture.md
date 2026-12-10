@@ -22,8 +22,12 @@ Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
 worksheet error code. Strings retain their bytes, and errors retain their codes.
 `Cell` is independent of `VbaVariant`. `toNumber` is the value a cell contributes
-to worksheet arithmetic: a number unchanged, Empty as 0, a Boolean as 1 or 0,
-and numeric text converted. Other text and an error cell raise `ValueError`.
+to worksheet arithmetic: a finite number unchanged, Empty as 0, a Boolean as 1
+or 0, and text only when it is a plain decimal number: an optional sign, digits
+with an optional decimal point, an optional exponent, and spaces around it. Any
+other text ("1,000", "$5", "50%", "1/2/2020", "1_000", "0x10", "inf"), text
+beyond the float64 range, a number that is not finite and an error cell raise
+`ValueError`.
 
 `borrow` in `nimvba/marshal` takes the `ptr VARIANT` VBA passes. It follows a
 by-reference Variant, scalar or array, accepts a scalar or a one- or
