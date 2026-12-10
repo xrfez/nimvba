@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Zip the built probe DLLs, the VBA module and the instructions into dist/.
 
-``nim probeKit`` builds the DLLs and then runs this. ``check_kit.py`` checks the zip,
-``check_probe.sh`` calls the DLLs under Wine and ``check_bas.py`` checks the module.
+``nim probeKit`` builds the DLLs and then runs this. ``check_kit.py`` checks the zip
+and runs ``check_bas.py`` and ``vbacheck.py``. ``check_probe.sh`` calls the DLLs under Wine.
 """
 
 import zipfile

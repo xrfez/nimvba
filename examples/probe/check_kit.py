@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Unzip dist/NimProbe-Excel.zip and check its file list and line ends.
+"""Unzip dist/NimProbe-Excel.zip and check its file list, line ends and module.
 
 Run after ``nim probeKit``. Each check is first run on a planted defect.
+``check_bas.py`` and ``vbacheck.py`` both run here.
 """
 
 import io
 import struct
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -131,6 +133,31 @@ def planted(**changes):
     return buffer
 
 
+def status_problem(code, output, label):
+    """None when a checker exited 0."""
+    # guard: checkers. The kit is not ready when its own module checks fail.
+    if code != 0:
+        lines = output.strip().splitlines()
+        detail = lines[-1] if lines else "no output"
+        return f"{label} failed: {detail}"
+    return None
+
+
+def checker_problems():
+    found = []
+    here = Path(__file__).resolve().parent
+    runs = (
+        ([sys.executable, str(here / "check_bas.py")], "check_bas.py"),
+        ([sys.executable, str(here / "vbacheck.py")], "vbacheck.py"),
+    )
+    for cmd, label in runs:
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        problem = status_problem(result.returncode, result.stdout + result.stderr, label)
+        if problem:
+            found.append(problem)
+    return found
+
+
 def main():
     failed = []
     for archive, want in (
@@ -144,11 +171,14 @@ def main():
         got = problems(archive)
         if not any(want in problem for problem in got):
             failed.append(f"self-test: did not report '{want}', got {got}")
+    if status_problem(1, "FAIL boom\n", "vbacheck.py") is None:
+        failed.append("self-test: did not report a failed vbacheck.py")
     here = Path(__file__).resolve().parent
     built = address_problem((here / "NimProbe.dll").read_bytes(),
                             (here / "NimProbeNext.dll").read_bytes())
     if built:
         failed.append(built)
+    failed += checker_problems()
     if ZIP.is_file():
         failed += problems(ZIP)
     else:
