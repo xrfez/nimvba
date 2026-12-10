@@ -538,7 +538,9 @@ Every nimvba DLL also exports `nimvba_about` and `nimvba_echo`, with these fixed
 stub shape above, for a self-check: `nimvba_about(result)` gives `built <date> <time>,
 nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` returns
 an exact copy of any value a function can take, cell by cell, in its shape. They are not in
-the VBA module or the manifest.
+the VBA module or the manifest. They carry the same checks guard as every other export, so
+a DLL whose only exports are these is refused when `overflowChecks`, `boundChecks`,
+`rangeChecks`, `objChecks`, `fieldChecks` or `assertions` is off. `-d:release` keeps all six.
 
 ### The generated files
 

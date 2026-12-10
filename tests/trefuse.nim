@@ -24,6 +24,9 @@
 ## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
 ## Saw fail first: while the macro skipped the whole of `writeVbaFiles` for an empty output
 ## name, `keywordName.nim` and `cellName.nim` compiled.
+## Saw fail first: a module that only imports nimvba, built `--app:lib --checks:off`,
+## compiled. Removing the checks guard in src/nimvba/builtins.nim lets that module compile;
+## `-d:release` still builds.
 
 import std/[os, osproc, strutils]
 
@@ -117,6 +120,20 @@ proc main() =
   let cache = dir / "cache"
   let nim = quoteShell(getCurrentCompilerExe()) & " --path:" & quoteShell(root / "src") &
     " --path:" & quoteShell(root / "deps" / "winim")
+
+  # The built-in exports carry the same checks guard as every stub. A module that imports
+  # nimvba and exports nothing is still refused when a check is off.
+  block:
+    let path = dir / "builtinsOnly.nim"
+    writeFile(path, "import nimvba\n")
+    let needle = "nimvba_about, nimvba_echo: overflowChecks is off at this proc"
+    let (off, offCode) = nimCheck(nim, cache / "builtinsOnlyOff", path,
+      "--app:lib --checks:off")
+    doAssert offCode != 0, "builtinsOnly.nim compiled with --checks:off:\n" & off
+    doAssert needle in off, "builtinsOnly.nim missing '" & needle & "':\n" & off
+    let (rel, relCode) = nimCheck(nim, cache / "builtinsOnlyRelease", path,
+      "--app:lib -d:release")
+    doAssert relCode == 0, "builtinsOnly.nim refused with -d:release:\n" & rel
 
   let cases = @[
     refused("uint32", "a", "uint32"),

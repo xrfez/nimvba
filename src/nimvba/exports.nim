@@ -12,10 +12,10 @@
 ## line that names the parameter (or "result"), its type and the supported list.
 
 import std/[macros, options, strutils]
-import nimvba/[cell, codegen, registry, types]
+import nimvba/[builtins, cell, codegen, registry, types]
 when defined(windows):
   import winim/inc/objbase
-  import nimvba/[abi, builtins, marshal]
+  import nimvba/[abi, marshal]
 
 type
   Param = object
