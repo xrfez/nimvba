@@ -5,16 +5,17 @@
 ## changed byte in a workbook module, an x64 `Bits.dll`, a file that is not a DLL, a module
 ## that is not the one built, a wrong digest or commit in KIT.txt, other sheet names, a README
 ## with LF line ends, a time table copied by hand instead of generated from the risky rows, a
-## README that names AlsoMissing.bas, a handled file the README does not name, and a padded
-## module checked without its padding.
+## README that names AlsoMissing.bas, a handled file the README does not name, a padded
+## module checked without its padding, a risky row wrapped off its budget line, and a README
+## with a line added after the build.
 ## Saw fail first: with each `# guard:` of zipkit.py removed alone (file-list, as-built,
-## machine, sheets, module-bytes, kit-digest, readme-crlf, limits, readme-names,
-## readme-handled) and with the padding left out of the expected module text, its planted
-## defect passed and its Python test failed.
+## machine, sheets, module-bytes, kit-digest, readme-crlf, limits, limits-count, readme-names,
+## readme-handled, readme-render) and with the padding left out of the expected module text, its
+## planted defect passed and its Python test failed.
 
 import std/[assertions, os, osproc, strutils]
 
-const expectedTests = 16
+const expectedTests = 18
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir

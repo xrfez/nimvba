@@ -196,6 +196,29 @@ class KitTest(unittest.TestCase):
         self.assertTrue(put and "10 minutes" in put[0], changed)
         self.assertNotIn("10 minutes", staged)
 
+    def test_wrapped_risky_row_fails(self):
+        """A risky row whose kind is wrapped off its budget line is not read silently: the
+        reader fails and says how many rows it read. Seen to fail with the limits-count guard
+        removed: the table then had one row fewer and no error."""
+        source = (zipkit.README.parent / "rows.nim").read_text(encoding="utf-8")
+        total = len(zipkit.risky_limits(source))
+        old = 'id: "z-put", kind: rkRisky, budget: 300'
+        self.assertIn(old, source)
+        wrapped = source.replace(old, 'id: "z-put",\n      kind: rkRisky,\n      budget: 300', 1)
+        with self.assertRaises(ValueError) as caught:
+            zipkit.risky_limits(wrapped)
+        self.assertIn(f"read {total - 1} risky rows of {total}", str(caught.exception))
+
+    def test_readme_edited_after_build(self):
+        """The staged README must be what readme_text() renders now: an added line that keeps
+        every name, the CRLF ends and the time table still fails the check. Seen to fail with
+        the readme-render guard removed."""
+        self.make()
+        text = (self.folder / "README.txt").read_bytes()
+        (self.folder / "README.txt").write_bytes(text + b"Added by hand.\r\n")
+        self.rezip()
+        self.assertProblem("README.txt differs from README.md with the time table of rows.nim")
+
     def test_readme_names_unstaged_file(self):
         """A file name the README gives must be staged.
         Seen to fail when check_readme only required a fixed word list: AlsoMissing.bas

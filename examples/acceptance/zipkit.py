@@ -40,6 +40,7 @@ README = Path(__file__).resolve().parent / "README.md"
 ROWS = Path(__file__).resolve().parent / "rows.nim"
 LIMITS = "@risky-limits@"
 PADDED = re.compile(r"module (\w+): padded (\d+) bytes")
+RISKY_KIND = re.compile(r"kind:\s*rkRisky\b")
 DIGEST_LINE = re.compile(r"([0-9a-f]{64})  (\S+)")
 NAMED = re.compile(r"[\w.-]+\.(?:xlsm|dll|bas|txt|zip)\b")
 # The owner opens the workbook and, on the fallback, imports the modules.
@@ -105,7 +106,11 @@ def limit_words(seconds):
 
 
 def risky_limits(text):
-    """``[(id, budget)]`` of every risky row in a rows.nim text, in table order."""
+    """``[(id, budget)]`` of every risky row in a rows.nim text, in table order.
+
+    ``ValueError`` when the text has more risky rows than were read, so a row wrapped
+    over lines drops out of the time table loudly, not silently.
+    """
     found = []
     for line in text.splitlines():
         if "rkRisky" not in line or 'id: "' not in line or "budget:" not in line:
@@ -113,6 +118,10 @@ def risky_limits(text):
         row_id = line.split('id: "', 1)[1].split('"', 1)[0]
         budget = int(line.split("budget:", 1)[1].split(",", 1)[0].strip())
         found.append((row_id, budget))
+    rows = len(RISKY_KIND.findall(text))
+    # guard: limits-count. Every rkRisky row of the table must give a time line.
+    if len(found) != rows:
+        raise ValueError(f"read {len(found)} risky rows of {rows} in the rows table")
     return found
 
 
@@ -341,6 +350,10 @@ def check(build, out, commit, padding=None):
                                   commit)
     if "README.txt" in members:
         problems += check_readme(members["README.txt"], members)
+        # guard: readme-render. The staged README is what readme_text() renders from rows.nim now.
+        rendered = crlf_ascii(readme_text().encode("ascii"), str(README))
+        if members["README.txt"] != rendered:
+            problems.append("README.txt differs from README.md with the time table of rows.nim")
     return problems, notes
 
 
