@@ -135,10 +135,10 @@ in the folder (a build with Zig also leaves files that Excel does not need). The
 
 ### 4 — Call it
 
-From VBA, add a module (`Insert → Module`) with this and run `Demo` (`Alt-F8`):
+From VBA, add a module (`Insert → Module`) with this and run `TryMyTool` (`Alt-F8`):
 
 ```vba
-Sub Demo()
+Sub TryMyTool()
     Debug.Print hypotenuse(3, 4)
     Debug.Print wordCount("from nim to excel")
 End Sub
