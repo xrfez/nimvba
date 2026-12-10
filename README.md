@@ -496,6 +496,13 @@ of at most 31 characters, and an export or parameter that is a VBA keyword, a ce
 reference such as `A1` or `R1C1`, a name the module itself uses (including a name starting
 `nv_`, `nvc_`, `nvs_` or `nvl_`), or equal to another when case is ignored.
 
+### `generateVbaModule`
+
+`generateVbaModule` is no longer part of the library. A library build writes the VBA
+module and the manifest beside the DLL, as described above. The compile-time list those
+files are rendered from is `vbaExports` in `nimvba/registry`: each export's name, symbol,
+doc comment, parameters and result.
+
 ---
 
 ## Dependencies
