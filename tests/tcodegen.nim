@@ -398,7 +398,10 @@ block no_declared_name_is_reserved:
   doAssert keywordNames("x = 1: local = 2\n").len == 0, "separator"
   let root = currentSourcePath().parentDir.parentDir
   for file in ["tests/golden/MyLib.bas", "tests/golden/MyLibDirect.bas",
-      "examples/mylib/MyLib_Usage.bas"]:
+      "examples/mylib/MyLib_Usage.bas",
+      "tests/windows/fixtures/check/CheckLib.bas",
+      "tests/windows/fixtures/check/CheckLib_Broken.bas",
+      "tests/windows/fixtures/check/CheckLib_Usage.bas"]:
     let reserved = keywordNames(readFile(root / file))
     doAssert reserved.len == 0, file & ": " & reserved.join(", ")
 
