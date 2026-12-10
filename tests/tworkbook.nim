@@ -3,8 +3,9 @@
 ## The Python tests cover the compression against the specification's worked examples,
 ## the compound file's sectors, chains, directory entries and red-black tree, the `dir`
 ## records in order, the PROJECT and PROJECTwm streams, round trips of modules of 0 and
-## 5,000 lines and a 31-character name, the refusals, the package's parts and fixed bytes,
-## and the reader on hand-made sheet XML with every cell kind.
+## 5,000 lines and a 31-character name, padding of a short incompressible module, the
+## refusals, the package's parts and fixed bytes, and the reader on hand-made sheet XML
+## with every cell kind.
 ## Saw fail first: writing the copy-token offset without its `- 1` fails
 ## `test_examples_compress`, and this file reports the unittest output; a test file that
 ## runs fewer tests than `expectedTests` (one test renamed so it is not collected) fails
@@ -12,7 +13,7 @@
 
 import std/[assertions, os, osproc, strutils]
 
-const expectedTests = 32
+const expectedTests = 34
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir

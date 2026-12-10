@@ -8,11 +8,14 @@ compiles the modules from their source when it opens the workbook.
 ``build_project(modules, sheet_code_names)`` returns the bytes of the part for
 standard modules given as ``(name, source)``; ``read_project(data)`` returns
 every module of a part, Excel's own included. ``compress`` and ``decompress``
-are the MS-OVBA 2.4.1 algorithm. Python 3 standard library only.
+are the MS-OVBA 2.4.1 algorithm. A module whose last window does not compress
+is padded to 4096 bytes and stored raw (``module_stream``); ``compress`` itself
+still refuses that window. Python 3 standard library only.
 """
 
 import re
 import struct
+import sys
 from dataclasses import dataclass
 
 # ---------------------------------------------------------------------------
@@ -101,7 +104,9 @@ def compress(data):
     A full 4096-byte block that does not compress is stored raw, as 2.4.1.3.7
     does. A shorter last block that does not compress raises ``ValueError``: the
     raw form always holds 4096 bytes, so 2.4.1.3.10 pads it with zeros, and the
-    zeros would be read back as part of the text.
+    zeros would be read back as part of the text. This function cannot pad
+    arbitrary bytes. Module text is padded by ``module_stream`` instead, so a
+    valid source never reaches the refusal.
     """
     data = bytes(data)
     out = bytearray(b"\x01")
@@ -634,14 +639,48 @@ def projectwm_stream(modules):
 VBA_PROJECT = bytes([0xCC, 0x61, 0xFF, 0xFF, 0x00, 0x00, 0x00])
 
 
+def _chunk_padding(short):
+    """Trailing bytes that lengthen a window of ``short`` bytes (1 to 4095) to 4096.
+
+    Even counts are CRLF. An odd count puts one space before a CRLF. A count of
+    1 is a single space: a CRLF-ended suffix of one byte does not exist, and the
+    window must still be exactly 4096 bytes.
+    """
+    extra = CHUNK - short
+    if extra % 2 == 1:
+        return b" " + b"\r\n" * ((extra - 1) // 2)
+    return b"\r\n" * (extra // 2)
+
+
+def module_stream(text):
+    """The compressed stream of a module's ``text``, and how many bytes were added.
+
+    When the final window is shorter than 4096 bytes and does not fit one
+    compressed chunk, the text is padded (``_chunk_padding``) until that window
+    is exactly 4096 bytes, and the window is stored raw. ``compress`` still
+    refuses a short incompressible window; only text may grow by blank lines.
+    """
+    text = bytes(text)
+    start = (len(text) // CHUNK) * CHUNK
+    # guard: pad-window. A short final window that does not compress is padded.
+    if start < len(text) and _compress_chunk(text, start, len(text)) is None:
+        pad = _chunk_padding(len(text) - start)
+        text += pad
+        window = text[start:start + CHUNK]
+        return compress(text[:start]) + struct.pack("<H", 0x3FFF) + window, len(pad)
+    return compress(text), 0
+
+
 def build_project(modules, sheet_code_names=("Sheet1", "Sheet2")):
     """The bytes of ``vbaProject.bin`` for standard ``modules`` as ``(name, source)``.
 
     ``source`` is the code of the module without its ``Attribute VB_Name`` line,
     ASCII with CRLF line ends (str or bytes); the writer adds the attribute
     line. The project also holds the document modules ``ThisWorkbook`` and one
-    per sheet code name. Raises ``ValueError`` naming the module (and line) of
-    a source or name it cannot store.
+    per sheet code name. A final window that does not compress is padded to
+    4096 bytes and stored raw; stderr says which module got how many bytes.
+    Raises ``ValueError`` naming the module (and line) of a source or name it
+    cannot store.
     """
     documents = [("ThisWorkbook", WORKBOOK_BASE)] + [(n, WORKSHEET_BASE)
                                                        for n in sheet_code_names]
@@ -660,6 +699,12 @@ def build_project(modules, sheet_code_names=("Sheet1", "Sheet2")):
         stored.append((name, header, kind))
     sources = dict(modules)
     listed = [(name, kind) for name, _, kind in stored]
+    # PROJECT, PROJECTwm and _VBA_PROJECT are not compressed, so they never hit
+    # the short-window refusal. dir is repeated record ids and UTF-16 zeros:
+    # every window compresses (name lengths 1 to 31 with a short last window
+    # stayed under half of 4096). A document module is under 400 bytes, below
+    # the 3641-byte floor of that refusal. Only a caller's module text can reach
+    # it, and module_stream pads that text.
     streams = [Stream("dir", compress(dir_stream(listed))),
                Stream("_VBA_PROJECT", VBA_PROJECT)]
     for name, header, kind in stored:
@@ -669,9 +714,12 @@ def build_project(modules, sheet_code_names=("Sheet1", "Sheet2")):
         else:
             text = header
         try:
-            streams.append(Stream(name, compress(text)))
+            packed, padded = module_stream(text)
         except ValueError as error:
             raise ValueError(f"module {name}: {error}") from None
+        if padded:
+            print(f"module {name}: padded {padded} bytes", file=sys.stderr)
+        streams.append(Stream(name, packed))
     return build_cfb([Stream("PROJECT", project_stream(listed)),
                       Stream("PROJECTwm", projectwm_stream(listed)),
                       Storage("VBA", streams)])

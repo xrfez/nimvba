@@ -16,7 +16,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -51,6 +51,30 @@ def scratch_folder(case):
 
 def lines(count):
     return b"".join(b"' line %d of the module\r\n" % i for i in range(count))
+
+
+def printable_crlf(length, rng):
+    """ASCII text of ``length`` bytes whose lines end in CRLF. ``length`` 1 cannot."""
+    if length == 0:
+        return b""
+    out = bytearray()
+    while len(out) < length - 2:
+        if rng.randrange(24) == 0 and len(out) + 2 <= length - 2:
+            out += b"\r\n"
+        else:
+            out.append(rng.randint(32, 126))
+    out += b"\r\n"
+    return bytes(out)
+
+
+def reported_padding(stderr, name):
+    """Byte counts from ``module <name>: padded N bytes`` lines."""
+    prefix = f"module {name}: padded "
+    counts = []
+    for line in stderr.splitlines():
+        if line.startswith(prefix) and line.endswith(" bytes"):
+            counts.append(int(line[len(prefix):-len(" bytes")]))
+    return counts
 
 
 # ---------------------------------------------------------------------------
@@ -455,6 +479,76 @@ class Project(unittest.TestCase):
         for modules in ([("Kit", b""), ("KIT", b"")], [("sheet1", b"")]):
             with self.assertRaisesRegex(ValueError, "used twice"):
                 vbaproject.build_project(modules)
+
+    def test_incompressible_text_is_padded_to_a_raw_chunk(self):
+        """Fails when printable CRLF of 3812 to 3886 bytes is refused instead of
+        padded to 4096 and stored raw. Saw fail first: ValueError 'do not compress'."""
+        rng = random.Random(3812)
+        for length in range(3812, 3887):
+            source = printable_crlf(length, rng)
+            err = io.StringIO()
+            with redirect_stderr(err):
+                data = vbaproject.build_project([("M", source)])
+            counts = reported_padding(err.getvalue(), "M")
+            self.assertEqual(counts, [(4096 - (25 + length) % 4096)], err.getvalue())
+            found, _ = vbaproject.read_project(data)
+            code = found[-1].code
+            self.assertTrue(code.startswith(source))
+            pad = code[len(source):]
+            self.assertEqual(len(pad), counts[0])
+            self.assertTrue(pad.isascii() and b"\0" not in pad)
+            self.assertTrue(code.endswith(b"\r\n") or pad == b" ")
+            self.assertIn(pad.replace(b"\r\n", b""), (b"", b" "))
+            stream = Raw(data).stream(Raw(data).path("VBA", "M"))
+            self.assertEqual(stream[:3], b"\x01\xff\x3f")
+            self.assertEqual(len(stream), 4099)
+            self.assertEqual(vbaproject.decompress(stream), found[-1].source)
+        # The xlsm.py path reports the same padding.
+        folder = scratch_folder(self)
+        source = printable_crlf(3840, random.Random(4))
+        bas = folder / "M.bas"
+        bas.write_bytes(b'Attribute VB_Name = "M"\r\n' + source)
+        book = folder / "pad.xlsm"
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(xlsm.main([str(book), "Results", "Data", str(bas)]), 0)
+        self.assertEqual(len(reported_padding(err.getvalue(), "M")), 1)
+        modules, _ = readbook.Book(book).modules()
+        self.assertTrue(modules[-1].code.startswith(source))
+        self.assertEqual(len(modules[-1].code) - len(source),
+                         reported_padding(err.getvalue(), "M")[0])
+
+    def test_ascii_crlf_sources_round_trip_with_reported_padding(self):
+        """Fails when an ASCII/CRLF source of 0 to 9000 bytes is refused or comes
+        back as other than the source plus the reported padding. Fixed seed
+        20261210, 20000 sources. Saw fail first: ValueError 'do not compress'."""
+        rng = random.Random(20261210)
+        padded = 0
+        for index in range(20000):
+            length = rng.randrange(0, 9001)
+            if length == 1:
+                length = 0
+            source = printable_crlf(length, rng)
+            err = io.StringIO()
+            with redirect_stderr(err):
+                data = vbaproject.build_project([("Mod", source)])
+            counts = reported_padding(err.getvalue(), "Mod")
+            code = next(m.code for m in vbaproject.read_project(data)[0] if m.name == "Mod")
+            self.assertTrue(code.startswith(source), index)
+            pad = code[len(source):]
+            self.assertEqual(len(pad), counts[0] if counts else 0, index)
+            self.assertEqual(code, source + pad)
+            self.assertTrue(code.isascii() and b"\0" not in code, index)
+            if code:
+                self.assertTrue(code.endswith(b"\r\n") or pad == b" ", index)
+            self.assertIn(pad.replace(b"\r\n", b""), (b"", b" "))
+            if counts:
+                header = len(b'Attribute VB_Name = "Mod"\r\n')
+                self.assertEqual(len(pad), (4096 - (header + length) % 4096) % 4096)
+                self.assertEqual((header + length + len(pad)) % 4096, 0)
+                padded += 1
+        self.assertGreater(padded, 0)
+        print(f"fuzz: 20000 built, {padded} padded")
 
 
 # ---------------------------------------------------------------------------

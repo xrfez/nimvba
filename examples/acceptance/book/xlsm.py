@@ -7,8 +7,10 @@ The workbook has two empty sheets named SHEET1 and SHEET2 (code names Sheet1
 and Sheet2), minimal styles and ``xl/vbaProject.bin`` holding each ``.bas``
 file as a standard module (see vbaproject.py). A ``.bas`` file starts with
 ``Attribute VB_Name = "<name>"`` and is ASCII with CRLF line ends, as VBA's
-own export writes it. The package holds only the parts Excel needs, stored
-uncompressed with fixed times, so the same input gives the same bytes.
+own export writes it. A module whose last window does not compress is padded;
+stderr says which module got how many bytes. The package holds only the parts
+Excel needs, stored uncompressed with fixed times, so the same input gives the
+same bytes.
 """
 
 import re
