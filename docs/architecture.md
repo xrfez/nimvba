@@ -176,6 +176,9 @@ vectored exception handler (not the unhandled filter: mingw turns that into SIGS
 reports a crash in the DLL as `{"status":"crash",...}` and exits; the DLL's `exit` import
 is patched for the call so `quit` is the same object. Every
 Variant the tool made, and whatever the stub left in them, is cleared before it exits.
+A symbol whose export is a forwarder, or whose address is outside the loaded image, is
+`forwarded`, not `ok` (`GetProcAddress` would follow it). A lone `\u` surrogate in call
+arguments is refused before JSON parse: text must be valid UTF-16.
 `tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
 `Declare` statements (each parameter and the return type), `Attribute VB_Name` and the

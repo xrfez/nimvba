@@ -300,7 +300,8 @@ Each entry of `errors` has a `message` that names the file and what was expected
 `nimvbacheck MyLib.dll` reads the DLL's PE headers first: a 32-bit, non-PE or non-DLL
 file is reported in words, before any load. It then reads `MyLib.json` beside the DLL
 (or the `--manifest` file), loads the DLL and reports each export `ok`, or `missing`
-when its `symbol` does not resolve.
+when its `symbol` does not resolve, or `forwarded` when the export is a forwarder or
+an address outside the loaded DLL (not a nimvba export).
 
 `call <export> '<JSON array>'` calls the export's stub in the DLL through
 `DispCallFunc`, without a per-DLL host, and prints `{"status":0,"result":"héllo, Jörg"}`
@@ -314,7 +315,8 @@ missing trailing argument takes the parameter's `default`: the VBA literal the g
 writes (`""` for none, `2`, `0.5`, `True` or `False`, `"text"` with doubled quotes),
 converted by that parameter's type. `""` means the argument is required and is refused
 before the DLL is loaded. A `default` that is not that text, or a wrong argument count
-or kind, is refused before the DLL is loaded. A stub that crashes, or calls `quit`, prints
+or kind, is refused before the DLL is loaded. A lone surrogate escape (`\ud800`) is
+refused: text must be valid UTF-16. A stub that crashes, or calls `quit`, prints
 `{"status":"crash","error":"..."}` (the error names the exception code) and exits 1,
 instead of a signal on standard error. A Nim exception in the tool is one JSON object
 and exit 2. The result Variant becomes JSON: numbers,

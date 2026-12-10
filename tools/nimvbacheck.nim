@@ -7,7 +7,8 @@
 ## `<dll>` must be a 64-bit (x64, PE32+) DLL: the headers are read before any load, so a
 ## 32-bit or non-PE file is a failure in words. The manifest is `<Name>.json` beside the DLL
 ## unless `--manifest` names another. The DLL is loaded and every manifest `symbol` looked
-## up; each export is reported `ok` or `missing`.
+## up; each export is reported `ok`, `missing`, or `forwarded` (a forwarder, or an address
+## outside the loaded image, is not a nimvba export).
 ##
 ## `--bas FILE` checks the generated VBA module: it is ASCII, has CRLF line ends and lines
 ## under 1,024 characters, its `Attribute VB_Name` is the DLL's base name, every `Alias`
@@ -36,6 +37,8 @@
 ## `nimvbacheck/variantjson`). A missing trailing argument takes the parameter's `default`,
 ## the VBA literal the generator writes (`""` for none, `2`, `0.5`, `True`/`False`,
 ## `"text"` with doubled quotes). `""` is required and is refused before the DLL is loaded.
+## A `\u` escape that is a lone surrogate is refused before JSON is parsed: text must be
+## valid UTF-16.
 ## calls the stub through `DispCallFunc` with a `VARIANT *result` and prints
 ## `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each write-back
 ## parameter) or `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count
@@ -144,6 +147,9 @@ proc parseCommand(params: seq[string]): Command =
     result.call = true
     result.exportName = positional[2]
     let text = if positional.len == 4: positional[3] else: "[]"
+    let lone = loneSurrogate(text)
+    if lone.len > 0:
+      usage(lone & " is a lone surrogate; text must be valid UTF-16")
     try:
       result.args = parseJson(text)
     except JsonParsingError, ValueError:
@@ -183,19 +189,101 @@ proc loadDll(r: var Run; c: Command): HMODULE =
     r.fail(c.dll, c.dll & " did not load: error " & $code & ", " &
       osErrorMsg(OSErrorCode(code)).strip)
 
-proc hasSymbol(dll: HMODULE; symbol: string): bool =
-  GetProcAddress(dll, cast[LPCSTR](symbol.cstring)) != nil
+type SymbolState = enum
+  symOk, symMissing, symForwarded
+
+func rd8(p: int): uint8 = cast[ptr uint8](p)[]
+func rd16(p: int): uint16 =
+  ## Byte loads: an export table need not be aligned, and Zig faults on a misaligned word.
+  uint16(rd8(p)) or (uint16(rd8(p + 1)) shl 8)
+func rd32(p: int): uint32 =
+  uint32(rd16(p)) or (uint32(rd16(p + 2)) shl 16)
+
+func inside(lo, hi, p, n: int): bool =
+  n >= 0 and p >= lo and hi >= p and (hi - p) >= n
+
+func imageName(lo, hi, p: int): string =
+  ## A NUL-terminated export name, or "" when it does not sit inside the image.
+  if not inside(lo, hi, p, 1):
+    return
+  var i = 0
+  while i < 256 and inside(lo, hi, p + i, 1):
+    let c = cast[ptr char](p + i)[]
+    if c == '\0':
+      return
+    result.add c
+    inc i
+
+proc symbolState(base: HMODULE; symbol: string): SymbolState =
+  ## `ok` when the export is this DLL's own code. A forwarder (its RVA is inside the export
+  ## directory) or an address outside the loaded image is `forwarded`. `GetProcAddress`
+  ## follows forwarders, so it is not enough. Offsets are the PE32+ layout; a read outside
+  ## the image is `missing`, not a crash.
+  let lo = cast[int](base)
+  if rd16(lo) != 0x5A4D:
+    return symMissing
+  let lfanew = int(rd32(lo + 0x3c))
+  if lfanew < 64 or lfanew > 0x1000:
+    return symMissing
+  let pe = lo + lfanew
+  if rd32(pe) != 0x00004550:
+    return symMissing
+  let opt = pe + 24
+  let image = int(rd32(opt + 56))
+  if image <= 0 or image > 0x4000_0000:
+    return symMissing
+  let hi = lo + image
+  if not inside(lo, hi, opt, 120):
+    return symMissing
+  let exportRva = int(rd32(opt + 112))
+  let exportSize = int(rd32(opt + 116))
+  if exportRva == 0 or exportSize < 40:
+    return symMissing
+  let exp = lo + exportRva
+  if not inside(lo, hi, exp, 40):
+    return symMissing
+  let n = min(int(rd32(exp + 24)), 100_000)
+  let funcTable = lo + int(rd32(exp + 28))
+  let nameTable = lo + int(rd32(exp + 32))
+  let ordTable = lo + int(rd32(exp + 36))
+  if not inside(lo, hi, nameTable, n * 4) or not inside(lo, hi, ordTable, n * 2):
+    return symMissing
+  var funcRva = -1
+  for i in 0 ..< n:
+    if imageName(lo, hi, lo + int(rd32(nameTable + i * 4))) == symbol:
+      let ord = int(rd16(ordTable + i * 2))
+      let slot = funcTable + ord * 4
+      if not inside(lo, hi, slot, 4):
+        return symMissing
+      funcRva = int(rd32(slot))
+      break
+  if funcRva < 0:
+    return symMissing
+  if funcRva >= exportRva and funcRva < exportRva + exportSize:
+    return symForwarded
+  let fn = GetProcAddress(base, cast[LPCSTR](symbol.cstring))
+  if fn == nil:
+    return symMissing
+  let ip = cast[int](fn)
+  if ip < lo or ip >= hi: symForwarded else: symOk
 
 proc checkExports(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
-  ## Every manifest symbol resolves in the DLL.
+  ## Every manifest symbol is this DLL's own export, not a forwarder.
   var list = newJArray()
   for e in m.exports:
-    let found = hasSymbol(dll, e.symbol)
-    list.add %*{"name": e.name, "symbol": e.symbol, "status": (if found: "ok" else: "missing")}
-    if not found:
+    let state = symbolState(dll, e.symbol)
+    let status = case state
+      of symOk: "ok"
+      of symMissing: "missing"
+      of symForwarded: "forwarded"
+    list.add %*{"name": e.name, "symbol": e.symbol, "status": status}
+    if state == symMissing:
       r.fail(c.dll, c.dll & " has no symbol " & e.symbol & " for export " & e.name &
         " listed in " & m.path & ": rebuild the DLL, or the manifest is not this DLL's",
         e.name)
+    elif state == symForwarded:
+      r.fail(c.dll, c.dll & " symbol " & e.symbol & " for export " & e.name &
+        " is forwarded, not a nimvba export", e.name)
   r.output["exports"] = list
 
 func exportOf(symbol: string): string =
@@ -367,10 +455,14 @@ proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
     if cmpIgnoreCase(d.lib, dllName) == 0 or cmpIgnoreCase(d.lib, base) == 0:
       let symbol = if d.alias.len > 0: d.alias else: d.name
       declared.add symbol
-      let inDll = hasSymbol(dll, symbol)
+      let state = symbolState(dll, symbol)
+      let inDll = state == symOk
       let symbolIndex = m.findSymbol(symbol)
       let inManifest = symbolIndex >= 0
-      if not (inDll and inManifest):
+      if state == symForwarded:
+        r.fail(c.bas, c.bas & " line " & $d.line & ": Alias \"" & symbol &
+          "\" is forwarded, not a nimvba export", exportOf(symbol), d.line)
+      elif not (inDll and inManifest):
         let exportName = exportOf(symbol)
         var message = c.bas & " line " & $d.line & ": Alias \"" & symbol & "\" (export " &
           exportName & ") is " & (
@@ -669,11 +761,15 @@ proc runCall(r: var Run; c: Command) =
     prepare(f, e, c.args)
     dll = loadDll(r, c)
     if dll != 0:
-      let fn = GetProcAddress(dll, cast[LPCSTR](e.symbol.cstring))
-      if fn == nil:
+      let state = symbolState(dll, e.symbol)
+      if state == symMissing:
         r.fail(c.dll, c.dll & " has no symbol " & e.symbol & " for export " & e.name &
           " listed in " & m.path, e.name)
+      elif state == symForwarded:
+        r.fail(c.dll, c.dll & " symbol " & e.symbol & " for export " & e.name &
+          " is forwarded, not a nimvba export", e.name)
       else:
+        let fn = GetProcAddress(dll, cast[LPCSTR](e.symbol.cstring))
         setImage(dll)
         patchQuit(dll)
         inCall = true

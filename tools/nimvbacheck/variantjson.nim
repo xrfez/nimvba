@@ -25,6 +25,34 @@ const
   excelErrorBase = 0x800A0000'u32 ## CVErr(n) is this SCODE plus n
   maxSingle = 3.4028234663852886e38
 
+func uEscape(text: string; i: int): int =
+  ## The code unit of a `\uXXXX` at `i`, or -1 when `text[i]` is not one.
+  if i + 5 >= text.len or text[i] != '\\' or text[i + 1] notin {'u', 'U'}:
+    return -1
+  var n = 0
+  for k in i + 2 .. i + 5:
+    let c = text[k]
+    if c in {'0' .. '9'}: n = n * 16 + ord(c) - ord('0')
+    elif c in {'a' .. 'f'}: n = n * 16 + ord(c) - ord('a') + 10
+    elif c in {'A' .. 'F'}: n = n * 16 + ord(c) - ord('A') + 10
+    else: return -1
+  n
+
+func loneSurrogate*(text: string): string =
+  ## The `\uXXXX` that is not half of a surrogate pair, or "" when every escape is valid
+  ## UTF-16. A high surrogate must be followed immediately by a low one.
+  var i = 0
+  while i < text.len:
+    let cp = uEscape(text, i)
+    if cp < 0:
+      inc i
+    elif cp in 0xD800 .. 0xDBFF and uEscape(text, i + 6) in 0xDC00 .. 0xDFFF:
+      i += 12
+    elif cp in 0xD800 .. 0xDFFF:
+      return text[i .. i + 5]
+    else:
+      i += 6
+
 proc refuse(where, expected: string; got: JsonNode) {.noreturn.} =
   raise newException(ArgumentError, where & ": expected " & expected & ", got " & $got)
 

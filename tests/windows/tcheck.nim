@@ -17,7 +17,8 @@
 ## comments, continuations, `:`/`Then`/`Else`, declarations and shadowing names, named
 ## arguments, a call in `Dim`/`ReDim` bounds) misses a planted call in CheckLib_Broken.bas
 ## or reports a good one in CheckLib_Usage.bas. A stub nil write is a status number, not
-## `{"status":"crash"}`; `quit` from a stub is not that object either.
+## `{"status":"crash"}`; `quit` from a stub is not that object either. A forwarder that
+## `GetProcAddress` follows is `"ok"`; `\ud800` is refused as "not JSON", not as UTF-16.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
 
 proc parent(path: string): string =
@@ -265,6 +266,7 @@ proc main() =
     run(dll, "--manifest", quoted, "call", "greet", "[]").expectResult("\"héllo, say \\\"hi\\\"\"")
     call("nope", "[]").expectError(1, "has no export nope")
     call("greet", "not json").expectError(2, "the arguments are not JSON")
+    call("greet", """["\ud800"]""").expectError(2, "valid UTF-16")
     call("greet", """{"name": 1}""").expectError(2, "the arguments are not a JSON array")
 
   let bas = dir / "CheckLib.bas"
@@ -495,5 +497,13 @@ proc main() =
     doAssert q.code == 1, "exit " & $q.code & ": " & $q.json
     doAssert q.json["status"].getStr == "crash", $q.json
     doAssert "quit" in q.json["error"].getStr, $q.json
+
+  block forwarder:
+    let manifest = work / "Fwd.json"
+    writeFile(manifest, """{"exports":[{"name":"add","symbol":"AddVectoredExceptionHandler",""" &
+      """"form":"function","params":[]}]}""")
+    let o = run("C:\\windows\\system32\\kernel32.dll", "--manifest", manifest)
+    o.expectError(1, "forwarded, not a nimvba export")
+    doAssert o.json["exports"][0]["status"].getStr == "forwarded", $o.json
 
 main()
