@@ -423,6 +423,7 @@ nimvba/
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
 │                             # example (tmylib), marshalling
 ├── examples/
+│   ├── acceptance/book/      # writes an .xlsm with VBA modules; reads values back
 │   ├── mylib/                # the example
 │   └── probe/                # probe DLLs and checks for desktop Excel
 ├── tools/                    # dependency checker and cross-compiler wrapper
