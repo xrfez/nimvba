@@ -30,16 +30,12 @@
 
 import nimvba/types
 import nimvba/cell
-import nimvba/variant
 import nimvba/registry
 import nimvba/exports
 import nimvba/codegen
-import nimvba/init
 
 export types
 export cell
-export variant
 export registry
 export exports
 export codegen
-export init
