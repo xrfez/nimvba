@@ -849,7 +849,7 @@ block manifest_is_valid_ascii_json_for_any_doc:
 
 block nimvba_version_is_the_package_version:
   let nimble = readFile(currentSourcePath().parentDir.parentDir / "nimvba.nimble")
-  doAssert ("\"" & NimvbaVersion & "\"") in nimble
+  doAssert ("version       = \"" & NimvbaVersion & "\"") in nimble.splitLines
 
 block every_export_has_declare_wrapper_and_bind_line:
   let text = renderBas("MyLib", goldenExports())
