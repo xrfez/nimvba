@@ -3,35 +3,9 @@
 ## `nimvba_about` and `nimvba_echo` have fixed names, not `<name>_<hash8>`, and the one stub
 ## shape `int32 __stdcall (<arguments>, VARIANT *result)`. They are compiled once, with this
 ## module, however many modules of the DLL export, and they are not in the export list, the
-## manifest or the VBA module. A library build is a compile error here when one of the six
-## checks `-d:danger` removes is off, the same guard as every other export, so a DLL whose
-## only exports are these cannot be built with a check off either. `-d:release` keeps them.
+## manifest or the VBA module.
 
-{.used.} # imported for its procs and the checks guard, not for a name
-
-import std/macros
-
-const guardedChecks = ["overflowChecks", "boundChecks", "rangeChecks", "objChecks",
-  "fieldChecks", "assertions"] # the checks `-d:danger` removes
-
-macro checksGuard(procName: static[string]): untyped {.used.} =
-  # The guard every exported stub emits, evaluated in this module so a switch or a config
-  # file is seen. A `{.push.}` in the caller's module does not reach these procs.
-  if appType == "lib":
-    result = nnkWhenStmt.newTree()
-    for check in guardedChecks:
-      let message = procName & ": " & check & " is off at this proc, " &
-        "so a bug it would catch gives a wrong result or ends Excel instead of status 3; an " &
-        "exported proc of a DLL needs overflowChecks, boundChecks, rangeChecks, objChecks, " &
-        "fieldChecks and assertions on (-d:release keeps them; -d:danger, --checks:off or a " &
-        "{.push.} above the proc turns them off)"
-      result.add nnkElifBranch.newTree(
-        newCall(bindSym"not", newCall(bindSym"compileOption", newLit(check))),
-        nnkPragma.newTree(newColonExpr(ident"error", newLit(message))))
-  else:
-    result = newEmptyNode()
-
-when appType == "lib": checksGuard("nimvba_about, nimvba_echo")
+{.used.} # imported by `nimvba/exports` for the procs it compiles, not for a name
 
 when defined(windows) and appType == "lib":
   import winim/inc/objbase

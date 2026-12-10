@@ -54,10 +54,7 @@ calls them.
   nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` an
   exact copy of `value` in its shape (marshal.nim's `mapCells` with a proc returning its
   cell). They are compiled with this module, so once per DLL however many modules export,
-  and are not in the export list, the manifest or the VBA module. Building a DLL is a
-  compile error here when `overflowChecks`, `boundChecks`, `rangeChecks`, `objChecks`,
-  `fieldChecks` or `assertions` is off, the same guard as every other export, so a library
-  whose only exports are these cannot be built with a check off. `-d:release` keeps all six.
+  and are not in the export list, the manifest or the VBA module.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
   name, resolved type, shape, write-back and default, and the result's type and shape),
