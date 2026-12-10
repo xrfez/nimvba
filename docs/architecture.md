@@ -8,7 +8,7 @@ needed to call them.
 - `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values
   and `toNumber`.
 - `src/nimvba/marshal.nim`: borrowed reads, fresh results, and write-back into a
-  caller's Variant. Not re-exported.
+  caller's Variant. Internal to the library, not an API for users. Not re-exported.
 - `src/nimvba/types.nim`: parameter kinds and registry types.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
@@ -34,15 +34,15 @@ rounds to 0. A number that is not finite and an error cell also raise
 `withBorrow(src, view): body` in `nimvba/marshal` takes the `ptr VARIANT` VBA
 passes. It follows a by-reference Variant, scalar or array, accepts a scalar or
 a one- or two-dimensional SAFEARRAY, and keeps that array locked while `body`
-runs; leaving the block by any way, a raise included, unlocks it. The view
-cannot be copied, returned or stored, so it cannot outlive the block. It does
-not copy, clear or write the caller's value. An object, an unknown tag
+runs. Copying, moving or returning the view is a compile error; `addr`, `swap`
+and a closure are not prevented and leave a dangling view. The array is unlocked
+in every case. It does not copy, clear or write the caller's value. An object, an unknown tag
 or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
 text, a Boolean, an error, Null, a Decimal and a missing optional argument
-fail, naming a cell or, for a scalar, "the value". Dates and currency are numbers. `read[T](src)` is the one
-door a stub uses: it borrows, reads and unlocks, including when the read is
-rejected. `read[T](view)` builds a scalar, a
+fail, naming a cell or, for a scalar, "the value". Dates and currency are
+numbers. `read[T](src)` is the one door a stub uses: it borrows, reads and
+unlocks, including when the read is rejected. `read[T](view)` builds a scalar, a
 `seq[T]` or a `seq[seq[T]]` from that view without copying the input beyond the
 result. A dynamic array that was never dimensioned reads as an empty `seq` or a
 table of zero rows. An empty one-dimensional array read as a table also has
@@ -138,5 +138,6 @@ worksheet adapter (`tworksheet` in `tests/windows/`), borrowed Variant reads
 `tests/native/` checks the worksheet DLL's ABI from C.
 
 `nim docs` builds the VBA interop API reference from the source comments, including
-`nimvba/cell` and `nimvba/marshal`, which callers import on their own. See the
+`nimvba/cell`, which callers import on their own. `nimvba/marshal` is internal to
+the library, not an API for users. See the
 [README](../README.md#development) for checkout setup and commands.

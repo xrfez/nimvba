@@ -1,9 +1,12 @@
-## Reads and writes worksheet values.
+## Reads and writes worksheet values. Internal to the library, not an API for
+## users: generated stubs read an argument through ``read[T](src: ptr VARIANT)``.
 ##
 ## ``withBorrow`` locks a scalar or a one- or two-dimensional array for the
 ## length of its block and names a view of it there. It follows a by-reference
 ## Variant, scalar or array, and it never copies, clears or writes the caller's
-## value. Leaving the block, by any way, unlocks the array. ``cellAt``,
+## value. Copying, moving or returning the view is a compile error. ``addr``,
+## ``swap`` and a closure are not prevented and leave a dangling view. The array
+## is unlocked in every case. ``cellAt``,
 ## ``numberAt``, ``textAt`` and ``boolAt`` read one zero-based cell. ``read``
 ## builds a Nim value from the whole view.
 ## Indexing starts at the first element, whatever the array's lower bound is.
@@ -253,9 +256,10 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   ## two-dimensional array of Variants or of a typed element is accepted,
   ## including any lower bound. A dynamic array that was never dimensioned has
   ## no elements. An object, an unknown type, more than two dimensions or a
-  ## missing optional argument raises `MarshalError` before `body` runs. The
-  ## array is unlocked when the block is left, by any way. The view cannot be
-  ## copied, returned or stored, so nothing outlives the block.
+  ## missing optional argument raises `MarshalError` before `body` runs. Copying,
+  ## moving or returning the view is a compile error. `addr`, `swap` and a
+  ## closure are not prevented and leave a dangling view. The array is unlocked
+  ## in every case. The view's name is undeclared after this statement.
   ##
   ## .. code-block:: nim
   ##   withBorrow(arg, view):

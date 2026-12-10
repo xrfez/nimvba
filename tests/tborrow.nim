@@ -1,9 +1,10 @@
-## A `withBorrow` view cannot leave its block: copying it, returning it, adding
-## it to a seq or moving it into another variable is a compile error, while
-## ordinary reads, nested blocks and an early return compile. Each fixture is
-## compiled for 64-bit Windows to C only, so no C compiler or Wine is needed.
-## Fails when `=copy`, `=dup` or `=sink` of Borrow is not an error, or when
-## `withBorrow` binds the view as a plain local (then `return view` compiles).
+## Copying, moving or returning a `withBorrow` view is a compile error.
+## `addr`, `swap` and a closure are not prevented and leave a dangling view.
+## The array is unlocked in every case. The view is undeclared after its
+## statement. Each fixture is compiled for 64-bit Windows to C only, so no C
+## compiler or Wine is needed. Fails when `=copy`, `=dup` or `=sink` of Borrow
+## is not an error, when `view` after its block compiles, or when `withBorrow`
+## binds the view as a plain local (then `return view` compiles).
 
 import std/[assertions, os, osproc, strutils]
 
