@@ -11,7 +11,8 @@ From the repository root, on Windows:
 nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
 ```
 
-On Linux with Zig, `nim winRelease` cross-compiles the same DLL. Either way `bin/` gets:
+On Linux with Zig, `nim winRelease` cross-compiles the same DLL. Either way `bin/` gets these three
+files (a build with Zig also leaves a `.pdb` and a `.lib` there, which Excel does not need):
 
 | File | What it is |
 |---|---|

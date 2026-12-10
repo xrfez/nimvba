@@ -36,9 +36,9 @@ jobs:
       - run: nim depsCheck
       - name: Run native tests
         run: nim test all --no-display
-      - name: Build the basic DLL
+      - name: Build the example DLL
         if: runner.os == 'Windows'
-        run: nim c -d:dll -o:bin/NimBasic.dll examples/basic/basic.nim
+        run: nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
       - name: Build API documentation
         if: runner.os == 'Linux'
         run: nim docs
