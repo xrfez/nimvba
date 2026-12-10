@@ -8,9 +8,21 @@
 ## Inheriting the compiler's TMPDIR breaks the compile isolation probe.
 ## Classifying outcomes by exit code alone reports the exit-124 probe as a timeout.
 ## Clearing the timeout marker reports the sleeping probe as an ordinary exit.
+## On Linux, SIGTERM to the runner while a native test sleeps ends the runner with 143 and
+## leaves neither the test nor its `--exec` wrapper running; returning from the run loop on
+## a stop without killing the running children leaves both.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
 import std/[assertions, os, osproc, sequtils, strutils, tempfiles]
+when defined(linux):
+  import std/posix
+
+  proc alive(pid: int): bool =
+    ## A zombie has ended; it only waits for its parent.
+    try:
+      result = readFile("/proc/" & $pid & "/stat").rsplit(')', 1)[1].strip[0] != 'Z'
+    except IOError, OSError:
+      result = false
 
 proc main() =
   let testDir = currentSourcePath().parentDir
@@ -131,5 +143,44 @@ echo "retry passed"
     let (output, code) = invoke(getCurrentCompilerExe(), @["--skipParentCfg:on", "test",
       "tquoted", "--compile-only", "--flags:" & quotedFlags])
     doAssert code == 0 and "1 of 1 compiled, 0 FAILED" in output, output
+
+  when defined(linux):
+    block stoppedNativeRun:
+      # The test records its pid and its parent's (the runner's `--exec` wrapper), then sleeps.
+      let pids = state / "sleep.pids"
+      let sleeper = tests / "tstopsleep.nim"
+      writeFile(sleeper, "import std/[os, posix]\n" &
+        "writeFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", " &
+        "$getCurrentProcessId() & \" \" & $getppid())\n" &
+        "moveFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", getEnv(\"FX_STATE\") / " &
+        "\"sleep.pids\")\nsleep 120_000\n")
+      let child = startProcess(runner, workingDir = fx, args = ["tstopsleep", "--once",
+        "--timeout:180"], options = {poParentStreams})
+      var children: seq[int]
+      defer:
+        if child.running:
+          discard posix.kill(child.processID.Pid, SIGKILL)
+          discard child.waitForExit()
+        child.close()
+        for pid in children: discard posix.kill(pid.Pid, SIGKILL)
+        removeFile(sleeper)
+      for _ in 1 .. 1200:
+        if fileExists(pids) or not child.running: break
+        sleep(100)
+      doAssert fileExists(pids) and child.running, "the sleeping test did not start"
+      children = readFile(pids).splitWhitespace.mapIt(parseInt(it))
+      discard posix.kill(child.processID.Pid, SIGTERM)
+      for _ in 1 .. 300:
+        if not child.running: break
+        sleep(100)
+      doAssert not child.running, "runner did not exit after SIGTERM"
+      let code = child.waitForExit()
+      doAssert code == 143, "SIGTERM exited " & $code
+      var left: seq[int]
+      for _ in 1 .. 50:
+        left = children.filterIt(alive(it))
+        if left.len == 0: break
+        sleep(100)
+      doAssert left.len == 0, "processes left after SIGTERM (test, --exec): " & $left
 
 main()

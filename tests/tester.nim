@@ -420,7 +420,13 @@ proc main() =
     var queue = idxs
     var running: seq[Running]
     while queue.len > 0 or running.len > 0:
-      if stopped(): return result
+      if stopped():
+        # Each child leads its own process group, so a signal to the runner's group does
+        # not reach it; the cleanup that follows removes its build and TMPDIR.
+        for r in running:
+          r.p.killTree
+          r.p.close
+        return result
       while queue.len > 0 and running.len < parallel:
         let i = queue[0]
         queue.delete(0)
