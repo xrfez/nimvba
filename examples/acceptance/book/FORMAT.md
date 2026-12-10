@@ -75,9 +75,12 @@ module to the source that went in.
   first among matches of equal length: that rule reproduces the worked examples of 3.2.2 byte
   for byte, while the pseudocode of 2.4.1.3.19.4, as read here, also tries every position
   inside earlier matches and gives other offsets for the same text. Both decode to the same
-  bytes. A short final block that does not compress is refused, not stored raw: a raw chunk
-  always holds 4096 bytes (2.4.1.3.10 pads it with zeros), and the zeros would come back as
-  part of the source. Text never reaches that case; random bytes do.
+  bytes. The generic compressor refuses a short final block that does not compress, rather
+  than storing it raw: a raw chunk always holds 4096 bytes (2.4.1.3.10 pads it with zeros),
+  and the zeros would come back as part of the text. Module text that would hit that refusal
+  is padded with trailing blank lines (CRLF, one space before a CRLF when the count is odd)
+  until the block is exactly 4096 bytes and stored raw; stderr says which module got how many
+  bytes. A count of one is a single space. Random bytes still reach the refusal.
 - Layout: FAT sectors, directory, mini FAT, mini stream, then the large streams in order. At
   most 109 FAT sectors (about 7 MB of file), so no DIFAT sectors are written; more is refused.
 - All class ids, state bits and times zero; the root entry black.
