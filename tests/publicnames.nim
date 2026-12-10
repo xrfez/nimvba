@@ -33,6 +33,7 @@ template internalNames*(check: untyped) =
   check isExcelFunction, compiles(isExcelFunction(""))
   # vbanames
   check moduleNameProblem, compiles(moduleNameProblem(""))
+  check isVbaKeyword, compiles(isVbaKeyword(""))
   check exportNameProblem, compiles(exportNameProblem(default(ExportInfo), ""))
   when defined(windows):
     # abi

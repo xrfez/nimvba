@@ -15,6 +15,7 @@ BAS = ROOT / "Probe_Checks.bas"
 NIM = ROOT / "probe.nim"
 DLL = ROOT / "NimProbe.dll"
 NEXT = ROOT / "NimProbeNext.dll"
+VBANAMES = ROOT.parent.parent / "src" / "nimvba" / "vbanames.nim"
 
 fails = 0
 
@@ -62,6 +63,15 @@ VB_UserMemId VB_VarDescription VB_VarHelpID VB_VarMemberFlags VB_VarProcData VB_
 CDecl Decimal DefDec
 Error Step Mid Object Property MidB Lib
 """.split()}
+
+
+def library_keywords():
+    """The reserved words nimvba refuses as names: `Keywords` of vbanames.nim."""
+    block = re.search(r"^  Keywords = \[(.*?)\]", VBANAMES.read_text(), re.S | re.M)
+    return set(re.findall(r'"(\w+)"', block.group(1)))
+
+
+KEYWORDS = library_keywords()
 
 SCOPE = r"(?:(?:public|private|friend|global)\s+)?"
 
@@ -140,6 +150,9 @@ def name_problems(text):
         # guard: reserved. A reserved word as any identifier does not compile.
         if low in RESERVED:
             problems.append(f"line {line_no} {kind} {name} is a VBA reserved word")
+        # guard: keyword. The library's own list; it holds words the specification lacks.
+        elif low in KEYWORDS:
+            problems.append(f"line {line_no} {kind} {name} is a nimvba keyword")
         # guard: duplicate. VBA names ignore case.
         if kind in unique:
             if low in first:
@@ -460,6 +473,9 @@ PLANTED = [
     (row_problems, 'Function RowNames() As String\n    RowNames = "a|c"\nEnd Function\n'
      'Note "a", "", ""', "row c is listed but never written"),
     (active_problems, "Set report = ActiveSheet", "uses ActiveSheet"),
+    # Broke: with only RESERVED, `Dim local` passed.
+    (name_problems, "Private Sub S()\n    Dim local As Variant\nEnd Sub",
+     "local local is a nimvba keyword"),
     (name_problems, "Private Sub Error()\nEnd Sub", "Error is a VBA reserved word"),
     (name_problems, "Private Sub S(ByRef Lib As LongPtr)\nEnd Sub",
      "parameter Lib is a VBA reserved word"),
