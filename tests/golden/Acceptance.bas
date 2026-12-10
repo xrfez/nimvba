@@ -57,7 +57,7 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
     On Error GoTo Failed
     Select Case i
         Case 1
-            got = Array(Application.Version, Application.OperatingSystem, ThisWorkbook.Path, Accept.where(), Accept.kit())
+            got = Array(Application.Version, Application.OperatingSystem, ThisWorkbook.Path, Accept.where(), Accept.kit(), Accept.version())
         Case 2
             got = MyLib.addInts(3, 4)
         Case 3

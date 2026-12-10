@@ -70,8 +70,9 @@ let
     "value; declare the variable As Variant"
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
-      t("c:\\book\\ACCEPT.dll"), t"commit abc"]], bad: @[@[t"16.0", t"Windows (64-bit) NT 10.00",
-      t(folder), t("C:\\Other\\Accept.dll"), t"commit abc"]],
+      t("c:\\book\\ACCEPT.dll"), t"commit abc", t"first"]], bad: @[@[t"16.0",
+      t"Windows (64-bit) NT 10.00", t(folder), t("C:\\Other\\Accept.dll"), t"commit abc",
+      t"first"]],
       says: "Accept.dll was loaded from C:\\Other\\Accept.dll, want C:\\Book\\Accept.dll"),
     Plant(id: "b-add", good: @[@[n(7)]], bad: @[@[t"7"]],
       says: "row 1, column 1: got \"7\", want 7"),
@@ -221,6 +222,17 @@ block details:
   doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
     "ok, nimvba 0.2.0"
 
+block used_folder:
+  # Review item 4: a second run in a folder used before loads the `next` build (the unload
+  # swap left it there), so a-place fails and says to take a fresh copy. Removing the
+  # `next` check in placeVerdict (rows.nim) fails this block.
+  var got = plants[0].good
+  got[0][5] = t"next"
+  let v = verdict("a-place", got, folder, 0, 0)
+  doAssert v.status == "FAIL" and
+    v.detail == "this folder was used before: take a fresh copy", v.detail
+  doAssert verdict("a-place", plants[0].good, folder, 0, 0).status == "ok"
+
 block refusals_are_facts:
   # A formula Excel refuses (`=r(1)` read as a reference) is a fact, not a FAIL.
   let v = verdict("c-r", @[@[t(excel1004)]], folder, 0, 0)
@@ -238,7 +250,7 @@ block one_drive:
   # D34: a workbook whose folder is a web address finds the DLL under a OneDrive folder.
   let web = "https://d.docs.live.net/0123/Docs"
   let got = @[@[t"16.0", t"Windows", t(web), t("C:\\Users\\me\\OneDrive\\Docs\\Accept.dll"),
-    t"commit abc"]]
+    t"commit abc", t"first"]]
   let found = verdict("a-place", got, web, 0, 0, ["C:\\Users\\me\\OneDrive\\"])
   doAssert found.status == "ok" and found.detail.startsWith("OneDrive: found C:\\Users"),
     found.detail

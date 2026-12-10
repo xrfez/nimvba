@@ -121,7 +121,8 @@ const
 
   kitRows*: seq[Row] = @[
     Row(id: "a-place", vba: @["got = Array(Application.Version, Application.OperatingSystem, " &
-      "ThisWorkbook.Path, Accept.where(), Accept.kit())"], expect: Expect(kind: ekPlace)),
+      "ThisWorkbook.Path, Accept.where(), Accept.kit(), Accept.version())"],
+      expect: Expect(kind: ekPlace)),
     Row(id: "b-add", vba: @["got = MyLib.addInts(3, 4)"], expect: values(@[n(7)])),
     Row(id: "b-overflow", vba: @["got = MyLib.addInts(2147483647, 1)"],
       expect: vbaError(20003, "MyLib", "addInts: over- or underflow")),
@@ -375,14 +376,17 @@ func underFolder(path, folder: string): bool =
     path[f.len] == '\\'
 
 func placeVerdict(got: seq[seq[Cell]]; folder: string; oneDrive: openArray[string]): Verdict =
-  # got: Excel's version, the operating system, the workbook's path, `where` and `kit`.
+  # got: Excel's version, the operating system, the workbook's path, `where`, `kit` and
+  # `version`.
   if errorText(got).len > 0:
     return Verdict(status: "FAIL", detail: errorText(got))
-  if got.len != 1 or got[0].len != 5:
-    return Verdict(status: "FAIL", detail: "shape: got " & show(got) & ", want 1 x 5")
+  if got.len != 1 or got[0].len != 6:
+    return Verdict(status: "FAIL", detail: "shape: got " & show(got) & ", want 1 x 6")
   for c in got[0]:
     if c.kind != ckString:
       return Verdict(status: "FAIL", detail: "got " & show(c) & ", want text")
+  if got[0][5].text == "next":
+    return Verdict(status: "FAIL", detail: "this folder was used before: take a fresh copy")
   let where = got[0][3].text
   let about = "Excel " & got[0][0].text & " on " & got[0][1].text & "; kit " & got[0][4].text
   let web = folder.toLowerAscii.startsWith("http://") or
