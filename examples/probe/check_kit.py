@@ -12,7 +12,7 @@ from pathlib import Path
 
 ZIP = Path(__file__).resolve().parents[2] / "dist" / "NimProbe-Excel.zip"
 TEXT = ("Probe_Checks.bas", "README.txt")
-FILES = ("NimProbe.dll", "NimProbe32.dll", "NimProbeNext.dll") + TEXT
+FILES = ("NimProbe.dll", "NimProbeNext.dll") + TEXT
 
 
 def problems(archive):
@@ -53,7 +53,7 @@ def planted(**changes):
 def main():
     failed = []
     for archive, want in (
-        (planted(NimProbe32_dot_dll=None), "file list"),
+        (planted(NimProbeNext_dot_dll=None), "file list"),
         (planted(Probe_Checks_dot_bas=b"a\n"), "CRLF"),
         (planted(README_dot_txt=b"a\r\nb\n"), "CRLF"),
         (planted(README_dot_txt=b"\xc3\xb6\r\n"), "ASCII"),

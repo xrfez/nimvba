@@ -2,16 +2,14 @@
 ##
 ## Every export has the stub shape ``int32 name(args..., result: ptr VARIANT)``
 ## and is ``stdcall``. Return 0 when ``result`` holds the value. Return 1 when
-## an argument is unusable, or 2 from ``probeFail``, and then ``result`` holds
-## a message if it is not nil. The Nim runtime starts on the first call.
-## ``probeMissingExport`` is intentionally not exported.
+## an argument is unusable, and then ``result`` holds a message if it is not
+## nil. The Nim runtime starts on the first call.
 ##
-## The same source gives two more DLLs. A 32-bit build exists so that 64-bit
-## Excel can refuse to load it. With ``-d:probeNext`` ``probePing`` answers
-## ``pong-next``, so a DLL swapped on disk can be told from the first one.
+## With ``-d:probeNext`` ``probePing`` answers ``pong-next``, so a DLL swapped
+## on disk can be told from the first one.
 
-when not (defined(windows) and (defined(amd64) or defined(i386))):
-  {.error: "examples/probe/probe.nim is a Windows probe DLL".}
+when not (defined(windows) and defined(amd64)):
+  {.error: "examples/probe/probe.nim is a Windows x64 probe DLL".}
 
 import winim/inc/[objbase, windef]
 import std/[math, strutils]
@@ -21,7 +19,6 @@ proc NimMain() {.cdecl, importc, raises: [].}
 const
   StatusOk = 0'i32
   StatusBad = 1'i32
-  StatusFail = 2'i32
   MaxGrid = 64'i32
   MaxEcho = 300_000'i64 * 128'i64
   # J, o-umlaut, r, g, NUL, rocket surrogate pair, X.
@@ -290,14 +287,6 @@ proc setDouble(sa: ptr SAFEARRAY, row, col: LONG, value: float64) =
     raise newException(ValueError, "SafeArrayPtrOfIndex failed")
   cast[ptr float64](data)[] = value
 
-proc setCell(sa: ptr SAFEARRAY, row, col: LONG): ptr VARIANT =
-  var idx = [row, col]
-  var data: pointer = nil
-  if SafeArrayPtrOfIndex(sa, addr idx[0], addr data) < 0 or data == nil:
-    raise newException(ValueError, "SafeArrayPtrOfIndex failed")
-  result = cast[ptr VARIANT](data)
-  VariantInit(result)
-
 proc finishArray(dest: ptr VARIANT, kind: VARTYPE, sa: ptr SAFEARRAY) =
   discard VariantClear(dest)
   dest[].vt = VARTYPE(kind.uint16 or VT_ARRAY.uint16)
@@ -455,35 +444,6 @@ proc probeDoubleGrid(rows, cols: int32, slot: ptr VARIANT): int32 {.
     finishArray(slot, VT_R8, sa)
     StatusOk
 
-proc probeVariantGrid(rows, cols: int32, slot: ptr VARIANT): int32 {.
-    exportc: "probeVariantGrid", dynlib, stdcall, raises: [].} =
-  ## Writes a 1-based variant rectangle: 1.5, text abc, Empty, and True, then numbers.
-  exportBody("probeVariantGrid", slot):
-    requireResult(slot)
-    if rows notin 1..MaxGrid or cols notin 1..MaxGrid:
-      raise newException(ValueError, "rows and cols must be 1.." & $MaxGrid)
-    let sa = createRank2(VT_VARIANT, rows, cols)
-    for r in 1..rows:
-      for c in 1..cols:
-        let cell = setCell(sa, r, c)
-        if r == 1 and c == 1:
-          cell[].vt = VT_R8
-          cell[].dblVal = 1.5
-        elif r == 1 and c == 2:
-          const abc = [0x0061'u16, 0x0062, 0x0063]
-          cell[].vt = VT_BSTR
-          cell[].bstrVal = SysAllocStringLen(cast[ptr OLECHAR](addr abc[0]), 3)
-        elif r == 2 and c == 1:
-          cell[].vt = VT_EMPTY
-        elif r == 2 and c == 2:
-          cell[].vt = VT_BOOL
-          cell[].boolVal = VARIANT_TRUE
-        else:
-          cell[].vt = VT_R8
-          cell[].dblVal = float64(r) * 1000.0 + float64(c)
-    finishArray(slot, VT_VARIANT, sa)
-    StatusOk
-
 proc probeInt64(slot: ptr VARIANT): int32 {.exportc: "probeInt64", dynlib, stdcall,
     raises: [].} =
   ## Writes ``VT_I8`` 9223372036854775807 into the result Variant.
@@ -520,10 +480,3 @@ proc probeEchoDoubles(input: ptr VARIANT, slot: ptr VARIANT): int32 {.
     echoResolved(input, slot)
     StatusOk
 
-proc probeFail(slot: ptr VARIANT): int32 {.exportc: "probeFail", dynlib, stdcall,
-    raises: [].} =
-  ## Returns 2 and the message a caller turns into ``Err.Raise 20003``.
-  exportBody("probeFail", slot):
-    requireResult(slot)
-    writeAscii(slot, "probeFail: deliberate status 2")
-    StatusFail

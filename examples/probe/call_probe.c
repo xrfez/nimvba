@@ -99,11 +99,11 @@ static void check_grid(const char *name, SAFEARRAY *sa, int32_t rows, int32_t co
 
 int main(int argc, char **argv) {
   HMODULE lib;
-  PingFn probePing, probeTextOut, probeInt64, probeFail;
+  PingFn probePing, probeTextOut, probeInt64;
   TextFn probeText;
   VariantFn probeVariant, probeEchoDoubles;
   ScaleFn probeScale;
-  GridFn probeDoubleGrid, probeVariantGrid;
+  GridFn probeDoubleGrid;
   SpecialFn probeSpecial;
   VARIANT slot, value, inner;
   SAFEARRAYBOUND bounds[2];
@@ -133,13 +133,9 @@ int main(int argc, char **argv) {
   if (!load_sym(lib, "probeVariant", (void **)&probeVariant)) return 1;
   if (!load_sym(lib, "probeScale", (void **)&probeScale)) return 1;
   if (!load_sym(lib, "probeDoubleGrid", (void **)&probeDoubleGrid)) return 1;
-  if (!load_sym(lib, "probeVariantGrid", (void **)&probeVariantGrid)) return 1;
   if (!load_sym(lib, "probeInt64", (void **)&probeInt64)) return 1;
   if (!load_sym(lib, "probeSpecial", (void **)&probeSpecial)) return 1;
   if (!load_sym(lib, "probeEchoDoubles", (void **)&probeEchoDoubles)) return 1;
-  if (!load_sym(lib, "probeFail", (void **)&probeFail)) return 1;
-  if (GetProcAddress(lib, "probeMissingExport") != NULL)
-    fail("probeMissingExport", "must stay absent");
 
   VariantInit(&slot);
   status = probePing(&slot);
@@ -317,31 +313,6 @@ int main(int argc, char **argv) {
   VariantClear(&slot);
 
   VariantInit(&slot);
-  status = probeVariantGrid(2, 2, &slot);
-  expect_status("probeVariantGrid", status, 0, &slot);
-  if (slot.vt != (VT_ARRAY | VT_VARIANT)) fail("probeVariantGrid", "not a variant array");
-  else {
-    LONG idx[2] = {1, 1};
-    VARIANT *cell = NULL;
-    SafeArrayPtrOfIndex(slot.parray, idx, (void **)&cell);
-    if (!cell || cell->vt != VT_R8 || cell->dblVal != 1.5) fail("probeVariantGrid", "(1,1)");
-    idx[1] = 2;
-    SafeArrayPtrOfIndex(slot.parray, idx, (void **)&cell);
-    if (!cell || cell->vt != VT_BSTR || !cell->bstrVal ||
-        wcscmp(cell->bstrVal, L"abc") != 0)
-      fail("probeVariantGrid", "(1,2)");
-    idx[0] = 2;
-    idx[1] = 1;
-    SafeArrayPtrOfIndex(slot.parray, idx, (void **)&cell);
-    if (!cell || cell->vt != VT_EMPTY) fail("probeVariantGrid", "(2,1)");
-    idx[1] = 2;
-    SafeArrayPtrOfIndex(slot.parray, idx, (void **)&cell);
-    if (!cell || cell->vt != VT_BOOL || cell->boolVal != VARIANT_TRUE)
-      fail("probeVariantGrid", "(2,2)");
-  }
-  VariantClear(&slot);
-
-  VariantInit(&slot);
   status = probeInt64(&slot);
   expect_status("probeInt64", status, 0, &slot);
   if (slot.vt != VT_I8 || slot.llVal != 9223372036854775807LL) fail("probeInt64", "value");
@@ -428,12 +399,6 @@ int main(int argc, char **argv) {
   expect_text("probeEchoDoubles-scalar", &slot, "expected a 1-D or 2-D");
   VariantClear(&slot);
   VariantClear(&value);
-
-  VariantInit(&slot);
-  status = probeFail(&slot);
-  expect_status("probeFail", status, 2, &slot);
-  expect_text("probeFail", &slot, "deliberate status 2");
-  VariantClear(&slot);
 
   if (fails) {
     printf("FAILED %d\n", fails);

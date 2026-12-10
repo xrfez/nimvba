@@ -15,9 +15,6 @@ BAS = ROOT / "Probe_Checks.bas"
 NIM = ROOT / "probe.nim"
 DLL = ROOT / "NimProbe.dll"
 NEXT = ROOT / "NimProbeNext.dll"
-WRONG = ROOT / "NimProbe32.dll"
-ABSENT = "probeMissingExport"
-MISSING_LIB = "NimProbeMissing.dll"
 
 fails = 0
 
@@ -427,18 +424,16 @@ def main():
         fail("probe.nim or NimProbe.dll is missing; build the DLL first")
         print("FAILED", fails)
         return 1
-    for path, want in ((DLL, 0x8664), (NEXT, 0x8664), (WRONG, 0x14C)):
+    for path, want in ((DLL, 0x8664), (NEXT, 0x8664)):
         if not path.is_file():
             fail(f"{path.name} is missing; build the DLLs first")
-        # guard: machine. The 32-bit row needs a DLL that 64-bit Excel cannot load.
+        # guard: machine. Excel session 1 is 64-bit, so both DLLs must be x64.
         elif machine(path) != want:
             fail(f"{path.name} is machine {machine(path):#x}, not {want:#x}")
         if f'"{path.name}"' not in text:
             fail(f"bas does not name {path.name}")
     signatures = nim_exports(NIM.read_text())
     exports = dll_exports(DLL)
-    if ABSENT in exports:
-        fail(f"{ABSENT} must stay out of the DLL")
     for name in signatures:
         if name not in exports:
             fail(f"{name} is in probe.nim but not in the DLL")
@@ -449,16 +444,10 @@ def main():
             if any(typ != "LongPtr" for _, _, typ in params):
                 fail(f"line {line_no} {name} handle or pointer is not LongPtr")
             continue
-        if lib in (MISSING_LIB, WRONG.name):
-            continue
         if lib != "NimProbe.dll":
             fail(f"line {line_no} unexpected Lib {lib}")
             continue
         seen.add(name)
-        if name == ABSENT:
-            if name in exports:
-                fail(f"{ABSENT} is exported")
-            continue
         if name not in exports:
             fail(f"line {line_no} calls missing export {name}")
             continue
@@ -476,10 +465,6 @@ def main():
     for name in signatures:
         if name not in seen:
             fail(f"bas does not declare {name}")
-    if ABSENT not in seen:
-        fail(f"bas does not declare {ABSENT}")
-    if MISSING_LIB not in text:
-        fail("bas does not name the missing DLL")
     if fails:
         print("FAILED", fails)
         return 1

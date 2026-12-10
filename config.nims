@@ -55,9 +55,8 @@ proc buildProbes() =
     putEnv("XDG_CACHE_HOME", thisDir() / ".nimcache")
   buildProbe("NimProbe.dll", "amd64", "x86_64-windows-gnu")
   buildProbe("NimProbeNext.dll", "amd64", "x86_64-windows-gnu", "-d:probeNext")
-  buildProbe("NimProbe32.dll", "i386", "x86-windows-gnu")
 
-task probeDll, "Cross-compile the three Excel probe DLLs into examples/probe/":
+task probeDll, "Cross-compile the two Excel probe DLLs into examples/probe/":
   buildProbes()
 
 task probeKit, "Build the probe DLLs and zip the Excel kit into dist/":

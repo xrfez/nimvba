@@ -10,7 +10,7 @@ from pathlib import Path
 
 PROBE = Path(__file__).resolve().parent
 ZIP = PROBE.parents[1] / "dist" / "NimProbe-Excel.zip"
-DLLS = ("NimProbe.dll", "NimProbe32.dll", "NimProbeNext.dll")
+DLLS = ("NimProbe.dll", "NimProbeNext.dll")
 TEXT = {"Probe_Checks.bas": "Probe_Checks.bas", "README.txt": "README.md"}
 
 

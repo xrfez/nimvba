@@ -4,7 +4,7 @@ This kit answers questions about how your Excel treats a DLL. You run one macro
 once, and it writes one table. Copy that table and send it back as text.
 Nothing has to be installed or built.
 
-You need 64-bit desktop Excel for Windows. The zip holds three DLL files,
+You need 64-bit desktop Excel for Windows. The zip holds two DLL files,
 `Probe_Checks.bas` (the macro) and this text.
 
 ## Run it
