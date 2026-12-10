@@ -1,12 +1,23 @@
-## Under Wine: the acceptance kit's `Accept.dll` judges every shape of `got` Excel can
+## Under Wine: the acceptance kit's DLLs. `Accept.dll` judges every shape of `got` Excel can
 ## produce and digests 200,000 x 96 numbers in time; the same Variant passed twice to `pair`
-## ends as the second replacement; `AcceptNext.dll` answers `next` with the same symbols.
-## Saw fail first: with `AcceptNext` built without `-d:acceptNext`, `next_version` failed.
+## ends as the second replacement; `AcceptNext.dll` answers `next` with the same symbols;
+## `Bits.dll` is a 32-bit library Windows refuses with error 193; `Stale.bas` names a symbol
+## `Stale.dll` lacks; `Gone.dll` is left out.
+## Saw fail first: with `AcceptNext` built without `-d:acceptNext`, `next_version` failed;
+## with `Stale.bas` built without `-d:sideNew`, `stale_and_gone` failed.
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
 import nimvba/cell
 import formhelp
 import ../../examples/acceptance/rows
+
+proc compileC(source, dll, target: string): string {.compileTime.} =
+  ## Builds the C file `source` as the Windows library `<outDir>/<dll>` with Zig.
+  let cmd = quoteShell(root & "/tools/zigcc") & " -target " & target & " -shared -o " &
+    quoteShell(outDir & "/" & dll) & " " & quoteShell(root & "/" & source)
+  let (output, code) = gorgeEx(cmd)
+  doAssert code == 0, "build failed:\n" & cmd & "\n" & output
+  dll
 
 const
   acceptDll = buildFixture("../../examples/acceptance/accept.nim", "Accept", "--noMain")
@@ -14,6 +25,18 @@ const
   nextDll = buildFixture("../../examples/acceptance/accept.nim", "AcceptNext",
     "--noMain -d:acceptNext")
   nextJson = staticRead(outDir & "/AcceptNext.json")
+  side = "../../examples/acceptance/side.nim"
+  goneDll = buildFixture(side, "Gone", "--noMain")
+  goneBas = staticRead(outDir & "/Gone.bas")
+  # Bits.bas from side.nim; then Bits.dll replaced by the 32-bit library.
+  bitsBuilt = buildFixture(side, "Bits", "--noMain")
+  bitsBas = staticRead(outDir & "/Bits.bas")
+  bitsDll = compileC("examples/acceptance/bits32.c", "Bits.dll", "x86-windows-gnu")
+  staleDll = buildFixture(side, "Stale", "--noMain")
+  staleJson = staticRead(outDir & "/Stale.json")
+  newDir = outDir & "/sidenew"
+  staleNew = buildFixture(side, "Stale", "--noMain -d:sideNew", newDir)
+  staleBas = staticRead(newDir & "/" & staleNew.changeFileExt("bas"))
 
 type
   Check = proc (id: ptr uint16; got: ptr VARIANT; folder: ptr uint16;
@@ -133,3 +156,35 @@ block next_version:
   doAssert textCall(accept, "where").endsWith("\\Accept.dll"), textCall(accept, "where")
   doAssert textCall(next, "where").endsWith("\\AcceptNext.dll")
   doAssert textCall(accept, "kit").startsWith("commit unknown, built ")
+
+proc LoadLibraryW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
+  importc.}
+proc GetLastError(): DWORD {.stdcall, dynlib: "kernel32.dll", importc.}
+
+block thirty_two_bits:
+  # Check 9: Windows refuses Bits.dll with error 193, and it is an i386 library.
+  let path = getAppDir() / bitsDll
+  doAssert LoadLibraryW(newWideCString(path)) == 0, "Bits.dll loaded"
+  doAssert GetLastError() == 193, "error " & $GetLastError()
+  let bytes = readFile(path)
+  let pe = int(uint32(bytes[0x3C].uint8) or (uint32(bytes[0x3D].uint8) shl 8))
+  doAssert bytes[pe ..< pe + 4] == "PE\0\0"
+  doAssert (uint16(bytes[pe + 4].uint8) or (uint16(bytes[pe + 5].uint8) shl 8)) == 0x14c
+  doAssert bitsBuilt == bitsDll and "Lib \"Bits.dll\"" in bitsBas
+
+block stale_and_gone:
+  # Check 10: Stale.bas names an Alias that Stale.dll does not export, and Stale.dll is a
+  # library that loads; Gone.bas is there and Gone.dll is not.
+  let stale = openFixture(staleDll, staleJson)
+  var aliases: seq[string]
+  for line in staleBas.splitLines:
+    let at = line.find("Alias \"")
+    if at >= 0:
+      aliases.add line[at + 7 ..< line.find('"', at + 7)]
+  doAssert aliases.len == 1, $aliases
+  doAssert stale.lib.symAddr(aliases[0]) == nil, "Stale.dll exports " & aliases[0]
+  doAssert load[NoArg](stale, "ping")(addr r) == 0 and r.lVal == 1
+  clear(r)
+  removeFile(getAppDir() / goneDll)
+  doAssert not fileExists(getAppDir() / goneDll)
+  doAssert "Lib \"Gone.dll\"" in goneBas

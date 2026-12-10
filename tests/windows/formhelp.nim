@@ -14,8 +14,8 @@ const
   outDir* = querySetting(SingleValueSetting.outDir)
   crossBuild = "--os:windows" in querySetting(SingleValueSetting.commandLine)
 
-proc buildFixture*(source, name, flags: string): string {.compileTime.} =
-  ## Builds `source`, a path relative to `tests/windows/`, as `<outDir>/<name>.dll` and returns the DLL's file
+proc buildFixture*(source, name, flags: string; dir = outDir): string {.compileTime.} =
+  ## Builds `source`, a path relative to `tests/windows/`, as `<dir>/<name>.dll` and returns the DLL's file
   ## name; the build writes `<name>.bas` and `<name>.json` beside it.
   let nim = quoteShell(getCurrentCompilerExe())
   var cmd = nim & " c --hints:off --warnings:off --app:lib " & flags
@@ -28,8 +28,8 @@ proc buildFixture*(source, name, flags: string): string {.compileTime.} =
   when defined(release) or defined(danger):
     cmd.add " -d:release"
   cmd.add " --path:" & quoteShell(root & "/src") & " --path:" & quoteShell(root & "/deps/winim") &
-    " --nimcache:" & quoteShell(outDir & "/" & name & "-cache") &
-    " -o:" & quoteShell(outDir & "/" & name & ".dll") & " " &
+    " --nimcache:" & quoteShell(dir & "/" & name & "-cache") &
+    " -o:" & quoteShell(dir & "/" & name & ".dll") & " " &
     quoteShell(root & "/tests/windows/" & source)
   let (output, code) = gorgeEx(cmd)
   doAssert code == 0, "fixture build failed:\n" & cmd & "\n" & output
