@@ -70,7 +70,7 @@ This also writes `MyLib.bas` and `MyLib.json` beside the DLL (see
 ### 3 — Import into Excel
 
 1. Open the VBA IDE (`Alt-F11`).
-2. `File → Import File…` → select `MyLib.bas`.
+2. `File → Import File…` → select `MyLib.bas`. To replace it, remove the module, then import again.
 3. Copy `MyLib.dll` into the **same folder** as your workbook.
 
 ### 4 — Call from VBA
@@ -482,7 +482,7 @@ It raises these VBA errors, with source `MyLib`:
 |---|---|
 | 20001 | the DLL is missing or cannot be located, its path is 260 characters or longer, Excel is 32-bit, the file is not a 64-bit library, or a copy from another folder is already loaded |
 | 20002 | the module does not match the DLL; the message names the functions |
-| 20003 | the proc failed, or an argument was wrong |
+| 20003 | the proc failed, an argument was wrong, or a Range has more than one area |
 
 It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a table with
 `Value2`) and `MyLib_Unload` (frees the DLL so it can be rebuilt).

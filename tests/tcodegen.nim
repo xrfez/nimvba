@@ -520,6 +520,18 @@ block islist_does_not_save_or_restore_err:
   doAssert "nvl_saved" notin body, "IsList still saves Err"
   doAssert "Err.Number =" notin body, "IsList still restores Err"
 
+block a_multi_area_range_is_an_error:
+  ## Saw fail first: reading Value2 with no Areas check fails the golden compare.
+  let text = renderBas("MyLib", goldenExports())
+  let check = text.find("If source.Areas.Count > 1 Then")
+  let raised = text.find("Err.Raise 20003,", check)
+  let value = text.find("RangeValues = source.Value2")
+  doAssert check >= 0 and raised > check and raised < value, "multi-area check is missing"
+  doAssert ": a Range with more than one area" in text
+  doAssert "remove the module, then import again" in text
+  let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
+  doAssert "remove the module, then import again" in readme
+
 block web_address_is_looked_up_in_the_onedrive_folders:
   let text = renderBas("MyLib", goldenExports())
   for needle in [
