@@ -937,3 +937,24 @@ block wideGrid:
   doAssert input.parray.cLocks == locks
   doAssert sample(2, 3) == 102
   clear(input)
+
+block intTargets:
+  # `int` is in the closed list: before it was, `read[seq[int]]` did not compile.
+  var input = vector(3, 1)
+  put1(input, 1, 4.0)
+  put1(input, 2, -7.0)
+  put1(input, 3, 9007199254740992.0)
+  keeps(input, "int list"):
+    withBorrow(addr input, view):
+      doAssert read[seq[int]](view) == @[4, -7, 9007199254740992]
+      doAssert read[seq[seq[int]]](view) == @[@[4, -7, 9007199254740992]]
+  put1(input, 2, 1.5)
+  keeps(input, "int refused"):
+    withBorrow(addr input, view):
+      let msg = caught(read[seq[int]](view))
+      doAssert msg == "row 1, column 2 holds a number that is not a 64-bit integer", msg
+  clear(input)
+  var one: VARIANT
+  one.vt = VT_I4
+  one.lVal = 12
+  doAssert read[int](addr one) == 12

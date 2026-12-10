@@ -512,8 +512,8 @@ proc load[E](view: var Borrow; row, col: int): E =
   elif E is int32:
     result = int32(integerAt(view, row, col, low(int32).int64, high(int32).int64,
       "a 32-bit integer"))
-  elif E is int64:
-    result = integerAt(view, row, col, low(int64), high(int64), "a 64-bit integer")
+  elif E is int64 or E is int:
+    result = E(integerAt(view, row, col, low(int64), high(int64), "a 64-bit integer"))
   elif E is uint8:
     result = uint8(integerAt(view, row, col, 0, 255, "a byte"))
   else:
@@ -588,6 +588,7 @@ template readAs(view: var Borrow; T: typedesc): untyped =
   when T is int16: readScalar[int16](view)
   elif T is int32: readScalar[int32](view)
   elif T is int64: readScalar[int64](view)
+  elif T is int: readScalar[int](view)
   elif T is uint8: readScalar[uint8](view)
   elif T is float32: readScalar[float32](view)
   elif T is float64: readScalar[float64](view)
@@ -597,6 +598,7 @@ template readAs(view: var Borrow; T: typedesc): untyped =
   elif T is seq[int16]: readVector[int16](view)
   elif T is seq[int32]: readVector[int32](view)
   elif T is seq[int64]: readVector[int64](view)
+  elif T is seq[int]: readVector[int](view)
   elif T is seq[uint8]: readVector[uint8](view)
   elif T is seq[float32]: readVector[float32](view)
   elif T is seq[float64]: readVector[float64](view)
@@ -606,6 +608,7 @@ template readAs(view: var Borrow; T: typedesc): untyped =
   elif T is seq[seq[int16]]: readTable[int16](view)
   elif T is seq[seq[int32]]: readTable[int32](view)
   elif T is seq[seq[int64]]: readTable[int64](view)
+  elif T is seq[seq[int]]: readTable[int](view)
   elif T is seq[seq[uint8]]: readTable[uint8](view)
   elif T is seq[seq[float32]]: readTable[float32](view)
   elif T is seq[seq[float64]]: readTable[float64](view)
@@ -613,21 +616,22 @@ template readAs(view: var Borrow; T: typedesc): untyped =
   elif T is seq[seq[string]]: readTable[string](view)
   elif T is seq[seq[Cell]]: readTable[Cell](view)
   else:
-    {.error: "read supports int16, int32, int64, uint8, float32, float64, bool, string, " &
-      "Cell and sequences of those".}
+    {.error: "read supports int16, int32, int64, int, uint8, float32, float64, bool, " &
+      "string, Cell and sequences of those".}
 
 proc read*[T](view: var Borrow): T =
   ## Reads the borrowed value as `T`.
-  ## `T` is `int16`, `int32`, `int64`, `uint8`, `float32`, `float64`, `bool`,
-  ## `string`, `Cell`, a `seq` of one of those, or a `seq` of such a `seq`.
-  ## Call it as `read[seq[float64]](view)`. A sequence takes a one-dimensional
+  ## `T` is `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`,
+  ## `bool`, `string`, `Cell`, a `seq` of one of those, or a `seq` of such a
+  ## `seq`. Call it as `read[seq[float64]](view)`. A sequence takes a one-dimensional
   ## array, one row, one column or one value. A sequence of sequences takes a
   ## two-dimensional array, a one-dimensional array as one row, or one value.
   ## An empty one-dimensional array read as a table has zero rows. An array
   ## with no elements is an empty sequence; one never dimensioned is a sequence
   ## of zero rows. A scalar takes one value or a 1 x 1 array.
   ## Integer targets reject a non-integral or out-of-range number and name the
-  ## cell; `int64` also rejects a Double beyond 2^53, which may be rounded.
+  ## cell; `int64` and `int` also reject a Double beyond 2^53, which may be
+  ## rounded.
   ## A `float64`, or a `seq` of them, takes a Double as it is, NaN and the
   ## infinities included; `float32` and the integer targets refuse them.
   result = readAs(view, T)
@@ -734,19 +738,20 @@ proc putElem[E](slot: ptr VARIANT; value: E; row, col: int) =
 
 template elemTagOf(E: typedesc): VARTYPE =
   when E is bool or E is string or E is Cell: VT_VARIANT
-  elif E is int16 or E is int32 or E is int64 or E is uint8 or E is float32 or E is float64:
+  elif E is int16 or E is int32 or E is int64 or E is int or E is uint8 or E is float32 or
+      E is float64:
     VT_R8
   else:
-    {.error: "write supports int16, int32, int64, uint8, float32, float64, bool, string, Cell and sequences of those".}
+    {.error: "write supports int16, int32, int64, int, uint8, float32, float64, bool, string, Cell and sequences of those".}
 
 proc lockData(sa: ptr SAFEARRAY): pointer =
   if SafeArrayAccessData(sa, addr result) < 0 or result == nil:
     raise newException(MarshalError, "the result could not be allocated")
 
 proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
-  when E is int64:
+  when E is int64 or E is int:
     for c in 0 ..< values.len:
-      refuseInexact(values[c], 0, c)
+      refuseInexact(int64(values[c]), 0, c)
   const elem = elemTagOf(E)
   let n = values.len
   let sa = freshArray(elem, 1, 1, n)
@@ -768,10 +773,10 @@ proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
 
 proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
   let cols = columnCount(rows)
-  when E is int64:
+  when E is int64 or E is int:
     for r in 0 ..< rows.len:
       for c in 0 ..< cols:
-        refuseInexact(rows[r][c], r, c)
+        refuseInexact(int64(rows[r][c]), r, c)
   const elem = elemTagOf(E)
   let n = rows.len
   let sa = freshArray(elem, 2, n, cols)
@@ -806,9 +811,9 @@ proc emit[T](dest: ptr VARIANT; value: T) =
   elif T is int32:
     dest[].vt = VT_I4
     dest[].lVal = value
-  elif T is int64:
+  elif T is int64 or T is int:
     dest[].vt = VT_I8
-    dest[].llVal = value
+    dest[].llVal = int64(value)
   elif T is uint8:
     dest[].vt = VT_UI1
     dest[].bVal = value
@@ -828,6 +833,7 @@ proc emit[T](dest: ptr VARIANT; value: T) =
   elif T is seq[int16]: emitVector(dest, value)
   elif T is seq[int32]: emitVector(dest, value)
   elif T is seq[int64]: emitVector(dest, value)
+  elif T is seq[int]: emitVector(dest, value)
   elif T is seq[uint8]: emitVector(dest, value)
   elif T is seq[float32]: emitVector(dest, value)
   elif T is seq[float64]: emitVector(dest, value)
@@ -837,6 +843,7 @@ proc emit[T](dest: ptr VARIANT; value: T) =
   elif T is seq[seq[int16]]: emitTable(dest, value)
   elif T is seq[seq[int32]]: emitTable(dest, value)
   elif T is seq[seq[int64]]: emitTable(dest, value)
+  elif T is seq[seq[int]]: emitTable(dest, value)
   elif T is seq[seq[uint8]]: emitTable(dest, value)
   elif T is seq[seq[float32]]: emitTable(dest, value)
   elif T is seq[seq[float64]]: emitTable(dest, value)
@@ -844,7 +851,7 @@ proc emit[T](dest: ptr VARIANT; value: T) =
   elif T is seq[seq[string]]: emitTable(dest, value)
   elif T is seq[seq[Cell]]: emitTable(dest, value)
   else:
-    {.error: "write supports int16, int32, int64, uint8, float32, float64, bool, string, Cell and sequences of those".}
+    {.error: "write supports int16, int32, int64, int, uint8, float32, float64, bool, string, Cell and sequences of those".}
 
 proc cleanupResult(dest: ptr VARIANT; original: var array[sizeof(VARIANT), byte]) =
   discard VariantClear(dest)
@@ -852,15 +859,15 @@ proc cleanupResult(dest: ptr VARIANT; original: var array[sizeof(VARIANT), byte]
 
 proc write*[T](dest: ptr VARIANT; value: T) =
   ## Writes `value` into an empty result Variant.
-  ## `T` is `int16`, `int32`, `int64`, `uint8`, `float32`, `float64`, `bool`,
-  ## `string`, `Cell`, a `seq` of one of those, or a `seq` of such a `seq`.
-  ## A scalar uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0), `int64` is
-  ## `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
+  ## `T` is `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`,
+  ## `bool`, `string`, `Cell`, a `seq` of one of those, or a `seq` of such a
+  ## `seq`. A scalar uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0), `int64`
+  ## and `int` are `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
   ## 1-based SAFEARRAY. Number elements are `VT_R8`. `bool`, `string` and
   ## `Cell` elements are `VT_VARIANT`. A `seq` is one-dimensional. A `seq` of
   ## sequences is two-dimensional, and a ragged table is an error naming the
   ## first short or long row. Zero rows are a zero-row array, not Empty. An
-  ## `int64` a double cannot hold exactly is an error naming the cell.
+  ## `int64` or `int` a double cannot hold exactly is an error naming the cell.
   ## Embedded NUL bytes are kept. Invalid UTF-8 is an error. A `Cell` keeps
   ## Empty and the error code exact. Call it as `write[seq[float64]](dest, value)`.
   ## The Variant must arrive Empty. If the write fails, every BSTR and array

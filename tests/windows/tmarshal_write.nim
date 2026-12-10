@@ -837,3 +837,18 @@ block measureReplace:
   doAssert elemTag(slot) == VT_R8
   doAssert doublesOf(slot.parray, 1) == @[1.0]
   clear(slot)
+
+block intElements:
+  # `int` is in the closed list: before it was, `write[seq[int]]` did not compile.
+  var slot: VARIANT
+  write[int](addr slot, high(int))
+  doAssert slot.vt == VT_I8 and slot.llVal == high(int64)
+  clear(slot)
+  write[seq[int]](addr slot, @[1, -2])
+  doAssert elemTag(slot) == VT_R8
+  doAssert doublesOf(slot.parray, 2) == @[1.0, -2.0]
+  clear(slot)
+  keeps(slot, "inexact int"):
+    let msg = refusal("inexact int"):
+      write[seq[seq[int]]](addr slot, @[@[1], @[int(9007199254740993'i64)]])
+    doAssert msg == "row 2, column 1 holds an integer a double cannot store exactly", msg
