@@ -1,0 +1,279 @@
+## Fixture tests for `## Under Wine` in tests/tester.nim, run on a copy beside throwaway
+## marked files in `tests/windows/`: one that prints and exits 0 passes as a Windows program
+## without DISPLAY, one that exits 3 fails with its output shown, and one that loops is
+## killed at the timeout with no process left of those seen in the run's Wine prefix, which
+## has exactly one wineserver even when that server starts late. Without zig, wine or
+## wineserver on PATH a marked file is SKIPPED with the missing tools named and the exit
+## status stays 0; `--compile-only` needs only zig. Required flags (`nim asan`) skip it, a
+## `wine` that fails or hangs creating the prefix fails the test with the reason, a helper
+## without the `t` prefix is not discovered, and two tests of one name are refused.
+## Each of these breaks a probe: not reading the mark, not discovering `tests/windows/`,
+## dropping the duplicate check, a skip or its `--compile-only` exception, compiling marked
+## files natively or running them without Wine, passing DISPLAY, a TMPDIR per Wine process,
+## a pipe instead of `--exec-direct`, not waiting for the server to listen, ignoring the
+## prefix's exit status or timeout, or stopping the server without `wineserver -k`.
+## SIGTERM to the runner PID once a Wine test prints from its loop must stop that prefix's
+## server and remove the prefix (exit 143); SIGINT and SIGHUP share its handler. Dropping
+## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
+## loop's stop check with `discard` keeps the runner until the test's timeout.
+## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
+## Not on Windows: Wine runs Windows programs on other hosts only.
+
+import std/[assertions, os, osproc, posix, strtabs, strutils, tempfiles]
+
+proc wineProcesses(prefix: string): seq[(int, string)] =
+  ## PID and command line of every process whose environment names a WINEPREFIX under prefix.
+  for kind, path in walkDir("/proc"):
+    let name = path.extractFilename
+    if kind == pcDir and name.len > 0 and name.allCharsInSet(Digits):
+      try:
+        if "\0WINEPREFIX=" & prefix in "\0" & readFile(path / "environ"):
+          result.add (parseInt(name), readFile(path / "cmdline").replace('\0', ' '))
+      except IOError, OSError:
+        discard
+
+proc alive(pid: int): bool =
+  ## A zombie has ended; it only waits for its parent.
+  try:
+    result = readFile("/proc/" & $pid & "/stat").rsplit(')', 1)[1].strip[0] != 'Z'
+  except IOError, OSError:
+    result = false
+
+proc prefixesNamed(root: string): seq[string] =
+  ## `wineprefix` directories under root. Symlinks are not followed.
+  if not dirExists(root): return
+  for kind, path in walkDir(root):
+    if kind == pcDir:
+      if path.extractFilename == "wineprefix":
+        result.add path
+      else:
+        result.add prefixesNamed(path)
+
+proc main() =
+  let testDir = currentSourcePath().parentDir
+  let fx = createTempDir("nimvba-ttesterwine-", "")
+  defer: removeDir(fx)
+  let tests = fx / "tests"
+  let windows = tests / "windows"
+  for d in [windows, fx / "tools", fx / "nowhere", fx / "zigonly", fx / "zigbash"]:
+    createDir(d)
+  copyFile(testDir / "tester.nim", tests / "tester.nim")
+  # The runner reads the cross flags from config.nims (`nim winFlags`), which names tools/zigcc.
+  copyFile(testDir.parentDir / "config.nims", fx / "config.nims")
+  copyFileWithPermissions(testDir.parentDir / "tools" / "zigcc", fx / "tools" / "zigcc")
+  writeFile(windows / "twpass.nim", """
+## Under Wine: fixture
+import std/[os, strutils]
+static:
+  let compileTmp = getEnv("TMPDIR")
+  doAssert compileTmp.len > 0 and getTempDir().startsWith(compileTmp),
+    "the cross-compile has no private TMPDIR: " & getTempDir()
+echo "WINE-PASS ", hostOS, " ", getEnv("WINEPREFIX").len > 0, " display=", getEnv("DISPLAY"), "|"
+""")
+  writeFile(windows / "twfail.nim", "## Under Wine: fixture\necho \"WINE-FAIL-OUTPUT\"\nquit 3\n")
+  writeFile(windows / "twloop.nim", """
+## Under Wine: fixture
+import std/os
+echo "WINE-LOOP-STARTED"
+while true: sleep 100
+""")
+  writeFile(windows / "helper.nim", "## Under Wine: not a test\nquit 1\n")
+
+  proc buildRunner(name: string; flags: seq[string] = @[]): string =
+    result = fx / name.addFileExt(ExeExt)
+    let (output, code) = execCmdEx(quoteShellCommand(@[getCurrentCompilerExe(), "c",
+      "--skipParentCfg:on", "--skipUserCfg:on", "--hints:off", "--warnings:off",
+      "--nimcache:" & fx / "runner-cache" / name, "-o:" & result] & flags &
+      @[tests / "tester.nim"]))
+    doAssert code == 0, output
+
+  proc invoke(exe: string; args: seq[string]; path = getEnv("PATH"); hang = "";
+      cacheHome = ""): (string, int) =
+    let env = newStringTable(modeCaseSensitive)
+    for k, v in envPairs(): env[k] = v
+    env["PATH"] = path
+    env["FAKE_WINE_HANG"] = hang
+    env["XDG_CACHE_HOME"] = if cacheHome.len > 0: cacheHome else: fx / "cache"
+    let child = startProcess(exe, workingDir = fx, args = args, env = env,
+      options = {poStdErrToStdOut})
+    defer: child.close()
+    let (lines, code) = child.readLines()
+    result = (lines.join("\n"), code)
+
+  let runner = buildRunner("tester")
+  let zig = findExe("zig")
+  let haveWine = zig.len > 0 and findExe("wine").len > 0 and findExe("wineserver").len > 0
+
+  block discovery:
+    let (output, code) = invoke(runner, @["helper"])
+    doAssert code == 2 and "no test named helper" in output, output
+    writeFile(tests / "twpass.nim", "discard\n")
+    defer: removeFile(tests / "twpass.nim")
+    let (dup, dupCode) = invoke(runner, @["twpass"])
+    doAssert dupCode == 2 and "two tests named twpass" in dup, dup
+
+  block missingTools:
+    let (output, code) = invoke(runner, @["twpass"], path = fx / "nowhere")
+    doAssert code == 0, output
+    doAssert "SKIP   twpass (zig, wine, wineserver not found on PATH)" in output, output
+    doAssert "0 of 0 passed, 0 FAILED, 0 flaky, 1 skipped" in output, output
+    let (built, builtCode) = invoke(runner, @["twpass", "--compile-only"], path = fx / "nowhere")
+    doAssert builtCode == 0 and "SKIP   twpass (zig not found on PATH)" in built, built
+    if zig.len > 0:
+      createSymlink(zig, fx / "zigonly" / "zig")
+      let (noWine, noWineCode) = invoke(runner, @["twpass"], path = fx / "zigonly")
+      doAssert noWineCode == 0, noWine
+      doAssert "SKIP   twpass (wine, wineserver not found on PATH)" in noWine, noWine
+      # tools/zigcc starts with `#!/usr/bin/env bash`.
+      createSymlink(zig, fx / "zigbash" / "zig")
+      createSymlink(findExe("bash"), fx / "zigbash" / "bash")
+      let (compiled, compiledCode) = invoke(runner, @["twpass", "--compile-only"],
+        path = fx / "zigbash")
+      doAssert compiledCode == 0 and "BUILT  twpass" in compiled and
+        "1 of 1 compiled, 0 FAILED" in compiled, compiled
+
+  block requiredFlags:
+    let required = buildRunner("required", @["-d:testerRequiredFlags=-d:required"])
+    let (output, code) = invoke(required, @["twpass"])
+    doAssert code == 0 and "SKIP   twpass (the required flags" in output, output
+
+  if not haveWine:
+    echo "ttesterwine: zig, wine or wineserver is missing; the Wine runs were not checked"
+    return
+
+  block failedPrefix:
+    # A `wine` that fails or hangs creating the prefix fails every Wine test with the reason.
+    let bin = fx / "badwine"
+    createDir(bin)
+    for tool in ["zig", "bash", "wineserver"]:
+      createSymlink(findExe(tool), bin / tool)
+    writeFile(bin / "wine", "#!/bin/sh\necho BAD-WINE \"$@\"\n" &
+      "if [ -n \"$FAKE_WINE_HANG\" ]; then exec " & findExe("sleep") & " 60; fi\nexit 7\n")
+    setFilePermissions(bin / "wine", {fpUserRead, fpUserWrite, fpUserExec})
+    let (output, code) = invoke(runner, @["twpass", "--once"], path = bin)
+    doAssert code == 1 and "FAIL   twpass (exit 1," in output, output
+    doAssert "creating the Wine prefix failed with exit 7" in output and
+      "BAD-WINE wineboot --init" in output, output
+    let (hung, hungCode) = invoke(runner, @["twpass", "--once", "--timeout:2"], path = bin,
+      hang = "1")
+    doAssert hungCode == 1 and "creating the Wine prefix timed out after 2s" in hung, hung
+
+  block runUnderWine:
+    # A wineserver that starts late: the runner must wait until it listens, or the first
+    # Wine client starts a second, detached server.
+    let slow = fx / "slowserver"
+    createDir(slow)
+    writeFile(slow / "wineserver", "#!/bin/sh\n" & findExe("sleep") & " 1\nexec " &
+      quoteShell(findExe("wineserver")) & " \"$@\"\n")
+    setFilePermissions(slow / "wineserver", {fpUserRead, fpUserWrite, fpUserExec})
+    let env = newStringTable(modeCaseSensitive)
+    for k, v in envPairs(): env[k] = v
+    env["XDG_CACHE_HOME"] = fx / "cache"
+    env["PATH"] = slow & PathSep & getEnv("PATH")
+    env["DISPLAY"] = ":4242" # must not reach Wine
+    # Output into a file: a leftover process holding a pipe would hang this test.
+    let outFile = fx / "wine-run.out"
+    let child = startProcess("/bin/sh", workingDir = fx, env = env, options = {poParentStreams},
+      args = ["-c", quoteShellCommand([runner, "twpass", "twfail", "twloop", "--jobs:3",
+      "--once", "--timeout:15"]) & " >" & quoteShell(outFile) & " 2>&1"])
+    # Every process seen in the run's prefix while it runs; none may outlive the runner.
+    var seen: seq[(int, string)]
+    while child.running:
+      for p in wineProcesses(fx):
+        if p notin seen: seen.add p
+      sleep(50)
+    let code = child.waitForExit
+    child.close
+    var left: seq[(int, string)]
+    for _ in 1 .. 100:
+      left.setLen(0)
+      for p in seen:
+        if alive(p[0]): left.add p
+      if left.len > 0: sleep(100)
+    for p in left: discard posix.kill(p[0].Pid, SIGKILL)
+    doAssert left.len == 0, "Wine processes left after the runner ended: " & $left
+    let output = readFile(outFile)
+    doAssert code == 1 and "1 of 3 passed, 2 FAILED, 0 flaky" in output, output
+    doAssert "PASS   twpass" in output, output
+    doAssert "FAIL   twfail (exit 3," in output and "WINE-FAIL-OUTPUT" in output, output
+    doAssert "FAIL   twloop (timed out after 15s," in output and "WINE-LOOP-STARTED" in output,
+      output
+    var loopSeen = false
+    var servers: seq[int]
+    for (pid, cmd) in seen:
+      if "twloop.exe" in cmd: loopSeen = true
+      # `wineserver -k` at the end is a client asking the server to stop.
+      if "wineserver" in cmd and "-k" notin cmd.splitWhitespace and pid notin servers:
+        servers.add pid
+    doAssert loopSeen, "the looping Wine test was not observed: " & $seen
+    doAssert servers.len == 1, "not one wineserver for the run: " & $seen
+
+  block passOutput:
+    let logs = fx / "cache" / "nim" / "nimvba-tests"
+    var found = false
+    for run in walkDirs(logs / "run-*"):
+      if fileExists(run / "twloop.log"): # the run of runUnderWine
+        doAssert "WINE-PASS windows true display=|" in readFile(run / "twpass.log"),
+          readFile(run / "twpass.log")
+        found = true
+    doAssert found, "no log of the passing Wine run"
+
+  block stoppedRunner:
+    # Signal the runner PID alone (not its group): the wineserver shares the group and would
+    # otherwise survive SIGTERM, and a group SIGINT is not this case.
+    proc stopSleepingWine(sig: cint) =
+      let cacheHome = fx / ("cache-sig" & $sig.int)
+      createDir(cacheHome)
+      let env = newStringTable(modeCaseSensitive)
+      for k, v in envPairs(): env[k] = v
+      env["XDG_CACHE_HOME"] = cacheHome
+      let child = startProcess(runner, workingDir = fx,
+        args = ["twloop", "--once", "--timeout:180"], env = env,
+        options = {poStdErrToStdOut})
+      var prefix = ""
+      defer:
+        if child.running:
+          discard posix.kill(child.processID.Pid, SIGKILL)
+          discard child.waitForExit()
+        child.close()
+        let root = cacheHome / "nim" / "nimvba-tests"
+        for pdir in prefixesNamed(root):
+          for p in wineProcesses(pdir):
+            discard posix.kill(p[0].Pid, SIGKILL)
+      # Signal while the Wine test runs, not while the prefix is created: only then does the
+      # stop go through the run loop.
+      var looping = false
+      for _ in 1 .. 1200:
+        if not child.running: break
+        let root = cacheHome / "nim" / "nimvba-tests"
+        let found = prefixesNamed(root)
+        if found.len > 0: prefix = found[0]
+        for run in walkDirs(root / "run-*"):
+          try:
+            if "WINE-LOOP-STARTED" in readFile(run / "twloop.log"): looping = true
+          except IOError:
+            discard
+        if looping and prefix.len > 0: break
+        sleep(100)
+      doAssert looping and prefix.len > 0 and child.running,
+        "the looping Wine test did not start before signal " & $sig.int
+      discard posix.kill(child.processID.Pid, sig)
+      for _ in 1 .. 300:
+        if not child.running: break
+        sleep(100)
+      doAssert not child.running, "runner did not exit after signal " & $sig.int
+      let code = child.waitForExit()
+      doAssert code == 128 + sig.int, "signal " & $sig.int & " exited " & $code
+      var left: seq[(int, string)]
+      for _ in 1 .. 50:
+        left.setLen(0)
+        for p in wineProcesses(prefix):
+          if alive(p[0]): left.add p
+        if left.len == 0: break
+        sleep(100)
+      doAssert left.len == 0, "Wine processes left after signal " & $sig.int & ": " & $left
+      doAssert not dirExists(prefix), "prefix left after signal " & $sig.int & ": " & prefix
+
+    stopSleepingWine(SIGTERM)
+
+main()

@@ -15,18 +15,27 @@ when withDir(thisDir(), system.fileExists("nimble.paths")):
   include "nimble.paths"
 # end Nimble config
 
-const
-  main = "src/nimvba.nim"
-  zigcc = "tools/zigcc"
-  zig = " --cc:clang --clang.exe:" & zigcc & " --clang.linkerexe:" & zigcc & " "
+const main = "src/nimvba.nim"
+
+proc winX64Flags(): seq[string] =
+  ## Compiler flags that cross-compile for 64-bit Windows with Zig as the C compiler and
+  ## linker. The one definition: `winRelease` uses it, and the test runner reads it through
+  ## `nim winFlags` for files marked `## Under Wine`.
+  let zigcc = thisDir() / "tools" / "zigcc"
+  @["--cc:clang", "--clang.exe:" & zigcc, "--clang.linkerexe:" & zigcc, "--os:windows",
+    "--cpu:amd64", "--passC:-target x86_64-windows-gnu", "--passL:-target x86_64-windows-gnu"]
 
 task winRelease, "Cross-compile the basic example as a Windows x64 DLL with Zig":
   let temp = getTempDir()
   putEnv("TEMP", temp)
   putEnv("TMP", temp)
-  selfExec "c" & zig & "--os:windows --cpu:amd64 -d:dll " &
-    "--passC:'-include tools/nimmain.h' --passC:'-target x86_64-windows-gnu' " &
-    "--passL:'-target x86_64-windows-gnu' -o:bin/NimBasic.dll examples/basic/basic.nim"
+  var cmd = "c"
+  for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
+  selfExec cmd & " -d:dll --passC:'-include tools/nimmain.h' -o:bin/NimBasic.dll " &
+    "examples/basic/basic.nim"
+
+task winFlags, "Print the Windows x64 cross-compile flags, one per line":
+  for flag in winX64Flags(): echo flag
 
 proc runTests(taskName: string; extraCompilerArgs = "") =
   ## Build the runner with private artifacts and forward the task arguments.

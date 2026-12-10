@@ -498,11 +498,34 @@ nim asan ttypes
 Put compiler options such as `-d:release` and `--cc:clang` before `test`. Nim
 also accepts task spellings such as `Test`. Put `--` before runner options when
 invoking a task without a test name. The runner carries the build mode and
-compiler through to each test. `nim asan` applies the caller's `--flags` and then
+compiler through to each test, except `## Under Wine`, which always uses Zig.
+`nim asan` applies the caller's `--flags` and then
 the task's required Clang AddressSanitizer flags. Both tasks build the runner
 with a private executable and compiler cache. Each invocation has private build
 and log directories. Every test compile and run, including retries, gets a fresh
-temporary directory that the runner removes at the end.
+temporary directory that the runner removes at the end and when it dies from an
+unhandled exception. On Linux, when the runner or its process group receives
+SIGTERM, SIGINT or SIGHUP (Ctrl-C and `timeout` signal the group), it kills every
+running compile and test, removes these directories and exits with status
+128 + the signal. A signal sent only to the `nim test` process is not forwarded
+to the runner, which runs on until its tests end. On Windows a stop does none of
+this.
+
+The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`; a test name must
+be unique across both. A file whose first comment lines include `## Under Wine` is
+Windows-only. On Windows it is compiled and run natively. On Linux the runner
+cross-compiles it as an x64 Windows program with the Zig flags `nim winRelease`
+uses (`nim winFlags` prints them) before the build-mode flags and `--flags`,
+and runs it with Wine, without a display, in a private prefix that each invocation
+creates once and removes, after stopping its Wine server, at the end, on the stop
+signals above, and when the runner dies from an unhandled exception. SIGKILL
+cannot be handled: the Wine server, its processes and the prefix (about 0.7 GB)
+then stay until removed by hand. The prefix is
+`nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
+temporary directory when that is unset. This needs `zig`, `wine` and `wineserver` on
+`PATH` (`--compile-only` needs only `zig`). Without them the test is reported as
+`SKIP` with the missing tool, counted as skipped in the summary, and the exit
+status does not change. `nim asan` skips these tests.
 
 Use `--compile-only` to build the selected tests without running them. Omit the
 names to build every test eligible on the platform and under the requested filters.
@@ -525,9 +548,11 @@ The tests cover:
 - `tdeps`: the dependency checker.
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.
+- `ttesterwine`: the runner's `## Under Wine` tests.
 - `trunnercli`: the `nim test` and `nim asan` tasks.
 - `tests/native/`: a C caller that checks the worksheet DLL's ABI.
-- `tests/windows/`: the Windows worksheet value adapter and its failure paths.
+- `tworksheet` (`tests/windows/`): the Windows worksheet value adapter and its
+  failure paths, run under Wine on Linux.
 
 Testing the DLL from Excel requires Windows.
 
@@ -568,10 +593,11 @@ nimvba/
 │   ├── tdeps.nim             # dependency checker
 │   ├── tformat.nim           # Nim file formatting
 │   ├── ttester.nim           # tests of the runner
+│   ├── ttesterwine.nim       # runner tests under Wine
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tester.nim            # test runner
 │   ├── native/               # C check of the worksheet DLL ABI
-│   └── windows/              # Windows worksheet adapter checks
+│   └── windows/              # Windows worksheet adapter checks (Under Wine)
 ├── examples/
 │   ├── basic/
 │   ├── arrays/

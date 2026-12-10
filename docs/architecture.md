@@ -48,12 +48,20 @@ compiler cache. They forward compiler options that precede the task name and
 follow Nim's convention of ignoring case and underscores in task names. Use
 `nim test --` or `nim asan --` to pass runner options without naming a test.
 `tests/tester.nim` builds each test separately using the runner's build mode and C
-compiler. The ASan task adds required Clang sanitizer flags after the caller's
+compiler, except a file marked `## Under Wine`, which is always cross-compiled with
+Zig. The ASan task adds required Clang sanitizer flags after the caller's
 `--flags` in each test compilation. Each invocation has private
 binaries, compiler caches, and logs. Each compilation and execution gets a fresh
-temporary directory through `TMPDIR`, `TMP`, and `TEMP`. This isolates the declaration
+temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
+through which Wine finds its server). This isolates the declaration
 registry during parallel compilation and files written during each retry. The
-runner removes these temporary directories at the end of the invocation.
+runner removes these temporary directories at the end of the invocation and when
+it dies from an unhandled exception. On Linux, when the runner or its process
+group receives SIGTERM, SIGINT or SIGHUP, it also kills every running compile and
+test (each leads its own process group), removes them and exits with status
+128 + the signal. A signal sent only to the outer `nim test` process is not
+forwarded to the runner.
+On Windows a stop does none of this.
 With `--compile-only`, the runner builds the same selection it would normally
 run and skips execution.
 Quoted spans in `--flags` keep spaces inside compiler arguments and preserve
@@ -63,13 +71,27 @@ Timeouts are recorded when the runner terminates a process. Programs that
 return status 124 are reported with that exit code.
 The runner returns status 1 for failures and flaky tests.
 
+The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. A file marked
+`## Under Wine` is Windows-only: on Windows it is compiled and run natively; on
+Linux it is cross-compiled for x64 Windows with the Zig flags of `nim winRelease`
+(printed by `nim winFlags`; those flags precede the build-mode flags) and run with
+Wine, headless, in a private prefix that each invocation creates once and removes,
+after stopping its Wine server, at the end, on the stop signals above, and when
+the runner dies from an unhandled exception. After SIGKILL the Wine server, its
+processes and the prefix (about 0.7 GB) stay until removed by hand; the prefix is
+`nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
+temporary directory when that is unset. Without `zig`, `wine`
+or `wineserver` on `PATH` the
+test is reported as skipped and the exit status does not change.
+
 The tests it discovers cover type mapping (`ttypes`), export declarations
 (`texports`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
 repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
-(`tformat`), the test runner (`ttester`) and the `nim test` and `nim asan` tasks
-(`trunnercli`). Outside that discovery, `tests/native/` checks the worksheet DLL's
-ABI from C and `tests/windows/` holds the Windows worksheet adapter checks.
+(`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
+`nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the Windows
+worksheet adapter (`tworksheet` in `tests/windows/`). Outside that discovery,
+`tests/native/` checks the worksheet DLL's ABI from C.
 
 `nim docs` builds the VBA interop API reference from the source comments.
 `nim doc src/nimvba/cell.nim` builds the standalone `Cell` reference. See the
