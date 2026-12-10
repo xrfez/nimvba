@@ -248,27 +248,56 @@ block timing_rows:
   let accept = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/accept.nim")
   doAssert "proc addLongs*(a, b: int32): int32 {.vbaExport.} =" in accept
 
+func namesSaveProblem(text: string): string =
+  ## Why a name that makes Excel wait could lose the results before it, or "". The names row
+  ## must be the first the runner saves before, with the two timing rows run earlier.
+  var arm, first, names, timed = 0
+  for line in text.split("\r\n"):
+    let s = line.strip
+    if s.startsWith("Private Const FirstRisky As Long = "):
+      first = parseInt(s.rsplit(' ', 1)[1])
+    elif s.startsWith("Case "): arm = parseInt(s["Case ".len .. ^1])
+    elif s == "v = Accept.excelNames()": names = arm
+    elif s == "For k = 1 To 100000": timed = arm
+  if first == 0 or names == 0 or timed == 0: "a row or the constant is missing"
+  elif names < first: "the names row runs before the first save"
+  elif names > first: "a row before the names row is already saved before"
+  elif timed >= first: "a timing row is not before the first save"
+  else: ""
+
+block names_row_runs_after_a_save:
+  # With `j-names` a safe row again (rows.nim), the first assertion fails.
+  let problem = namesSaveProblem(renderRunner(kitRows))
+  doAssert problem == "", problem
+  var unsaved = kitRows
+  for row in unsaved.mitems:
+    if row.id == "j-names": row.kind = rkCheck
+  doAssert namesSaveProblem(renderRunner(unsaved)) == "the names row runs before the first save"
+
 block unknown_names_row:
   # The row reports the names Excel does not know, with an exact count, cut to what a cell
-  # holds, and never fails the run. With the cut removed (rows.nim), the length check fails;
-  # with `ekUnknownNames` judged `ok`, the status check does.
-  let some = verdict("j-names", @[@[n(2), n(453), t" abs log"]], folder, 0, 0)
-  doAssert some.status == "fact" and some.detail == "2 of 453 names unknown to Excel: abs log",
+  # holds, and never fails the run; as a risky row it also tells its own time. With the cut
+  # removed, or made before that time is added (rows.nim), the length check fails; with
+  # `ekUnknownNames` judged `ok`, the status check does.
+  let some = verdict("j-names", @[@[n(2), n(453), t" abs log"]], folder, 7, 0)
+  doAssert some.status == "fact" and
+    some.detail == "2 of 453 names unknown to Excel: abs log; row 7.00 s",
     some.status & " " & some.detail
   doAssert verdict("j-names", @[@[n(0), n(453), t""]], folder, 0, 0).detail ==
-    "0 of 453 names unknown to Excel"
+    "0 of 453 names unknown to Excel; row 0.00 s"
   let long = verdict("j-names", @[@[n(9000), n(9000), t(repeat(" abc", 9000))]], folder, 0, 0)
   doAssert long.status == "fact" and long.detail.len == 32_767 and
     long.detail.startsWith("9000 of 9000 names unknown to Excel: abc abc") and
     long.detail.endsWith("..."), $long.detail.len
   let odd = verdict("j-names", @[@[n(1)]], folder, 0, 0)
-  doAssert odd.status == "fact" and odd.detail == "got 1, want the unknown names", odd.detail
+  doAssert odd.status == "fact" and odd.detail == "got 1, want the unknown names; row 0.00 s",
+    odd.detail
   # An error of the assignment, a value and another error all leave the name known: only
   # `#NAME?`, which `CStr` gives as "Error 2029", counts. Without the clear or the reset of
   # `res` (rows.nim) a refused formula would leave the name before it to be counted again.
   for row in kitRows:
     if row.id == "j-names":
-      doAssert row.kind == rkCheck and row.budget == 0
+      doAssert row.kind == rkRisky and row.budget == 120
       let at = row.vba.find("work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"")
       doAssert at > 2 and row.vba[at - 2 .. at - 1] ==
         @["work.Range(\"Z1\").ClearContents", "res = \"\""], row.vba.join("; ")

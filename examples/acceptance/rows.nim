@@ -251,7 +251,10 @@ const
     # row, whose save writes their results to disk.
     timedCalls("j-time-vba", "Accept.addLongs"),
     timedCalls("j-time-formula", "MyLib.addInts"),
-    Row(id: "j-names", vba: unknownNamesRow, expect: Expect(kind: ekUnknownNames)),
+    # Risky, though its verdict is a fact: one formula that made Excel wait would lose
+    # every result before it. 120 s is over a quarter of a second for each of the 453 names.
+    Row(id: "j-names", kind: rkRisky, budget: 120, vba: unknownNamesRow,
+      expect: Expect(kind: ekUnknownNames)),
     Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
       "MyLib_Put work.Range(\"W1\"), Accept.specials()",
       "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -544,9 +547,6 @@ func namesVerdict(got: seq[seq[Cell]]): Verdict =
         detail.add ": " & cellText(got[0][2]).strip
     else:
       detail = "got " & show(got) & ", want the unknown names"
-  if detail.len > CellChars:
-    detail.setLen(CellChars - 3)
-    detail.add "..."
   Verdict(status: "fact", detail: detail)
 
 func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
@@ -624,3 +624,7 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
   if row.kind == rkRisky:
     result.detail.add "; row " & shown(seconds(rowSeconds))
   result.detail.removePrefix("; ")
+  # Last, so that what is added above cannot make a detail too long for its cell.
+  if result.detail.len > CellChars:
+    result.detail.setLen(CellChars - 3)
+    result.detail.add "..."
