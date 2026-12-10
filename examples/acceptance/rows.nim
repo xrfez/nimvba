@@ -65,6 +65,7 @@ func bigValue*(r, c: int): float64 =
 func n(x: float64): Cell = numberCell(x)
 func t(s: string): Cell = stringCell(s)
 func e(): Cell = emptyCell()
+func numError(): Cell = errorCell(numErrorCode)
 
 func values(cells: varargs[seq[Cell]]): Expect =
   Expect(kind: ekValues, cells: @cells)
@@ -216,7 +217,9 @@ const
     Row(id: "i-still", vba: @["got = MyLib.addInts(1, 2)"], expect: values(@[n(3)])),
     Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
       "MyLib_Put work.Range(\"W1\"), Accept.specials()",
-      "got = work.Range(\"W1:Y1\").Value2"], expect: Expect(kind: ekFact)),
+      "work.Range(\"W2\").Formula2 = \"=specials()\"",
+      "got = work.Range(\"W1:Y2\").Value2"], expect: values(
+      @[numError(), numError(), numError()], @[numError(), numError(), numError()])),
     Row(id: "z-make", kind: rkRisky, budget: 120, vba: @["Set bigBook = Workbooks.Add",
       "Set bigSheet = bigBook.Worksheets(1)", "bigData = Accept.big(200000, 96)",
       "got = Array(UBound(bigData, 1), UBound(bigData, 2))"],
@@ -445,7 +448,7 @@ func textVerdict(got, want: seq[seq[Cell]]): Verdict =
   else: Verdict(status: "ok", detail: "Excel T differs: " & facts.join("; "))
 
 func specialVerdict(got: seq[seq[Cell]]): Verdict =
-  # X3 must be #NUM!. Row 1 is not read here: z-special reports what it holds.
+  # X3 must be #NUM!. Row 1 is not read here: z-special writes and judges it.
   let caught = errorText(got)
   if caught.len > 0:
     return Verdict(status: "FAIL", detail: caught)

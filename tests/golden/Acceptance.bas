@@ -170,7 +170,8 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             got = MyLib.addInts(1, 2)
         Case 39
             MyLib_Put work.Range("W1"), Accept.specials()
-            got = work.Range("W1:Y1").Value2
+            work.Range("W2").Formula2 = "=specials()"
+            got = work.Range("W1:Y2").Value2
         Case 40
             Set bigBook = Workbooks.Add
             Set bigSheet = bigBook.Worksheets(1)

@@ -69,6 +69,8 @@ let
   excel1004 = "ERROR 1004 Microsoft Excel: Application-defined or object-defined error"
   typedText = "ERROR 20003 MyLib: normalizeRows: values: a typed array cannot hold this " &
     "value; declare the variable As Variant"
+  specialCells = @[@[err(numCode), err(numCode), err(numCode)],
+    @[err(numCode), err(numCode), err(numCode)]]
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
       t("c:\\book\\ACCEPT.dll"), t"commit abc", t"first"]], bad: @[@[t"16.0",
@@ -156,8 +158,8 @@ let
       bad: @[@[t"ERROR 20003 Stale: ping: 1"]], says: "got \"ERROR 20003 Stale: ping: 1\""),
     Plant(id: "i-still", good: @[@[n(3)]], bad: @[@[t(missing.replace("Gone", "MyLib"))]],
       says: "ERROR 20001 MyLib: MyLib.dll was not found"),
-    Plant(id: "z-special", fact: true, good: @[@[n(NaN), n(Inf), n(NegInf)]],
-      bad: @[@[t(excel1004)]], says: "ERROR 1004"),
+    Plant(id: "z-special", good: specialCells,
+      bad: specialCells.changed(1, 1, n(0)), says: "row 1, column 1: got 0, want #NUM!"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
       says: "row 1, column 1: got 199999, want 200000"),
     Plant(id: "z-put", good: @[@[n(101), n(20_000_096), e()]],
@@ -214,12 +216,6 @@ block details:
     differs.detail
   doAssert verdict("g-special", @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
     @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
-  # The fact row never fails, whatever it got; the planted `got` shapes are
-  # an error, a table of no rows, and one cell.
-  doAssert verdict("z-special", @[], folder, 2, 0).status == "fact"
-  doAssert verdict("z-special", @[@[n(1.0)]], folder, 2, 0).status == "fact"
-  let held = verdict("z-special", @[@[n(NaN), n(Inf), n(NegInf)]], folder, 2, 0)
-  doAssert held.detail == "W1:Y1: nan, inf, -inf; row 2.00 s", held.detail
   doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
     "ok, nimvba 0.2.0"
 
@@ -346,23 +342,23 @@ block order_and_budgets:
   doAssert kitRows[0].kind == rkCheck
   doAssert kitRows.len == 47 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
 
-block specials_are_a_fact:
-  # The judged row only reads X3 (`#NUM!`); the writing of NaN and infinities
-  # is the fact row z-special, a risky row before z-make, so it is saved before it runs.
-  # Putting `Accept.specials()` back into g-special (rows.nim) fails the first check; with
-  # z-special's `fact` status made `FAIL`, the planted check fails.
-  var judged, fact: Row
-  var factAt, makeAt = -1
-  for i, row in kitRows:
-    if row.id == "g-special": judged = row
-    if row.id == "z-special":
-      fact = row
-      factAt = i
-    if row.id == "z-make": makeAt = i
-  doAssert not ("specials" in judged.vba.join("; ")), judged.vba.join("; ")
-  doAssert fact.kind == rkRisky and fact.budget > 0 and fact.expect.kind == ekFact
-  doAssert factAt >= 0 and factAt < makeAt, "z-special is not before z-make"
-  doAssert "MyLib_Put work.Range(\"W1\"), Accept.specials()" in fact.vba, fact.vba.join("; ")
+block specials_are_judged:
+  # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
+  # each show `#NUM!`: a number in any of the six cells fails the row. z-special stays the
+  # first risky row, before z-make, with its budget. With z-special back to a fact row
+  # (rows.nim) the planted number is not a FAIL; with the formula line removed, the line
+  # check fails.
+  for r in 1 .. 2:
+    for c in 1 .. 3:
+      let v = verdict("z-special", specialCells.changed(r, c, n(1)), folder, 0, 0)
+      doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
+        ": got 1, want #NUM!"), v.status & " " & v.detail
+  doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
+  let row = kitRows[38]
+  doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
+  doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
+    "work.Range(\"W2\").Formula2 = \"=specials()\"",
+    "got = work.Range(\"W1:Y2\").Value2"], row.vba.join("; ")
 
 # ---------------------------------------------------------------------------
 # The rendered runner
