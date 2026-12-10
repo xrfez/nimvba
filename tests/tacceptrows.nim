@@ -9,6 +9,7 @@
 ## h-selfcheck's was.
 import std/[assertions, os, strutils]
 import nimvba
+import ../examples/acceptance/kit
 import ../examples/acceptance/rows
 
 const folder = "C:\\Book"
@@ -281,3 +282,225 @@ block order_and_budgets:
   doAssert kitRows[^1].id == "z-swap", "z-swap is not last"
   doAssert kitRows[0].kind == rkCheck
   doAssert kitRows.len == 46 and kitRows[38].id == "z-make"
+
+# ---------------------------------------------------------------------------
+# The rendered runner
+# ---------------------------------------------------------------------------
+
+const
+  libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
+  builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
+    "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
+    "FileCopy", "To"]
+  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark"]
+  forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
+
+func stripStrings(line: string): string =
+  var i = 0
+  while i < line.len:
+    if line[i] == '"':
+      result.add "\"\""
+      inc i
+      while i < line.len:
+        if line[i] == '"':
+          inc i
+          if i < line.len and line[i] == '"': inc i
+          else: break
+        else: inc i
+    else:
+      result.add line[i]
+      inc i
+
+func hasWord(s, word: string): bool =
+  var at = 0
+  while at + word.len <= s.len:
+    if s[at ..< at + word.len] == word:
+      let before = at == 0 or s[at - 1] notin IdentChars
+      let after = at + word.len == s.len or s[at + word.len] notin IdentChars
+      if before and after: return true
+    inc at
+
+func formOf(line: string): string =
+  let s = stripStrings(line).strip
+  if s == "Accept_Unload": return "unload"
+  if s.startsWith("FileCopy "): return "filecopy"
+  if s.startsWith("ReDim "): return "redim"
+  if s.startsWith("MyLib_Put "): return "put"
+  if s == "bigBook.Close False": return "close"
+  if s.startsWith("Set ") and " = " in s: return "set"
+  let eq = s.find(" = ")
+  if eq > 0:
+    let left = s[0 ..< eq]
+    if '(' in left and '.' notin left: return "element"
+    if '.' in left: return "prop"
+    if left.allCharsInSet(IdentChars): return "assign"
+  for m in libraryModules:
+    if s.startsWith(m & ".") and " = " notin s: return "call"
+  ""
+
+func variablesOf(line: string): seq[string] =
+  let s = stripStrings(line)
+  var i = 0
+  var prev = ""
+  while i < s.len:
+    if s[i] in Whitespace:
+      inc i
+    elif s[i] in IdentStartChars:
+      let start = i
+      while i < s.len and s[i] in IdentChars: inc i
+      let name = s[start ..< i]
+      var j = i
+      while j < s.len and s[j] in Whitespace: inc j
+      let dotted = j < s.len and s[j] == '.'
+      var call = name in ["Accept_Unload", "MyLib_Put"]
+      for m in libraryModules:
+        if name.startsWith(m & "_"): call = true
+      if prev != "." and name notin builtins and not (dotted and name in libraryModules) and
+          not call:
+        result.add name
+      prev = name
+    elif s[i] == '&' and i + 1 < s.len and s[i + 1] in {'H', 'h'}:
+      i += 2
+      while i < s.len and s[i] in HexDigits: inc i
+      prev = "&"
+    elif s[i] in Digits:
+      while i < s.len and s[i] in Digits + {'.', 'E', 'e', '#', '+', '-'}: inc i
+      prev = "0"
+    else:
+      prev = $s[i]
+      inc i
+
+func bodyLines(text: string): seq[string] =
+  var on = false
+  for line in text.split("\r\n"):
+    let s = line.strip
+    if s == "Select Case i": on = true
+    elif s == "End Select": break
+    elif on and s.len > 0 and not s.startsWith("Case "): result.add s
+
+func declarations(text: string): seq[string] =
+  for line in text.split("\r\n"):
+    let s = line.strip
+    if s.startsWith("Public Sub") or s.startsWith("Private Sub") or
+        s.startsWith("Public Function") or s.startsWith("Private Function"):
+      break
+    if s.startsWith("Private ") and not s.startsWith("Private Const "):
+      var rest = s["Private ".len .. ^1]
+      var cut = rest.len
+      for i, c in rest:
+        if c notin IdentChars:
+          cut = i
+          break
+      if cut > 0: result.add rest[0 ..< cut]
+
+func times(names: seq[string]; name: string): int =
+  for n in names:
+    if n == name: inc result
+
+func basProblems(text: string): seq[string] =
+  for i, c in text:
+    if ord(c) > 127: return @["not ASCII at byte " & $i]
+  var i = 0
+  while i < text.len:
+    if text[i] == '\n' and (i == 0 or text[i - 1] != '\r'): return @["LF line end"]
+    if text[i] == '\r' and (i + 1 >= text.len or text[i + 1] != '\n'): return @["CR without LF"]
+    inc i
+  if not text.endsWith("\r\n"): result.add "does not end with CRLF"
+  let split = text.split("\r\n")
+  let physical = if split.len > 0 and split[^1].len == 0: split[0 ..< ^1] else: split
+  if physical.len == 0 or physical[0] != "Attribute VB_Name = \"Acceptance\"":
+    result.add "Attribute VB_Name is not first"
+  var cont = 0
+  for n, line in physical:
+    if line.len > 1023:
+      result.add "line " & $(n + 1) & " is " & $line.len & " characters"
+    if line.endsWith(" _"):
+      inc cont
+      if cont > 24: result.add "more than 24 continuations"
+    else: cont = 0
+
+func structureProblems(text: string): seq[string] =
+  var sel, ifs, fors = 0
+  for line in text.split("\r\n"):
+    let s = stripStrings(line).strip
+    if s.startsWith("Select Case"): inc sel
+    elif s == "End Select":
+      dec sel
+      if sel < 0: result.add "End Select without Select Case"
+    elif s.startsWith("If "): inc ifs
+    elif s == "End If":
+      dec ifs
+      if ifs < 0: result.add "End If without If"
+    elif s.startsWith("For "): inc fors
+    elif s == "Next" or s.startsWith("Next "):
+      dec fors
+      if fors < 0: result.add "Next without For"
+  if sel != 0: result.add "Select Case not balanced"
+  if ifs != 0: result.add "If not balanced"
+  if fors != 0: result.add "For not balanced"
+  for line in bodyLines(text):
+    if formOf(line).len == 0:
+      result.add "not an allowed statement: " & line
+    let bare = stripStrings(line)
+    for word in forbidden:
+      if hasWord(bare, word): result.add "forbidden " & word & " in " & line
+  let decls = declarations(text)
+  var used: seq[string]
+  for line in bodyLines(text):
+    for name in variablesOf(line):
+      if name notin used: used.add name
+  for name in used:
+    if times(decls, name) != 1:
+      result.add name & " declared " & $times(decls, name) & " times"
+  for name in decls:
+    if times(decls, name) != 1:
+      result.add name & " declared " & $times(decls, name) & " times"
+
+func goldenDiff(text, want: string): string =
+  if text == want: return ""
+  let got = text.splitLines
+  let lines = want.splitLines
+  for i in 0 ..< max(got.len, lines.len):
+    let a = if i < got.len: got[i] else: "<end>"
+    let b = if i < lines.len: lines[i] else: "<end>"
+    if a != b: return "line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
+  "differs in line ends"
+
+block runner:
+  # Checks 3, 4 and 5. A planted defect must be rejected, so removing the guard fails here.
+  let text = renderRunner(kitRows)
+  doAssert basProblems(text).len == 0, basProblems(text).join("; ")
+  doAssert "LF line end" in basProblems(text.replace("\r\n", "\n")).join("; ")
+  doAssert "CR without LF" in basProblems(text.replace("\r\n", "\r")).join("; ")
+  doAssert "does not end with CRLF" in basProblems(text[0 .. ^3]).join("; ")
+  doAssert "ASCII" in basProblems(text.replace("Row", "Röw")).join("; ")
+  doAssert "VB_Name" in basProblems("Option Explicit\r\n").join("; ")
+  doAssert "characters" in basProblems(text & repeat('x', 1024) & "\r\n").join("; ")
+  var continued = "Attribute VB_Name = \"Acceptance\"\r\n"
+  for i in 1 .. 25: continued.add "x _\r\n"
+  continued.add "x\r\n"
+  doAssert "continuations" in basProblems(continued).join("; ")
+  doAssert structureProblems(text).len == 0, structureProblems(text).join("; ")
+  doAssert "End If without If" in structureProblems(text & "    End If\r\n").join("; ")
+  doAssert "End Select without Select Case" in structureProblems(text &
+    "    End Select\r\n").join("; ")
+  doAssert "Select Case not balanced" in structureProblems(text.replace(
+    "    End Select\r\n", "")).join("; ")
+  doAssert "If not balanced" in structureProblems(text.replace(
+    "    End If\r\n", "")).join("; ")
+  let bare = text.replace("got = MyLib.addInts(3, 4)", "Debug.Print 1")
+  doAssert "not an allowed statement" in structureProblems(bare).join("; ")
+  let swallowed = text.replace("got = MyLib.addInts(3, 4)", "On Error Resume Next")
+  doAssert "forbidden On Error" in structureProblems(swallowed).join("; ")
+  let extra = text.replace("got = MyLib.addInts(3, 4)", "extra = 1")
+  doAssert "extra declared 0 times" in structureProblems(extra).join("; ")
+  doAssert declarations(text) == bodyVars
+  var fromRows: seq[string]
+  for row in kitRows:
+    for line in row.vba: fromRows.add line
+  doAssert bodyLines(text) == fromRows
+  let path = currentSourcePath().parentDir / "golden" / "Acceptance.bas"
+  if existsEnv("NIMVBA_UPDATE_GOLDEN"): writeFile(path, text)
+  let want = readFile(path)
+  doAssert goldenDiff(text, want).len == 0, goldenDiff(text, want)
+  doAssert goldenDiff(text & "x", want).startsWith("line ")
