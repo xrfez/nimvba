@@ -259,6 +259,7 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "        If Not (path Like \"[A-Za-z]:\\*\" Or path Like \"\\\\*\") Then Err.Raise 20001, " &
       m & ", LocationText(path)",
     "    End If",
+    "    nv_path = path",
     "    If GetFileAttributesW(StrPtr(path)) = -1 Then Err.Raise 20001, " & m &
     ", MissingText(path)",
     "    ' what a bare Lib name is already bound to, if anything",
@@ -431,6 +432,158 @@ func helperLines(module: string): seq[string] =
     "        \": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)\"",
     "End Sub"]
 
+func toolLines(module: string; exports: openArray[ExportInfo]): seq[string] =
+  ## `<module>_Put`, `<module>_Unload` and `<module>_SelfCheck`. The last calls two exports
+  ## every nimvba DLL has, in the stub shape:
+  ## `int32 __stdcall nimvba_about(VARIANT *result)`, `result` holding the text
+  ## `built <date> <time>, nimvba <version>, Nim <version>, <build mode>`, and
+  ## `int32 __stdcall nimvba_echo(VARIANT *value, VARIANT *result)`, `result` a copy of
+  ## `value`.
+  let dll = module & ".dll"
+  let m = "\"" & module & "\""
+  result = @[
+    "Private Function IsList(ByRef value As Variant) As Boolean",
+    "    Dim upper As Long",
+    "    On Error Resume Next",
+    "    upper = UBound(value, 2)",
+    "    IsList = Err.Number <> 0",
+    "End Function",
+    "' Writes value at anchor: a scalar to that cell, a list as one row, a table as it is.",
+    "Public Sub " & module & "_Put(ByVal anchor As Range, ByRef value As Variant)",
+    "    Dim rows As Long, columns As Long",
+    "    rows = 1",
+    "    columns = 1",
+    "    If IsArray(value) Then",
+    "        If IsList(value) Then",
+    "            columns = UBound(value) - LBound(value) + 1",
+    "        Else",
+    "            rows = UBound(value, 1) - LBound(value, 1) + 1",
+    "            columns = UBound(value, 2) - LBound(value, 2) + 1",
+    "        End If",
+    "    End If",
+    "    anchor.Resize(rows, columns).Value2 = value",
+    "End Sub",
+    "' Frees the DLL so that it can be rebuilt; the next call loads it again.",
+    "Public Sub " & module & "_Unload()",
+    "    Dim dll As LongPtr, i As Long",
+    "    ready = False",
+    "    For i = 1 To 1000",
+    "        dll = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
+    "        If dll = 0 Then Exit Sub",
+    "        If FreeLibrary(dll) = 0 Then Exit For",
+    "    Next i",
+    "    Err.Raise 20001, " & m & ", \"" & dll & " is still loaded. Close Excel to free it.\"",
+    "End Sub",
+    "Private Function SameTable(ByRef a As Variant, ByRef b As Variant) As Boolean",
+    "    Dim i As Long, j As Long",
+    "    If Not IsArray(b) Then Exit Function",
+    "    If LBound(a, 1) <> LBound(b, 1) Or UBound(a, 1) <> UBound(b, 1) Then Exit Function",
+    "    If LBound(a, 2) <> LBound(b, 2) Or UBound(a, 2) <> UBound(b, 2) Then Exit Function",
+    "    For i = LBound(a, 1) To UBound(a, 1)",
+    "        For j = LBound(a, 2) To UBound(a, 2)",
+    "            If VarType(a(i, j)) <> VarType(b(i, j)) Then Exit Function",
+    "            If a(i, j) <> b(i, j) Then Exit Function",
+    "        Next j",
+    "    Next i",
+    "    SameTable = True",
+    "End Function",
+    "' Empty when text and a 2 x 3 table come back from the DLL as they went.",
+    "Private Function EchoProblem() As String",
+    "    Dim text As Variant, table(1 To 2, 1 To 3) As Variant, sent As Variant, back As Variant",
+    "    On Error GoTo failed",
+    "    text = \"J\" & ChrW$(246) & \"rg\"",
+    "    If nvs_echo(text, back) <> 0 Then",
+    "        EchoProblem = back",
+    "        Exit Function",
+    "    End If",
+    "    If VarType(back) <> vbString Then",
+    "        EchoProblem = \"text did not come back as text\"",
+    "        Exit Function",
+    "    End If",
+    "    If StrComp(back, text, vbBinaryCompare) <> 0 Then",
+    "        EchoProblem = \"text came back changed\"",
+    "        Exit Function",
+    "    End If",
+    "    table(1, 1) = 1.5",
+    "    table(1, 2) = text",
+    "    table(1, 3) = True",
+    "    table(2, 1) = -3#",
+    "    table(2, 2) = Empty",
+    "    table(2, 3) = \"\"",
+    "    sent = table",
+    "    back = Empty",
+    "    If nvs_echo(sent, back) <> 0 Then",
+    "        EchoProblem = back",
+    "    ElseIf Not SameTable(sent, back) Then",
+    "        EchoProblem = \"the table came back changed\"",
+    "    End If",
+    "    Exit Function",
+    "failed:",
+    "    EchoProblem = Err.Description",
+    "End Function",
+    "Public Sub " & module & "_SelfCheck()",
+    "    Dim report(0 To 5) As String, failure As String, problem As String",
+    "    Dim bits As String, bound As String, missing As String, about As Variant, dll As LongPtr",
+    "#If Win64 Then",
+    "    bits = \"64-bit\"",
+    "#Else",
+    "    bits = \"32-bit\"",
+    "#End If",
+    "    report(0) = \"" & module & " self-check: Excel \" & Application.Version & \" \" & bits & _",
+    "        \"; workbook \" & ThisWorkbook.FullName",
+    "    ready = False",
+    "    On Error Resume Next",
+    "    Bind",
+    "    If Err.Number <> 0 Then failure = Err.Description",
+    "    On Error GoTo 0",
+    "    dll = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
+    "    If dll = 0 Then",
+    "        report(1) = \"DLL    \" & nv_path & \" not loaded\"",
+    "        report(2) = \"ABOUT  skipped\"",
+    "        report(3) = \"BOUND  skipped\"",
+    "        report(4) = \"ECHO   skipped\"",
+    "    Else",
+    "        report(1) = \"DLL    \" & nv_path & \" found, loaded\"",
+    "        On Error Resume Next",
+    "        If nvs_about(about) <> 0 Then problem = about",
+    "        If Err.Number <> 0 Then problem = Err.Description",
+    "        On Error GoTo 0",
+    "        If Len(problem) = 0 Then",
+    "            report(2) = \"ABOUT  " & dll & " \" & about",
+    "        Else",
+    "            report(2) = \"ABOUT  failed: \" & problem",
+    "            If Len(failure) = 0 Then failure = problem",
+    "        End If"]
+  for e in exports:
+    result.add "        If GetProcAddress(dll, \"" & e.symbol & "\") = 0 Then"
+    result.add "            missing = missing & \" " & e.name & "\""
+    result.add "        Else"
+    result.add "            bound = bound & \" " & e.name & "\""
+    result.add "        End If"
+  result.add [
+    "        If Len(missing) = 0 Then",
+    "            report(3) = \"BOUND \" & bound",
+    "        Else",
+    "            report(3) = \"MISSING\" & missing",
+    "            If Len(failure) = 0 Then failure = \"missing\" & missing",
+    "        End If",
+    "        problem = EchoProblem()",
+    "        If Len(problem) = 0 Then",
+    "            report(4) = \"ECHO   text and a 2 x 3 table went to the DLL and came back equal\"",
+    "        Else",
+    "            report(4) = \"ECHO   failed: \" & problem",
+    "            If Len(failure) = 0 Then failure = problem",
+    "        End If",
+    "    End If",
+    "    If Len(failure) = 0 Then",
+    "        report(5) = \"RESULT ok\"",
+    "    Else",
+    "        report(5) = \"RESULT \" & failure",
+    "    End If",
+    "    Debug.Print Join(report, vbCrLf)",
+    "    MsgBox Join(report, vbCrLf), vbInformation, \"" & module & " self-check\"",
+    "End Sub"]
+
 func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     passResult = PassResultVariable): string {.raises: [ValueError].} =
   ## The text of the VBA module `<name>` for `<name>.dll`, ASCII with CRLF line ends.
@@ -449,16 +602,24 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
       "ByVal name As String) As LongPtr",
     "Private Declare PtrSafe Function GetFileAttributesW Lib \"kernel32\" (ByVal path As LongPtr) As Long",
     "Private Declare PtrSafe Function GetModuleFileNameW Lib \"kernel32\" (ByVal dll As LongPtr, " &
-      "ByVal name As LongPtr, ByVal size As Long) As Long"]
+      "ByVal name As LongPtr, ByVal size As Long) As Long",
+    "Private Declare PtrSafe Function FreeLibrary Lib \"kernel32\" (ByVal dll As LongPtr) As Long"]
   for e in exports:
     lines.add declareLines(e, dll)
-  lines.add "Private ready As Boolean"
+  lines.add [
+    "Private Declare PtrSafe Function nvs_about Lib \"" & dll & "\" Alias \"nimvba_about\" ( _",
+    "    ByRef result As Variant) As Long",
+    "Private Declare PtrSafe Function nvs_echo Lib \"" & dll & "\" Alias \"nimvba_echo\" ( _",
+    "    ByRef value As Variant, ByRef result As Variant) As Long",
+    "Private ready As Boolean",
+    "Private nv_path As String"]
   for e in exports:
     lines.add wrapperLines(e, passResult)
   lines.add bindLines(name, exports)
   lines.add messageLines(name)
   lines.add oneDriveLines(name)
   lines.add helperLines(name)
+  lines.add toolLines(name, exports)
   for line in lines:
     if line.len > MaxLineLen:
       raise newException(ValueError, "a generated VBA line is longer than " & $MaxLineLen &

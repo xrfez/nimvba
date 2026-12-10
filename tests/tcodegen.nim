@@ -4,7 +4,7 @@
 ##
 ## Checking runtime TMPDIR instead of basPath misses the generated .bas file when TMPDIR differs.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
-## export, changes the golden text; so does a changed or missing Bind message or OneDrive search.
+## export, changes the golden text; so does a changed or missing Bind message, OneDrive search, `_Put`, `_Unload` or `_SelfCheck`.
 
 import std/[assertions, math, os, strutils]
 import nimvba/[registry, types]
@@ -154,6 +154,20 @@ block web_address_is_looked_up_in_the_onedrive_folders:
       "folders(count) = UrlDecode(parts(i))",
       "could not be found for a workbook opened from",
       "was found in two OneDrive folders"]:
+    doAssert needle in text, needle
+
+block put_unload_and_self_check:
+  let text = renderBas("MyLib", goldenExports())
+  for needle in [
+      "Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)",
+      "    anchor.Resize(rows, columns).Value2 = value\r\nEnd Sub",
+      "Public Sub MyLib_Unload()", "If FreeLibrary(dll) = 0 Then Exit For",
+      "    ready = False\r\n    For i = 1 To 1000",
+      "Alias \"nimvba_about\"", "Alias \"nimvba_echo\"",
+      "Public Sub MyLib_SelfCheck()", "report(5) = \"RESULT ok\"",
+      "report(3) = \"BOUND \" & bound", "report(3) = \"MISSING\" & missing",
+      "text and a 2 x 3 table went to the DLL and came back equal",
+      "MsgBox Join(report, vbCrLf)", "Debug.Print Join(report, vbCrLf)"]:
     doAssert needle in text, needle
 
 block every_export_has_declare_wrapper_and_bind_line:
