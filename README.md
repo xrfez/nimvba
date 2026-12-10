@@ -50,7 +50,7 @@ needs:
 - Nim 2.4.2, the version nimvba is tested with (the package file accepts 2.0 or newer).
 - A C compiler that targets 64-bit Windows. On Windows this is the compiler of your Nim
   installation, such as MinGW-w64 GCC. On Linux nimvba cross-builds with
-  [Zig](https://ziglang.org/): `zig` must be on `PATH`.
+  [Zig](https://ziglang.org/): `zig` must be on `PATH`. macOS is untested.
 - Git, which Nimble and Atlas use to fetch the repository.
 
 With Nimble, from any folder:
@@ -187,7 +187,7 @@ The `nim c` line is for building on Windows:
 nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
 ```
 
-On Linux or macOS the same DLL is cross-built with `nim winRelease` (Zig and Bash; see
+On Linux the same DLL is cross-built with `nim winRelease` (Zig and Bash; see
 [Development](#development)):
 
 ```sh
@@ -921,7 +921,7 @@ Atlas can also resolve winim when installing nimvba as a dependency.
 
 ## Limitations
 
-- **Windows x64 only** for DLL execution.  Nim source compiles on Linux / macOS
+- **Windows x64 only** for DLL execution.  Nim source compiles on Linux
   (useful for CI), but the DLL only loads on Windows.
 - **No exception propagation** — the stub catches what your proc raises, Defects
   included, and returns status 2 or 3 with its message. What Nim has no check for (a nil
