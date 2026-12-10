@@ -14,7 +14,8 @@ calls them.
   caller's Variant. Internal to the library, not an API for users. Not re-exported.
 - `src/nimvba/types.nim`: `ExportTypes`, the closed list of types an export takes and
   returns; the `{.vbaExport.}` check and its error message both read it.
-- `src/nimvba/exports.nim`: the `{.vbaExport.}` and `{.vbaFormula.}` macros, one body: a
+- `src/nimvba/exports.nim`: the `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` macros.
+  The first two have one body: a
   `vbaFormula` function may be used in a worksheet cell, and the generated function of a
   `vbaExport` one refuses a cell before it calls the DLL. It is a typed macro: the compiler
   resolves each parameter and result type first, so an alias or a `distinct` type is followed
@@ -211,7 +212,8 @@ exits, and so cannot keep the temporary files or the tool's output open.
 `SetErrorMode(SEM_NOGPFAULTERRORBOX)` is inherited so Windows shows no dialog. `call` takes
 `@<file>` (a JSON array) when the command line would mangle non-ASCII or is too short.
 The file and the command-line text are refused, before any call, when a byte is not valid
-UTF-8 (RFC 3629); the message names that byte's offset. Loading the DLL runs its start
+UTF-8 (RFC 3629); the message names that byte's offset. `tools/nimvbacheck/utf8.nim` makes
+that check, and replaces invalid UTF-8 in what a DLL printed before it is reported. Loading the DLL runs its start
 code: check only a DLL you trust.
 `tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
@@ -286,14 +288,19 @@ or `wineserver` on `PATH` the
 test is reported as skipped and the exit status does not change.
 
 The tests it discovers cover type mapping (`ttypes`), the export list
-(`texports`), compile-time refusals of unsupported export types (`trefuse`), the stub ABI of an
+(`texports`), compile-time refusals of unsupported export types (`trefuse`), borrowed views
+that cannot leave their block (`tborrow`), the stub ABI of an
 export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and manifest (`tcodegen`), worksheet cell values (`tcell`),
 what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
 `src/` and `tools/` (`tdocs`), the link check of `nim docs` (`tdoclinks`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
-`nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the export forms (`tforms`),
-the example built as a DLL (`tmylib`), borrowed Variant reads (`tmarshal_read`) and result
-writes (`tmarshal_write`).
+`nim test` and `nim asan` tasks (`trunnercli`), the checker's UTF-8 handling (`tutf8`) and
+retried child start (`tretry`), the Excel acceptance kit's rows (`tacceptrows`), kit check
+(`tkitcheck`), workbook writer and reader (`tworkbook`) and result reader (`tacceptread`) and,
+under Wine, the export forms (`tforms`), the example built as a DLL (`tmylib`), the
+self-check export (`tselfcheck`), the checker on a fixture DLL (`tcheck`) and on the example
+(`tcheckreal`), the acceptance kit's DLLs (`taccept`) and its staged build (`tacceptkit`),
+borrowed Variant reads (`tmarshal_read`) and result writes (`tmarshal_write`).
 
 `nim docs` builds the API reference from the source comments into `htmldocs/`, which it
 empties first: the public module `nimvba`, then every module under `src/nimvba/` as on
