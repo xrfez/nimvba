@@ -10,33 +10,35 @@ const
   MaxModuleName = 31 ## VBA's limit for a module name
   MaxName = 250      ## VBA's limit is 255; `nvs_` and `nvc_` prefix an export's name
 
-  # Reserved as any identifier: statements, type names, operators, and the VBA functions
-  # that are statements too (`mid`) or that a public name hides in a way the module cannot
-  # compile (`rnd`, `spc`, `tab` and the rest of the math functions beside `abs`).
+  # What Excel for Microsoft 365 (64-bit) rejected as a variable, parameter and procedure
+  # name in December 2026. A word it accepted there is not a keyword. `vb_name` is covered
+  # by the `vb_` rule of `isVbaKeyword`.
   Keywords = [
-    "abs", "addressof", "alias", "and", "any", "append", "array", "as", "atn", "attribute",
-    "binary", "boolean", "byref", "byte", "byval", "call", "case", "cbool", "cbyte",
-    "ccur", "cdate", "cdbl", "cdec", "cdecl", "cint", "circle", "clng", "clnglng", "clngptr",
-    "close", "const", "cos", "csng", "cstr", "currency", "cvar", "cverr", "date", "debug",
-    "decimal", "declare", "defbool", "defbyte", "defcur", "defdate", "defdbl", "defdec",
-    "defint", "deflng", "deflnglng", "deflngptr", "defobj", "defsng", "defstr", "defvar",
-    "dim", "do", "doevents", "double", "each", "else", "elseif", "empty", "end", "endif",
-    "enum", "eqv", "erase", "error", "event", "exit", "exp", "false", "fix", "for", "friend",
-    "function", "get", "global", "gosub", "goto", "if", "imp", "implements", "in", "input",
-    "inputb", "int", "integer", "is", "lbound", "len", "lenb", "let", "lib", "like", "line",
-    "local", "lock", "log", "long", "longlong", "longptr", "loop", "lset", "me", "mid",
-    "midb", "mod", "new", "next", "not", "nothing", "null", "object", "on", "open",
-    "option", "optional",
-    "or", "paramarray", "preserve", "print", "private", "property", "pset", "ptrsafe",
-    "public", "put", "raiseevent", "redim", "rem", "resume", "return", "rnd", "rset",
-    "scale", "seek", "select", "set", "sgn", "shared", "sin", "single", "spc", "sqr",
-    "static", "step", "stop", "string", "sub", "tab", "tan", "then", "to", "true", "type",
-    "typeof", "ubound", "unlock", "until", "variant", "wend", "while", "with", "withevents",
-    "write", "xor"]
+    "abs", "addressof", "and", "any", "array", "as", "attribute", "boolean", "byref",
+    "byte", "byval", "call", "case", "cbool", "cbyte", "ccur", "cdate", "cdbl", "cdec",
+    "cdecl", "cint", "circle", "clng", "clnglng", "clngptr", "close", "const", "csng",
+    "cstr", "currency", "cvar", "cverr", "date", "debug", "decimal", "declare", "defbool",
+    "defbyte", "defcur", "defdate", "defdbl", "defdec", "defint", "deflng", "deflnglng",
+    "deflngptr", "defobj", "defsng", "defstr", "defvar", "dim", "do", "doevents",
+    "double", "each", "else", "elseif", "empty", "end", "endif", "enum", "eqv", "erase",
+    "event", "exit", "false", "fix", "for", "friend", "function", "get", "global",
+    "gosub", "goto", "if", "imp", "implements", "in", "input", "inputb", "int", "integer",
+    "is", "lbound", "len", "lenb", "let", "like", "lineinput", "local", "lock", "long",
+    "longlong", "longptr", "loop", "lset", "me", "mod", "new", "next", "not", "nothing",
+    "null", "on", "open", "option", "optional", "or", "paramarray", "preserve", "print",
+    "private", "pset", "public", "put", "raiseevent", "redim", "rem", "resume", "return",
+    "rset", "scale", "seek", "select", "set", "sgn", "shared", "single", "spc", "static",
+    "stop", "string", "sub", "tab", "then", "to", "true", "type", "typeof", "ubound",
+    "unlock", "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
 
-  # Used inside a wrapper, where a parameter of the same name would hide them.
-  WrapperNames = ["bind", "err", "fail", "isobject", "needsvariable", "rangevalues",
-    "ready", "strptr"]
+  # Refused for an export and a parameter. Used inside a wrapper, where a parameter of the
+  # same name would hide them.
+  # `application` and `typename` are how a function tells that a cell is calling it.
+  # `alias`, `error`, `lib`, `mid`, `ptrsafe` and `step` are words Excel takes as
+  # identifiers that the module's own text uses, as a function or as syntax.
+  WrapperNames = ["alias", "application", "bind", "err", "error", "fail", "isobject",
+    "lib", "mid", "needsvariable", "ptrsafe", "rangevalues", "ready", "step", "strptr",
+    "typename"]
 
   # The rest of the module's own procedures and the VBA and Excel names they use: an
   # export of the same name would hide them from the module.
@@ -44,7 +46,7 @@ const
     "getmodulefilenamew", "getmodulehandlew", "getprocaddress", "instr", "instrrev",
     "isarray", "islist", "lcase", "left", "loadlibraryw", "loadtext", "locationtext",
     "missingtext", "onedrivedll", "othercopytext", "range", "right", "split", "staletext",
-    "strcomp", "thisworkbook", "toolongtext", "typename", "urldecode", "vbnullchar",
+    "strcomp", "thisworkbook", "toolongtext", "urldecode", "vbnullchar",
     "vbtextcompare"]
 
 func isIdentifier(s: string): bool =
@@ -56,8 +58,11 @@ func columnNumber(column: string): int =
     result = result * 26 + (ord(c) - ord('A') + 1)
 
 func isVbaKeyword*(name: string): bool =
-  ## Whether `name`, in any letter case, is reserved as a VBA name by this library.
-  name.toLowerAscii in Keywords
+  ## Whether `name`, in any letter case, is a VBA keyword to this library: a word
+  ## that Excel for Microsoft 365 (64-bit) rejected as an identifier in December 2026, or a
+  ## name beginning `VB_`, as VBA's attribute names do.
+  let lower = name.toLowerAscii
+  lower in Keywords or lower.startsWith("vb_")
 
 func isCellReference(s: string): bool =
   ## Whether Excel reads `s` as a cell: column 1 to 16384 and row 1 to 1048576, or `R1C1`

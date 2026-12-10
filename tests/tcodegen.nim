@@ -16,10 +16,11 @@
 ## Recording a `Cell` element as `float64` gives `summarize` the symbol of a number table
 ## (`the_example_builds_a_module_and_a_manifest`).
 
-import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
+import std/[algorithm, assertions, json, os, osproc, sequtils, sets, strutils]
 import nimvba/[cell, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
+from nimvba/vbanames {.all.} import Keywords
 import vbakeywords
 from ../tools/nimvbacheck/vbamodule import Call, Signature, Token, TokenKind, calls, publicProcs,
   tokens
@@ -800,7 +801,7 @@ block put_and_unload_stay_the_vba_comparing_goes:
   for gone in ["SameTable", "EchoProblem", "nimvba_about", "nimvba_echo", "nvs_about",
       "nvs_echo", "MsgBox", "nvl_file"]:
     doAssert gone notin text, gone
-  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "Chr"]:
+  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Chr"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
   doAssert "the module generates" in
     exportNameProblem(anExport("mylib_selfcheck", @[]), "MyLib"), "MyLib_SelfCheck is refused"
@@ -911,7 +912,7 @@ block cell_references_keywords_and_module_names:
       "name", "text", "c"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
   doAssert exportNameProblem(anExport("ABC1", @[]), "MyLib").len > 0
-  for module in ["", "1lib", "my-lib", "my.lib", "Double", repeat('m', 32)]:
+  for module in ["", "1lib", "my-lib", "my.lib", "Double", "VB_Kit", repeat('m', 32)]:
     doAssert moduleNameProblem(module).len > 0, module
   doAssert moduleNameProblem("m" & repeat('y', 30)) == ""
 
@@ -920,8 +921,7 @@ block parameter_names:
     exportNameProblem(anExport("f", params), "MyLib")
   doAssert "'b1' is a cell reference" in problemOf(@[param("b1", etInt32)])
   doAssert "'Sub' is a VBA keyword" in problemOf(@[param("Sub", etInt32)])
-  for name in ["mid", "midb", "object", "error", "line", "property", "rnd", "spc", "tab",
-      "atn", "cos", "exp", "log", "sin", "sqr", "tan"]:
+  for name in ["spc", "tab", "abs", "fix", "int", "sgn", "len"]:
     doAssert "'$#' is a VBA keyword" % name in problemOf(@[param(name, etInt32)]), name
     doAssert "'$#' is a VBA keyword" % name in
       exportNameProblem(anExport(name, @[]), "MyLib"), name
@@ -961,6 +961,11 @@ block refusals_at_the_proc_line:
         "'end' is a VBA keyword", 3),
       ("cellNoOut", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib",
         "parameter 'b2' is a cell reference", 3),
+      ("usedProc", ok & "proc Mid(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
+        "'Mid' is the name of a procedure or value the generated module uses", 3),
+      ("usedParam", ok & "proc total(Step: int32) {.vbaExport.} = discard\n",
+        "--app:lib -o:Kit.dll",
+        "parameter 'Step' is the name of a procedure or value the generated module uses", 3),
       ("helper", "proc Kit_Put() {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'Kit_Put' is the name of a procedure the module generates", 2),
       ("module", ok & ok.replace("fine", "other"), "--app:lib -o:my-lib.dll",
@@ -991,6 +996,129 @@ block base_names_a_proc_and_a_parameter:
     let bas = readFile(dir / "Kit.bas")
     doAssert declaration in bas, name & ":\n" & bas
   removeDir(dir)
+
+block keyword_list_is_the_proven_words:
+  # What Excel for Microsoft 365 (64-bit) rejected as a variable, parameter and procedure
+  # name in December 2026, less `vb_name`: a change to the list or to this copy fails.
+  # Saw fail first: without `lineinput` in `vbanames.Keywords` on the count, and without the
+  # `vb_` rule of `isVbaKeyword` on `VB_Name`.
+  const proven = [
+    "abs", "addressof", "and", "any", "array", "as", "attribute", "boolean", "byref",
+    "byte", "byval", "call", "case", "cbool", "cbyte", "ccur", "cdate", "cdbl", "cdec",
+    "cdecl", "cint", "circle", "clng", "clnglng", "clngptr", "close", "const", "csng",
+    "cstr", "currency", "cvar", "cverr", "date", "debug", "decimal", "declare", "defbool",
+    "defbyte", "defcur", "defdate", "defdbl", "defdec", "defint", "deflng", "deflnglng",
+    "deflngptr", "defobj", "defsng", "defstr", "defvar", "dim", "do", "doevents",
+    "double", "each", "else", "elseif", "empty", "end", "endif", "enum", "eqv", "erase",
+    "event", "exit", "false", "fix", "for", "friend", "function", "get", "global",
+    "gosub", "goto", "if", "imp", "implements", "in", "input", "inputb", "int", "integer",
+    "is", "lbound", "len", "lenb", "let", "like", "lineinput", "local", "lock", "long",
+    "longlong", "longptr", "loop", "lset", "me", "mod", "new", "next", "not", "nothing",
+    "null", "on", "open", "option", "optional", "or", "paramarray", "preserve", "print",
+    "private", "pset", "public", "put", "raiseevent", "redim", "rem", "resume", "return",
+    "rset", "scale", "seek", "select", "set", "sgn", "shared", "single", "spc", "static",
+    "stop", "string", "sub", "tab", "then", "to", "true", "type", "typeof", "ubound",
+    "unlock", "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
+  doAssert Keywords.len == 149, $Keywords.len
+  doAssert @Keywords == @proven
+  for name in proven:
+    doAssert isVbaKeyword(name) and isVbaKeyword(name.toUpperAscii), name
+  for name in ["VB_Name", "vb_name", "Vb_Description", "vb_", "vb_anything"]:
+    doAssert isVbaKeyword(name), name
+  for name in ["vb", "vbName", "avb_name"]:
+    doAssert not isVbaKeyword(name), name
+
+block accepted_words_name_a_proc_and_a_parameter:
+  # The words Excel takes as identifiers and the module does not use itself, each as a proc
+  # name and as a parameter name. Saw fail first: with these words in `vbanames.Keywords`,
+  # the compile was refused with `'append' is a VBA keyword`.
+  const accepted = ["append", "atn", "base", "binary", "cos", "exp", "line", "log", "midb",
+    "object", "property", "rnd", "sin", "sqr", "tan"]
+  var source = ""
+  for name in accepted:
+    source.add "proc `" & name & "`(a: int32) {.vbaExport.} = discard\n"
+    source.add "proc takes_" & name & "(`" & name & "`: int32) {.vbaExport.} = discard\n"
+  let dir = getTempDir() / "nimvba-tcodegen-accepted-" & $getCurrentProcessId()
+  createDir(dir)
+  # A compile, not a check, which writes no module.
+  let (output, code) = nimCheck(dir, "accepted", source,
+    "--app:lib -o:" & quoteShell(dir / "Kit.dll"), command = "c --compileOnly")
+  doAssert code == 0, output
+  let bas = readFile(dir / "Kit.bas")
+  for name in accepted:
+    doAssert "Public Sub " & name & "(ByVal a As Long)" in bas, name
+    doAssert "Public Sub takes_" & name & "(ByVal " & name & " As Long)" in bas, name
+  removeDir(dir)
+
+func bareWords(bas: string): HashSet[string] =
+  ## The words of `bas` outside strings and comments, in lower case. A member name after a
+  ## dot is not bare: a name in the module cannot hide it.
+  for line in bas.splitLines:
+    var i = 0
+    var inString = false
+    while i < line.len:
+      if line[i] == '"':
+        inString = not inString
+        inc i
+      elif inString:
+        inc i
+      elif line[i] == '\'':
+        i = line.len
+      elif line[i] in IdentStartChars:
+        let member = i > 0 and line[i - 1] == '.'
+        let word = identAt(line, i)
+        if not member:
+          result.incl word.toLowerAscii
+      else:
+        inc i
+
+proc builtModule(dir, source: string): string =
+  ## The VBA module a Windows build of `source`, a path in the repository, writes.
+  let root = currentSourcePath().parentDir.parentDir
+  let name = source.splitFile.name
+  let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+    " c --compileOnly --hints:off --warnings:off --os:windows --cpu:amd64 --app:lib --path:" &
+    quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
+    " --nimcache:" & quoteShell(dir / name & "-cache") &
+    " -o:" & quoteShell(dir / name & ".dll") & " " & quoteShell(root / source))
+  doAssert code == 0, source & ":\n" & output
+  readFile(dir / name & ".bas")
+
+block freed_words_the_module_uses_are_refused:
+  # Of the words Excel takes as identifiers, those the generated module's own text uses as
+  # a bare word are refused, and no other. The set is read from the modules, so a generator
+  # that starts to use one more fails here.
+  # Saw fail first: with none of them in `vbanames.WrapperNames`, `mid` was accepted. Each
+  # of `alias`, `error`, `lib`, `mid`, `ptrsafe` and `step` taken out of that list alone
+  # fails with its name.
+  const freed = ["alias", "append", "atn", "base", "binary", "cos", "error", "exp", "lib",
+    "line", "log", "mid", "midb", "object", "property", "ptrsafe", "rnd", "sin", "sqr", "step",
+    "tan"]
+  let dir = getTempDir() / "nimvba-tcodegen-freed-" & $getCurrentProcessId()
+  createDir(dir)
+  var modules = @[
+    renderBas("MyLib", goldenExports()),
+    readFile(goldenDir / "MyLib.bas")]
+  for source in ["tests/windows/formsfixture.nim", "tests/windows/checkfixture.nim",
+      "examples/acceptance/accept.nim"]:
+    modules.add builtModule(dir, source)
+  removeDir(dir)
+  var used: HashSet[string]
+  for bas in modules:
+    used.incl bareWords(bas)
+  for word in freed:
+    for name in [word, word.toUpperAscii]:
+      let asExport = exportNameProblem(anExport(name, @[]), "MyLib")
+      let asParam = exportNameProblem(anExport("f", @[param(name, etInt32)]), "MyLib")
+      if word in used:
+        const why = "' is the name of a procedure or value the generated module uses; rename "
+        doAssert asExport == "'" & name & why & "the proc",
+          "the module uses " & word & ", export: '" & asExport & "'"
+        doAssert asParam == "parameter '" & name & why & "it",
+          "the module uses " & word & ", parameter: '" & asParam & "'"
+      else:
+        doAssert asExport == "", asExport
+        doAssert asParam == "", asParam
 
 block module_is_ascii_with_crlf_and_short_lines:
   let long = "J\u00F6rg \u{1F600} " & repeat("word ", 400) & repeat('z', 2000)
