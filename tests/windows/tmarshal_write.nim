@@ -462,3 +462,22 @@ block measureWrite:
   doAssert measuredRows.lo == 1 and measuredRows.hi == 200_000
   doAssert measuredCols.lo == 1 and measuredCols.hi == 96
   clear(slot)
+
+block cleanup:
+  var slot: VARIANT
+  keeps(slot, "bad text in row 3"):
+    let msg = caughtBlock:
+      write[seq[seq[string]]](addr slot, @[@["one"], @["two\0"], @["a\xFF"]])
+    doAssert msg == "row 3, column 1 holds text that is not valid UTF-8", msg
+  write[int32](addr slot, 5'i32)
+  doAssert slot.vt == VT_I4 and slot.lVal == 5, "slot usable after a failed write"
+  clear(slot)
+
+  slot = VARIANT()
+  keeps(slot, "ragged row"):
+    let msg = caughtBlock:
+      write[seq[seq[float64]]](addr slot, @[@[1.0, 2.0], @[3.0], @[4.0, 5.0]])
+    doAssert msg == "row 2 has 1 columns, expected 2", msg
+  write[seq[float64]](addr slot, @[8.0])
+  doAssert elemTag(slot) == VT_R8
+  clear(slot)
