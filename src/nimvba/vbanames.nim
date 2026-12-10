@@ -11,7 +11,7 @@ const
   MaxName = 250      ## VBA's limit is 255; `nvs_` and `nvc_` prefix an export's name
 
   # What Excel for Microsoft 365 (64-bit) rejected as a variable, parameter and procedure
-  # name in December 2026. A word it accepted there is not reserved. `vb_name` is covered
+  # name in December 2026. A word it accepted there is not a keyword. `vb_name` is covered
   # by the `vb_` rule of `isVbaKeyword`.
   Keywords = [
     "abs", "addressof", "and", "any", "array", "as", "attribute", "boolean", "byref",
@@ -31,10 +31,14 @@ const
     "stop", "string", "sub", "tab", "then", "to", "true", "type", "typeof", "ubound",
     "unlock", "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
 
-  # Used inside a wrapper, where a parameter of the same name would hide them.
+  # Refused for an export and a parameter. Used inside a wrapper, where a parameter of the
+  # same name would hide them.
   # `application` and `typename` are how a function tells that a cell is calling it.
-  WrapperNames = ["application", "bind", "err", "fail", "isobject", "needsvariable",
-    "rangevalues", "ready", "strptr", "typename"]
+  # `alias`, `error`, `lib`, `mid`, `ptrsafe` and `step` are words Excel takes as
+  # identifiers that the module's own text uses, as a function or as syntax.
+  WrapperNames = ["alias", "application", "bind", "err", "error", "fail", "isobject",
+    "lib", "mid", "needsvariable", "ptrsafe", "rangevalues", "ready", "step", "strptr",
+    "typename"]
 
   # The rest of the module's own procedures and the VBA and Excel names they use: an
   # export of the same name would hide them from the module.
@@ -54,7 +58,7 @@ func columnNumber(column: string): int =
     result = result * 26 + (ord(c) - ord('A') + 1)
 
 func isVbaKeyword*(name: string): bool =
-  ## Whether `name`, in any letter case, is reserved as a VBA name by this library: a word
+  ## Whether `name`, in any letter case, is a VBA keyword to this library: a word
   ## that Excel for Microsoft 365 (64-bit) rejected as an identifier in December 2026, or a
   ## name beginning `VB_`, as VBA's attribute names do.
   let lower = name.toLowerAscii
