@@ -37,11 +37,13 @@
 ## standard output on, that process holds the test's pipe open and the test hangs.
 ## Without the job (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigned before the child
 ## runs), killing the parent of `call hang --timeout 40` leaves the child and its
-## `nvc*` files. Without the `validateUtf8` replacement, a stub that writes
-## `ok\xff\xfe\x80 mid\xed\xa0\x80 end` does not report `ok??? mid\xed\xa0\x80 end`.
+## `nvc*` files. With a `validateUtf8` loop as the replacement, a stub that writes
+## `ok\xff\xfe\x80 mid\xed\xa0\x80 end` does not report `ok??? mid??? end`, and the
+## tool's output is not UTF-8.
 import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
-from winim/inc/windef import DWORD, FALSE, PROCESS_TERMINATE
+from winim/inc/windef import DWORD, FALSE, LPCCH, PROCESS_TERMINATE
 from winim/inc/winbase import CloseHandle, OpenProcess, TerminateProcess
+from winim/inc/winnls import CP_UTF8, MB_ERR_INVALID_CHARS, MultiByteToWideChar
 from winim/inc/tlhelp32 import CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW,
   Process32NextW, TH32CS_SNAPPROCESS
 
@@ -85,6 +87,7 @@ const
 
 type Outcome = object
   code: int
+  text: string ## the whole standard output
   json: JsonNode
 
 proc run(args: varargs[string]): Outcome =
@@ -97,7 +100,12 @@ proc run(args: varargs[string]): Outcome =
     except JsonParsingError:
       raiseAssert "not one JSON object from " & cmd & ":\n" & output
   doAssert j.kind == JObject, cmd & ": " & output
-  Outcome(code: code, json: j)
+  Outcome(code: code, text: output, json: j)
+
+proc isUtf8(s: string): bool =
+  ## Whether Windows' strict decoder takes `s`, which is not empty.
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cast[LPCCH](addr s[0]),
+    int32(s.len), nil, 0) > 0
 
 proc toolProcesses(): int =
   ## How many processes of the tool's executable are running.
@@ -630,7 +638,8 @@ proc main() =
     let bad = stub("badUtf8")
     doAssert bad.code == 0 and bad.json["status"].getInt == 0 and bad.json["result"].getInt == 2,
       $bad.json
-    doAssert bad.json["output"].getStr == "ok??? mid\xed\xa0\x80 end", $bad.json
+    doAssert bad.json["output"].getStr == "ok??? mid??? end", $bad.json
+    doAssert bad.text.isUtf8, "the output is not UTF-8: " & bad.text.escape
     stub("hang", "--timeout", "3").crashed("no result within 3 s: the command was stopped")
     # A process the DLL leaves running (Wine starts its debugger so after a crash) must not
     # keep the temporary files or the tool's output open.

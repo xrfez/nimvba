@@ -7,8 +7,8 @@
 ## by any means, ends the child and so frees those files.
 
 import std/[os, strutils, widestrs]
-from std/unicode import validateUtf8
 import winim/inc/[windef, winbase]
+import utf8
 
 const
   outputLimit* = 2000                   ## how many bytes of the child's own output are kept
@@ -21,7 +21,7 @@ type ChildEnd* = object
   timedOut*: bool ## it was stopped at the time limit
   code*: uint32   ## its exit code (an NTSTATUS is above 0x7FFFFFFF)
   text*: string   ## what it wrote to the result file
-  output*: string ## what it printed, its first `outputLimit` bytes, as valid UTF-8
+  output*: string ## what it printed, its first `outputLimit` bytes, made valid UTF-8
 
 proc scratchFile(): HANDLE =
   ## An inheritable temporary file that Windows deletes when its last handle closes.
@@ -120,10 +120,7 @@ proc runChild*(seconds: int): ChildEnd =
     discard CloseHandle(pi.hProcess)
     result.text = readAll(res)
     result.output = readAll(outp, outputLimit)
-    var bad = validateUtf8(result.output)
-    while bad >= 0:
-      result.output[bad] = '?'
-      bad = validateUtf8(result.output)
+    replaceInvalidUtf8(result.output)
   finally:
     for h in [res, outp]:
       if h != INVALID_HANDLE_VALUE:

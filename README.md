@@ -305,7 +305,7 @@ with a code above 2 after its object adds that object as `finished`. A command t
 longer than `--timeout SECONDS` (default 60) is stopped: `{"status":"crash","error":"no
 result within 60 s: the command was stopped"}`. Text the DLL printed (an `echo`, Nim's
 `SIGSEGV` message) never reaches standard output: the object holds its first 2,000 bytes
-as `output`. Windows is asked not to show an error dialog for a crashing child.
+as `output`, with `?` for each byte that is not part of valid UTF-8 (RFC 3629). Windows is asked not to show an error dialog for a crashing child.
 Each entry of `errors` has a `message` that names the file and what was expected, the
 `file`, and the `export` and `line` when they apply.
 
@@ -464,6 +464,7 @@ The tests cover:
 - `tcell`: standalone worksheet cell values.
 - `tpublic`: what `import nimvba` shows an author, and what it keeps to the library.
 - `tdeps`: the dependency checker.
+- `tutf8`: the UTF-8 replacement in what `nimvbacheck` reports as `output`.
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.
 - `ttesterwine`: the runner's `## Under Wine` tests.

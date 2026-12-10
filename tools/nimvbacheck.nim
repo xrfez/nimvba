@@ -62,7 +62,8 @@
 ## that object as `finished`. A child that takes longer than `--timeout SECONDS` (default 60)
 ## is stopped: `{"status":"crash","error":"no result within 60 s: the command was stopped"}`.
 ## Text the child printed (the DLL's own `echo`, Nim's SIGSEGV message) is not passed on: the
-## object holds its first 2,000 bytes as `output`. Windows is asked to show no error dialog
+## object holds its first 2,000 bytes as `output`, with `?` for each byte that is not
+## part of valid UTF-8 (RFC 3629). Windows is asked to show no error dialog
 ## for the child. `--child` is the tool's own option for that child: typed by hand it is
 ## refused.
 ##
