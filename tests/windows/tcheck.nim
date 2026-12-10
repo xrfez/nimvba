@@ -200,7 +200,7 @@ proc main() =
 
   block missingSymbol:
     let stale = work / "Stale.json"
-    writeFile(stale, manifestText.replace("addInts_ae87b3fe", "addInts_00000000"))
+    writeFile(stale, manifestText.replace("addInts_1a011fbc", "addInts_00000000"))
     let o = run(dll, "--manifest", stale)
     o.expectError(1, dll & " has no symbol addInts_00000000 for export addInts listed in " &
       stale)
@@ -410,11 +410,11 @@ proc main() =
 
   block basStaleAlias:
     let path = work / "Planted.bas"
-    let o = checkBas(basText.replace("Alias \"greet_72c9a426\"", "Alias \"greet_deadbeef\""))
+    let o = checkBas(basText.replace("Alias \"greet_929d7ea8\"", "Alias \"greet_deadbeef\""))
     o.expectError(1, path & " line 8: Alias \"greet_deadbeef\" (export greet) is in " &
       "neither CheckLib.dll nor " & dir / "CheckLib.json" & "; it lists greet as " &
-      "greet_72c9a426: the module is stale, import the generated CheckLib.bas again",
-      path & " declares no stub for export greet (greet_72c9a426 in ")
+      "greet_929d7ea8: the module is stale, import the generated CheckLib.bas again",
+      path & " declares no stub for export greet (greet_929d7ea8 in ")
     doAssert o.json["errors"][0]["export"].getStr == "greet", $o.json
     doAssert o.json["errors"][0]["line"].getInt == 8, $o.json
 
@@ -425,15 +425,15 @@ proc main() =
     writeFile(manifest, $m)
     let path = work / "Planted.bas"
     checkBas(basText, manifest = manifest).expectError(1, path & " line 17: Alias " &
-      "\"touch_b20633fb\" (export touch) is in CheckLib.dll but not in " & manifest)
+      "\"touch_0fc85ad9\" (export touch) is in CheckLib.dll but not in " & manifest)
 
   block basMissingDeclare:
     let path = work / "Planted.bas"
     let declare = "Private Declare PtrSafe Function nv_touch Lib \"CheckLib.dll\" Alias " &
-      "\"touch_b20633fb\" ( _\r\n    ByRef result As Variant) As Long\r\n"
+      "\"touch_0fc85ad9\" ( _\r\n    ByRef result As Variant) As Long\r\n"
     doAssert declare in basText
     checkBas(basText.replace(declare, "")).expectError(1, path & " declares no stub for " &
-      "export touch (touch_b20633fb in ")
+      "export touch (touch_0fc85ad9 in ")
 
   block basFewArgs:
     # One argument of addInts is missing; the trailing result slot is still there.
@@ -462,8 +462,8 @@ proc main() =
     checkBas(flag, "CheckLib_bool.bas").expectError(1, "export isOn", "parameter flag",
       "expected ByVal flag As Long")
     let ret = basText.replace(
-      "Alias \"touch_b20633fb\" ( _\r\n    ByRef result As Variant) As Long",
-      "Alias \"touch_b20633fb\" ( _\r\n    ByRef result As Variant) As Integer")
+      "Alias \"touch_0fc85ad9\" ( _\r\n    ByRef result As Variant) As Long",
+      "Alias \"touch_0fc85ad9\" ( _\r\n    ByRef result As Variant) As Integer")
     doAssert "As Integer" in ret
     checkBas(ret, "CheckLib_ret.bas").expectError(1, "export touch", "expected As Long",
       "got As Integer")

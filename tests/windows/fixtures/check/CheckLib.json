@@ -2,7 +2,7 @@
   "exports": [
     {
       "name": "greet",
-      "symbol": "greet_72c9a426",
+      "symbol": "greet_929d7ea8",
       "form": "function",
       "doc": "Greets a person by name.",
       "params": [
@@ -13,7 +13,7 @@
     },
     {
       "name": "addInts",
-      "symbol": "addInts_ae87b3fe",
+      "symbol": "addInts_1a011fbc",
       "form": "function",
       "doc": "",
       "params": [
@@ -25,7 +25,7 @@
     },
     {
       "name": "mix",
-      "symbol": "mix_b37eb665",
+      "symbol": "mix_e8468c1f",
       "form": "function",
       "doc": "Every number kind at once; the fifth argument goes on the stack.",
       "params": [
@@ -40,7 +40,7 @@
     },
     {
       "name": "isOn",
-      "symbol": "isOn_44c073a9",
+      "symbol": "isOn_3347c539",
       "form": "function",
       "doc": "",
       "params": [
@@ -51,7 +51,7 @@
     },
     {
       "name": "touch",
-      "symbol": "touch_b20633fb",
+      "symbol": "touch_0fc85ad9",
       "form": "sub",
       "doc": "",
       "params": [],

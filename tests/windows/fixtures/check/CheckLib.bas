@@ -5,16 +5,16 @@ Private Declare PtrSafe Function LoadLibraryW Lib "kernel32" (ByVal path As Long
 Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal name As LongPtr) As LongPtr
 Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal dll As LongPtr) As Long
 Private Declare PtrSafe Function GetProcAddress Lib "kernel32" (ByVal dll As LongPtr, ByVal name As String) As LongPtr
-Private Declare PtrSafe Function nv_greet Lib "CheckLib.dll" Alias "greet_72c9a426" ( _
+Private Declare PtrSafe Function nv_greet Lib "CheckLib.dll" Alias "greet_929d7ea8" ( _
     ByVal name As LongPtr, ByRef result As Variant) As Long
-Private Declare PtrSafe Function nv_addInts Lib "CheckLib.dll" Alias "addInts_ae87b3fe" ( _
+Private Declare PtrSafe Function nv_addInts Lib "CheckLib.dll" Alias "addInts_1a011fbc" ( _
     ByVal a As Long, ByVal b As Long, ByRef result As Variant) As Long
-Private Declare PtrSafe Function nv_mix Lib "CheckLib.dll" Alias "mix_b37eb665" ( _
+Private Declare PtrSafe Function nv_mix Lib "CheckLib.dll" Alias "mix_e8468c1f" ( _
     ByVal a As Integer, ByVal b As Byte, ByVal c As Single, ByVal d As LongLong, ByVal e As Double, _
     ByRef result As Variant) As Long
-Private Declare PtrSafe Function nv_isOn Lib "CheckLib.dll" Alias "isOn_44c073a9" ( _
+Private Declare PtrSafe Function nv_isOn Lib "CheckLib.dll" Alias "isOn_3347c539" ( _
     ByVal flag As Long, ByRef result As Variant) As Long
-Private Declare PtrSafe Function nv_touch Lib "CheckLib.dll" Alias "touch_b20633fb" ( _
+Private Declare PtrSafe Function nv_touch Lib "CheckLib.dll" Alias "touch_0fc85ad9" ( _
     ByRef result As Variant) As Long
 Private Declare PtrSafe Function nv_echoCell Lib "CheckLib.dll" Alias "echoCell" ( _
     ByRef value As Variant, ByRef result As Variant) As Long
@@ -135,11 +135,11 @@ Private Sub Bind()
     dll = LoadLibraryW(StrPtr(path))
     If dll = 0 Then Err.Raise 20001, "CheckLib", "CheckLib.dll did not load from " & path & " (error " & Err.LastDllError & ")"
     If bound <> 0 And bound <> dll Then Err.Raise 20001, "CheckLib", "another CheckLib.dll is already loaded"
-    If GetProcAddress(dll, "greet_72c9a426") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no greet: import CheckLib.bas again"
-    If GetProcAddress(dll, "addInts_ae87b3fe") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no addInts: import CheckLib.bas again"
-    If GetProcAddress(dll, "mix_b37eb665") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no mix: import CheckLib.bas again"
-    If GetProcAddress(dll, "isOn_44c073a9") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no isOn: import CheckLib.bas again"
-    If GetProcAddress(dll, "touch_b20633fb") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no touch: import CheckLib.bas again"
+    If GetProcAddress(dll, "greet_929d7ea8") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no greet: import CheckLib.bas again"
+    If GetProcAddress(dll, "addInts_1a011fbc") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no addInts: import CheckLib.bas again"
+    If GetProcAddress(dll, "mix_e8468c1f") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no mix: import CheckLib.bas again"
+    If GetProcAddress(dll, "isOn_3347c539") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no isOn: import CheckLib.bas again"
+    If GetProcAddress(dll, "touch_0fc85ad9") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no touch: import CheckLib.bas again"
     ready = True
 End Sub
 Private Sub Fail(ByVal name As String, ByRef message As Variant)
