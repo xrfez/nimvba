@@ -6,6 +6,7 @@ needed to call them.
 ## Modules
 - `src/nimvba.nim`: re-exports the VBA interop modules.
 - `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values.
+- `src/nimvba/marshal.nim`: borrowed reads of a caller's Variant. Not re-exported.
 - `src/nimvba/types.nim`: parameter kinds and registry types.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
@@ -20,6 +21,12 @@ Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
 worksheet error code. Strings retain their bytes, and errors retain their codes.
 `Cell` is independent of `VbaVariant` and numeric-only worksheet coercion.
+
+`borrow` in `nimvba/marshal` takes the `ptr VARIANT` VBA passes. It follows a
+by-reference Variant, scalar or array, accepts a scalar or a one- or
+two-dimensional SAFEARRAY, and locks that array until the view is destroyed.
+It does not copy, clear or write the caller's value. An object, an unknown tag
+or more than two dimensions raises `MarshalError`.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
@@ -77,7 +84,8 @@ repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
 (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the Windows
-worksheet adapter (`tworksheet` in `tests/windows/`). Outside that discovery,
+worksheet adapter (`tworksheet` in `tests/windows/`) and borrowed Variant reads
+(`tmarshal_read`). Outside that discovery,
 `tests/native/` checks the worksheet DLL's ABI from C.
 
 `nim docs` builds the VBA interop API reference from the source comments.
