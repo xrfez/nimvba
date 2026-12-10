@@ -14,7 +14,7 @@
 ## Recording a `Cell` element as `float64` gives `summarize` the symbol of a number table
 ## (`the_example_builds_a_module_and_a_manifest`).
 
-import std/[assertions, json, os, osproc, sequtils, strutils]
+import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
@@ -370,40 +370,40 @@ block readme_names_only_the_examples_there_are:
   doAssert "examples/mylib" in readme
 
 block no_declared_name_is_reserved:
-  # Saw fail first: without the keyword check of `nameProblem`, and with `Dim v` of
-  # MyLib_Usage.bas renamed `Dim local`. A planted `local` as a line label, a `Type` or
-  # `Enum` name, a member of either, or `Attribute VB_Name` was not reported until
-  # `declaredNames` collected that form.
+  # The three forms the keyword list is proven for: a variable or constant, a parameter, a
+  # procedure or Declare. Every other declaring form (labels, Type and Enum names and
+  # members, the module name, events, conditional constants) is left to Excel's compile.
+  # Saw fail first: without the keyword check of `nameProblem`; with `Dim v` of
+  # MyLib_Usage.bas renamed `Dim local`; with the type suffix left on the name, every case
+  # written with `$`, `%`, `!`, `#` or `@`; with a `.bas` file declaring `Dim local` put
+  # under tests/, which no hand-kept list named; with the walk matching no file.
   const planted = [
     "Private Declare PtrSafe Function Local Lib \"a\" () As Long",
     "Private Declare PtrSafe Sub f Lib \"a\" (ByRef local As Long)",
     "Private local As Long",
     "Public Sub S(ByVal LOCAL As Long)\nEnd Sub",
     "Public Sub S()\n    Dim a As Long, local As Long\nEnd Sub",
-    "Public Function local() As Long\nEnd Function"]
+    "Public Function local() As Long\nEnd Function",
+    "Private Declare PtrSafe Function local$ Lib \"a\" ()",
+    "Public Sub S(ByVal local%)\nEnd Sub",
+    "Private Const local# = 1",
+    "Public Function local!()\nEnd Function"]
   for text in planted:
     doAssert nameProblem(text) == "'local' is a VBA keyword", text
-  const forms = [
-    ("line label", "Public Sub S()\nlocal:\nEnd Sub"),
-    ("Type name", "Private Type local\n    x As Long\nEnd Type"),
-    ("Type member", "Private Type Pair\n    local As Long\nEnd Type"),
-    ("Enum name", "Public Enum local\n    Red = 1\nEnd Enum"),
-    ("Enum member", "Public Enum Color\n    local = 1\nEnd Enum"),
-    ("module name", "Attribute VB_Name = \"local\"\n")]
-  for (form, text) in forms:
-    doAssert nameProblem(text) == "'local' is a VBA keyword", form
-  # A `:=` is not a label, and neither is `Case x:` nor a `:` that separates statements.
-  doAssert keywordNames("local:=1\n").len == 0, ":="
-  doAssert keywordNames("Case local:\n").len == 0, "Case"
-  doAssert keywordNames("x = 1: local = 2\n").len == 0, "separator"
+  for suffix in "$%&!#@^":
+    let text = "Public Sub S()\n    Dim local" & suffix & "\nEnd Sub"
+    doAssert nameProblem(text) == "'local' is a VBA keyword", text
   let root = currentSourcePath().parentDir.parentDir
-  for file in ["tests/golden/MyLib.bas", "tests/golden/MyLibDirect.bas",
-      "examples/mylib/MyLib_Usage.bas",
-      "tests/windows/fixtures/check/CheckLib.bas",
-      "tests/windows/fixtures/check/CheckLib_Broken.bas",
-      "tests/windows/fixtures/check/CheckLib_Usage.bas"]:
-    let reserved = keywordNames(readFile(root / file))
-    doAssert reserved.len == 0, file & ": " & reserved.join(", ")
+  var files: seq[string]
+  for folder in ["examples", "tests"]:
+    for file in walkDirRec(root / folder):
+      if file.endsWith(".bas"): files.add file
+  files.sort()
+  doAssert root / "examples" / "mylib" / "MyLib_Usage.bas" in files
+  doAssert root / "tests" / "golden" / "MyLib.bas" in files
+  for file in files:
+    let reserved = keywordNames(readFile(file))
+    doAssert reserved.len == 0, relativePath(file, root) & ": " & reserved.join(", ")
 
 block local_names_do_not_hide:
   for batch in hostileExports():

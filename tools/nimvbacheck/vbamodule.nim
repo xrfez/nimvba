@@ -76,6 +76,7 @@ type
     message*: string ## a whole sentence naming the file
 
 const maxLine = 1023 ## the longest line the VBA editor imports
+const typeSuffixes = {'$', '%', '!', '#', '@'} # in a word's token; `&` and `^` are symbols
 
 func isContinued(code: string): bool =
   ## Ends with a line-continuation ` _`.
@@ -140,7 +141,7 @@ func tokens*(code: string): seq[Token] =
       var j = i
       while j < code.len and code[j] in wordChars:
         inc j
-      if j < code.len and code[j] in {'$', '%', '!', '#', '@'} and
+      if j < code.len and code[j] in typeSuffixes and
           (j + 1 >= code.len or code[j + 1] notin wordChars):
         inc j
       result.add Token(kind: tkWord, text: code[i ..< j], spaced: spaced)
@@ -429,72 +430,35 @@ func declaredNames(s: seq[Token]): seq[string] =
       if k < last and s[k].kind == tkWord:
         result.add s[k].text.toLowerAscii
 
-func lineLabel(code: string): string =
-  ## A line label: a word at the start of `code` immediately followed by `:` that is not
-  ## `:=`. A `:` that separates statements is not at the start, and `Case x:` is not a label.
-  var i = 0
-  while i < code.len and code[i] in {' ', '\t'}:
-    inc i
-  let start = i
-  if i < code.len and code[i] in {'A'..'Z', 'a'..'z'}:
-    while i < code.len and code[i] in {'A'..'Z', 'a'..'z', '0'..'9', '_'}:
-      inc i
-    var labelColon = i < code.len and code[i] == ':'
-    if i + 1 < code.len and code[i + 1] == '=': labelColon = false
-    if labelColon:
-      result = code[start ..< i]
-
-func openedBlock(s: seq[Token]): tuple[kind, name: string] =
-  ## `("type", name)` or `("enum", name)` when `s` opens that block, else empty.
-  var i = 0
-  while i < s.len and (s[i].isWord("Public") or s[i].isWord("Private") or
-      s[i].isWord("Friend")):
-    inc i
-  if i + 1 < s.len and (s[i].isWord("Type") or s[i].isWord("Enum")) and
-      s[i + 1].kind == tkWord:
-    result = (s[i].text.toLowerAscii, s[i + 1].text)
-
-func endsBlock(s: seq[Token]; kind: string): bool =
-  ## `End Type` or `End Enum` closes the block `kind` names.
-  s.len >= 2 and s[0].isWord("End") and s[1].isWord(kind)
-
-func isMember(s: seq[Token]): bool =
-  ## A member line is a word that is not `End`.
-  s.len > 0 and s[0].kind == tkWord and not s[0].isWord("End")
+func bare(name: string): string =
+  ## `name` in lower case, without the type suffix its word token carries (`local$`).
+  result = name.toLowerAscii
+  if result.len > 0 and result[^1] in typeSuffixes:
+    result.setLen result.len - 1
 
 func declaredNames*(data: string): seq[string] =
-  ## Every name the module `data` declares, in lower case: procedures, `Declare`s and their
-  ## parameters, variables, constants, line labels, `Type` and `Enum` blocks and their
-  ## members, and the module's own name.
+  ## The names the module `data` declares in three forms, in lower case and without a type
+  ## suffix (`Dim local$` gives `local`): a variable or constant, a parameter, and a
+  ## procedure or `Declare`. Every other declaring form (a line label, a `Type` or `Enum`
+  ## name or member, the module's own name, an `Event`, a `#Const`) is not collected: it is
+  ## left to Excel's compile.
   for d in declares(data):
-    result.add d.name.toLowerAscii
+    result.add bare(d.name)
     for p in d.params:
-      result.add p.name.toLowerAscii
-  let named = moduleName(data)
-  if named.isSome: result.add named.get[0].toLowerAscii
-  var inside = ""
+      result.add bare(p.name)
   for l in logicalLines(data):
-    let label = lineLabel(l.code)
-    if label.len > 0: result.add label.toLowerAscii
     for s in statements(l.code):
-      if inside.len > 0:
-        if endsBlock(s, inside): inside = ""
-        if inside.len > 0 and isMember(s): result.add s[0].text.toLowerAscii
-      else:
-        let opened = openedBlock(s)
-        if opened.name.len > 0: result.add opened.name.toLowerAscii
-        if opened.name.len > 0: inside = opened.kind
-        elif isDeclaration(s):
-          result.add declaredNames(s)
-          if isHeader(s):
-            var i = 0
-            while not (s[i].isWord("Sub") or s[i].isWord("Function") or
-                s[i].isWord("Property")):
-              inc i
-            if s[i].isWord("Property"):
-              inc i # Get, Let or Set
-            if i + 1 < s.len:
-              result.add s[i + 1].text.toLowerAscii
+      if isDeclaration(s):
+        for name in declaredNames(s):
+          result.add bare(name)
+        if isHeader(s):
+          var i = 0
+          while not (s[i].isWord("Sub") or s[i].isWord("Function") or s[i].isWord("Property")):
+            inc i
+          if s[i].isWord("Property"):
+            inc i # Get, Let or Set
+          if i + 1 < s.len:
+            result.add bare(s[i + 1].text)
 
 func calls*(data, module: string; watched: openArray[string]): seq[Call] =
   ## The calls in `data` to a name in `watched`, to a name that starts with `<module>_`, or
