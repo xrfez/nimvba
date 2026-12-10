@@ -729,7 +729,7 @@ It raises these VBA errors, with source `MyLib`:
 |---|---|
 | 20001 | the DLL is missing or cannot be located, its path is 260 characters or longer, Excel is 32-bit, the file is not a 64-bit library, or a copy from another folder is already loaded |
 | 20002 | the module does not match the DLL; the message names the functions |
-| 20003 | the proc failed, an argument was wrong, or a Range has more than one area |
+| 20003 | the proc failed, an argument was wrong, a Range has more than one area, or a `{.vbaExport.}` function is called from a cell (`<name> cannot be used in a cell: it is not marked vbaFormula`) |
 
 It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a table with
 `Value2`), `MyLib_Unload` (frees the DLL so it can be rebuilt) and `MyLib_SelfCheck()`, which
