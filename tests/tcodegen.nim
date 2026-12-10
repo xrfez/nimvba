@@ -368,17 +368,15 @@ block local_names_do_not_hide:
 # Blocks left open
 # ---------------------------------------------------------------------------
 
-func codeOnly(line: string): string =
-  ## `line` without its comment, and with each string literal emptied.
+func withoutComment(line: string): string =
+  ## `line` up to its comment. A `'` inside a string literal starts none.
   var inString = false
-  for c in line:
+  for i, c in line:
     if c == '"':
       inString = not inString
-      result.add c
-    elif not inString:
-      if c == '\'':
-        break
-      result.add c
+    elif c == '\'' and not inString:
+      return line.substr(0, i - 1)
+  line
 
 func blockProblem(text: string): string =
   ## "" when every block opener has its closer and they nest: `If`, `For`, `Do`, `While`,
@@ -386,7 +384,7 @@ func blockProblem(text: string): string =
   var open: seq[string]
   var procName = "module"
   for line in logicalLines(text):
-    var words = codeOnly(line).toLowerAscii.splitWhitespace
+    var words = withoutComment(line).toLowerAscii.splitWhitespace
     if words.len > 0 and words[0] in ["public", "private"]:
       words.delete(0)
     if words.len == 0:
@@ -461,6 +459,8 @@ Private Declare PtrSafe Function F Lib "k" () As Long
 Public Sub S()
     If a Then b = "x'" Else b = 2
     If a = "Then" Then Exit Sub
+    If a = "it's" Then
+    End If
     ' If a Then
     ' a comment that goes on _
     If a Then
