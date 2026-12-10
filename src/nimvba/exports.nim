@@ -38,6 +38,24 @@ proc isLaterForm(t: NimNode): bool =
   ## Lists, tables, cells and `var` parameters: built by a later step of the export macro.
   t.typeKind in {ntyVar, ntySequence} or sameType(t, bindSym"Cell")
 
+proc isTypedescOrStatic(t: NimNode): bool =
+  ## A parameter the compiler makes generic only because its type is `typedesc` or `static`.
+  let head =
+    if t.kind == nnkBracketExpr and t.len > 0: t[0]
+    else: t
+  head.kind == nnkSym and (head.strVal == "typedesc" or head.strVal == "static")
+
+proc realGeneric(procDef: NimNode): bool =
+  ## A type parameter. A `typedesc` or `static` parameter is not one.
+  if procDef[2].kind == nnkEmpty:
+    return false
+  var openCount = 0
+  let formals = procDef.params
+  for i in 1 ..< formals.len:
+    if isTypedescOrStatic(formals[i][^2]):
+      inc openCount
+  procDef[2].len != openCount
+
 proc refuse(procDef: NimNode; what, typ, reason: string) =
   error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & typ & reason &
     "; supported: " & supportedTypes(), procDef)
@@ -86,7 +104,7 @@ proc parseSignature(procDef: NimNode): Signature =
     error("{.vbaExport.} applies to a proc or a func", procDef)
   refuseUncaughtDefects(procDef)
   result = Signature(name: $procDef.name)
-  if procDef[2].kind != nnkEmpty:
+  if realGeneric(procDef):
     error("{.vbaExport.} " & result.name & ": a generic proc cannot be exported", procDef)
   let formals = procDef.params
   for i in 1 ..< formals.len:
@@ -109,7 +127,8 @@ proc parseSignature(procDef: NimNode): Signature =
   if ret.kind != nnkEmpty and ret.typeKind != ntyVoid:
     let kind = resolve(ret)
     if kind.isNone:
-      refuse(procDef, "result", ret.repr, "")
+      let later = if isLaterForm(ret): ": not supported yet" else: ""
+      refuse(procDef, "result", ret.repr, later)
     result.hasResult = true
     result.resultType = ret
     result.resultKind = kind.get
@@ -221,9 +240,10 @@ macro vbaExport*(procDef: typed): untyped =
   ## pointer to a BSTR's UTF-16 data (VBA's `StrPtr`). The stub returns 0 with the value in
   ## `result`, 1 when an argument cannot be read (text that is not valid UTF-16), 2 when
   ## the proc raises a `CatchableError` (or returns text that is not valid UTF-8) and 3 when
-  ## it raises a Defect (an overflow, an index out of bounds); on failure `result` holds the
-  ## text `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no
-  ## start-up call is needed. Building the DLL (`--app:lib`) with `-d:danger`,
+  ## it raises a Defect (an overflow, an index out of bounds, a failed assert); on failure
+  ## `result` holds the text `<proc>: <message>`. The stub starts the Nim runtime on the
+  ## first call, so no start-up call is needed. Building the DLL (`--app:lib`) with
+  ## `-d:danger`,
   ## `--panics:on`, `--checks:off`, `--overflowChecks:off`, `--boundChecks:off` or
   ## `--rangeChecks:off` is a compile error: each takes the Defect away from the stub.
   ## `-d:release` keeps the checks. A nil dereference, a stack overflow and `quit()` still

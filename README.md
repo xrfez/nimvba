@@ -237,18 +237,6 @@ The basic, arrays and ranges examples use the `seq`, `VbaVariant` and `VbaString
 exports that `{.vbaExport.}` no longer accepts, and do not build with this version;
 `examples/worksheet/` exports through a hand-written `exportc` proc and builds.
 
-In 64-bit desktop Excel for Windows, import `Basic.bas` and `Basic_Movable.bas`
-for the movable Basic demo. `RunExample` loads `NimBasic.dll` from the saved
-workbook's folder and calls `nimvbaInit` on every run. It calls `nimvbaDeinit`
-after each run and keeps using the DLL; that cleanup is safe because the
-runtime stays up. On the **Example** sheet, C11 shows `7`, C12 shows the loaded
-DLL path, and C13 shows `DLL call completed.` or an error. If **Example** is
-missing or its result cells cannot be edited, a dialog explains how to fix them.
-Closing the workbook or resetting VBA does not require quitting Excel. Quit
-Excel only when the DLL is already loaded from another folder, or before moving
-the loaded DLL.
-[Movable Basic setup and checks](examples/basic/README.md)
-
 The range example's `WriteResult` clears the anchor cell for scalar `Empty`.
 A rank-two result with known bounds and zero rows raises Excel's native
 `Resize` error before changing any cell. See the

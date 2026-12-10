@@ -7,7 +7,8 @@
 ## call let two `CreateThread` callers of a fresh load both run NimMain (`raceStart`:
 ## `NimMain did not finish once: round 1 rc 0 status 0,0 value 2,2`). Dropping the idle
 ## claim let a DllMain-started DLL run NimMain again (init count 2). Dropping the wait
-## crashed that race (page fault on execute access to 0).
+## crashed that race (page fault on execute access to 0). Mapping a failed assert to
+## status 2 failed `an assert is status 3, got 2`.
 import std/[assertions, compilesettings, dynlib, os, strutils, unicode]
 import winim/inc/[objbase, windef]
 import nimvba/[registry, types]
@@ -300,6 +301,10 @@ proc main() =
     doAssert VariantClear(addr r) == 0
     doAssert charAt(cast[ptr uint16](s), 1, addr r) == 0 and r.lVal == ord('b')
     SysFreeString(s)
+    let failedAssert = load[proc(r: Out): Status {.stdcall.}](lib,
+        symbol("failedAssert", [], []))
+    let asserted = failedAssert(addr r)
+    doAssert asserted == 3, "an assert is status 3, got " & $asserted
 
   block nilResult:
     let echoI32 = load[proc(a: int32; r: Out): Status {.stdcall.}](lib,

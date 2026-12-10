@@ -55,4 +55,5 @@ proc initCount(): int32 {.vbaExport.} =
   else:
     inits
 proc addInts(a, b: int32): int32 {.vbaExport.} = a + b
+proc failedAssert() {.vbaExport.} = assert false
 proc charAt(a: string; b: int32): int32 {.vbaExport.} = int32(ord(a[b]))

@@ -8,6 +8,8 @@
 ## removing the duplicate-name check lets `duplicate.nim` compile.
 ## Saw fail first: without the checks-off refusal, `checksOff.nim`, `overflowOff.nim`,
 ## `boundOff.nim`, `rangeOff.nim` and `releaseChecks.nim` compiled under those switches.
+## A seq or Cell result omitted "not supported yet". `typedesc` and `static[int]` were
+## refused as a generic proc, without the supported list.
 
 import std/[os, osproc, strutils]
 
@@ -94,6 +96,16 @@ proc main() =
     notYet("var", "a", "var int32"),
     notYet("cell", "c", "Cell", 4,
       "import nimvba/cell\nproc bad(c: Cell) {.vbaExport.} = discard\n"),
+    Case(name: "seqResult", line: 3,
+      source: "proc bad(): seq[float64] {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} bad: result has type seq[float64]: not supported yet; supported: " &
+        supported),
+    Case(name: "cellResult", line: 4,
+      source: "import nimvba/cell\nproc bad(): Cell {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} bad: result has type Cell: not supported yet; supported: " &
+        supported),
+    refused("typedesc", "a", "typedesc"),
+    refused("staticInt", "a", "static[int]"),
     Case(name: "default", line: 3,
       source: "proc bad(a: int32 = 5) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} bad: parameter 'a' has a default value: not supported yet"),
