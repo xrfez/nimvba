@@ -266,9 +266,10 @@ proc attach(view: var Borrow; src: ptr VARIANT): ptr SAFEARRAY =
   else:
     acceptScalar(found, view)
 
-proc release(locked: ptr SAFEARRAY) =
-  if locked != nil:
-    discard SafeArrayUnaccessData(locked)
+proc release(locked: ptr SAFEARRAY; report: bool) =
+  # A failed unlock fails the read, unless the read has already failed for another reason.
+  if locked != nil and SafeArrayUnaccessData(locked) < 0 and report:
+    raise newException(MarshalError, "the worksheet array could not be unlocked")
 
 template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   ## Borrows the Variant VBA passed by reference and runs `body` with `name`
@@ -279,7 +280,9 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   ## missing optional argument raises `MarshalError` before `body` runs. Copying,
   ## moving or returning the view is a compile error. `addr`, `swap`, a
   ## `{.cursor.}` variable and a closure are not prevented and leave a dangling
-  ## view. The array is unlocked in every case. The view's name is undeclared after this statement.
+  ## view. The array is unlocked in every case. When Windows reports that the unlock
+  ## failed after `body` ran to its end, `MarshalError` is raised; after a raise, `return`
+  ## or `break` in `body` it is not. The view's name is undeclared after this statement.
   ##
   ## .. code-block:: nim
   ##   withBorrow(arg, view):
@@ -288,6 +291,7 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   # is undeclared after this statement. locked is set before the body, so a
   # raise from attach leaves it nil (Nim #26725).
   var locked: ptr SAFEARRAY = nil
+  var finished = false
   try:
     var viewStorage = default(Borrow)
     locked = attach(viewStorage, src)
@@ -296,8 +300,9 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
     let viewAddr = addr viewStorage
     template name(): var Borrow {.used.} = viewAddr[]
     body
+    finished = true
   finally:
-    release(locked)
+    release(locked, finished)
 
 proc openVariant(start: ptr VARIANT; where: string): Elem =
   if start == nil:
@@ -862,6 +867,12 @@ proc lockData(sa: ptr SAFEARRAY): pointer =
   if SafeArrayAccessData(sa, addr result) < 0 or result == nil:
     raise newException(MarshalError, "the result could not be allocated")
 
+proc unlockData(sa: ptr SAFEARRAY; report: bool) =
+  # A result handed over still locked could never be freed: a failed unlock fails the write,
+  # unless the write has already failed for another reason.
+  if SafeArrayUnaccessData(sa) < 0 and report:
+    raise newException(MarshalError, "the result could not be unlocked")
+
 proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
   when E is int64 or E is int:
     for c in 0 ..< values.len:
@@ -873,6 +884,7 @@ proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
   if n == 0:
     return
   let data = lockData(sa)
+  var filled = false
   try:
     when E is bool or E is string or E is Cell:
       let slots = cast[ptr UncheckedArray[VARIANT]](data)
@@ -882,8 +894,9 @@ proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
       let nums = cast[ptr UncheckedArray[float64]](data)
       for c in 0 ..< n:
         nums[c] = float64(values[c])
+    filled = true
   finally:
-    discard SafeArrayUnaccessData(sa)
+    unlockData(sa, filled)
 
 proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
   let cols = columnCount(rows)
@@ -900,6 +913,7 @@ proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
   let data = lockData(sa)
   # Rows outer: each row is read once, in order, and its cells go to `cols`
   # sequential streams of the column-major array, one per column.
+  var filled = false
   try:
     when E is bool or E is string or E is Cell:
       let slots = cast[ptr UncheckedArray[VARIANT]](data)
@@ -915,8 +929,9 @@ proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
         for value in rows[r]:
           nums[at] = float64(value)
           at += n
+    filled = true
   finally:
-    discard SafeArrayUnaccessData(sa)
+    unlockData(sa, filled)
 
 proc emit[T](dest: ptr VARIANT; value: T) =
   when T is int16:
