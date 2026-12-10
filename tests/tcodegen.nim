@@ -714,4 +714,23 @@ block refusals_of_what_cannot_be_written:
   let (blocked, blockedCode) = nimCheck(dir, "blocked", "proc f() {.vbaExport.} = discard\n",
     "--app:lib -o:" & quoteShell(dir / "file" / "out" / "Kit.dll"), "c --compileOnly")
   doAssert blockedCode != 0 and "could not create the output folder" in blocked, blocked
+  createDir(dir / "Kit.bas")
+  let (occupied, occupiedCode) = nimCheck(dir, "occupied",
+    "proc f() {.vbaExport.} = discard\n",
+    "--app:lib -o:" & quoteShell(dir / "Kit.dll"), "c --compileOnly")
+  doAssert occupiedCode != 0 and "could not write" in occupied, occupied
+  doAssert "Kit.bas" in occupied and "Is a directory" in occupied, occupied
+  doAssert "occupied.nim(2, " in occupied, occupied
+  doAssert "unhandled exception" notin occupied and "[IOError]" notin occupied, occupied
   removeDir(dir)
+
+block vba_signature_is_the_joined_bas_line:
+  let bas = renderBas("MyLib", goldenExports())
+  let manifest = parseJson(renderManifest("MyLib", goldenExports()))
+  for e in manifest["exports"]:
+    let want = e["vbaSignature"].getStr
+    var found = false
+    for line in logicalLines(bas):
+      if line == want:
+        found = true
+    doAssert found, e["name"].getStr & ": " & want

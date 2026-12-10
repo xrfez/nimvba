@@ -118,7 +118,7 @@ func freeName(name: string): string =
   "nvl_" & name
 
 func vbaSignature*(e: ExportInfo): string =
-  ## The first line of the export's wrapper, unwrapped.
+  ## The wrapper's logical line: physical continuation lines joined with single spaces.
   var params: seq[string]
   for p in e.params:
     params.add wrapperParam(p)
@@ -768,7 +768,8 @@ proc renderManifest*(name: string; exports: openArray[ExportInfo]): string =
   ## The text of `<name>.json`: `dll`, `module`, the `nimvba` version and per export `name`,
   ## `symbol`, `form`, `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
   ## literal, "" for none), `result` (`nim`, `vba`; null for a Sub) and `vbaSignature`, the
-  ## wrapper's first line unwrapped. Keys are in that order; the text is ASCII (other
+  ## wrapper's logical line: physical continuation lines joined with single spaces, not one
+  ## physical `.bas` line. Keys are in that order; the text is ASCII (other
   ## characters are `\uXXXX` escapes) with CRLF line ends.
   var list = newJArray()
   for e in exports:
@@ -794,11 +795,21 @@ proc makeDir(dir: string; at: NimNode) {.compileTime.} =
   if code != 0:
     error("{.vbaExport.} could not create the output folder " & dir & ": " & output, at)
 
+proc writeOut(path, text: string; at: NimNode) {.compileTime.} =
+  ## A path that is a directory is a compile error at `at`, naming the path and the reason.
+  ## `writeFile`'s `IOError` is not catchable in the compiler VM: it is a stack trace, so
+  ## this check has to run before the write.
+  if dirExists(path):
+    error("{.vbaExport.} could not write " & path & ": Is a directory", at)
+  else:
+    writeFile(path, text)
+
 proc writeVbaFiles*(procDef: NimNode) {.compileTime.} =
   ## Called by `{.vbaExport.}` once the proc is in the list. In a library build it refuses,
   ## at the proc's line, a name the VBA module cannot hold, then writes `<Name>.bas` and
   ## `<Name>.json`, `<Name>` being the output file's base name, with every export so far.
-  ## Nothing is checked or written unless the output is a library.
+  ## Nothing is checked or written unless the output is a library. A path that cannot be
+  ## written is a compile error at that same line.
   if appType != "lib":
     return
   let module = querySetting(SingleValueSetting.outFile).splitFile.name
@@ -817,5 +828,5 @@ proc writeVbaFiles*(procDef: NimNode) {.compileTime.} =
     error("{.vbaExport.} " & e.msg, procDef)
   let dir = querySetting(SingleValueSetting.outDir)
   makeDir(dir, procDef)
-  writeFile(dir & "/" & module & ".bas", bas)
-  writeFile(dir & "/" & module & ".json", manifest)
+  writeOut(dir & "/" & module & ".bas", bas, procDef)
+  writeOut(dir & "/" & module & ".json", manifest, procDef)
