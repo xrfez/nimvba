@@ -1,7 +1,7 @@
 ## Under Wine: `nimvba_selfcheck` of the DLL built from `examples/mylib/mylib.nim`, called
 ## with the Variant array the module's `<Name>_SelfCheck` builds, made here by hand.
 ## Saw fail first: without the export the symbol was not found; without the type test in
-## `difference`, `kind_only` got `ok, nimvba 0.2.0`; without its value test `values` did.
+## `difference`, `kind_only` got `ok, nimvba <NimvbaVersion>`; without its value test `values` did.
 ## Printing a LongLong through its Double fails `a_large_long_long_is_shown_exactly` with
 ## `arrived LongLong 9007199254740992`.
 import std/[assertions, dynlib]

@@ -16,7 +16,7 @@ import std/[compilesettings, json, macros, os, sequtils, strutils, unicode]
 import nimvba/[cell, registry, selfcheck, types, vbanames]
 
 const
-  NimvbaVersion* = "0.2.0" ## the version the generated files name
+  NimvbaVersion* = "1.0.0" ## the version the generated files name
 
   WrapWidth = 100          # preferred length of a generated line
   MaxLineLen = 1023        # VBA's limit

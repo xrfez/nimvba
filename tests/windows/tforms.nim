@@ -21,6 +21,7 @@
 import std/[assertions, dynlib, json, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/cell
+from nimvba/codegen import NimvbaVersion
 import formhelp
 
 const
@@ -564,8 +565,8 @@ block built_in_exports:
   doAssert about(addr r) == 0
   let text = textOf(r)
   clear(r)
-  doAssert text.startsWith("built ") and text.endsWith(", nimvba 0.2.0, Nim " & NimVersion &
-    ", release"), text
+  doAssert text.startsWith("built ") and
+    text.endsWith(", nimvba " & NimvbaVersion & ", Nim " & NimVersion & ", release"), text
   let stamp = text["built ".len ..< text.find(',')]
   doAssert stamp.len == "2026-12-10 12:00:00".len and stamp[4] == '-' and stamp[10] == ' ' and
     stamp[13] == ':', stamp

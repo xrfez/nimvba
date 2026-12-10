@@ -12,6 +12,7 @@
 ## bad `got` was judged `ok`; with `b-greet`'s call renamed, no row called `greet` from VBA.
 import std/[assertions, json, os, osproc, strutils]
 import nimvba
+from nimvba/codegen import NimvbaVersion
 import ../examples/acceptance/kit
 import ../examples/acceptance/rows
 import vbakeywords
@@ -143,7 +144,7 @@ let
     Plant(id: "g-special", good: @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
       @[n(1e308), err(numCode), e()]], bad: @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
       @[n(1e308), n(1), e()]], says: "row 3, column 2: got 1, want #NUM!"),
-    Plant(id: "h-selfcheck", good: @[@[t"ok, nimvba 0.2.0"]],
+    Plant(id: "h-selfcheck", good: @[@[t("ok, nimvba " & NimvbaVersion)]],
       bad: @[@[t"element 1: nimvba_about failed"]],
       says: "got \"element 1: nimvba_about failed\", want text starting with \"ok\""),
     Plant(id: "i-missing", good: @[@[t(missing)]],
@@ -227,8 +228,8 @@ block details:
     differs.detail
   doAssert verdict("g-special", @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
     @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
-  doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
-    "ok, nimvba 0.2.0"
+  doAssert verdict("h-selfcheck", @[@[t("ok, nimvba " & NimvbaVersion)]], folder, 0, 0).detail ==
+    "ok, nimvba " & NimvbaVersion
 
 block timing_rows:
   # Each times 100,000 calls and reports the seconds with three decimals, never failing the
