@@ -49,8 +49,8 @@ type
     detail*: string
 
 const
-  BigRows* = 200_000
-  BigColumns* = 96
+  BigRows* = 200_000 ## Rows of the large table the timing rows use.
+  BigColumns* = 96 ## Columns of the large table the timing rows use.
   valueErrorCode = 0x800A07DF'i32 # #VALUE!
 
 func bigValue*(r, c: int): float64 =
@@ -102,7 +102,7 @@ const
   typedArrayText = "normalizeRows: values: a typed array cannot hold this value; " &
     "declare the variable As Variant"
 
-  kitRows*: seq[Row] = @[
+  kitRows*: seq[Row] = @[ ## Every row of the acceptance run, in the order it runs.
     Row(id: "a-place", vba: @["got = Array(Application.Version, Application.OperatingSystem, " &
       "ThisWorkbook.Path, Accept.where(), Accept.kit())"], expect: Expect(kind: ekPlace)),
     Row(id: "b-add", vba: @["got = MyLib.addInts(3, 4)"], expect: values(@[n(7)])),
