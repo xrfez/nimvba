@@ -261,3 +261,204 @@ block occupied:
       write[int32](addr slot, 4'i32)
     doAssert msg == "the result is not empty", msg
   doAssert slot.lVal == 9
+
+proc axis(sa: ptr SAFEARRAY; n: int): tuple[lo, hi: int] =
+  var lo, hi: LONG
+  doAssert SafeArrayGetLBound(sa, UINT(n), addr lo) == 0, "lower bound"
+  doAssert SafeArrayGetUBound(sa, UINT(n), addr hi) == 0, "upper bound"
+  (int(lo), int(hi))
+
+proc elemTag(v: VARIANT): VARTYPE =
+  doAssert (v.vt and VT_ARRAY) != 0, "fresh array"
+  doAssert (v.vt and VT_BYREF) == 0, "owned array"
+  doAssert v.parray != nil, "allocated array"
+  VARTYPE(v.vt and not VT_ARRAY.uint16)
+
+proc doublesOf(sa: ptr SAFEARRAY; n: int): seq[float64] =
+  if n == 0:
+    return
+  var data: pointer
+  doAssert SafeArrayAccessData(sa, addr data) == 0, "lock doubles"
+  result = newSeq[float64](n)
+  copyMem(addr result[0], data, n * sizeof(float64))
+  doAssert SafeArrayUnaccessData(sa) == 0, "unlock doubles"
+
+proc variantAt(sa: ptr SAFEARRAY; index: int): VARIANT =
+  var data: pointer
+  doAssert SafeArrayAccessData(sa, addr data) == 0, "lock variants"
+  result = cast[ptr VARIANT](cast[uint](data) + uint(index) * sizeof(VARIANT).uint)[]
+  doAssert SafeArrayUnaccessData(sa) == 0, "unlock variants"
+
+proc roundOwned[T](value: T): T =
+  var slot: VARIANT
+  write[T](addr slot, value)
+  withBorrow(addr slot, view):
+    result = read[T](view)
+  clear(slot)
+
+proc sameCells(got, want: seq[Cell]): bool =
+  if got.len != want.len:
+    return false
+  for i in 0 ..< got.len:
+    if not sameCell(got[i], want[i]):
+      return false
+  true
+
+block vectors:
+  var slot: VARIANT
+  write[seq[float64]](addr slot, @[1.5, -2.0, 0.0])
+  doAssert elemTag(slot) == VT_R8, "number vector is Double"
+  doAssert int(SafeArrayGetDim(slot.parray)) == 1
+  let span = axis(slot.parray, 1)
+  doAssert span.lo == 1 and span.hi == 3, "1-based vector"
+  doAssert doublesOf(slot.parray, 3) == @[1.5, -2.0, 0.0]
+  doAssert roundOwned(@[1.5, -2.0, 0.0]) == @[1.5, -2.0, 0.0]
+  clear(slot)
+
+  slot = VARIANT()
+  write[seq[int32]](addr slot, @[1'i32, -4'i32])
+  doAssert elemTag(slot) == VT_R8, "int32 vector is Double"
+  doAssert doublesOf(slot.parray, 2) == @[1.0, -4.0]
+  doAssert roundOwned(@[7'i16, -2'i16]) == @[7'i16, -2'i16]
+  doAssert roundOwned(@[9'i32, -3'i32]) == @[9'i32, -3'i32]
+  doAssert roundOwned(@[1'u8, 255'u8]) == @[1'u8, 255'u8]
+  doAssert roundOwned(@[-1.5'f32, 4.0'f32]) == @[-1.5'f32, 4.0'f32]
+  clear(slot)
+
+  slot = VARIANT()
+  write[seq[int64]](addr slot, @[1'i64 shl 54, low(int64)])
+  doAssert elemTag(slot) == VT_R8, "int64 vector is Double"
+  doAssert doublesOf(slot.parray, 2) == @[18014398509481984.0, float64(low(int64))]
+  doAssert roundOwned(@[42'i64, -7'i64, 1'i64 shl 53]) == @[42'i64, -7'i64, 1'i64 shl 53]
+  clear(slot)
+  slot = VARIANT()
+  keeps(slot, "inexact int64"):
+    let msg = caughtBlock:
+      write[seq[int64]](addr slot, @[9007199254740993'i64])
+    doAssert msg == "row 1, column 1 holds an integer a double cannot store exactly", msg
+
+  slot = VARIANT()
+  write[seq[float64]](addr slot, newSeq[float64]())
+  doAssert slot.vt != VT_EMPTY, "zero rows are an array"
+  doAssert elemTag(slot) == VT_R8
+  doAssert int(SafeArrayGetDim(slot.parray)) == 1
+  let emptySpan = axis(slot.parray, 1)
+  doAssert emptySpan.lo == 1 and emptySpan.hi == 0, "zero-length 1-based array"
+  clear(slot)
+
+  slot = VARIANT()
+  write[seq[bool]](addr slot, @[true, false])
+  doAssert elemTag(slot) == VT_VARIANT, "bool vector is Variant"
+  doAssert variantAt(slot.parray, 0).vt == VT_BOOL
+  doAssert variantAt(slot.parray, 0).boolVal.int16 == -1'i16
+  doAssert variantAt(slot.parray, 1).boolVal.int16 == 0'i16
+  doAssert roundOwned(@[true, false, true]) == @[true, false, true]
+  clear(slot)
+
+  slot = VARIANT()
+  write[seq[string]](addr slot, @["a\0b", ""])
+  doAssert elemTag(slot) == VT_VARIANT, "text vector is Variant"
+  doAssert variantAt(slot.parray, 0).vt == VT_BSTR
+  doAssert bstrUnits(variantAt(slot.parray, 0).bstrVal) == @[0x0061'u16, 0'u16, 0x0062'u16]
+  doAssert cast[pointer](variantAt(slot.parray, 1).bstrVal) != nil
+  doAssert SysStringLen(variantAt(slot.parray, 1).bstrVal) == 0
+  doAssert roundOwned(@["a\0b", ""]) == @["a\0b", ""]
+  clear(slot)
+  slot = VARIANT()
+  keeps(slot, "bad vector text"):
+    let msg = caughtBlock:
+      write[seq[string]](addr slot, @["ok", "a\xFF"])
+    doAssert msg == "row 1, column 2 holds text that is not valid UTF-8", msg
+
+  let cells = @[emptyCell(), numberCell(1.25), booleanCell(false), errorCell(-7'i32)]
+  doAssert sameCells(roundOwned(cells), cells)
+
+block tables:
+  var slot: VARIANT
+  write[seq[seq[float64]]](addr slot, @[@[1.0, 2.0], @[3.0, 4.0]])
+  doAssert elemTag(slot) == VT_R8, "number table is Double"
+  doAssert int(SafeArrayGetDim(slot.parray)) == 2
+  let rows = axis(slot.parray, 1)
+  let cols = axis(slot.parray, 2)
+  doAssert rows.lo == 1 and rows.hi == 2, "1-based rows"
+  doAssert cols.lo == 1 and cols.hi == 2, "1-based columns"
+  doAssert doublesOf(slot.parray, 4) == @[1.0, 3.0, 2.0, 4.0], "column-major"
+  doAssert roundOwned(@[@[1.0, 2.0], @[3.0, 4.0]]) == @[@[1.0, 2.0], @[3.0, 4.0]]
+  doAssert roundOwned(@[@[1'i16, 2'i16], @[3'i16, 4'i16]]) == @[@[1'i16, 2'i16], @[3'i16, 4'i16]]
+  doAssert roundOwned(@[@[1'i32], @[2'i32]]) == @[@[1'i32], @[2'i32]]
+  doAssert roundOwned(@[@[1'u8, 2'u8]]) == @[@[1'u8, 2'u8]]
+  doAssert roundOwned(@[@[1.5'f32, -2.0'f32]]) == @[@[1.5'f32, -2.0'f32]]
+  clear(slot)
+
+  slot = VARIANT()
+  keeps(slot, "ragged"):
+    let msg = caughtBlock:
+      write[seq[seq[int32]]](addr slot, @[@[1'i32, 2'i32, 3'i32], @[4'i32]])
+    doAssert msg == "row 2 has 1 columns, expected 3", msg
+
+  slot = VARIANT()
+  write[seq[seq[float64]]](addr slot, newSeq[seq[float64]]())
+  doAssert slot.vt != VT_EMPTY, "zero-row table is an array"
+  doAssert int(SafeArrayGetDim(slot.parray)) == 2
+  let noRows = axis(slot.parray, 1)
+  let noCols = axis(slot.parray, 2)
+  doAssert noRows.lo == 1 and noRows.hi == 0, "zero rows"
+  doAssert noCols.lo == 1 and noCols.hi == 0, "zero columns"
+  clear(slot)
+
+  slot = VARIANT()
+  write[seq[seq[string]]](addr slot, @[newSeq[string](), newSeq[string](), newSeq[string]()])
+  doAssert int(SafeArrayGetDim(slot.parray)) == 2
+  let emptyRows = axis(slot.parray, 1)
+  let emptyCols = axis(slot.parray, 2)
+  doAssert emptyRows.lo == 1 and emptyRows.hi == 3, "rows of an empty table"
+  doAssert emptyCols.lo == 1 and emptyCols.hi == 0, "rows x 0"
+  clear(slot)
+
+  slot = VARIANT()
+  write[seq[seq[bool]]](addr slot, @[@[true], @[false]])
+  doAssert elemTag(slot) == VT_VARIANT, "bool table is Variant"
+  doAssert roundOwned(@[@[true, false], @[false, true]]) == @[@[true, false], @[false, true]]
+  clear(slot)
+  doAssert roundOwned(@[@["a\0", "b"], @["", "c"]]) == @[@["a\0", "b"], @["", "c"]]
+
+  let grid = @[
+    @[emptyCell(), numberCell(-4.5)],
+    @[stringCell("héllo\0"), errorCell(0x800A07DF'i32)],
+  ]
+  var got = roundOwned(grid)
+  doAssert got.len == 2 and got[0].len == 2
+  doAssert sameCell(got[0][0], grid[0][0])
+  doAssert sameCell(got[0][1], grid[0][1])
+  doAssert sameCell(got[1][0], grid[1][0])
+  doAssert sameCell(got[1][1], grid[1][1])
+
+  slot = VARIANT()
+  keeps(slot, "inexact table"):
+    let msg = caughtBlock:
+      write[seq[seq[int64]]](addr slot, @[@[1'i64, 2'i64], @[3'i64, 9007199254740993'i64]])
+    doAssert msg == "row 2, column 2 holds an integer a double cannot store exactly", msg
+
+  slot = VARIANT()
+  keeps(slot, "bad table text"):
+    let msg = caughtBlock:
+      write[seq[seq[string]]](addr slot, @[@["ok"], @["ok"], @["a\xFF"]])
+    doAssert msg == "row 3, column 1 holds text that is not valid UTF-8", msg
+
+block measureWrite:
+  var table = newSeq[seq[float64]](200_000)
+  for r in 0 ..< table.len:
+    table[r] = newSeq[float64](96)
+  table[0][0] = 1.0
+  table[^1][^1] = -1.0
+  var slot: VARIANT
+  let started = epochTime()
+  write[seq[seq[float64]]](addr slot, table)
+  echo "write 200000x96 ms ", int((epochTime() - started) * 1000)
+  doAssert elemTag(slot) == VT_R8, "measured table is Double"
+  doAssert int(SafeArrayGetDim(slot.parray)) == 2
+  let measuredRows = axis(slot.parray, 1)
+  let measuredCols = axis(slot.parray, 2)
+  doAssert measuredRows.lo == 1 and measuredRows.hi == 200_000
+  doAssert measuredCols.lo == 1 and measuredCols.hi == 96
+  clear(slot)

@@ -9,8 +9,10 @@
 ## Indexing starts at the first element, whatever the array's lower bound is.
 ## A one-dimensional array is one row.
 ##
-## ``write`` builds a fresh value into an empty result Variant. A failure frees
-## every BSTR already made and leaves that Variant as it arrived.
+## ``write`` builds a fresh value into an empty result Variant. A sequence is a
+## fresh 1-based array: numbers are doubles, and bool, text and Cell are
+## Variants. A failure frees every BSTR and array already made and leaves that
+## Variant as it arrived.
 
 import winim/inc/[objbase, windef, winerror, winnls]
 import nimvba/cell
@@ -653,6 +655,123 @@ proc putCell(dest: ptr VARIANT; cell: Cell; row, col: int; located: bool) =
   of ckString:
     putText(dest, cell.text, row, col, located)
 
+proc fitsDouble(i: int64): bool {.inline.} =
+  int64(float64(i)) == i
+
+proc refuseInexact(i: int64; row, col: int) =
+  if not fitsDouble(i):
+    raise newException(MarshalError, place(row, col) &
+      " holds an integer a double cannot store exactly")
+
+proc columnCount[E](rows: seq[seq[E]]): int =
+  if rows.len == 0:
+    return 0
+  result = rows[0].len
+  for r in 1 ..< rows.len:
+    if rows[r].len != result:
+      raise newException(MarshalError, "row " & $(r + 1) & " has " & $rows[r].len &
+        " columns, expected " & $result)
+
+proc freshArray(elem: VARTYPE; rank, rows, cols: int): ptr SAFEARRAY =
+  if rows < 0 or cols < 0 or rows > high(int32).int or cols > high(int32).int:
+    raise newException(MarshalError, "the result could not be allocated")
+  var bounds: array[2, SAFEARRAYBOUND]
+  if rank == 1:
+    bounds[0] = SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1)
+    result = SafeArrayCreate(elem, 1, addr bounds[0])
+  else:
+    bounds[0] = SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: 1)
+    bounds[1] = SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1)
+    result = SafeArrayCreate(elem, 2, addr bounds[0])
+  if result == nil:
+    raise newException(MarshalError, "the result could not be allocated")
+
+proc attachArray(dest: ptr VARIANT; elem: VARTYPE; sa: ptr SAFEARRAY) =
+  dest[].vt = VT_ARRAY or elem
+  dest[].parray = sa
+
+proc putElem[E](slot: ptr VARIANT; value: E; row, col: int) =
+  when E is bool:
+    slot[].vt = VT_BOOL
+    slot[].boolVal = if value: VARIANT_TRUE else: VARIANT_FALSE
+  elif E is string:
+    putText(slot, value, row, col, true)
+  elif E is Cell:
+    putCell(slot, value, row, col, true)
+  else:
+    {.error: "a variant array holds bool, string or Cell".}
+
+proc storeNumber[E](dest: ptr float64; value: E) =
+  when E is float64:
+    dest[] = value
+  elif E is float32:
+    dest[] = float64(value)
+  else:
+    dest[] = float64(value)
+
+template elemTagOf(E: typedesc): VARTYPE =
+  when E is bool or E is string or E is Cell: VT_VARIANT
+  elif E is int16 or E is int32 or E is int64 or E is uint8 or E is float32 or E is float64:
+    VT_R8
+  else:
+    {.error: "write supports int16, int32, int64, uint8, float32, float64, bool, string, Cell and sequences of those".}
+
+proc lockData(sa: ptr SAFEARRAY): pointer =
+  if SafeArrayAccessData(sa, addr result) < 0 or result == nil:
+    raise newException(MarshalError, "the result could not be allocated")
+
+proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
+  when E is int64:
+    for c in 0 ..< values.len:
+      refuseInexact(values[c], 0, c)
+  const elem = elemTagOf(E)
+  let n = values.len
+  let sa = freshArray(elem, 1, 1, n)
+  attachArray(dest, elem, sa)
+  if n == 0:
+    return
+  let data = lockData(sa)
+  try:
+    when E is bool or E is string or E is Cell:
+      let slots = cast[ptr UncheckedArray[VARIANT]](data)
+      for c in 0 ..< n:
+        putElem(addr slots[c], values[c], 0, c)
+    else:
+      let nums = cast[ptr UncheckedArray[float64]](data)
+      for c in 0 ..< n:
+        storeNumber(addr nums[c], values[c])
+  finally:
+    discard SafeArrayUnaccessData(sa)
+
+proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
+  let cols = columnCount(rows)
+  when E is int64:
+    for r in 0 ..< rows.len:
+      for c in 0 ..< cols:
+        refuseInexact(rows[r][c], r, c)
+  const elem = elemTagOf(E)
+  let n = rows.len
+  let sa = freshArray(elem, 2, n, cols)
+  attachArray(dest, elem, sa)
+  if n == 0 or cols == 0:
+    return
+  let data = lockData(sa)
+  try:
+    when E is bool or E is string or E is Cell:
+      let slots = cast[ptr UncheckedArray[VARIANT]](data)
+      for c in 0 ..< cols:
+        let base = c * n
+        for r in 0 ..< n:
+          putElem(addr slots[base + r], rows[r][c], r, c)
+    else:
+      let nums = cast[ptr UncheckedArray[float64]](data)
+      for c in 0 ..< cols:
+        let base = c * n
+        for r in 0 ..< n:
+          storeNumber(addr nums[base + r], rows[r][c])
+  finally:
+    discard SafeArrayUnaccessData(sa)
+
 proc emit[T](dest: ptr VARIANT; value: T) =
   when T is int16:
     dest[].vt = VT_I2
@@ -679,6 +798,24 @@ proc emit[T](dest: ptr VARIANT; value: T) =
     putText(dest, value, 0, 0, false)
   elif T is Cell:
     putCell(dest, value, 0, 0, false)
+  elif T is seq[int16]: emitVector(dest, value)
+  elif T is seq[int32]: emitVector(dest, value)
+  elif T is seq[int64]: emitVector(dest, value)
+  elif T is seq[uint8]: emitVector(dest, value)
+  elif T is seq[float32]: emitVector(dest, value)
+  elif T is seq[float64]: emitVector(dest, value)
+  elif T is seq[bool]: emitVector(dest, value)
+  elif T is seq[string]: emitVector(dest, value)
+  elif T is seq[Cell]: emitVector(dest, value)
+  elif T is seq[seq[int16]]: emitTable(dest, value)
+  elif T is seq[seq[int32]]: emitTable(dest, value)
+  elif T is seq[seq[int64]]: emitTable(dest, value)
+  elif T is seq[seq[uint8]]: emitTable(dest, value)
+  elif T is seq[seq[float32]]: emitTable(dest, value)
+  elif T is seq[seq[float64]]: emitTable(dest, value)
+  elif T is seq[seq[bool]]: emitTable(dest, value)
+  elif T is seq[seq[string]]: emitTable(dest, value)
+  elif T is seq[seq[Cell]]: emitTable(dest, value)
   else:
     {.error: "write supports int16, int32, int64, uint8, float32, float64, bool, string, Cell and sequences of those".}
 
@@ -689,12 +826,18 @@ proc cleanupResult(dest: ptr VARIANT; original: var array[sizeof(VARIANT), byte]
 proc write*[T](dest: ptr VARIANT; value: T) =
   ## Writes `value` into an empty result Variant.
   ## `T` is `int16`, `int32`, `int64`, `uint8`, `float32`, `float64`, `bool`,
-  ## `string` or `Cell`. A scalar uses its own VARTYPE: `bool` is `VT_BOOL`
-  ## (-1 or 0), `int64` is `VT_I8`, and text is a fresh BSTR from UTF-8.
+  ## `string`, `Cell`, a `seq` of one of those, or a `seq` of such a `seq`.
+  ## A scalar uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0), `int64` is
+  ## `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
+  ## 1-based SAFEARRAY. Number elements are `VT_R8`. `bool`, `string` and
+  ## `Cell` elements are `VT_VARIANT`. A `seq` is one-dimensional. A `seq` of
+  ## sequences is two-dimensional, and a ragged table is an error naming the
+  ## first short or long row. Zero rows are a zero-row array, not Empty. An
+  ## `int64` a double cannot hold exactly is an error naming the cell.
   ## Embedded NUL bytes are kept. Invalid UTF-8 is an error. A `Cell` keeps
-  ## Empty and the error code exact. Call it as `write[int32](dest, value)`.
-  ## The Variant must arrive Empty. If the write fails, every BSTR already made
-  ## is freed and the Variant is left as it arrived.
+  ## Empty and the error code exact. Call it as `write[seq[float64]](dest, value)`.
+  ## The Variant must arrive Empty. If the write fails, every BSTR and array
+  ## already made is freed and the Variant is left as it arrived.
   if dest == nil:
     raise newException(MarshalError, "missing result")
   var original: array[sizeof(VARIANT), byte]

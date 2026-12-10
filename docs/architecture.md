@@ -44,13 +44,18 @@ the cell and fail. Dates and currency are numbers. `read[T]` builds a scalar, a
 result. A dynamic array that was never dimensioned reads as an empty `seq` or a
 table of zero rows, and a 1 x 1 array reads as one value. A missing optional
 argument passed whole fails with "the argument is missing". An `int64` target
-refuses a Double beyond 2^53 as too large to convert exactly. `write[T]` stores a scalar
-`int16`, `int32`, `int64`, `uint8`, `float32`, `float64`, `bool`, `string` or
-`Cell` into an empty result Variant, using that value's own VARTYPE. `bool` is
-`VT_BOOL` (-1 or 0), `int64` is `VT_I8`, and text is a fresh BSTR from UTF-8.
-Embedded NUL bytes are kept. Invalid UTF-8 is an error. A `Cell` keeps Empty
-and the error code exact. A failed write frees any BSTR it made and leaves the
-Variant as it arrived.
+refuses a Double beyond 2^53 as too large to convert exactly. `write[T]` stores
+a scalar, a `seq[T]` or a `seq[seq[T]]` into an empty
+result Variant. A scalar uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0),
+`int64` is `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
+1-based SAFEARRAY. Number elements are `VT_R8`. `bool`, `string` and `Cell`
+elements are `VT_VARIANT`. A `seq` is one-dimensional. A `seq` of sequences is
+two-dimensional. A ragged table is an error naming the first row whose length
+differs. Zero rows are a zero-row array, not Empty. Rows that are all empty
+are rows by zero columns. An `int64` a double cannot hold exactly is an error
+naming the cell. Embedded NUL bytes are kept. Invalid UTF-8 is an error. A
+`Cell` keeps Empty and the error code exact. A failed write frees any BSTR or
+array it made and leaves the Variant as it arrived.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
