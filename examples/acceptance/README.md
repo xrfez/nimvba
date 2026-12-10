@@ -27,6 +27,20 @@ the rows after it read "NOT RUN".
 
 A second run needs a fresh copy of the folder: row z-swap-first replaces Accept.dll.
 
+What some rows tell
+-------------------
+c-greet: a function marked only vbaExport, typed into a cell, shows #VALUE! there; b-greet
+calls the same function from the macro and gets its text.
+
+j-time-vba: the seconds 100,000 calls from the macro of a vbaExport function take; each such
+call asks Excel whether the caller is a cell.
+
+j-time-formula: the seconds the same count of calls of a vbaFormula function with the same
+arguments takes, to compare with j-time-vba.
+
+j-names: which names on the library's list of Excel worksheet functions this Excel does not
+know; a function a later Excel adds is not found by this row until the list is updated.
+
 If Excel will not open the workbook or shows no modules
 -------------------------------------------------------
 Make a new workbook in this folder and save it as .xlsm with two sheets.

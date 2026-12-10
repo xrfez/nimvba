@@ -275,6 +275,17 @@ block unknown_names_row:
       doAssert row.vba[at + 2] == "If res = \"Error 2029\" Then", row.vba.join("; ")
       doAssert row.vba[^2] == "work.Range(\"Z1\").ClearContents", row.vba.join("; ")
 
+block readme_tells_the_new_rows:
+  # The kit's README says what each of these rows tells, and each is a row. With the section
+  # removed from README.md, this block fails.
+  let readme = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/README.md")
+  for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names"]:
+    var row = false
+    for r in kitRows:
+      if r.id == id: row = true
+    doAssert row, "no row " & id
+    doAssert id & ":" in readme or "; " & id in readme, "README.md says nothing of " & id
+
 block used_folder:
   # A second run in a folder used before loads the `next` build (the unload
   # swap left it there), so a-place fails and says to take a fresh copy. Removing the
