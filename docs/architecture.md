@@ -39,13 +39,15 @@ cannot be copied, returned or stored, so it cannot outlive the block. It does
 not copy, clear or write the caller's value. An object, an unknown tag
 or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
-text, a Boolean, an error, Null, a Decimal and a missing optional argument name
-the cell and fail. Dates and currency are numbers. `read[T](src)` is the one
+text, a Boolean, an error, Null, a Decimal and a missing optional argument
+fail, naming a cell or, for a scalar, "the value". Dates and currency are numbers. `read[T](src)` is the one
 door a stub uses: it borrows, reads and unlocks, including when the read is
 rejected. `read[T](view)` builds a scalar, a
 `seq[T]` or a `seq[seq[T]]` from that view without copying the input beyond the
 result. A dynamic array that was never dimensioned reads as an empty `seq` or a
-table of zero rows, and a 1 x 1 array reads as one value. A missing optional
+table of zero rows. An empty one-dimensional array read as a table also has
+zero rows. A 1 x 1 array reads as one value. A scalar names itself "the value",
+not a cell. A missing optional
 argument passed whole fails with "the argument is missing". An `int64` target
 refuses a Double beyond 2^53 as too large to convert exactly. `write[T]` stores
 a scalar, a `seq[T]` or a `seq[seq[T]]` into an empty result Variant. A scalar

@@ -258,12 +258,13 @@ block locksAndBounds:
   keeps(input, "empty typed"):
     withBorrow(addr input, view):
       doAssert read[seq[float64]](view).len == 0
-      doAssert read[seq[seq[float64]]](view) == @[newSeq[float64]()]
+      doAssert read[seq[seq[float64]]](view).len == 0, "empty 1-D is zero rows"
   clear(input)
   input = vector(0, 1)
   keeps(input, "empty variant"):
     withBorrow(addr input, view):
       doAssert read[seq[Cell]](view).len == 0
+      doAssert read[seq[seq[string]]](view).len == 0, "empty variant 1-D is zero rows"
   clear(input)
 
 block shapes:
@@ -330,7 +331,7 @@ block readers:
     let msg = caughtBlock:
       withBorrow(addr input, view):
         discard numberAt(view, 0, 0)
-    doAssert msg == "row 1, column 1 holds Empty, expected a number", msg
+    doAssert msg == "the value holds Empty, expected a number", msg
   var units = [0x03bb'u16, 0'u16, 0xD83D'u16, 0xDE00'u16]
   input.vt = VT_BSTR
   input.bstrVal = SysAllocStringLen(addr units[0], UINT(units.len))
@@ -340,7 +341,7 @@ block readers:
       doAssert textAt(view, 0, 0) == "λ\0😀"
       doAssert read[string](view) == "λ\0😀"
       let msg = caught(numberAt(view, 0, 0))
-      doAssert msg == "row 1, column 1 holds text, expected a number"
+      doAssert msg == "the value holds text, expected a number"
   clear(input)
   input.vt = VT_BSTR
   input.bstrVal = cast[BSTR](nil)
@@ -354,9 +355,9 @@ block readers:
       doAssert boolAt(view, 0, 0) == true
       doAssert read[bool](view) == true
       let msg = caught(numberAt(view, 0, 0))
-      doAssert msg == "row 1, column 1 holds a Boolean, expected a number"
+      doAssert msg == "the value holds a Boolean, expected a number"
       let text = caught(textAt(view, 0, 0))
-      doAssert text == "row 1, column 1 holds a Boolean, expected text"
+      doAssert text == "the value holds a Boolean, expected text"
   block:
     withBorrow(addr input, view):
       input.boolVal = 2
@@ -368,7 +369,7 @@ block readers:
   keeps(input, "bool rejects number"):
     withBorrow(addr input, view):
       let msg = caught(boolAt(view, 0, 0))
-      doAssert msg == "row 1, column 1 holds a number, expected a Boolean"
+      doAssert msg == "the value holds a number, expected a Boolean"
   input.vt = VT_ERROR
   input.scode = 0x800A07FA'i32
   keeps(input, "error cell"):
@@ -376,7 +377,7 @@ block readers:
       let cell = cellAt(view, 0, 0)
       doAssert cell.kind == ckError and cell.errorCode == 0x800A07FA'i32
       let msg = caught(numberAt(view, 0, 0))
-      doAssert msg == "row 1, column 1 holds an error, expected a number"
+      doAssert msg == "the value holds an error, expected a number"
   var money: CY
   money.Lo = 25000
   money.Hi = 0
@@ -392,7 +393,7 @@ block readers:
     withBorrow(addr input, view):
       doAssert numberAt(view, 0, 0) == 1.5
       let msg = caught(read[int64](view))
-      doAssert msg == "row 1, column 1 holds a number that is not a 64-bit integer"
+      doAssert msg == "the value holds a number that is not a 64-bit integer"
   input.vt = VT_DATE
   input.date = 1.5
   keeps(input, "date"):
@@ -412,7 +413,7 @@ block readers:
       doAssert numberAt(view, 0, 0) == 4294967295.0
       doAssert read[int64](view) == 4294967295'i64
       let msg = caught(read[int32](view))
-      doAssert msg == "row 1, column 1 holds a number that is not a 32-bit integer"
+      doAssert msg == "the value holds a number that is not a 32-bit integer"
 
 block integers:
   var input: VARIANT
@@ -421,24 +422,24 @@ block integers:
   keeps(input, "non-integral"):
     withBorrow(addr input, view):
       let msg = caught(read[int16](view))
-      doAssert msg == "row 1, column 1 holds a number that is not a 16-bit integer"
+      doAssert msg == "the value holds a number that is not a 16-bit integer"
   input.dblVal = NaN
   keeps(input, "nan"):
     withBorrow(addr input, view):
       let msg = caught(read[int32](view))
-      doAssert msg == "row 1, column 1 holds a number that is not a 32-bit integer"
+      doAssert msg == "the value holds a number that is not a 32-bit integer"
   input.dblVal = Inf
   keeps(input, "inf"):
     withBorrow(addr input, view):
       let msg = caught(read[uint8](view))
-      doAssert msg == "row 1, column 1 holds a number that is not a byte"
+      doAssert msg == "the value holds a number that is not a byte"
   proc reject(value: int64, kind: string) =
     input.vt = VT_I8
     input.llVal = value
     keeps(input, kind):
       withBorrow(addr input, view):
         let msg = caught(read[int16](view))
-        let expected = "row 1, column 1 holds a number that is not a " & kind
+        let expected = "the value holds a number that is not a " & kind
         doAssert msg == expected, msg
   reject(32768, "16-bit integer")
   reject(-32769, "16-bit integer")
@@ -446,12 +447,12 @@ block integers:
   keeps(input, "byte range"):
     withBorrow(addr input, view):
       let msg = caught(read[uint8](view))
-      doAssert msg == "row 1, column 1 holds a number that is not a byte"
+      doAssert msg == "the value holds a number that is not a byte"
   input.llVal = -1
   keeps(input, "negative byte"):
     withBorrow(addr input, view):
       let msg = caught(read[uint8](view))
-      doAssert msg == "row 1, column 1 holds a number that is not a byte"
+      doAssert msg == "the value holds a number that is not a byte"
   input.llVal = 32767
   keeps(input, "int16 max"):
     withBorrow(addr input, view):
@@ -475,25 +476,25 @@ block integers:
   keeps(input, "beyond 2^53"):
     withBorrow(addr input, view):
       let msg = caught(read[int64](view))
-      doAssert msg == "row 1, column 1 holds a number too large to convert exactly", msg
+      doAssert msg == "the value holds a number too large to convert exactly", msg
       let small = caught(read[int16](view))
-      doAssert small == "row 1, column 1 holds a number that is not a 16-bit integer", small
+      doAssert small == "the value holds a number that is not a 16-bit integer", small
   input.dblVal = -9223372036854775808.0
   keeps(input, "int64 low beyond 2^53"):
     withBorrow(addr input, view):
       let msg = caught(read[int64](view))
-      doAssert msg == "row 1, column 1 holds a number too large to convert exactly", msg
+      doAssert msg == "the value holds a number too large to convert exactly", msg
   for big in [9223372036854775808.0, Inf]:
     input.dblVal = big
     keeps(input, "beyond int64"):
       withBorrow(addr input, view):
         let msg = caught(read[int64](view))
-        doAssert msg == "row 1, column 1 holds a number that is not a 64-bit integer", msg
+        doAssert msg == "the value holds a number that is not a 64-bit integer", msg
   input.dblVal = 1e39
   keeps(input, "float32 overflow"):
     withBorrow(addr input, view):
       let msg = caught(read[float32](view))
-      doAssert msg == "row 1, column 1 holds a number that is not a 32-bit number"
+      doAssert msg == "the value holds a number that is not a 32-bit number"
   input.dblVal = 1.25
   keeps(input, "float32"):
     withBorrow(addr input, view):
@@ -507,7 +508,7 @@ block textFailures:
   keeps(input, "bad utf16"):
     withBorrow(addr input, view):
       let msg = caught(textAt(view, 0, 0))
-      doAssert msg == "row 1, column 1 holds text that is not valid Unicode"
+      doAssert msg == "the value holds text that is not valid Unicode"
   clear(input)
   var odd = [byte('A'), 0'u8, byte('B')]
   input.vt = VT_BSTR
@@ -516,7 +517,7 @@ block textFailures:
   keeps(input, "odd byte"):
     withBorrow(addr input, view):
       let msg = caught(textAt(view, 0, 0))
-      doAssert msg == "row 1, column 1 holds text with a broken length"
+      doAssert msg == "the value holds text with a broken length"
   clear(input)
 
 block innerRejection:
@@ -706,11 +707,11 @@ block namedKinds:
     keeps(input, kind):
       withBorrow(addr input, view):
         let number = caught(read[float64](view))
-        doAssert number == "row 1, column 1 holds " & kind & ", expected a number", number
+        doAssert number == "the value holds " & kind & ", expected a number", number
         let text = caught(textAt(view, 0, 0))
-        doAssert text == "row 1, column 1 holds " & kind & ", expected text", text
+        doAssert text == "the value holds " & kind & ", expected text", text
         let cell = caught(read[Cell](view))
-        doAssert cell == "row 1, column 1 holds " & kind, cell
+        doAssert cell == "the value holds " & kind, cell
   input.vt = VT_ERROR
   input.scode = DISP_E_PARAMNOTFOUND
   keeps(input, "missing argument"):
