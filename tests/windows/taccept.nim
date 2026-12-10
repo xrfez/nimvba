@@ -179,7 +179,7 @@ block stale_and_gone:
   var aliases: seq[string]
   for line in staleBas.splitLines:
     let at = line.find("Alias \"")
-    if at >= 0:
+    if at >= 0 and not line.continuesWith("nimvba_", at + 7): # not the library's own exports
       aliases.add line[at + 7 ..< line.find('"', at + 7)]
   doAssert aliases.len == 1, $aliases
   doAssert stale.lib.symAddr(aliases[0]) == nil, "Stale.dll exports " & aliases[0]
