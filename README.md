@@ -173,11 +173,14 @@ parameters and default values are refused as "not supported yet".
 ## Initialisation Pattern
 
 Nothing to call: every `{.vbaExport.}` stub starts the Nim runtime on the first call into
-the DLL, once, also in a DLL built with `--noMain`; a build without `--noMain`, which
-starts it when Windows loads the DLL, is not started again. Two first calls at the same
-time do not both start it. Calls come from Excel's main thread, which makes every VBA
-call into the DLL. A call from another thread is not supported beyond not corrupting
-that start.
+the DLL, once. A DLL built with `--noMain` has no `DllMain`, so that first call is what
+starts it. Built without `--noMain`, the `DllMain` Nim emits starts the runtime when
+Windows loads the DLL, and the stubs do not start it again. Two first calls at the same
+time do not both start it: one waits for the other. A call the starting thread itself
+makes while the DLL starts (a module's top-level code that calls back into the DLL) is
+refused with status 3. Calls come from Excel's main thread, which makes every VBA call
+into the DLL. A call from another thread is not supported beyond not corrupting that
+start.
 
 `nimvbaSetup()` still injects the older `nimvbaInit` and `nimvbaDeinit` exports, and the
 module `generateVbaModule` writes still declares them. A DLL whose exports all use
@@ -423,17 +426,25 @@ BSTR's UTF-16 data (`StrPtr`), converted strictly to UTF-8. `result` arrives Emp
 | 0 | success | the value (Empty for a proc with no result) |
 | 1 | an argument could not be read (text that is not valid UTF-16) | `<proc>: <message>` |
 | 2 | the proc raised a `CatchableError`, or returned text that is not valid UTF-8 | `<proc>: <message>` |
-| 3 | the proc raised a Defect (an overflow, an index out of bounds) | `<proc>: <message>` |
+| 3 | the proc raised a Defect (an overflow, an index out of bounds), or was called while the DLL is starting | `<proc>: <message>` |
 
-The stub starts the Nim runtime on the first call and catches every exception, Defects
-included; after a caught Defect the next call works. Building a DLL (`--app:lib`) from a
-module that uses `{.vbaExport.}` is a compile error with `-d:danger`, `--panics:on`,
-`--checks:off`, `--overflowChecks:off`, `--boundChecks:off` or `--rangeChecks:off`: those
-switches turn a Defect into a wrong result, or end Excel, instead of status 3.
-`-d:release` keeps the checks and is the build to use. What still ends the process, and
-is not refused: a nil dereference, a stack overflow, and `quit()`. `{.push checks: off.}`
-in the author's own code is not refused. Nim's `--nilChecks` cannot be queried (it is a
-no-op) and does not change the nil-dereference limit.
+The stub starts the Nim runtime on the first call and reports every exception that
+reaches it: a `CatchableError` as status 2, a Defect (an overflow, a division by zero, an
+index or range error, a failed `assert`) as status 3. After either, the next call works.
+What the failed call held when a Defect was caught is not freed. Building a DLL
+(`--app:lib`) is a compile error at the exported proc when a Defect could not reach the
+stub (`--panics:on`, `-d:nimPanics`, `--exceptions:quirky`), or when `overflowChecks`,
+`boundChecks`, `rangeChecks`, `objChecks`, `fieldChecks` or `assertions` is off at that
+proc, however it was turned off: `-d:danger`, `--checks:off`, a config file, or a
+`{.push.}` above the proc. `-d:release` keeps all six and is the build to use. Nothing
+else is checked. Code compiled with a check off gives a wrong result or ends Excel
+instead of raising: a `{.push checks: off.}` inside a proc body, a helper module or a
+dependency built that way. Nim has no check for the following, so they too give a wrong
+result or end Excel: converting a `float` that is NaN or too large to an integer (test
+the value first), a nil dereference, a stack overflow, `quit()`, and memory errors
+through `cast`, `ptr` or C code. A call into the DLL made while it is starting (from a
+module's own top-level code) returns status 3 with the text
+`<proc>: called while the library is starting`.
 
 `<hash8>` is the FNV-1a hash of the resolved signature (name, parameter names and
 types, result type) in eight hex digits, so changing a parameter's type changes the
@@ -469,8 +480,8 @@ Atlas can also resolve winim when installing nimvba as a dependency.
 - **Windows x64 only** for DLL execution.  Nim source compiles on Linux / macOS
   (useful for CI), but the DLL only loads on Windows.
 - **No exception propagation** — the stub catches what your proc raises, Defects
-  included, and returns status 2 or 3 with its message. A nil dereference or a stack
-  overflow still ends Excel.
+  included, and returns status 2 or 3 with its message. What Nim has no check for (a nil
+  dereference, a stack overflow, `quit()`) gives a wrong result or ends Excel.
 - **64-bit Office required** for `LongLong` parameters.
 
 ---

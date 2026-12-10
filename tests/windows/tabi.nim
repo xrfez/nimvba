@@ -362,12 +362,13 @@ proc main() =
     doAssert wide != narrow
     doAssert retyped.symAddr(wide) != nil, "retyped DLL exports " & wide
     doAssert retyped.symAddr(narrow) == nil, "retyped DLL has no " & narrow
-    # Built without --noMain: DllMain ran NimMain, so the stubs must not run it again.
+    # config.nims adds --noMain to this build too: it has no DllMain, and its first stub
+    # call starts it, once.
     let initCount = load[proc(r: Out): Status {.stdcall.}](retyped,
         symbol("initCount", [], [etInt32]))
     for _ in 1..2:
       doAssert initCount(addr r) == 0
-      doAssert r.lVal == 1, "a DllMain-started DLL is not started again, got " & $r.lVal
+      doAssert r.lVal == 1, "the retyped DLL is started once, got " & $r.lVal
     doAssert lib.symAddr(wide) == nil, "the int32 DLL has no " & wide
     unloadLib(retyped)
 
@@ -392,7 +393,8 @@ proc main() =
     doAssert debug != nil, "load " & debugDll
     let isRelease = load[proc(r: Out): Status {.stdcall.}](debug,
         symbol("isRelease", [], [etBool]))
-    doAssert isRelease(addr r) == 0 and r.boolVal == VARIANT_FALSE, "the debug fixture is a debug build"
+    doAssert isRelease(addr r) == 0 and r.boolVal == VARIANT_FALSE,
+      "the debug fixture is a debug build"
     checkBugs(debug, "debug")
     unloadLib(debug)
 

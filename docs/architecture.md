@@ -20,18 +20,25 @@ needed to call them.
   `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
   text as a pointer to a BSTR's UTF-16 data. Status 0 leaves the value in `result`; 1 (an
   argument could not be read), 2 (the proc raised a `CatchableError`) and 3 (a Defect)
-  leave `<proc>: <message>` there. Building a DLL with `-d:danger`, `--panics:on`,
-  `--checks:off`, `--overflowChecks:off`, `--boundChecks:off` or `--rangeChecks:off` from a
-  module that uses the macro is a compile error: each takes Defects away from the stub.
-  `-d:release` keeps the checks. A nil dereference, a stack overflow and `quit()` still end
-  the process; `{.push checks: off.}` in the author's own code is not refused.
+  leave `<proc>: <message>` there. Building a DLL (`--app:lib`) is a compile error at the
+  exported proc in two cases. A Defect could not reach the stub (`--panics:on`,
+  `-d:nimPanics`, `--exceptions:quirky`): the switches are global, so the macro tests
+  them itself. Or `overflowChecks`, `boundChecks`, `rangeChecks`, `objChecks`,
+  `fieldChecks` or `assertions` is off at that proc: the macro emits a
+  `when not compileOption(...)` with `{.error.}` beside the stub, so the compiler
+  evaluates it where the proc is and sees a switch, a config file and a `{.push.}` above
+  the proc alike. `-d:release` keeps all six. What the proc calls and a push inside its
+  body are not looked at; a nil dereference, a stack overflow and `quit()` have no check.
 - `src/nimvba/abi.nim`: the stubs' run-time side on Windows: starting the runtime on the
   first call (static C data; an interlocked compare-and-swap so one caller runs NimMain
-  and another first call waits until it has returned; this module's own initialisation
-  claims the started state if it is still idle, so NimMain runs once whether a stub or
-  DllMain ran it). Calls come from the host's one thread (VBA); a call from another
-  thread is not supported beyond not corrupting the start. Also strict UTF-16/UTF-8 text
-  conversion and the raw VARIANT writes of results and messages.
+  and a second thread's first call waits until it has returned; a thread-local flag set
+  around NimMain, so a call the starting thread itself makes from top-level code is
+  refused with status 3 instead of waiting for itself; this module's own initialisation
+  claims the started state if it is still idle, so NimMain runs once whether a stub ran
+  it or, in a build without `--noMain`, the `DllMain` Nim emits). Calls come from the
+  host's one thread (VBA); a call from another thread is not supported beyond not
+  corrupting the start. Also strict UTF-16/UTF-8 text conversion and the raw VARIANT
+  writes of results and messages.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: name, parameter names and
   types, result type), doc comment, parameters with their Nim and VBA types, result. The

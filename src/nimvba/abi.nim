@@ -15,8 +15,8 @@
 ## `<proc>: called while the library is starting`. Calls come from the host's one thread
 ## (VBA). A call from another thread is not supported beyond not corrupting the start.
 ## The stub catches every exception, Defects included:
-## after an overflow or an index error the next call works. A nil dereference or a stack
-## overflow in the proc still ends the process.
+## after an overflow or an index error the next call works. Nim has no check for a nil
+## dereference or a stack overflow in the proc: they give a wrong result or end the process.
 
 when defined(windows):
   import winim/inc/[objbase, windef]
@@ -46,9 +46,10 @@ when defined(windows):
 
   var startState {.noinit.}: int32
     # Static C data, zero before anything runs. 0 idle, 1 a stub is inside NimMain, 2
-    # started. This module's own initialisation claims 2 if it is still 0, and NimMain
-    # runs that initialisation: a build without --noMain, whose DllMain runs NimMain when
-    # Windows loads the DLL, is not started again.
+    # started by a stub, or being started by DllMain. A DLL built with --noMain has no
+    # DllMain and the first stub call runs NimMain. Without --noMain the DllMain Nim emits
+    # runs it when Windows loads the DLL: NimMain runs this module's own initialisation,
+    # which claims 2 if the state is still 0, so the stubs do not start that DLL again.
 
   var starter {.threadvar.}: bool
     # True on the thread whose stub call is inside NimMain. Thread-local C data, false

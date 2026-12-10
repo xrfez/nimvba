@@ -232,18 +232,24 @@ macro vbaExport*(procDef: typed): untyped =
   ## the macro adds a stub `<name>_<hash8>` with the C signature
   ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and adds the export to the
   ## compile-time list of `nimvba/registry` (`vbaExports`). Two exports whose names differ
-  ## only in case are refused: VBA could not tell them apart. Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a
-  ## pointer to a BSTR's UTF-16 data (VBA's `StrPtr`). The stub returns 0 with the value in
-  ## `result`, 1 when an argument cannot be read (text that is not valid UTF-16), 2 when
-  ## the proc raises a `CatchableError` (or returns text that is not valid UTF-8) and 3 when
-  ## it raises a Defect (an overflow, an index out of bounds, a failed assert); on failure
-  ## `result` holds the text `<proc>: <message>`. The stub starts the Nim runtime on the
-  ## first call, so no start-up call is needed. Building the DLL (`--app:lib`) with
-  ## `-d:danger`,
-  ## `--panics:on`, `--checks:off`, `--overflowChecks:off`, `--boundChecks:off` or
-  ## `--rangeChecks:off` is a compile error: each takes the Defect away from the stub.
-  ## `-d:release` keeps the checks. A nil dereference, a stack overflow and `quit()` still
-  ## end the process. `{.push checks: off.}` in the author's own code is not refused.
+  ## only in case are refused: VBA could not tell them apart. Numbers cross by value, `bool`
+  ## as an `int32` (non-zero is true) and text as a pointer to a BSTR's UTF-16 data (VBA's
+  ## `StrPtr`). The stub returns 0 with the value in `result`, 1 when an argument cannot be
+  ## read (text that is not valid UTF-16), 2 when the proc raises a `CatchableError` (or
+  ## returns text that is not valid UTF-8) and 3 when it raises a Defect (an overflow, an
+  ## index out of bounds, a failed assert); on failure `result` holds the text
+  ## `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no start-up
+  ## call is needed; a call the starting thread makes while the runtime starts returns 3.
+  ##
+  ## The rule for a DLL (`--app:lib`): every exception that reaches the stub is reported,
+  ## and the build is a compile error at the exported proc when a Defect could not reach
+  ## the stub (`--panics:on`, `-d:nimPanics`, `--exceptions:quirky`), or when one of the six
+  ## checks `-d:danger` removes (`overflowChecks`, `boundChecks`, `rangeChecks`,
+  ## `objChecks`, `fieldChecks`, `assertions`) is off at that proc, however it was turned
+  ## off. `-d:release` keeps all six. What the proc calls, and a `{.push.}` inside its
+  ## body, are the author's: code compiled with a check off, and what Nim never checks (a
+  ## nil dereference, a stack overflow, `quit()`, a `float` out of range converted to an
+  ## integer), gives a wrong result or ends the process.
   let sig = parseSignature(procDef)
   let info = exportInfo(procDef, sig)
   let same = findVbaExport(info.name)
