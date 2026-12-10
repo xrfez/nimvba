@@ -29,7 +29,8 @@ It does not copy, clear or write the caller's value. An object, an unknown tag
 or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
 text, a Boolean and an error name the cell and fail. Dates and currency are
-numbers.
+numbers. `read[T]` builds a scalar, a `seq[T]` or a `seq[seq[T]]` from that
+view without copying the input beyond the result.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the

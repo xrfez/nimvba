@@ -1,8 +1,79 @@
-## Under Wine: borrows Variants through oleaut32. Leaving an array locked, or
-## skipping by-reference resolution, hides a broken borrow.
-import std/assertions
+## Under Wine: reads borrowed Variants through oleaut32. Skipping by-reference
+## resolution, leaving an array locked, or treating Empty as a number hides a
+## broken reader.
+import std/[times, assertions]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, marshal]
+
+type
+  Bound = tuple[lo, hi: int32]
+  Shot = object
+    bytes: array[24, byte]
+    hasArray: bool
+    cDims: uint16
+    features: uint16
+    cbElements: uint32
+    cLocks: uint32
+    pvData: pointer
+    bounds: seq[Bound]
+    data: seq[byte]
+
+proc arrayOf(v: VARIANT): ptr SAFEARRAY =
+  if (v.vt and VT_ARRAY) == 0:
+    return nil
+  if (v.vt and VT_BYREF) != 0:
+    if v.pparray == nil:
+      return nil
+    return v.pparray[]
+  v.parray
+
+proc shot(v: VARIANT): Shot =
+  copyMem(addr result.bytes[0], unsafeAddr v, 24)
+  let sa = arrayOf(v)
+  if sa == nil:
+    return
+  result.hasArray = true
+  result.cDims = sa.cDims
+  result.features = sa.fFeatures
+  result.cbElements = uint32(sa.cbElements)
+  result.cLocks = uint32(sa.cLocks)
+  result.pvData = sa.pvData
+  let dims = int(sa.cDims)
+  result.bounds = newSeq[Bound](dims)
+  var count = 1
+  for i in 0 ..< dims:
+    var lo, hi: LONG
+    doAssert SafeArrayGetLBound(sa, UINT(i + 1), addr lo) == 0, "snapshot bound"
+    doAssert SafeArrayGetUBound(sa, UINT(i + 1), addr hi) == 0, "snapshot bound"
+    result.bounds[i] = (lo, hi)
+    if hi < lo:
+      count = 0
+    elif count > 0:
+      count *= int(hi - lo + 1)
+  let nbytes = count * int(sa.cbElements)
+  if nbytes > 0 and sa.pvData != nil:
+    result.data = newSeq[byte](nbytes)
+    copyMem(addr result.data[0], sa.pvData, nbytes)
+
+proc same(before, after: Shot, context: string) =
+  doAssert before.bytes == after.bytes, context & " variant bytes"
+  doAssert before.hasArray == after.hasArray, context & " array presence"
+  if not before.hasArray:
+    return
+  doAssert before.cDims == after.cDims, context & " rank"
+  doAssert before.features == after.features, context & " features"
+  doAssert before.cbElements == after.cbElements, context & " element size"
+  doAssert before.cLocks == after.cLocks, context & " lock count"
+  doAssert before.pvData == after.pvData, context & " data pointer"
+  doAssert before.bounds == after.bounds, context & " bounds"
+  doAssert before.data == after.data, context & " data"
+
+template keeps(v: var VARIANT, context: string, body: untyped) =
+  block:
+    let before = shot(v)
+    block:
+      body
+    same(before, shot(v), context)
 
 template caught(body: untyped): string =
   var message = ""
@@ -13,110 +84,570 @@ template caught(body: untyped): string =
     message = err.msg
   message
 
+template caughtBlock(body: untyped): string =
+  var message = ""
+  try:
+    body
+    doAssert false, "expected a marshal error"
+  except MarshalError as err:
+    message = err.msg
+  message
+
 proc clear(v: var VARIANT) =
   doAssert VariantClear(addr v) == 0, "clear owned value"
 
+proc rectangle(rows, cols, rowLo, colLo: LONG): VARIANT =
+  var bounds = [
+    SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: rowLo),
+    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: colLo)]
+  result.vt = VT_ARRAY or VT_VARIANT
+  result.parray = SafeArrayCreate(VT_VARIANT, 2, addr bounds[0])
+  doAssert result.parray != nil, "rectangle setup"
+
+proc vector(n, lo: LONG, kind: VARTYPE = VT_VARIANT): VARIANT =
+  var bounds = [SAFEARRAYBOUND(cElements: ULONG(n), lLbound: lo)]
+  result.vt = VT_ARRAY or kind
+  result.parray = SafeArrayCreate(kind, 1, addr bounds[0])
+  doAssert result.parray != nil, "vector setup"
+
+proc at(v: VARIANT, row, col: LONG): ptr VARIANT =
+  var indices = [row, col]
+  var data: pointer
+  doAssert SafeArrayPtrOfIndex(v.parray, addr indices[0], addr data) == 0, "indexed cell"
+  result = cast[ptr VARIANT](data)
+
+proc at1(v: VARIANT, index: LONG): ptr VARIANT =
+  var indices = [index]
+  var data: pointer
+  doAssert SafeArrayPtrOfIndex(v.parray, addr indices[0], addr data) == 0, "indexed cell"
+  result = cast[ptr VARIANT](data)
+
+proc putNumber(v: VARIANT, row, col: LONG, number: float64) =
+  let slot = at(v, row, col)
+  slot[].vt = VT_R8
+  slot[].dblVal = number
+
+proc put1(v: VARIANT, index: LONG, number: float64) =
+  let slot = at1(v, index)
+  slot[].vt = VT_R8
+  slot[].dblVal = number
+
+proc indexedDouble(sa: ptr SAFEARRAY, index: LONG): float64 =
+  var indices = [index]
+  var data: pointer
+  doAssert SafeArrayPtrOfIndex(sa, addr indices[0], addr data) == 0, "indexed double"
+  cast[ptr float64](data)[]
+
+proc indexedGrid(sa: ptr SAFEARRAY, row, col: LONG): float64 =
+  var indices = [row, col]
+  var data: pointer
+  doAssert SafeArrayPtrOfIndex(sa, addr indices[0], addr data) == 0, "indexed double"
+  cast[ptr float64](data)[]
+
+proc writeDoubles(sa: ptr SAFEARRAY, rows, cols, rowLo, colLo: LONG) =
+  for r in 0 ..< rows:
+    for c in 0 ..< cols:
+      var indices = [rowLo + r, colLo + c]
+      var data: pointer
+      doAssert SafeArrayPtrOfIndex(sa, addr indices[0], addr data) == 0, "write double"
+      cast[ptr float64](data)[] = float64(r * 10 + c)
+
 block missingAndRejected:
   var input: VARIANT
-  doAssert caught(borrow(cast[ptr VARIANT](nil))) == "missing worksheet value"
+  keeps(input, "nil"):
+    doAssert caught(borrow(cast[ptr VARIANT](nil))) == "missing worksheet value"
   for tag in [VT_DISPATCH, VT_UNKNOWN]:
     input.vt = VARTYPE(tag)
-    doAssert caught(borrow(addr input)) == "a worksheet value cannot be an object"
+    keeps(input, "object"):
+      doAssert caught(borrow(addr input)) == "a worksheet value cannot be an object"
   for tag in [VT_NULL, VT_DECIMAL, VT_UI8]:
     input.vt = VARTYPE(tag)
-    doAssert caught(borrow(addr input)) == "the worksheet value is not a supported type"
+    keeps(input, "unknown tag"):
+      doAssert caught(borrow(addr input)) == "the worksheet value is not a supported type"
   input.vt = VT_ARRAY or VT_VARIANT
-  doAssert caught(borrow(addr input)) == "missing worksheet array"
+  keeps(input, "missing array"):
+    doAssert caught(borrow(addr input)) == "missing worksheet array"
   input.vt = VT_BYREF or VT_R8
-  doAssert caught(borrow(addr input)) == "missing worksheet value"
+  keeps(input, "missing byref"):
+    doAssert caught(borrow(addr input)) == "missing worksheet value"
   var bounds = [
     SAFEARRAYBOUND(cElements: 1), SAFEARRAYBOUND(cElements: 1),
     SAFEARRAYBOUND(cElements: 1)]
   input.vt = VT_ARRAY or VT_VARIANT
   input.parray = SafeArrayCreate(VT_VARIANT, 3, addr bounds[0])
   doAssert input.parray != nil, "3-D setup"
-  doAssert caught(borrow(addr input)) == "the worksheet array has 3 dimensions"
+  keeps(input, "3-D"):
+    doAssert caught(borrow(addr input)) == "the worksheet array has 3 dimensions"
+  doAssert input.parray.cLocks == 0
+  clear(input)
+  input = vector(1, 0, VT_DISPATCH)
+  keeps(input, "object array"):
+    doAssert caught(borrow(addr input)) == "a worksheet value cannot be an object"
   doAssert input.parray.cLocks == 0
   clear(input)
 
-block locks:
-  var bounds = [SAFEARRAYBOUND(cElements: 2, lLbound: -2),
-    SAFEARRAYBOUND(cElements: 3, lLbound: 7)]
+block scalarByRef:
+  var number = 3.5
   var input: VARIANT
-  input.vt = VT_ARRAY or VT_VARIANT
-  input.parray = SafeArrayCreate(VT_VARIANT, 2, addr bounds[0])
-  doAssert input.parray != nil, "rectangle setup"
-  block:
-    var outer = borrow(addr input)
-    doAssert input.parray.cLocks == 1
-    block:
-      var inner = borrow(addr input)
-      doAssert input.parray.cLocks == 2, "nested borrow"
-    doAssert input.parray.cLocks == 1
-  doAssert input.parray.cLocks == 0, "unlocked after the view dies"
-  clear(input)
+  input.vt = VT_BYREF or VT_R8
+  input.byref = addr number
+  keeps(input, "typed byref"):
+    var view = borrow(addr input)
+    doAssert numberAt(view, 0, 0) == 3.5, "typed Double by reference"
+    doAssert read[float64](view) == 3.5
+  doAssert number == 3.5
+  var inner: VARIANT
+  inner.vt = VT_I4
+  inner.lVal = 41
+  input.vt = VT_BYREF or VT_VARIANT
+  input.pvarVal = addr inner
+  keeps(input, "variant byref"):
+    var view = borrow(addr input)
+    doAssert read[int32](view) == 41, "Variant by reference"
+  var mid: VARIANT
+  mid.vt = VT_BYREF or VT_R8
+  mid.byref = addr number
+  input.vt = VT_BYREF or VT_VARIANT
+  input.pvarVal = addr mid
+  keeps(input, "chained byref"):
+    var view = borrow(addr input)
+    doAssert numberAt(view, 0, 0) == 3.5, "chained by reference"
 
-block byRefArray:
-  var owned: VARIANT
-  var one = [SAFEARRAYBOUND(cElements: 1, lLbound: 4)]
-  owned.vt = VT_ARRAY or VT_R8
-  owned.parray = SafeArrayCreate(VT_R8, 1, addr one[0])
-  doAssert owned.parray != nil, "typed array"
+block typedArrayByRef:
+  var owned = vector(3, 4, VT_R8)
+  var data: pointer
+  doAssert SafeArrayAccessData(owned.parray, addr data) == 0
+  let slots = cast[ptr UncheckedArray[float64]](data)
+  slots[0] = 1.5
+  slots[1] = 2.5
+  slots[2] = 4.5
+  doAssert SafeArrayUnaccessData(owned.parray) == 0
+  doAssert indexedDouble(owned.parray, 4) == 1.5
   var input: VARIANT
   input.vt = VT_BYREF or VT_ARRAY or VT_R8
   input.pparray = addr owned.parray
-  block:
+  keeps(input, "array byref"):
     var view = borrow(addr input)
     doAssert owned.parray.cLocks == 1, "locked while borrowed"
+    doAssert read[seq[float64]](view) == @[1.5, 2.5, 4.5], "typed Double() by reference"
+    doAssert read[seq[seq[float64]]](view) == @[@[1.5, 2.5, 4.5]]
   doAssert owned.parray.cLocks == 0
+  doAssert indexedDouble(owned.parray, 6) == 4.5
   clear(owned)
 
+block locksAndBounds:
+  var input = rectangle(2, 3, -2, 7)
+  putNumber(input, -2, 7, -3.5)
+  putNumber(input, -1, 8, 8)
+  keeps(input, "non-one-based"):
+    block:
+      var outer = borrow(addr input)
+      doAssert input.parray.cLocks == 1
+      block:
+        var inner = borrow(addr input)
+        doAssert input.parray.cLocks == 2, "nested borrow"
+        doAssert numberAt(inner, 0, 0) == -3.5
+        doAssert numberAt(inner, 1, 1) == 8
+      doAssert input.parray.cLocks == 1
+    doAssert input.parray.cLocks == 0, "unlocked after the view dies"
+  clear(input)
+  input = vector(0, 5, VT_R8)
+  keeps(input, "empty typed"):
+    var view = borrow(addr input)
+    doAssert read[seq[float64]](view).len == 0
+    doAssert read[seq[seq[float64]]](view) == @[newSeq[float64]()]
+  clear(input)
+  input = vector(0, 1)
+  keeps(input, "empty variant"):
+    var view = borrow(addr input)
+    doAssert read[seq[Cell]](view).len == 0
+  clear(input)
+
+block shapes:
+  var grid: VARIANT
+  var bounds = [
+    SAFEARRAYBOUND(cElements: 2, lLbound: -4),
+    SAFEARRAYBOUND(cElements: 3, lLbound: 10)]
+  grid.vt = VT_ARRAY or VT_R8
+  grid.parray = SafeArrayCreate(VT_R8, 2, addr bounds[0])
+  doAssert grid.parray != nil, "typed rectangle"
+  writeDoubles(grid.parray, 2, 3, -4, 10)
+  keeps(grid, "typed rectangle"):
+    var view = borrow(addr grid)
+    let table = read[seq[seq[float64]]](view)
+    doAssert table == @[@[0.0, 1.0, 2.0], @[10.0, 11.0, 12.0]]
+    doAssert indexedGrid(grid.parray, -4, 10) == table[0][0]
+    doAssert indexedGrid(grid.parray, -3, 12) == table[1][2]
+    let msg = caught(read[seq[float64]](view))
+    doAssert msg == "expected one row or one column, found 2 rows and 3 columns"
+    let scalar = caught(read[float64](view))
+    doAssert scalar == "expected one value, found 2 rows and 3 columns"
+  clear(grid)
+  var row = rectangle(1, 3, 2, -1)
+  putNumber(row, 2, -1, 4)
+  putNumber(row, 2, 0, 5)
+  putNumber(row, 2, 1, 6)
+  keeps(row, "one row"):
+    var view = borrow(addr row)
+    doAssert read[seq[float64]](view) == @[4.0, 5.0, 6.0]
+    doAssert read[seq[seq[float64]]](view) == @[@[4.0, 5.0, 6.0]]
+  clear(row)
+  var col = rectangle(3, 1, 0, 4)
+  putNumber(col, 0, 4, 7)
+  putNumber(col, 1, 4, 8)
+  putNumber(col, 2, 4, 9)
+  keeps(col, "one column"):
+    var view = borrow(addr col)
+    doAssert read[seq[float64]](view) == @[7.0, 8.0, 9.0]
+    doAssert read[seq[seq[float64]]](view) == @[@[7.0], @[8.0], @[9.0]]
+  clear(col)
+  var lone: VARIANT
+  lone.vt = VT_R8
+  lone.dblVal = 1.25
+  keeps(lone, "scalar shapes"):
+    var view = borrow(addr lone)
+    doAssert read[float64](view) == 1.25
+    doAssert read[seq[float64]](view) == @[1.25]
+    doAssert read[seq[seq[float64]]](view) == @[@[1.25]]
+  var line = vector(3, 5)
+  put1(line, 5, 1)
+  put1(line, 6, 2)
+  put1(line, 7, 3)
+  keeps(line, "1-D variant"):
+    var view = borrow(addr line)
+    doAssert read[seq[float64]](view) == @[1.0, 2.0, 3.0]
+    doAssert read[seq[seq[float64]]](view) == @[@[1.0, 2.0, 3.0]]
+    doAssert at1(line, 7)[].dblVal == 3
+  clear(line)
+
 block readers:
-  var number = 3.5
-  var byref: VARIANT
-  byref.vt = VT_BYREF or VT_R8
-  byref.byref = addr number
-  block:
-    var view = borrow(addr byref)
-    doAssert numberAt(view, 0, 0) == 3.5, "typed Double by reference"
   var input: VARIANT
   input.vt = VT_EMPTY
-  block:
-    var view = borrow(addr input)
-    let msg = caught(numberAt(view, 0, 0))
+  keeps(input, "empty number"):
+    let msg = caughtBlock:
+      var view = borrow(addr input)
+      discard numberAt(view, 0, 0)
     doAssert msg == "row 1, column 1 holds Empty, expected a number", msg
   var units = [0x03bb'u16, 0'u16, 0xD83D'u16, 0xDE00'u16]
   input.vt = VT_BSTR
   input.bstrVal = SysAllocStringLen(addr units[0], UINT(units.len))
   doAssert cast[pointer](input.bstrVal) != nil, "text setup"
-  block:
+  keeps(input, "text number"):
     var view = borrow(addr input)
     doAssert textAt(view, 0, 0) == "λ\0😀"
+    doAssert read[string](view) == "λ\0😀"
     let msg = caught(numberAt(view, 0, 0))
     doAssert msg == "row 1, column 1 holds text, expected a number"
   clear(input)
+  input.vt = VT_BSTR
+  input.bstrVal = cast[BSTR](nil)
+  keeps(input, "nil bstr"):
+    var view = borrow(addr input)
+    doAssert textAt(view, 0, 0) == ""
   input.vt = VT_BOOL
   input.boolVal = VARIANT_TRUE
-  block:
+  keeps(input, "bool"):
     var view = borrow(addr input)
     doAssert boolAt(view, 0, 0) == true
+    doAssert read[bool](view) == true
     let msg = caught(numberAt(view, 0, 0))
     doAssert msg == "row 1, column 1 holds a Boolean, expected a number"
-  input.vt = VT_ERROR
-  input.scode = 2042
+    let text = caught(textAt(view, 0, 0))
+    doAssert text == "row 1, column 1 holds a Boolean, expected text"
   block:
+    var view = borrow(addr input)
+    input.boolVal = 2
+    doAssert boolAt(view, 0, 0) == true
+    input.boolVal = VARIANT_FALSE
+    doAssert boolAt(view, 0, 0) == false
+  input.vt = VT_R8
+  input.dblVal = 1
+  keeps(input, "bool rejects number"):
+    var view = borrow(addr input)
+    let msg = caught(boolAt(view, 0, 0))
+    doAssert msg == "row 1, column 1 holds a number, expected a Boolean"
+  input.vt = VT_ERROR
+  input.scode = 0x800A07FA'i32
+  keeps(input, "error cell"):
     var view = borrow(addr input)
     let cell = cellAt(view, 0, 0)
-    doAssert cell.kind == ckError and cell.errorCode == 2042
+    doAssert cell.kind == ckError and cell.errorCode == 0x800A07FA'i32
+    let msg = caught(numberAt(view, 0, 0))
+    doAssert msg == "row 1, column 1 holds an error, expected a number"
   var money: CY
   money.Lo = 25000
+  money.Hi = 0
   input.vt = VT_CY
   input.cyVal = money
-  block:
+  keeps(input, "currency"):
     var view = borrow(addr input)
     doAssert numberAt(view, 0, 0) == 2.5
-  input.vt = VT_DATE
-  input.date = 1.5
-  block:
+    doAssert cellAt(view, 0, 0).number == 2.5
+  money.Lo = 15000
+  input.cyVal = money
+  keeps(input, "fractional currency"):
     var view = borrow(addr input)
     doAssert numberAt(view, 0, 0) == 1.5
+    let msg = caught(read[int64](view))
+    doAssert msg == "row 1, column 1 holds a number that is not a 64-bit integer"
+  input.vt = VT_DATE
+  input.date = 1.5
+  keeps(input, "date"):
+    var view = borrow(addr input)
+    doAssert numberAt(view, 0, 0) == 1.5
+    doAssert read[float64](view) == 1.5
+  input.vt = VT_I8
+  input.llVal = 9007199254740993'i64
+  keeps(input, "wide integer"):
+    var view = borrow(addr input)
+    doAssert read[int64](view) == 9007199254740993'i64
+    doAssert numberAt(view, 0, 0) == 9007199254740992.0
+  input.vt = VT_UI4
+  input.ulVal = -1
+  keeps(input, "high unsigned"):
+    var view = borrow(addr input)
+    doAssert numberAt(view, 0, 0) == 4294967295.0
+    doAssert read[int64](view) == 4294967295'i64
+    let msg = caught(read[int32](view))
+    doAssert msg == "row 1, column 1 holds a number that is not a 32-bit integer"
+
+block integers:
+  var input: VARIANT
+  input.vt = VT_R8
+  input.dblVal = 1.5
+  keeps(input, "non-integral"):
+    var view = borrow(addr input)
+    let msg = caught(read[int16](view))
+    doAssert msg == "row 1, column 1 holds a number that is not a 16-bit integer"
+  input.dblVal = NaN
+  keeps(input, "nan"):
+    var view = borrow(addr input)
+    let msg = caught(read[int32](view))
+    doAssert msg == "row 1, column 1 holds a number that is not a 32-bit integer"
+  input.dblVal = Inf
+  keeps(input, "inf"):
+    var view = borrow(addr input)
+    let msg = caught(read[uint8](view))
+    doAssert msg == "row 1, column 1 holds a number that is not a byte"
+  proc reject(value: int64, kind: string) =
+    input.vt = VT_I8
+    input.llVal = value
+    keeps(input, kind):
+      var view = borrow(addr input)
+      let msg = caught(read[int16](view))
+      let expected = "row 1, column 1 holds a number that is not a " & kind
+      doAssert msg == expected, msg
+  reject(32768, "16-bit integer")
+  reject(-32769, "16-bit integer")
+  input.llVal = 256
+  keeps(input, "byte range"):
+    var view = borrow(addr input)
+    let msg = caught(read[uint8](view))
+    doAssert msg == "row 1, column 1 holds a number that is not a byte"
+  input.llVal = -1
+  keeps(input, "negative byte"):
+    var view = borrow(addr input)
+    let msg = caught(read[uint8](view))
+    doAssert msg == "row 1, column 1 holds a number that is not a byte"
+  input.llVal = 32767
+  keeps(input, "int16 max"):
+    var view = borrow(addr input)
+    doAssert read[int16](view) == 32767
+  input.llVal = -32768
+  keeps(input, "int16 min"):
+    var view = borrow(addr input)
+    doAssert read[int16](view) == -32768
+  input.llVal = 255
+  keeps(input, "byte max"):
+    var view = borrow(addr input)
+    doAssert read[uint8](view) == 255
+  input.vt = VT_R8
+  input.dblVal = 1.0
+  keeps(input, "integral float"):
+    var view = borrow(addr input)
+    doAssert read[int64](view) == 1
+  input.dblVal = 1e39
+  keeps(input, "float32 overflow"):
+    var view = borrow(addr input)
+    let msg = caught(read[float32](view))
+    doAssert msg == "row 1, column 1 holds a number that is not a 32-bit number"
+  input.dblVal = 1.25
+  keeps(input, "float32"):
+    var view = borrow(addr input)
+    doAssert read[float32](view) == 1.25'f32
+
+block textFailures:
+  var unpaired = 0xD800'u16
+  var input: VARIANT
+  input.vt = VT_BSTR
+  input.bstrVal = SysAllocStringLen(addr unpaired, UINT(1))
+  keeps(input, "bad utf16"):
+    var view = borrow(addr input)
+    let msg = caught(textAt(view, 0, 0))
+    doAssert msg == "row 1, column 1 holds text that is not valid Unicode"
+  clear(input)
+  var odd = [byte('A'), 0'u8, byte('B')]
+  input.vt = VT_BSTR
+  input.bstrVal = SysAllocStringByteLen(cast[LPCSTR](addr odd[0]), UINT(3))
+  doAssert cast[pointer](input.bstrVal) != nil, "odd-byte setup"
+  keeps(input, "odd byte"):
+    var view = borrow(addr input)
+    let msg = caught(textAt(view, 0, 0))
+    doAssert msg == "row 1, column 1 holds text with a broken length"
+  clear(input)
+
+block innerRejection:
+  var input = rectangle(2, 2, 1, 1)
+  at(input, 1, 1)[].vt = VT_DISPATCH
+  at(input, 1, 2)[].vt = VT_R8
+  at(input, 1, 2)[].dblVal = 4
+  keeps(input, "inner object"):
+    var view = borrow(addr input)
+    doAssert input.parray.cLocks == 1
+    let msg = caught(cellAt(view, 0, 0))
+    doAssert msg == "row 1, column 1 holds an object"
+    let number = caught(numberAt(view, 0, 0))
+    doAssert number == "row 1, column 1 holds an object, expected a number"
+    doAssert numberAt(view, 0, 1) == 4
+  doAssert input.parray.cLocks == 0
+  var nested = vector(1, 0)
+  at(input, 2, 1)[].vt = nested.vt
+  at(input, 2, 1)[].parray = nested.parray
+  nested.vt = VT_EMPTY
+  keeps(input, "inner array"):
+    var view = borrow(addr input)
+    let msg = caught(cellAt(view, 1, 0))
+    doAssert msg == "row 2, column 1 holds an array, expected a cell"
+  doAssert input.parray.cLocks == 0
+  keeps(input, "outside"):
+    var view = borrow(addr input)
+    let msg = caught(cellAt(view, 2, 0))
+    doAssert msg == "row 3, column 1 is outside the worksheet value"
+  clear(input)
+
+block typedElements:
+  var input = vector(2, 0, VT_I2)
+  var data: pointer
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[int16]](data)[0] = 11
+  cast[ptr UncheckedArray[int16]](data)[1] = -4
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "i2"):
+    var view = borrow(addr input)
+    doAssert read[seq[int16]](view) == @[11'i16, -4'i16]
+  clear(input)
+  input = vector(1, 0, VT_UI1)
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[uint8]](data)[0] = 255
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "ui1"):
+    var view = borrow(addr input)
+    doAssert read[seq[uint8]](view) == @[255'u8]
+  clear(input)
+  input = vector(1, 0, VT_BOOL)
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[int16]](data)[0] = VARIANT_TRUE
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "bool array"):
+    var view = borrow(addr input)
+    doAssert read[seq[bool]](view) == @[true]
+  clear(input)
+  input = vector(1, 0, VT_I4)
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[int32]](data)[0] = -2000000
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "i4"):
+    var view = borrow(addr input)
+    doAssert read[seq[int32]](view) == @[-2000000'i32]
+  clear(input)
+  input = vector(1, 0, VT_I8)
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[int64]](data)[0] = 9007199254740993'i64
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "i8 array"):
+    var view = borrow(addr input)
+    doAssert read[seq[int64]](view) == @[9007199254740993'i64]
+  clear(input)
+  input = vector(1, 0, VT_R4)
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[float32]](data)[0] = 0.125'f32
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "r4"):
+    var view = borrow(addr input)
+    doAssert read[seq[float32]](view) == @[0.125'f32]
+  clear(input)
+  input = vector(1, 0, VT_DATE)
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[float64]](data)[0] = 3.25
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "date array"):
+    var view = borrow(addr input)
+    doAssert read[seq[float64]](view) == @[3.25]
+  clear(input)
+  input = vector(1, 0, VT_CY)
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[int64]](data)[0] = 20000
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "cy array"):
+    var view = borrow(addr input)
+    doAssert numberAt(view, 0, 0) == 2.0
+  clear(input)
+  var text = [0x0041'u16, 0'u16, 0x0042'u16]
+  input = vector(1, 0, VT_BSTR)
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  cast[ptr UncheckedArray[BSTR]](data)[0] = SysAllocStringLen(addr text[0], UINT(text.len))
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  keeps(input, "bstr array"):
+    var view = borrow(addr input)
+    doAssert read[seq[string]](view) == @["A\0B"]
+  clear(input)
+  input = vector(1, 0, VT_I2)
+  let saved = input.parray.cbElements
+  input.parray.cbElements = 4
+  let msg = caught(borrow(addr input))
+  doAssert msg == "the worksheet array element size is wrong", msg
+  input.parray.cbElements = saved
+  doAssert input.parray.cLocks == 0
+  clear(input)
+
+block wideGrid:
+  const rows = 200_000
+  const cols = 96
+  var bounds = [
+    SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: 1),
+    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1)]
+  var input: VARIANT
+  input.vt = VT_ARRAY or VT_VARIANT
+  input.parray = SafeArrayCreate(VT_VARIANT, 2, addr bounds[0])
+  doAssert input.parray != nil, "wide grid"
+  var data: pointer
+  doAssert SafeArrayAccessData(input.parray, addr data) == 0
+  let slots = cast[ptr UncheckedArray[VARIANT]](data)
+  for c in 0 ..< cols:
+    let base = c * rows
+    for r in 0 ..< rows:
+      slots[base + r].vt = VT_R8
+      slots[base + r].dblVal = float64(r * 100 + c)
+  doAssert SafeArrayUnaccessData(input.parray) == 0
+  proc sample(row, col: LONG): float64 =
+    var indices = [row, col]
+    var slot: pointer
+    doAssert SafeArrayPtrOfIndex(input.parray, addr indices[0], addr slot) == 0
+    let cell = cast[ptr VARIANT](slot)
+    doAssert cell[].vt == VT_R8
+    cell[].dblVal
+  doAssert sample(1, 1) == 0
+  doAssert sample(2, 3) == 102
+  doAssert sample(LONG(rows), LONG(cols)) == float64((rows - 1) * 100 + (cols - 1))
+  let locks = input.parray.cLocks
+  let started = cpuTime()
+  block:
+    var view = borrow(addr input)
+    let table = read[seq[seq[float64]]](view)
+    echo "200000x96: ", cpuTime() - started, " seconds"
+    doAssert table[0][0] == sample(1, 1)
+    doAssert table[1][2] == sample(2, 3)
+    doAssert table[rows - 1][cols - 1] == sample(LONG(rows), LONG(cols))
+  doAssert input.parray.cLocks == locks
+  doAssert sample(2, 3) == 102
+  clear(input)

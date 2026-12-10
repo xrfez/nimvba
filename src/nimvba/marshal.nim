@@ -4,7 +4,9 @@
 ## the returned view. It follows a by-reference Variant, scalar or array, and
 ## it never copies, clears or writes the caller's value. Destroying the view
 ## unlocks the array. ``cellAt``, ``numberAt``, ``textAt`` and ``boolAt`` read
-## one zero-based cell.
+## one zero-based cell. ``read`` builds a Nim value from the whole view.
+## Indexing starts at the first element, whatever the array's lower bound is.
+## A one-dimensional array is one row.
 
 import winim/inc/[objbase, windef, winnls]
 import nimvba/cell
@@ -432,3 +434,122 @@ proc cellAt*(view: var Borrow; row, col: int): Cell =
   else:
     raise newException(MarshalError, place(row, col) & " holds an unsupported value")
 
+proc load[E](view: var Borrow; row, col: int): E =
+  when E is Cell: result = cellAt(view, row, col)
+  elif E is string: result = textAt(view, row, col)
+  elif E is bool: result = boolAt(view, row, col)
+  elif E is float64: result = numberAt(view, row, col)
+  elif E is float32:
+    let n = numberAt(view, row, col)
+    if n != n or n == Inf or n == NegInf:
+      raise newException(MarshalError, place(row, col) & " holds a number that is not a 32-bit number")
+    result = float32(n)
+    if result != result or result == Inf or result == -Inf:
+      raise newException(MarshalError, place(row, col) & " holds a number that is not a 32-bit number")
+  elif E is int16:
+    result = int16(integerAt(view, row, col, low(int16).int64, high(int16).int64,
+      "a 16-bit integer"))
+  elif E is int32:
+    result = int32(integerAt(view, row, col, low(int32).int64, high(int32).int64,
+      "a 32-bit integer"))
+  elif E is int64:
+    result = integerAt(view, row, col, low(int64), high(int64), "a 64-bit integer")
+  elif E is uint8:
+    result = uint8(integerAt(view, row, col, 0, 255, "a byte"))
+  else:
+    {.error: "unsupported worksheet element".}
+
+proc vectorLen(view: Borrow): int =
+  if view.rank == 0 or view.rows == 1:
+    return view.cols
+  if view.cols == 1:
+    return view.rows
+  raise newException(MarshalError, "expected one row or one column, found " & $view.rows &
+    " rows and " & $view.cols & " columns")
+
+proc vectorAt(view: Borrow; index: int): tuple[row, col: int] =
+  if view.rows == 1: (0, index) else: (index, 0)
+
+proc readVector[E](view: var Borrow): seq[E] =
+  let n = vectorLen(view)
+  result = newSeq[E](n)
+  for i in 0 ..< n:
+    let spot = vectorAt(view, i)
+    result[i] = load[E](view, spot.row, spot.col)
+
+proc readTable[E](view: var Borrow): seq[seq[E]] =
+  let rows = view.rows
+  let cols = view.cols
+  result = newSeq[seq[E]](rows)
+  for r in 0 ..< rows:
+    result[r] = newSeq[E](cols)
+  when E is float64:
+    if view.rank >= 1 and not view.variantElems and view.vt == VT_R8:
+      let slots = cast[ptr UncheckedArray[float64]](view.data)
+      for c in 0 ..< cols:
+        let base = c * rows
+        for r in 0 ..< rows:
+          result[r][c] = slots[base + r]
+      return
+    if view.rank >= 1 and view.variantElems:
+      let step = uint(view.elemSize)
+      let origin = cast[uint](view.data)
+      for c in 0 ..< cols:
+        let base = c * rows
+        for r in 0 ..< rows:
+          let p = cast[ptr VARIANT](origin + uint(base + r) * step)
+          if p[].vt == VT_R8:
+            result[r][c] = p[].dblVal
+          else:
+            result[r][c] = numberAt(view, r, c)
+      return
+  for c in 0 ..< cols:
+    for r in 0 ..< rows:
+      result[r][c] = load[E](view, r, c)
+
+proc readScalar[E](view: var Borrow): E =
+  if view.rank != 0:
+    raise newException(MarshalError, "expected one value, found " & $view.rows & " rows and " &
+      $view.cols & " columns")
+  result = load[E](view, 0, 0)
+
+template readAs(view: var Borrow; T: typedesc): untyped =
+  when T is int16: readScalar[int16](view)
+  elif T is int32: readScalar[int32](view)
+  elif T is int64: readScalar[int64](view)
+  elif T is uint8: readScalar[uint8](view)
+  elif T is float32: readScalar[float32](view)
+  elif T is float64: readScalar[float64](view)
+  elif T is bool: readScalar[bool](view)
+  elif T is string: readScalar[string](view)
+  elif T is Cell: readScalar[Cell](view)
+  elif T is seq[int16]: readVector[int16](view)
+  elif T is seq[int32]: readVector[int32](view)
+  elif T is seq[int64]: readVector[int64](view)
+  elif T is seq[uint8]: readVector[uint8](view)
+  elif T is seq[float32]: readVector[float32](view)
+  elif T is seq[float64]: readVector[float64](view)
+  elif T is seq[bool]: readVector[bool](view)
+  elif T is seq[string]: readVector[string](view)
+  elif T is seq[Cell]: readVector[Cell](view)
+  elif T is seq[seq[int16]]: readTable[int16](view)
+  elif T is seq[seq[int32]]: readTable[int32](view)
+  elif T is seq[seq[int64]]: readTable[int64](view)
+  elif T is seq[seq[uint8]]: readTable[uint8](view)
+  elif T is seq[seq[float32]]: readTable[float32](view)
+  elif T is seq[seq[float64]]: readTable[float64](view)
+  elif T is seq[seq[bool]]: readTable[bool](view)
+  elif T is seq[seq[string]]: readTable[string](view)
+  elif T is seq[seq[Cell]]: readTable[Cell](view)
+  else: {.error: "read supports int16, int32, int64, uint8, float32, float64, bool, string, Cell and sequences of those".}
+
+proc read*[T](view: var Borrow): T =
+  ## Reads the borrowed value as `T`.
+  ## `T` is `int16`, `int32`, `int64`, `uint8`, `float32`, `float64`, `bool`,
+  ## `string`, `Cell`, a `seq` of one of those, or a `seq` of such a `seq`.
+  ## Call it as `read[seq[float64]](view)`. A sequence takes a one-dimensional
+  ## array, one row, one column or one value. A sequence of sequences takes a
+  ## two-dimensional array, a one-dimensional array as one row, or one value.
+  ## A scalar takes one value only. Integer targets reject a non-integral or
+  ## out-of-range number and name the cell.
+  result = readAs(view, T)
