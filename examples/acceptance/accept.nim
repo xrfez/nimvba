@@ -57,15 +57,15 @@ proc pair*(a, b: var seq[seq[float64]]) {.vbaExport.} =
   for line in b.mitems:
     for x in line.mitems: x *= 10
 
-proc r*(x: float64): float64 {.vbaExport.} =
+proc r*(x: float64): float64 {.vbaFormula.} =
   ## `x + 1`: a worksheet function named like a reference.
   x + 1
 
-proc c*(x: float64): float64 {.vbaExport.} =
+proc c*(x: float64): float64 {.vbaFormula.} =
   ## `x + 2`: a worksheet function named like a reference.
   x + 2
 
-proc rc*(x: float64): float64 {.vbaExport.} =
+proc rc*(x: float64): float64 {.vbaFormula.} =
   ## `x + 3`: a worksheet function named like a reference.
   x + 3
 
@@ -110,6 +110,6 @@ proc texts*(): seq[seq[Cell]] {.vbaExport.} =
   for s in kitTexts:
     result.add @[stringCell(s)]
 
-proc specials*(): seq[seq[float64]] {.vbaExport.} =
+proc specials*(): seq[seq[float64]] {.vbaFormula.} =
   ## One row: not-a-number, positive infinity and negative infinity.
   @[@[NaN, Inf, NegInf]]

@@ -6,8 +6,10 @@
 ## `got` that differs only in a value was judged `ok`; with z-make moved before i-still,
 ## `risky_last` failed. With the column-3 compare removed, f-text's bad plant was judged
 ## `ok`; with the `#NUM!` compare removed, g-special's was; with the prefix compare removed,
-## h-selfcheck's was.
-import std/[assertions, os, strutils]
+## h-selfcheck's was. With `r`, `specials` or `MyLib.addInts` marked `{.vbaExport.}`, or
+## `sample` marked `{.vbaFormula.}`, `rows_and_cell_marks_agree` failed; so did it with
+## `c-greet` taken off the refusal list.
+import std/[assertions, json, os, osproc, strutils]
 import nimvba
 import ../examples/acceptance/kit
 import ../examples/acceptance/rows
@@ -666,3 +668,62 @@ block runner:
   let want = readFile(path)
   doAssert goldenDiff(text, want).len == 0, goldenDiff(text, want)
   doAssert goldenDiff(text & "x", want).startsWith("line ")
+
+const
+  refusalRows = ["c-greet", "c-greet-empty"]
+    ## The rows that type a VBA-only function into a cell on purpose.
+  libraries = {"Accept": "examples/acceptance/accept.nim",
+    "MyLib": "examples/mylib/mylib.nim", "Gone": "examples/acceptance/side.nim"}
+
+func cellCalls(line: string): seq[string] =
+  ## The names called in a formula `line` writes as one string literal after `Formula2 = `.
+  let at = line.find("Formula2 = \"=")
+  if at < 0: return
+  var i = at + "Formula2 = \"=".len
+  while i < line.len and line[i] != '"':
+    if line[i] in IdentStartChars:
+      let start = i
+      while i < line.len and line[i] in IdentChars: inc i
+      if i < line.len and line[i] == '(': result.add line[start ..< i]
+    else: inc i
+
+proc cellMarks(dir: string): seq[tuple[name: string; cell: bool]] =
+  ## Every export of the kit's libraries with its manifest's `cell`, from a compile to C of
+  ## each library as the Windows DLL.
+  let root = currentSourcePath().parentDir.parentDir
+  for (name, source) in libraries:
+    let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+      " c --compileOnly --app:lib --os:windows --cpu:amd64 --hints:off --warnings:off" &
+      " --nimcache:" & quoteShell(dir / name & "-cache") & " -o:" &
+      quoteShell(dir / name & ".dll") & " " & quoteShell(root / source))
+    doAssert code == 0, source & ":\n" & output
+    for e in parseFile(dir / name & ".json")["exports"]:
+      result.add (e["name"].getStr, e["cell"].getBool)
+
+block rows_and_cell_marks_agree:
+  # A function a row types into a cell is marked for cells, unless the row is a refusal
+  # row; every function marked for cells is typed into a cell by some row.
+  let dir = getTempDir() / "nimvba-tacceptrows-" & $getCurrentProcessId()
+  createDir(dir)
+  let marks = cellMarks(dir)
+  removeDir(dir)
+  var used: seq[string]
+  for row in kitRows:
+    for line in row.vba:
+      for name in cellCalls(line):
+        var found, marked = false
+        for m in marks:
+          if m.name == name:
+            found = true
+            marked = marked or m.cell
+        doAssert found, row.id & " types " & name & ", which no library exports"
+        if row.id in refusalRows:
+          doAssert not marked, row.id & ": " & name & " is marked for cells"
+        else:
+          doAssert marked, row.id & ": " & name & " is not marked for cells"
+          if name notin used: used.add name
+  for m in marks:
+    if m.cell:
+      doAssert m.name in used, m.name & " is marked for cells and no row types it into a cell"
+  doAssert cellCalls("work.Range(\"T1\").Formula2 = \"=S1*2\"").len == 0
+  doAssert cellCalls("work.Range(\"F1\").Formula2 = \"=a(b(1))\"") == @["a", "b"]
