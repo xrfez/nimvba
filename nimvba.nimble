@@ -20,7 +20,7 @@ task test, "Run the whole test suite; takes no arguments":
   selfExec "--hints:off test"
 
 task example_basic, "Compile basic example as a DLL (requires Windows for full test)":
-  exec "nim c --app:lib --noMain --gc:orc -d:release -o:examples/basic/nimbasic.dll examples/basic/basic.nim"
+  exec "nim c --app:lib --noMain --gc:orc -d:release -o:bin/NimBasic.dll examples/basic/basic.nim"
 
 task example_arrays, "Compile arrays example as a DLL":
   exec "nim c --app:lib --noMain --gc:orc -d:release -o:examples/arrays/nimarrays.dll examples/arrays/arrays.nim"

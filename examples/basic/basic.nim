@@ -11,10 +11,11 @@
 ## Build (Windows, from project root):
 ##
 ##   nim c --app:lib --noMain --gc:orc -d:release ^
-##         -o:examples/basic/NimBasic.dll examples/basic/basic.nim
+##         -o:bin/NimBasic.dll examples/basic/basic.nim
 ##
-## The build no longer rewrites ``Basic.bas``: do not import it into Excel until the
-## example is replaced (see above).
+## It writes ``NimBasic.dll`` into ``bin/``, with the generated ``NimBasic.bas`` module and
+## ``NimBasic.json`` manifest beside it. It does not rewrite ``Basic.bas`` in this folder:
+## do not import that file into Excel until the example is replaced (see above).
 
 import nimvba
 
