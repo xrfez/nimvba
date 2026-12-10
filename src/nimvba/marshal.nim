@@ -616,6 +616,14 @@ proc read*[T](view: var Borrow): T =
   ## cell; `int64` also rejects a Double beyond 2^53, which may be rounded.
   result = readAs(view, T)
 
+proc read*[T](src: ptr VARIANT): T =
+  ## Reads the Variant VBA passed by reference as `T`, then unlocks it.
+  ## This is the one door a generated stub uses to read an argument. `T` is
+  ## the same as for `read[T](view)`. The array is unlocked after the read,
+  ## including when the read is rejected.
+  withBorrow(src, view):
+    result = read[T](view)
+
 proc textFault(row, col: int; located: bool): string =
   if located: place(row, col) & " holds text that is not valid UTF-8"
   else: "text is not valid UTF-8"

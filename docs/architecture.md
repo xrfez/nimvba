@@ -40,7 +40,9 @@ not copy, clear or write the caller's value. An object, an unknown tag
 or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
 text, a Boolean, an error, Null, a Decimal and a missing optional argument name
-the cell and fail. Dates and currency are numbers. `read[T]` builds a scalar, a
+the cell and fail. Dates and currency are numbers. `read[T](src)` is the one
+door a stub uses: it borrows, reads and unlocks, including when the read is
+rejected. `read[T](view)` builds a scalar, a
 `seq[T]` or a `seq[seq[T]]` from that view without copying the input beyond the
 result. A dynamic array that was never dimensioned reads as an empty `seq` or a
 table of zero rows, and a 1 x 1 array reads as one value. A missing optional

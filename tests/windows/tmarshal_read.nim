@@ -845,6 +845,40 @@ block breakLeavesLoop:
   doAssert input.parray.cLocks == 0, "locked after break"
   clear(input)
 
+block readPointer:
+  # Fails when stubs cannot read through read[T](src), or when a rejection
+  # leaves the array locked.
+  var number = 1.25
+  var scalar: VARIANT
+  scalar.vt = VT_BYREF or VT_R8
+  scalar.byref = addr number
+  doAssert read[float64](addr scalar) == 1.25
+  var cellIn: VARIANT
+  cellIn.vt = VT_R8
+  cellIn.dblVal = 7.5
+  let cell = read[Cell](addr cellIn)
+  doAssert cell.kind == ckNumber and cell.number == 7.5
+  var line = vector(3, 1)
+  put1(line, 1, 1.0)
+  put1(line, 2, 2.0)
+  put1(line, 3, 3.0)
+  keeps(line, "list through the pointer"):
+    doAssert read[seq[float64]](addr line) == @[1.0, 2.0, 3.0]
+    doAssert line.parray.cLocks == 0
+    let msg = caught(read[float64](addr line))
+    doAssert msg == "expected one value, found 1 row and 3 columns", msg
+    doAssert line.parray.cLocks == 0, "locked after a rejection"
+  clear(line)
+  var grid = rectangle(2, 2, 1, 1)
+  putNumber(grid, 1, 1, 1.0)
+  putNumber(grid, 1, 2, 2.0)
+  putNumber(grid, 2, 1, 3.0)
+  putNumber(grid, 2, 2, 4.0)
+  keeps(grid, "table through the pointer"):
+    doAssert read[seq[seq[float64]]](addr grid) == @[@[1.0, 2.0], @[3.0, 4.0]]
+    doAssert grid.parray.cLocks == 0
+  clear(grid)
+
 block noData:
   # Fails when a lock that yields no data raises without unlocking first.
   var sa: ptr SAFEARRAY
