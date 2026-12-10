@@ -1,7 +1,8 @@
 ## Under Wine: writes a result into an empty Variant and replaces a caller's
 ## value only after the replacement is built. Skipping cleanup after a failed
 ## write, swapping before the build, or writing number arrays as Variants
-## hides a broken writer.
+## hides a broken writer. Applying the typed-array check to a plain Variant
+## (direct or by reference) fails replacePlainVariant.
 
 import std/[times, assertions]
 import winim/inc/[objbase, windef]
@@ -567,6 +568,42 @@ block replaceArrays:
   doAssert int(SafeArrayGetDim(owned.parray)) == 2
   doAssert doublesOf(owned.parray, 4) == @[3.0, 5.0, 4.0, 6.0]
   clear(owned)
+
+proc boxed(inner: var VARIANT): VARIANT =
+  result.vt = VT_BYREF or VT_VARIANT
+  result.pvarVal = addr inner
+
+block replacePlainVariant:
+  # A plain Variant, direct or boxed by reference, takes any new value: the
+  # element-type check of a typed array must not reach it.
+  let cells = @[@[Cell(kind: ckString, text: "a"), Cell(kind: ckNumber, number: 2.0)],
+    @[Cell(kind: ckEmpty), Cell(kind: ckBoolean, boolean: true)]]
+  let numbers = @[@[1.0, 2.0, 3.0], @[4.0, 5.0, 6.0]]
+  for byRef in [false, true]:
+    var slot: VARIANT
+    write[seq[seq[Cell]]](addr slot, cells)
+    var outer = boxed(slot)
+    let target = if byRef: addr outer else: addr slot
+    replace[seq[seq[float64]]](target, numbers)
+    doAssert elemTag(slot) == VT_R8, "Value2 array becomes Double()"
+    doAssert doublesOf(slot.parray, 6) == @[1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
+    clear(slot)
+
+    slot = VARIANT()
+    write[seq[float64]](addr slot, @[1.5, 2.5])
+    replace[string](target, "text")
+    doAssert slot.vt == VT_BSTR, "Double() becomes text"
+    doAssert roundOwned("text") == "text"
+    clear(slot)
+
+    slot = VARIANT()
+    write[seq[float64]](addr slot, @[1.5, 2.5])
+    replace[seq[seq[Cell]]](target, cells)
+    doAssert elemTag(slot) == VT_VARIANT, "Double() becomes a table of cells"
+    doAssert int(SafeArrayGetDim(slot.parray)) == 2
+    withBorrow(addr slot, view):
+      doAssert read[seq[seq[Cell]]](view).len == 2
+    clear(slot)
 
 block replaceRejected:
   var slot: VARIANT

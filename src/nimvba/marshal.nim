@@ -895,7 +895,8 @@ proc swapByRefArray(cur: ptr VARIANT; built: var VARIANT) =
   cur[].pparray[] = fresh
   zeroMem(addr built, sizeof(VARIANT))
 
-proc swapVariant(cur: ptr VARIANT; built: var VARIANT; loosen: bool) =
+proc swapVariant(cur: ptr VARIANT; built: var VARIANT) =
+  # A plain Variant takes any new value, whatever it holds now.
   let vt = cur[].vt
   if vt == VT_DISPATCH or vt == VT_UNKNOWN:
     raise newException(MarshalError, "a worksheet value cannot be an object")
@@ -903,18 +904,14 @@ proc swapVariant(cur: ptr VARIANT; built: var VARIANT; loosen: bool) =
     if cur[].parray == nil:
       raise newException(MarshalError, "missing worksheet array")
     refuseLocked(cur[].parray)
-    if not loosen:
-      refuseTyped(arrayKind(cur[].parray, baseType(vt)), builtElement(built))
   moveBuilt(cur, built)
 
 proc commitReplacement(dest: ptr VARIANT; built: var VARIANT) =
   var cur = dest
   var hops = 0
-  var variantBox = false
   while cur != nil and hasByRef(cur[].vt) and not isArrayTag(cur[].vt) and
       baseType(cur[].vt) == VT_VARIANT:
     cur = cur[].pvarVal
-    variantBox = true
     inc hops
     if hops > 8:
       raise newException(MarshalError, "missing worksheet value")
@@ -925,17 +922,19 @@ proc commitReplacement(dest: ptr VARIANT; built: var VARIANT) =
   elif hasByRef(cur[].vt):
     raise newException(MarshalError, "the worksheet value is not a supported type")
   else:
-    swapVariant(cur, built, variantBox)
+    swapVariant(cur, built)
 
 proc replace*[T](dest: ptr VARIANT; value: T) =
   ## Replaces the caller's Variant with `value` after the replacement is built.
   ## `T` is the same closed list as `write`. A by-reference Variant is followed.
   ## The new value is built completely first. Only then is the caller's value
   ## cleared and the new one moved in. A failure before that swap leaves the
-  ## caller's Variant, its array pointer and its bytes unchanged. A typed array,
-  ## including `VT_ARRAY or VT_R8 or VT_BYREF`, is replaced only when the new
-  ## value has the same element type. Otherwise the error says to declare the
-  ## variable `As Variant`. A locked array is an error and is not freed.
+  ## caller's Variant, its array pointer and its bytes unchanged. A plain
+  ## Variant, direct or by reference, takes any new value, whatever array or
+  ## value it holds. A typed VBA array (`VT_BYREF or VT_ARRAY or VT_R8`, from
+  ## `Dim a() As Double`) is replaced only when the new value is an array of
+  ## the same element type. Otherwise the error says to declare the variable
+  ## `As Variant`. A locked array is an error and is not freed.
   ## Call it as `replace[seq[float64]](dest, value)`.
   if dest == nil:
     raise newException(MarshalError, "missing worksheet value")

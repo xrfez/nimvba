@@ -58,9 +58,12 @@ naming the cell. Embedded NUL bytes are kept. Invalid UTF-8 is an error. A
 array it made and leaves the Variant as it arrived. `replace` writes a caller's
 Variant back. It builds the replacement completely, and only then clears the
 old value and moves the new one in. A failure before that swap leaves the
-caller's Variant, array pointer and bytes unchanged. A typed array is replaced
-only when the new value has the same element type; otherwise the error says to
-declare the variable `As Variant`. A locked array is an error and is not freed.
+caller's Variant, array pointer and bytes unchanged. A plain Variant, direct
+or by reference, takes any new value, whatever array or value it holds. A typed
+VBA array (`Dim a() As Double`, passed as `VT_BYREF or VT_ARRAY or <type>`) is
+replaced only when the new value is an array of the same element type;
+otherwise the error says to declare the variable `As Variant`. A locked array
+is an error and is not freed.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
