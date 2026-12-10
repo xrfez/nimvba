@@ -191,7 +191,7 @@ const
       expect: values(@[e(), e(), e()], @[e(), e(), e()], @[e(), e(), e()])),
     Row(id: "f-text", vba: @[
       "work.Range(\"S1:S14\").NumberFormat = \"@\"",
-      "work.Range(\"S1\").Formula2 = \"=texts()\"",
+      "work.Range(\"S1:S14\").Value2 = Accept.texts()",
       "work.Range(\"T1:T14\").Formula2 = \"=S1*2\"",
       "work.Range(\"U1\").Formula2 = \"=acceptTwice(S1:S14)\"",
       "got = work.Range(\"S1:U14\").Value2"],

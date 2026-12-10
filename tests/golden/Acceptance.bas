@@ -144,7 +144,7 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             got = work.Range("P8:R10").Value2
         Case 31
             work.Range("S1:S14").NumberFormat = "@"
-            work.Range("S1").Formula2 = "=texts()"
+            work.Range("S1:S14").Value2 = Accept.texts()
             work.Range("T1:T14").Formula2 = "=S1*2"
             work.Range("U1").Formula2 = "=acceptTwice(S1:S14)"
             got = work.Range("S1:U14").Value2

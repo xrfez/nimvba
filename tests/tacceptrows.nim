@@ -238,6 +238,26 @@ block unknown_row:
   let v = verdict("b-nothing", @[@[n(1)]], folder, 0, 0)
   doAssert v.status == "FAIL" and v.detail == "no row named b-nothing"
 
+func writesFormulaIntoS(vba: seq[string]): bool =
+  ## True when a line of `vba` writes a formula into column S, the Text-formatted column.
+  for line in vba:
+    if line.startsWith("work.Range(\"S1") and "Formula2" in line:
+      return true
+
+block texts_are_values:
+  # Review item 1: S1:S14 is Text-formatted, and a formula written into a Text cell stays
+  # literal text, so the texts are written as values. Writing `Formula2 = "=texts()"` into
+  # S1 again (rows.nim, f-text) fails this block. Removing `writesFormulaIntoS`'s check
+  # (returns false) fails it too, on the planted line.
+  var textRow: Row
+  for row in kitRows:
+    if row.id == "f-text": textRow = row
+  doAssert "work.Range(\"S1:S14\").NumberFormat = \"@\"" in textRow.vba, textRow.vba.join("; ")
+  doAssert "work.Range(\"S1:S14\").Value2 = Accept.texts()" in textRow.vba,
+    textRow.vba.join("; ")
+  doAssert not writesFormulaIntoS(textRow.vba), textRow.vba.join("; ")
+  doAssert writesFormulaIntoS(@["work.Range(\"S1\").Formula2 = \"=texts()\""])
+
 block big_digest:
   # The 200,000 x 96 table: corners as literals, then one planted wrong cell.
   doAssert bigValue(1, 1) == 101 and bigValue(200_000, 96) == 20_000_096

@@ -105,7 +105,7 @@ proc acceptTwice*(x: float64): float64 {.vbaMap.} =
   x * 2
 
 proc texts*(): seq[seq[Cell]] {.vbaExport.} =
-  ## The fourteen texts of the f-text row, one column so a formula spills down.
+  ## The fourteen texts of the f-text row, one column, written as values into S1:S14.
   for s in kitTexts:
     result.add @[stringCell(s)]
 
