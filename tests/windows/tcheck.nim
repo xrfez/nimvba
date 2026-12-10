@@ -19,6 +19,7 @@
 ## or reports a good one in CheckLib_Usage.bas. A stub nil write is a status number, not
 ## `{"status":"crash"}`; `quit` from a stub is not that object either. A forwarder that
 ## `GetProcAddress` follows is `"ok"`; `\ud800` is refused as "not JSON", not as UTF-16.
+## `@file` is parsed as JSON, not read as a UTF-8 argument file.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
 
 proc parent(path: string): string =
@@ -163,7 +164,8 @@ proc main() =
       ": exports[0] (greet): field \"symbol\" is missing")
 
   block usage:
-    run().expectError(2, "no DLL given; usage: nimvbacheck")
+    run().expectError(2, "no DLL given; usage: nimvbacheck", "UTF-8 locale",
+      "DLL you trust")
     run(dll, "--frobnicate").expectError(2, "unknown option --frobnicate")
 
   proc call(name: string; args = ""): Outcome =
@@ -182,6 +184,14 @@ proc main() =
 
   block callScalars:
     call("greet", """["Jörg"]""").expectResult("\"héllo, Jörg\"")
+    let argFile = work / "greet-args.json"
+    writeFile(argFile, """["Jörg"]""")
+    call("greet", "@" & argFile).expectResult("\"héllo, Jörg\"")
+    run(dll, "call", "greet", "@").expectError(2, "@ needs a file name")
+    run(dll, "call", "greet", "@" & (work / "no-args.json")).expectError(2, "cannot read")
+    let badUtf = work / "bad-utf8.json"
+    writeFile(badUtf, "[\"a\xffb\"]")
+    run(dll, "call", "greet", "@" & badUtf).expectError(2, "valid UTF-8")
     call("greet", """["Jörg 😀"]""").expectResult("\"héllo, Jörg 😀\"")
     call("addInts", "[2, 3]").expectResult("5")
     call("mix", "[-2, 200, 1.5, 9000000000, 0.25]").expectResult("9000000199.75")

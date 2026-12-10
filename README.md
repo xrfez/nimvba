@@ -288,6 +288,7 @@ against its manifest `<Name>.json`. Build it on Windows with
 ```sh
 nimvbacheck MyLib.dll [--manifest FILE]
 nimvbacheck MyLib.dll [--manifest FILE] call greet '["Jörg"]'
+nimvbacheck MyLib.dll [--manifest FILE] call greet @args.json
 nimvbacheck MyLib.dll [--manifest FILE] --bas MyLib.bas [--usage Mine.bas]
 ```
 
@@ -298,14 +299,19 @@ Each entry of `errors` has a `message` that names the file and what was expected
 `file`, and the `export` and `line` when they apply.
 
 `nimvbacheck MyLib.dll` reads the DLL's PE headers first: a 32-bit, non-PE or non-DLL
-file is reported in words, before any load. It then reads `MyLib.json` beside the DLL
+file is reported in words, before any load. Loading the DLL runs its start code, so
+check only a DLL you trust. It then reads `MyLib.json` beside the DLL
 (or the `--manifest` file), loads the DLL and reports each export `ok`, or `missing`
 when its `symbol` does not resolve, or `forwarded` when the export is a forwarder or
 an address outside the loaded DLL (not a nimvba export).
 
-`call <export> '<JSON array>'` calls the export's stub in the DLL through
+`call <export> '<JSON array>'` (or `call <export> @<file>`, a UTF-8 file holding that
+array) calls the export's stub in the DLL through
 `DispCallFunc`, without a per-DLL host, and prints `{"status":0,"result":"héllo, Jörg"}`
-or `{"status":2,"error":"greet: name is empty"}`. The arguments are converted by the
+or `{"status":2,"error":"greet: name is empty"}`. Non-ASCII on the command line needs
+a UTF-8 locale under Wine (`LANG=C` mangles it before the tool sees it); otherwise pass
+the array as `@<file>`. A long array belongs in `@<file>` too: the command line is
+short. The arguments are converted by the
 parameters' VBA types in the manifest: numbers (whole numbers in range for `Integer`,
 `Long`, `LongLong`, `Byte`), `true`/`false`, text as UTF-16 with a BSTR length prefix
 (`null` passes VBA's `vbNullString`). A `Variant` parameter takes `null` (Empty), a

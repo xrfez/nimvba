@@ -2,7 +2,7 @@
 ## Linux it runs under Wine.
 ##
 ##   nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]]
-##   nimvbacheck <dll> [--manifest FILE] call <export> ['<JSON array of arguments>']
+##   nimvbacheck <dll> [--manifest FILE] call <export> ['<JSON array>'|@<file>]
 ##
 ## `<dll>` must be a 64-bit (x64, PE32+) DLL: the headers are read before any load, so a
 ## 32-bit or non-PE file is a failure in words. The manifest is `<Name>.json` beside the DLL
@@ -38,7 +38,9 @@
 ## the VBA literal the generator writes (`""` for none, `2`, `0.5`, `True`/`False`,
 ## `"text"` with doubled quotes). `""` is required and is refused before the DLL is loaded.
 ## A `\u` escape that is a lone surrogate is refused before JSON is parsed: text must be
-## valid UTF-16.
+## valid UTF-16. `@<file>` reads that array from a UTF-8 file (Wine mangles non-ASCII
+## arguments unless the locale is UTF-8, and a long array may not fit on the command line).
+## Loading a DLL runs its start code: check only a DLL you trust.
 ## calls the stub through `DispCallFunc` with a `VARIANT *result` and prints
 ## `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each write-back
 ## parameter) or `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count
@@ -59,11 +61,14 @@
 ## exception in the tool.
 
 import std/[json, options, os, strutils, widestrs]
+from std/unicode import validateUtf8
 import winim/inc/[objbase, windef, winbase, winerror]
 import nimvbacheck/[manifest, pe, variantjson, vbamodule]
 
 const usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]] " &
-  "[call <export> ['<JSON array of arguments>']]"
+  "[call <export> ['<JSON array>'|@<file>]]. Non-ASCII on the command line needs a " &
+  "UTF-8 locale under Wine, or pass the arguments as @<file>. Loading a DLL runs its " &
+  "start code: check only a DLL you trust."
 
 type
   Exit = enum
@@ -110,6 +115,8 @@ proc usage(message: string) {.noreturn.} =
 proc unreadable(path, message: string) {.noreturn.} =
   raise (ref UsageError)(msg: message, file: path)
 
+proc argumentText(arg: string): string
+
 proc parseCommand(params: seq[string]): Command =
   var i = 0
   proc value(i: var int; option: string): string =
@@ -146,7 +153,7 @@ proc parseCommand(params: seq[string]): Command =
       usage("unexpected argument " & positional[4])
     result.call = true
     result.exportName = positional[2]
-    let text = if positional.len == 4: positional[3] else: "[]"
+    let text = argumentText(if positional.len == 4: positional[3] else: "[]")
     let lone = loneSurrogate(text)
     if lone.len > 0:
       usage(lone & " is a lone surrogate; text must be valid UTF-16")
@@ -169,6 +176,18 @@ proc readText(path, what: string): string =
   except IOError, OSError:
     unreadable(path, path & ": cannot read the " & what & " (" &
       getCurrentExceptionMsg().strip & ")")
+
+proc argumentText(arg: string): string =
+  ## The JSON array: `arg` itself, or the UTF-8 file named by a leading `@`.
+  if arg.len > 0 and arg[0] == '@':
+    if arg.len == 1:
+      usage("@ needs a file name")
+    let path = arg[1 .. ^1]
+    result = readText(path, "arguments")
+    if validateUtf8(result) >= 0:
+      usage(path & " is not valid UTF-8")
+  else:
+    result = arg
 
 proc readManifest(path: string): Manifest =
   try:

@@ -19,13 +19,15 @@ type
     akText = "String"     ## `const OLECHAR *`, the string's UTF-16 with a BSTR length prefix
     akVariant = "Variant" ## `VARIANT *`: a list, a table or a `Cell`
 
-  Param* = object
+  Param* = object    ## One argument of an export: its names, its VBA type, whether the stub
+                     ## writes it back, and the VBA literal an omitted argument takes.
     name*, nim*: string
     kind*: ArgKind
     writeBack*: bool ## the stub may replace the argument's Variant
     default*: string ## VBA literal text an omitted argument takes; "" when it is required
 
-  Export* = object
+  Export* = object    ## One DLL export: the VBA name, the stub symbol, `form`, the
+                      ## signature, the parameters and the result.
     name*, symbol*, form*, doc*, vbaSignature*: string
     params*: seq[Param]
     resultSeen*: bool ## `result` is present: null, or `{nim, vba}`
@@ -37,7 +39,7 @@ type
     byVal*: bool
     name*, typ*: string
 
-  Manifest* = object
+  Manifest* = object ## The exports of one `<Name>.json`, and the path it was read from.
     path*: string
     exports*: seq[Export]
 

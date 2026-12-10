@@ -178,7 +178,9 @@ is patched for the call so `quit` is the same object. Every
 Variant the tool made, and whatever the stub left in them, is cleared before it exits.
 A symbol whose export is a forwarder, or whose address is outside the loaded image, is
 `forwarded`, not `ok` (`GetProcAddress` would follow it). A lone `\u` surrogate in call
-arguments is refused before JSON parse: text must be valid UTF-16.
+arguments is refused before JSON parse: text must be valid UTF-16. `call` takes
+`@<file>` (a UTF-8 JSON array) when the command line would mangle non-ASCII or is too
+short. Loading the DLL runs its start code: check only a DLL you trust.
 `tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
 `Declare` statements (each parameter and the return type), `Attribute VB_Name` and the
