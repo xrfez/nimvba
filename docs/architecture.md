@@ -146,8 +146,8 @@ are rows by zero columns. An `int64` or `int` a double cannot hold exactly is an
 naming the cell. Embedded NUL bytes are kept. Invalid UTF-8 is an error. A
 `Cell` keeps Empty and the error code exact. A failed write frees any BSTR or
 array it made and leaves the Variant as it arrived. `replace` writes a caller's
-Variant back. It builds the replacement completely, and only then clears the
-old value and moves the new one in. A failure before that swap leaves the
+Variant back. It builds the replacement completely, and only then moves the new
+one in and frees the old value. A failure before that swap leaves the
 caller's Variant, array pointer and bytes unchanged. A plain Variant, direct
 or by reference, takes any new value, whatever array or value it holds. A typed
 VBA array (`Dim a() As Double`, passed as `VT_BYREF or VT_ARRAY or <type>`) is
@@ -167,12 +167,33 @@ input, call the proc once per cell in storage order and write a fresh scalar or
 by `toNumber`, passes an error through, and writes `#VALUE!` for a cell that is not a
 number and `#NUM!` for a result that is not finite. A raise in the proc propagates
 with the cell's place put in front of its message; a cell that cannot be read raises
-`MarshalError`, a result cell that cannot be written `ValueError`. `replace` is
+`MarshalError`, a result cell that cannot be written, or a result Windows cannot
+allocate, lock or unlock, `ValueError`. `replace` is
 `prepare` (build the replacement and check the caller's Variant can take it,
-changing nothing) followed by `commit` (free the old value, move the new one in).
+changing nothing) followed by `commit` (move the new one in; the old value is freed
+when the replacement is destroyed, after every commit of the call).
 A stub with several write-back parameters prepares each before the first commit,
 so a refusal of any leaves every caller variable as it was (D42). When the same VBA
 variable is passed for two write-back parameters, the last one written wins.
+
+When a Windows call fails: every OleAut call of marshal.nim and abi.nim
+(`SysAllocStringLen`, `SafeArrayCreate`, `SafeArrayAccessData`,
+`SafeArrayUnaccessData`, `SafeArrayDestroy`, `VariantClear` and the `SafeArrayGet*`
+readers) can fail in a real process. A failure while an argument is read is status 1, and
+one while the result or a write-back is built, locked or unlocked is status 2, with
+`<proc>: ` and the message in `result`, which is left Empty when the message itself
+cannot be allocated. The caller's arguments, `var` ones included, keep every byte, their
+arrays and the text inside, and every BSTR and array made for the call is freed exactly
+once. A failed unlock fails the call unless it has already failed; the first message
+stands. Only a refused free has nothing safe left to do, and the value is leaked: a
+half-built result, a dropped write-back or a result the stub clears to report a later
+failure leaks and the call fails as it would have; a `var` argument's old value whose free
+is refused after every write-back is in leaks and the call succeeds; clearing the Empty
+output before a scalar is written loses nothing, so its failure is ignored. `tmarshal_fail`
+makes each call fail on each use a stub makes of it, through a seam compiled only into
+tests: built with `-d:nimvbaFaults`, marshal.nim and abi.nim include `nimvba/faultcalls`,
+whose procs take those calls' names and fail the use `nimvba/faults`' `failOn` chose.
+Without the define the calls are winim's own and the DLL is the same.
 
 ## The checker
 `tools/nimvbacheck.nim` checks a built DLL without Excel; it is a 64-bit Windows program and
