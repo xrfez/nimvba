@@ -764,7 +764,7 @@ proc manifestEntry(e: ExportInfo): JsonNode =
   %*{"name": e.name, "symbol": e.symbol, "form": $e.form, "doc": validUtf8(e.doc),
     "params": params, "result": res, "vbaSignature": vbaSignature(e)}
 
-proc renderManifest*(name: string; exports: openArray[ExportInfo]): string =
+func renderManifest*(name: string; exports: openArray[ExportInfo]): string =
   ## The text of `<name>.json`: `dll`, `module`, the `nimvba` version and per export `name`,
   ## `symbol`, `form`, `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
   ## literal, "" for none), `result` (`nim`, `vba`; null for a Sub) and `vbaSignature`, the
