@@ -62,8 +62,12 @@ caller's Variant, array pointer and bytes unchanged. A plain Variant, direct
 or by reference, takes any new value, whatever array or value it holds. A typed
 VBA array (`Dim a() As Double`, passed as `VT_BYREF or VT_ARRAY or <type>`) is
 replaced only when the new value is an array of the same element type;
-otherwise the error says to declare the variable `As Variant`. A locked array
-is an error and is not freed.
+otherwise the error says to declare the variable `As Variant`. A typed array
+that was never dimensioned takes an array of its own element type. An array
+VBA frees itself (`FADF_FIXEDSIZE`, `FADF_STATIC`, `FADF_EMBEDDED` or
+`FADF_AUTO`, as from `Dim a(1 To 3) As Double`) is refused untouched on both
+paths: "a fixed-size array cannot be replaced; declare it without bounds or As
+Variant". A locked array is an error and is not freed.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the

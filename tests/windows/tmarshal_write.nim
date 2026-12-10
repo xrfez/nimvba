@@ -2,7 +2,10 @@
 ## value only after the replacement is built. Skipping cleanup after a failed
 ## write, swapping before the build, or writing number arrays as Variants
 ## hides a broken writer. Applying the typed-array check to a plain Variant
-## (direct or by reference) fails replacePlainVariant.
+## (direct or by reference) fails replacePlainVariant. Dropping the
+## fixed-size refusal on either swap path fails replaceFixed, and dropping
+## the element-type check for a never-dimensioned array fails
+## replaceNeverDimensioned.
 
 import std/[times, assertions]
 import winim/inc/[objbase, windef]
@@ -92,6 +95,15 @@ template caughtBlock(body: untyped): string =
   try:
     body
     doAssert false, "expected a marshal error"
+  except MarshalError as err:
+    message = err.msg
+  message
+
+template refusal(context: string; body: untyped): string =
+  var message = ""
+  try:
+    body
+    doAssert false, context & ": expected a marshal error"
   except MarshalError as err:
     message = err.msg
   message
@@ -605,6 +617,8 @@ block replacePlainVariant:
       doAssert read[seq[seq[Cell]]](view).len == 2
     clear(slot)
 
+const typedMsg = "a typed array cannot hold this value; declare the variable As Variant"
+
 block replaceRejected:
   var slot: VARIANT
   write[seq[string]](addr slot, @["keep", "me"])
@@ -623,7 +637,7 @@ block replaceRejected:
   keeps(byref, "typed mismatch"):
     let msg = caughtBlock:
       replace[seq[string]](addr byref, @["no"])
-    doAssert msg == "a typed array cannot hold this value; declare the variable As Variant", msg
+    doAssert msg == typedMsg, msg
   doAssert doublesOf(owned.parray, 3) == @[1.25, 2.5, 3.75]
 
   inc owned.parray.cLocks
@@ -634,6 +648,54 @@ block replaceRejected:
   dec owned.parray.cLocks
   doAssert owned.parray.cLocks == 0
   clear(owned)
+
+const fixedMsg = "a fixed-size array cannot be replaced; declare it without bounds or As Variant"
+
+block replaceFixed:
+  # VBA frees a fixed-size, static, embedded or automatic array itself, so
+  # replace must refuse it untouched on the typed path and the Variant path.
+  for flag in [FADF_FIXEDSIZE, FADF_STATIC, FADF_EMBEDDED, FADF_AUTO]:
+    var owned: VARIANT
+    write[seq[float64]](addr owned, @[1.0, 2.0, 3.0])
+    let features = owned.parray.fFeatures
+    owned.parray.fFeatures = features or USHORT(flag)
+    var byref: VARIANT
+    byref.vt = VT_BYREF or VT_ARRAY or VT_R8
+    byref.pparray = addr owned.parray
+    keeps(byref, "fixed typed array"):
+      let msg = refusal("fixed typed array"):
+        replace[seq[float64]](addr byref, @[9.0])
+      doAssert msg == fixedMsg, msg
+    keeps(owned, "fixed array in a Variant"):
+      let msg = refusal("fixed array in a Variant"):
+        replace[seq[float64]](addr owned, @[9.0])
+      doAssert msg == fixedMsg, msg
+    var outer = boxed(owned)
+    keeps(owned, "fixed array in a Variant by reference"):
+      let msg = refusal("fixed array in a Variant by reference"):
+        replace[string](addr outer, "text")
+      doAssert msg == fixedMsg, msg
+    doAssert doublesOf(owned.parray, 3) == @[1.0, 2.0, 3.0]
+    owned.parray.fFeatures = features
+    clear(owned)
+
+block replaceNeverDimensioned:
+  # `Dim a() As Double` never dimensioned passes a null array pointer: it
+  # takes an array of its own element type and refuses any other.
+  var never: ptr SAFEARRAY = nil
+  var byref: VARIANT
+  byref.vt = VT_BYREF or VT_ARRAY or VT_R8
+  byref.pparray = addr never
+  keeps(byref, "never dimensioned, other type"):
+    let msg = refusal("never dimensioned, other type"):
+      replace[seq[string]](addr byref, @["no"])
+    doAssert msg == typedMsg, msg
+  doAssert never == nil
+  replace[seq[seq[int32]]](addr byref, @[@[1'i32, 2'i32], @[3'i32, 4'i32]])
+  doAssert never != nil
+  doAssert int(SafeArrayGetDim(never)) == 2
+  doAssert doublesOf(never, 4) == @[1.0, 3.0, 2.0, 4.0]
+  doAssert SafeArrayDestroy(never) == 0
 
 block measureReplace:
   var table = newSeq[seq[float64]](200_000)

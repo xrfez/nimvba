@@ -866,6 +866,13 @@ proc arrayKind(sa: ptr SAFEARRAY; tagged: VARTYPE): VARTYPE =
     raise newException(MarshalError, "the worksheet array type does not match its contents")
   kind
 
+proc refuseFixed(sa: ptr SAFEARRAY) =
+  # VBA frees these arrays itself; destroying one corrupts its memory.
+  const unfreeable = FADF_AUTO or FADF_STATIC or FADF_EMBEDDED or FADF_FIXEDSIZE
+  if (int(sa.fFeatures) and unfreeable) != 0:
+    raise newException(MarshalError,
+      "a fixed-size array cannot be replaced; declare it without bounds or As Variant")
+
 proc refuseLocked(sa: ptr SAFEARRAY) =
   if sa.cLocks > 0:
     raise newException(MarshalError, "the array is locked")
@@ -884,15 +891,19 @@ proc moveBuilt(dest: ptr VARIANT; built: var VARIANT) =
   zeroMem(addr built, sizeof(VARIANT))
 
 proc swapByRefArray(cur: ptr VARIANT; built: var VARIANT) =
-  if cur[].pparray == nil or cur[].pparray[] == nil:
+  if cur[].pparray == nil:
     raise newException(MarshalError, "missing worksheet array")
   let sa = cur[].pparray[]
-  refuseLocked(sa)
-  refuseTyped(arrayKind(sa, baseType(cur[].vt)), builtElement(built))
-  let fresh = built.parray
-  if SafeArrayDestroy(sa) != 0:
-    raise newException(MarshalError, "the worksheet array could not be replaced")
-  cur[].pparray[] = fresh
+  if sa == nil:
+    # A dynamic array never dimensioned: only its declared type is known.
+    refuseTyped(baseType(cur[].vt), builtElement(built))
+  else:
+    refuseFixed(sa)
+    refuseLocked(sa)
+    refuseTyped(arrayKind(sa, baseType(cur[].vt)), builtElement(built))
+    if SafeArrayDestroy(sa) != 0:
+      raise newException(MarshalError, "the worksheet array could not be replaced")
+  cur[].pparray[] = built.parray
   zeroMem(addr built, sizeof(VARIANT))
 
 proc swapVariant(cur: ptr VARIANT; built: var VARIANT) =
@@ -903,6 +914,7 @@ proc swapVariant(cur: ptr VARIANT; built: var VARIANT) =
   if isArrayTag(vt):
     if cur[].parray == nil:
       raise newException(MarshalError, "missing worksheet array")
+    refuseFixed(cur[].parray)
     refuseLocked(cur[].parray)
   moveBuilt(cur, built)
 
@@ -934,7 +946,11 @@ proc replace*[T](dest: ptr VARIANT; value: T) =
   ## value it holds. A typed VBA array (`VT_BYREF or VT_ARRAY or VT_R8`, from
   ## `Dim a() As Double`) is replaced only when the new value is an array of
   ## the same element type. Otherwise the error says to declare the variable
-  ## `As Variant`. A locked array is an error and is not freed.
+  ## `As Variant`. A dynamic typed array that was never dimensioned takes an
+  ## array of its own element type. An array VBA frees itself (fixed-size,
+  ## static, embedded or automatic, as from `Dim a(1 To 3) As Double`) is an
+  ## error and is left untouched, on either path. A locked array is an error
+  ## and is not freed.
   ## Call it as `replace[seq[float64]](dest, value)`.
   if dest == nil:
     raise newException(MarshalError, "missing worksheet value")
