@@ -7,7 +7,8 @@ needed to call them.
 - `src/nimvba.nim`: re-exports the VBA interop modules.
 - `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values
   and `toNumber`.
-- `src/nimvba/marshal.nim`: borrowed reads of a caller's Variant. Not re-exported.
+- `src/nimvba/marshal.nim`: borrowed reads of a caller's Variant, and writes of a
+  fresh scalar into an empty result Variant. Not re-exported.
 - `src/nimvba/types.nim`: parameter kinds and registry types.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
@@ -43,7 +44,13 @@ the cell and fail. Dates and currency are numbers. `read[T]` builds a scalar, a
 result. A dynamic array that was never dimensioned reads as an empty `seq` or a
 table of zero rows, and a 1 x 1 array reads as one value. A missing optional
 argument passed whole fails with "the argument is missing". An `int64` target
-refuses a Double beyond 2^53 as too large to convert exactly.
+refuses a Double beyond 2^53 as too large to convert exactly. `write[T]` stores a scalar
+`int16`, `int32`, `int64`, `uint8`, `float32`, `float64`, `bool`, `string` or
+`Cell` into an empty result Variant, using that value's own VARTYPE. `bool` is
+`VT_BOOL` (-1 or 0), `int64` is `VT_I8`, and text is a fresh BSTR from UTF-8.
+Embedded NUL bytes are kept. Invalid UTF-8 is an error. A `Cell` keeps Empty
+and the error code exact. A failed write frees any BSTR it made and leaves the
+Variant as it arrived.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
@@ -101,8 +108,8 @@ repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
 (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the Windows
-worksheet adapter (`tworksheet` in `tests/windows/`) and borrowed Variant reads
-(`tmarshal_read`). Outside that discovery,
+worksheet adapter (`tworksheet` in `tests/windows/`), borrowed Variant reads
+(`tmarshal_read`) and result writes (`tmarshal_write`). Outside that discovery,
 `tests/native/` checks the worksheet DLL's ABI from C.
 
 `nim docs` builds the VBA interop API reference from the source comments, including

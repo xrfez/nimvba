@@ -1,4 +1,4 @@
-## Reads worksheet values borrowed from the caller.
+## Reads and writes worksheet values.
 ##
 ## ``withBorrow`` locks a scalar or a one- or two-dimensional array for the
 ## length of its block and names a view of it there. It follows a by-reference
@@ -8,12 +8,15 @@
 ## builds a Nim value from the whole view.
 ## Indexing starts at the first element, whatever the array's lower bound is.
 ## A one-dimensional array is one row.
+##
+## ``write`` builds a fresh value into an empty result Variant. A failure frees
+## every BSTR already made and leaves that Variant as it arrived.
 
 import winim/inc/[objbase, windef, winerror, winnls]
 import nimvba/cell
 
 type
-  MarshalError* = object of ValueError ## A worksheet value could not be read.
+  MarshalError* = object of ValueError ## A worksheet value could not be read or written.
   Borrow* = object ## A view of one borrowed worksheet value, valid inside its `withBorrow`.
     data: pointer
     vt: VARTYPE
@@ -606,3 +609,100 @@ proc read*[T](view: var Borrow): T =
   ## Integer targets reject a non-integral or out-of-range number and name the
   ## cell; `int64` also rejects a Double beyond 2^53, which may be rounded.
   result = readAs(view, T)
+
+proc textFault(row, col: int; located: bool): string =
+  if located: place(row, col) & " holds text that is not valid UTF-8"
+  else: "text is not valid UTF-8"
+
+proc putText(dest: ptr VARIANT; text: string; row, col: int; located: bool) =
+  if text.len > high(int32).int:
+    let msg =
+      if located: place(row, col) & " holds text that is too long"
+      else: "text is too long"
+    raise newException(MarshalError, msg)
+  let bytes = int32(text.len)
+  var units: int32 = 0
+  if bytes > 0:
+    units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, addr text[0], bytes, nil, 0)
+    if units <= 0:
+      raise newException(MarshalError, textFault(row, col, located))
+  let owned = SysAllocStringLen(nil, UINT(units))
+  if cast[pointer](owned) == nil:
+    raise newException(MarshalError, "the result could not be allocated")
+  dest[].vt = VT_BSTR
+  dest[].bstrVal = owned
+  if units > 0:
+    let written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, addr text[0], bytes,
+      cast[ptr WCHAR](owned), units)
+    if written != units:
+      raise newException(MarshalError, textFault(row, col, located))
+
+proc putCell(dest: ptr VARIANT; cell: Cell; row, col: int; located: bool) =
+  case cell.kind
+  of ckEmpty:
+    dest[].vt = VT_EMPTY
+  of ckNumber:
+    dest[].vt = VT_R8
+    dest[].dblVal = cell.number
+  of ckBoolean:
+    dest[].vt = VT_BOOL
+    dest[].boolVal = if cell.boolean: VARIANT_TRUE else: VARIANT_FALSE
+  of ckError:
+    dest[].vt = VT_ERROR
+    dest[].scode = cell.errorCode
+  of ckString:
+    putText(dest, cell.text, row, col, located)
+
+proc emit[T](dest: ptr VARIANT; value: T) =
+  when T is int16:
+    dest[].vt = VT_I2
+    dest[].iVal = value
+  elif T is int32:
+    dest[].vt = VT_I4
+    dest[].lVal = value
+  elif T is int64:
+    dest[].vt = VT_I8
+    dest[].llVal = value
+  elif T is uint8:
+    dest[].vt = VT_UI1
+    dest[].bVal = value
+  elif T is float32:
+    dest[].vt = VT_R4
+    dest[].fltVal = value
+  elif T is float64:
+    dest[].vt = VT_R8
+    dest[].dblVal = value
+  elif T is bool:
+    dest[].vt = VT_BOOL
+    dest[].boolVal = if value: VARIANT_TRUE else: VARIANT_FALSE
+  elif T is string:
+    putText(dest, value, 0, 0, false)
+  elif T is Cell:
+    putCell(dest, value, 0, 0, false)
+  else:
+    {.error: "write supports int16, int32, int64, uint8, float32, float64, bool, string, Cell and sequences of those".}
+
+proc cleanupResult(dest: ptr VARIANT; original: var array[sizeof(VARIANT), byte]) =
+  discard VariantClear(dest)
+  copyMem(dest, addr original[0], sizeof(VARIANT))
+
+proc write*[T](dest: ptr VARIANT; value: T) =
+  ## Writes `value` into an empty result Variant.
+  ## `T` is `int16`, `int32`, `int64`, `uint8`, `float32`, `float64`, `bool`,
+  ## `string` or `Cell`. A scalar uses its own VARTYPE: `bool` is `VT_BOOL`
+  ## (-1 or 0), `int64` is `VT_I8`, and text is a fresh BSTR from UTF-8.
+  ## Embedded NUL bytes are kept. Invalid UTF-8 is an error. A `Cell` keeps
+  ## Empty and the error code exact. Call it as `write[int32](dest, value)`.
+  ## The Variant must arrive Empty. If the write fails, every BSTR already made
+  ## is freed and the Variant is left as it arrived.
+  if dest == nil:
+    raise newException(MarshalError, "missing result")
+  var original: array[sizeof(VARIANT), byte]
+  copyMem(addr original[0], dest, sizeof(VARIANT))
+  if dest[].vt != VT_EMPTY:
+    raise newException(MarshalError, "the result is not empty")
+  try:
+    emit(dest, value)
+  except CatchableError:
+    cleanupResult(dest, original)
+    raise
