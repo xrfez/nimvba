@@ -17,7 +17,7 @@
 ## fresh 1-based array: numbers are doubles, and bool, text and Cell are
 ## Variants. A failure frees every BSTR and array already made and leaves that
 ## Variant as it arrived. ``replace`` builds a replacement completely, and only
-## then clears the caller's value and moves the new one in; ``prepare`` and
+## then moves the new one in and frees the caller's old value; ``prepare`` and
 ## ``commit`` are its two halves, for several write-back arguments at once.
 
 when defined(nimvbaFaults): include nimvba/faultcalls
@@ -60,17 +60,28 @@ proc `=sink`*(dest: var Borrow; src: Borrow) {.error.}
 type Replacement* = object
   ## A value built for a caller's Variant by `prepare` and checked against it, not yet
   ## swapped in: `commit` does that. It cannot be copied; one dropped without `commit`
-  ## frees what it built and leaves the caller's Variant as it was.
+  ## frees what it built and leaves the caller's Variant as it was. After `commit` it
+  ## holds the caller's old value and frees that when it is destroyed.
   dest: ptr VARIANT
   built: VARIANT
   ready: bool ## built and not swapped in: `built` is owned here
+  checked: ptr SAFEARRAY ## the typed array whose element type `prepare` read, or nil
+  old: VARIANT ## after `commit`: the caller's old value, owned here
+  oldArray: ptr SAFEARRAY ## after `commit` into a typed array: its old array, owned here
 
 proc `=destroy`*(r: Replacement) =
+  # Windows refusing to free leaves nothing safe to do: that value is leaked.
   if r.ready:
     discard VariantClear(addr r.built)
+  if r.oldArray != nil:
+    discard SafeArrayDestroy(r.oldArray)
+  elif r.old.vt != VT_EMPTY:
+    discard VariantClear(addr r.old)
 
 proc `=wasMoved`*(r: var Replacement) =
   r.ready = false
+  r.oldArray = nil
+  r.old.vt = VT_EMPTY
 
 proc `=copy`*(dest: var Replacement; src: Replacement) {.error.}
 proc `=dup`*(src: Replacement): Replacement {.error.}
@@ -1163,8 +1174,12 @@ proc target(dest: ptr VARIANT): ptr VARIANT =
   if result == nil:
     raise newException(MarshalError, "missing worksheet value")
 
-proc checkTarget(cur: ptr VARIANT; built: VARIANT) =
-  ## Raises unless `built` can replace what `cur` holds; changes nothing.
+proc checkTarget(cur: ptr VARIANT; built: VARIANT; checked: ptr SAFEARRAY = nil):
+    ptr SAFEARRAY =
+  ## Raises unless `built` can replace what `cur` holds; changes nothing. Returns the typed
+  ## array whose element type it read, or nil. The element type of `checked`, read before,
+  ## is not read again: an array's element type never changes.
+  result = nil
   let vt = cur[].vt
   if isArrayTag(vt) and hasByRef(vt):
     if cur[].pparray == nil:
@@ -1176,7 +1191,9 @@ proc checkTarget(cur: ptr VARIANT; built: VARIANT) =
     else:
       refuseFixed(sa)
       refuseLocked(sa)
-      refuseTyped(arrayKind(sa, baseType(vt)), builtElement(built))
+      if sa != checked:
+        refuseTyped(arrayKind(sa, baseType(vt)), builtElement(built))
+      result = sa
   elif hasByRef(vt):
     raise newException(MarshalError, "the worksheet value is not a supported type")
   elif vt == VT_DISPATCH or vt == VT_UNKNOWN:
@@ -1188,18 +1205,16 @@ proc checkTarget(cur: ptr VARIANT; built: VARIANT) =
     refuseFixed(cur[].parray)
     refuseLocked(cur[].parray)
 
-proc swapIn(cur: ptr VARIANT; built: var VARIANT) =
-  ## Frees what `cur` holds and moves `built` in; `checkTarget` has passed.
+proc swapIn(cur: ptr VARIANT; r: var Replacement) =
+  ## Moves `r.built` into `cur` and keeps what `cur` held in `r`, which frees it when it is
+  ## destroyed; `checkTarget` has passed. Makes no Windows call, so it cannot fail.
   if isArrayTag(cur[].vt) and hasByRef(cur[].vt):
-    let sa = cur[].pparray[]
-    if sa != nil and SafeArrayDestroy(sa) != 0:
-      raise newException(MarshalError, "the worksheet array could not be replaced")
-    cur[].pparray[] = built.parray
+    r.oldArray = cur[].pparray[]
+    cur[].pparray[] = r.built.parray
   else:
-    if VariantClear(cur) != 0:
-      raise newException(MarshalError, "the worksheet array could not be replaced")
-    copyMem(cur, addr built, sizeof(VARIANT))
-  zeroMem(addr built, sizeof(VARIANT))
+    copyMem(addr r.old, cur, sizeof(VARIANT))
+    copyMem(cur, addr r.built, sizeof(VARIANT))
+  zeroMem(addr r.built, sizeof(VARIANT))
 
 proc prepare*[T](dest: ptr VARIANT; value: T): Replacement =
   ## Builds `value` for the caller's Variant `dest` and checks that `dest` can take it,
@@ -1216,25 +1231,28 @@ proc prepare*[T](dest: ptr VARIANT; value: T): Replacement =
   result = Replacement(dest: dest)
   write[T](addr result.built, value)
   result.ready = true
-  checkTarget(target(dest), result.built)
+  result.checked = checkTarget(target(dest), result.built)
 
 proc commit*(r: var Replacement) =
-  ## Frees the caller's old value and moves the prepared one in. It checks the caller's
-  ## Variant again first, so a change since `prepare` (another replacement of the same
-  ## variable) is refused, not freed by force; after a `prepare` of each with nothing
-  ## between, it does not fail. A second `commit` of the same replacement is refused.
+  ## Moves the prepared value into the caller's Variant. The caller's old value is kept in
+  ## `r` and freed when `r` is destroyed, after every write-back of the call is in: if
+  ## Windows refuses to free it, it is leaked and nothing else changes. It checks the
+  ## caller's Variant again first, so a change since `prepare` (another replacement of the
+  ## same variable) is refused, not freed by force; only that re-check of a typed array
+  ## `prepare` has not seen calls Windows, so after a `prepare` of each with nothing
+  ## between, `commit` does not fail. A second `commit` of the same replacement is refused.
   if not r.ready:
     raise newException(MarshalError, "the replacement was already committed")
   let cur = target(r.dest)
-  checkTarget(cur, r.built)
-  swapIn(cur, r.built)
+  discard checkTarget(cur, r.built, r.checked)
+  swapIn(cur, r)
   r.ready = false
 
 proc replace*[T](dest: ptr VARIANT; value: T) =
   ## Replaces the caller's Variant with `value` after the replacement is built.
   ## `T` is the same closed list as `write`. A by-reference Variant is followed.
-  ## The new value is built completely first. Only then is the caller's value
-  ## cleared and the new one moved in. A failure before that swap leaves the
+  ## The new value is built completely first. Only then is the new one moved in
+  ## and the caller's old value freed. A failure before that swap leaves the
   ## caller's Variant, its array pointer and its bytes unchanged. A plain
   ## Variant, direct or by reference, takes any new value, whatever array or
   ## value it holds. A typed VBA array (`VT_BYREF or VT_ARRAY or VT_R8`, from
