@@ -13,7 +13,7 @@
 ##   nim c --app:lib --noMain --gc:orc -d:release ^
 ##         -o:examples/basic/NimBasic.dll examples/basic/basic.nim
 ##
-## Do not import ``Basic.bas`` into Excel: it declares the old export shape (see above).
+## Do not import ``Basic.bas`` into Excel until the example is replaced (see above).
 
 import nimvba
 
