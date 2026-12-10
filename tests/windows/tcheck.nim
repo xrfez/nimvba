@@ -2,6 +2,9 @@
 ## Builds tools/nimvbacheck.nim and checkfixture.nim (as CheckLib.dll), then runs each
 ## command of the tool against the hand-written files under fixtures/check/ and checks its
 ## JSON output and exit code.
+## A manifest that omits `cell` is refused, exit 2, with the same text as a non-boolean,
+## on the report, on `--bas` and on `call`. Saw fail first: with the missing-field check
+## removed, `cellRequired` got exit 0, expected 2, and NoCell.json was ok.
 ## Saw fail first: before the tool existed it did not build. Dropping the machine check
 ## accepts the 32-bit header; dropping the IMAGE_FILE_DLL check accepts the tool's own .exe;
 ## reporting every symbol `ok` misses the stale manifest's addInts. Before `call` existed
@@ -116,6 +119,7 @@ proc main() =
     var names: seq[string]
     for e in o.json["exports"]:
       doAssert e["status"].getStr == "ok", $e
+      doAssert e["cell"].getBool, $e
       names.add e["name"].getStr
     doAssert names == @["greet", "addInts", "mix", "isOn", "touch", "echoCell", "describe",
       "doubleTable", "negate"], $names
@@ -175,7 +179,8 @@ proc main() =
     o.expectError(2, none & ": cannot read the manifest")
     doAssert o.json["errors"][0]["file"].getStr == none
     let broken = work / "Broken.json"
-    writeFile(broken, """{"exports": [{"name": "greet", "form": "function", "params": []}]}""")
+    writeFile(broken, """{"exports": [{"name": "greet", "form": "function", "cell": true, """ &
+      """"params": []}]}""")
     run(dll, "--manifest", broken).expectError(2, broken &
       ": exports[0] (greet): field \"symbol\" is missing")
 
@@ -362,6 +367,25 @@ proc main() =
     doAssert o.code == 0 and o.json["ok"].getBool, $o.json
     doAssert o.json["bas"]["aliases"].getInt == 9, $o.json
     doAssert o.json["bas"]["module"].getStr == "CheckLib", $o.json
+
+  block cellRequired:
+    # Missing `cell` and a non-boolean are the same error and exit, on the report, `--bas`
+    # and `call`. The fixture's functions are `"cell": true` and do not refuse a cell.
+    const msg = "field \"cell\" is not true or false"
+    proc stripped(name: string; drop: bool): string =
+      var m = parseJson(manifestText)
+      if drop:
+        m["exports"][0].delete("cell")
+      else:
+        m["exports"][0]["cell"] = newJInt(0)
+      result = work / name
+      writeFile(result, $m)
+    let none = stripped("NoCell.json", true)
+    let notBool = stripped("NotBool.json", false)
+    for path in [none, notBool]:
+      run(dll, "--manifest", path).expectError(2, msg)
+      run(dll, "--manifest", path, "--bas", bas).expectError(2, msg)
+      run(dll, "--manifest", path, "call", "greet", "[]").expectError(2, msg)
 
   block basSupportSymbol:
     # An alias starting `nimvba_` is the library's own: it must be in the DLL, need not be
@@ -605,7 +629,7 @@ proc main() =
     proc stub(name: string; options: varargs[string]): Outcome =
       let manifest = work / name & ".json"
       writeFile(manifest, """{"exports":[{"name":"""" & name & """","symbol":"""" & name &
-        """","form":"sub","params":[]}]}""")
+        """","form":"sub","cell":false,"params":[]}]}""")
       run(@[dll, "--manifest", manifest] & @options & @["call", name])
     proc crashed(o: Outcome; error: string; output = "") =
       doAssert o.code == 1 and o.json["status"].getStr == "crash", $o.json
@@ -666,7 +690,7 @@ proc main() =
     putEnv("TEMP", temp)
     let manifest = work / "hang-parent.json"
     writeFile(manifest,
-      """{"exports":[{"name":"hang","symbol":"hang","form":"sub","params":[]}]}""")
+      """{"exports":[{"name":"hang","symbol":"hang","form":"sub","cell":false,"params":[]}]}""")
     var parent: Process = nil
     for attempt in 1 .. startAttempts:
       try:

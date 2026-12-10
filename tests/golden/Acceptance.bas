@@ -11,8 +11,8 @@ Private bigBook As Workbook
 Private bigSheet As Worksheet
 Private bigData As Variant
 Private mark As Double
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-greet-empty|c-twice|c-r|c-c|c-rc|d-list|d-cell|d-double|d-long|d-long-kept|d-same|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap"
-Private Const RowCount As Long = 47
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-greet-empty|c-twice|c-r|c-c|c-rc|d-list|d-cell|d-double|d-long|d-long-kept|d-same|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap"
+Private Const RowCount As Long = 48
 Private Const FirstRisky As Long = 39
 
 Public Sub RunAcceptance()
@@ -170,7 +170,8 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             got = MyLib.addInts(1, 2)
         Case 39
             MyLib_Put work.Range("W1"), Accept.specials()
-            got = work.Range("W1:Y1").Value2
+            work.Range("W2").Formula2 = "=specials()"
+            got = work.Range("W1:Y2").Value2
         Case 40
             Set bigBook = Workbooks.Add
             Set bigSheet = bigBook.Worksheets(1)
@@ -212,6 +213,13 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
         Case 47
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
+            v = Empty
+            On Error Resume Next
+            v = Accept.version()
+            got = Array(Err.Number, Err.Source, Err.Description, v)
+            Err.Clear
+            On Error GoTo Failed
+        Case 48
             got = Accept.version()
     End Select
     Exit Sub

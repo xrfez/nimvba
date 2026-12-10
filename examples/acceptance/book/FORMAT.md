@@ -2,8 +2,8 @@
 
 `vbaproject.py` writes `xl/vbaProject.bin`, `xlsm.py` the `.xlsm` package around it, and
 `readbook.py` reads cell values and modules back from a workbook Excel saved. No Excel,
-LibreOffice or Office library exists where they were written, so nothing here has been opened
-by Excel yet. This file separates what the published specifications fix, what is one of
+LibreOffice or Office library exists where they were written; a workbook from this writer has
+since been opened, compiled and run by Excel 365 64-bit on Windows. This file separates what the published specifications fix, what is one of
 several allowed forms, and what Excel does that no specification states.
 
 Sources: [MS-CFB] (Compound File Binary File Format), [MS-OVBA] (Office VBA File Format
@@ -13,7 +13,7 @@ against a copy here. Two checks stand in for one: the compressor reproduces the 
 examples of [MS-OVBA] 3.2 byte for byte in both directions, and an independent reader
 (olefile 0.47 with its strict defect level, and olevba from oletools 0.60.2, run by hand,
 not a dependency) opened a written workbook, listed every stream and decompressed every
-module to the source that went in.
+module to the source that went in, plus the blank lines of a padded module (below).
 
 ## Certain from the specifications
 
@@ -96,9 +96,14 @@ module to the source that went in.
   extender line is the one Office writes for VBE.
 - Document modules: `ThisWorkbook` with `VB_Base` `{00020819-...}` and `Sheet1`, `Sheet2`
   with `{00020820-...}`, each with the eight attribute lines Excel stores.
-- A standard module is stored as `Attribute VB_Name = "<name>"` and the given code, exactly as
-  a `.bas` file reads; the code must be ASCII lines ending in CRLF, and its first line must
-  not be an `Attribute` line.
+- A standard module is stored as `Attribute VB_Name = "<name>"` and the given code, as a
+  `.bas` file reads, except a padded module: where the last stretch of its text is shorter
+  than 4096 bytes and does not compress, trailing blank lines (CRLF, with one space where an
+  odd count is needed, so the text can end in a lone space) fill that stretch to 4096 bytes,
+  and stderr says how many bytes the module got. The code must be ASCII lines ending in CRLF,
+  and its first line must not be an `Attribute` line. A module may not be named like one of
+  the project's own streams, case ignored: `dir`, `_VBA_PROJECT`, `PROJECT`, `PROJECTwm` or
+  any name starting `__SRP_`; the writer refuses such a name with a message.
 - Package: no `docProps`, no `bookViews`, no `calcChain`, no theme; styles with one font, the
   two fills Excel reserves (none and gray125), one border, one format and the Normal style.
   ZIP items stored, not deflated, with time 1980-01-01 00:00 and system 0, so the bytes do not
@@ -120,6 +125,7 @@ Excel's messages are quoted as recalled; the words may differ slightly.
 | Excel matches `sheetPr`/`workbookPr` `codeName` to the document modules by name. | Extra modules such as `Sheet11` or `ThisWorkbook1` appear beside the written ones. |
 | Excel opens a package without `docProps`, `bookViews` or a theme, with stored (not deflated) ZIP items. | "Excel cannot open the file ... because the file format or file extension is not valid", or the recover message with "Repaired Records". |
 | SysKind 3 and the arbitrary project version are accepted from a project with no cache. | The removed-part message above. |
+| Excel accepts a padded module: trailing blank lines, and a last line holding one space with no CRLF after it. | A compile error naming the module's last line, or the removed-part message above. |
 | The sources compile: lines longer than VBA's limit or other compile errors are not checked here. | "Compile error" on Debug, Compile, naming the line. |
 
 Not a format question, but seen first: a workbook copied from a download or another computer

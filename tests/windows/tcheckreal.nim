@@ -6,6 +6,8 @@
 ## Saw fail first: with a planted copy left unchanged (the alias, the Declare's parameter,
 ## the manifest's symbol, either usage call) its check is status 0 where a failure was
 ## expected; with one planted into the module or usage file that must pass, it is not ok.
+## Saw fail first: before the manifest had `cell`, the report had none; without the check of
+## `cell`, a module that lost greet's refusal of a cell, or gave addInts one, passes.
 import std/[assertions, json, os, strutils]
 import checkhelp
 
@@ -52,9 +54,12 @@ proc main() =
     let o = run(dll)
     o.expectResultOk
     var names: seq[string]
+    var cells: seq[bool]
     for e in o.json["exports"]:
       doAssert e["status"].getStr == "ok", $e
       names.add e["name"].getStr
+      cells.add e["cell"].getBool
+    doAssert cells == @[true, true, true, false, false, true], $cells
     doAssert names == @["addInts", "scaleBy", "summarize", "greet", "normalizeRows", "twice"],
       $names
 
@@ -68,6 +73,28 @@ proc main() =
     let o = run(dll, "--bas", bas)
     o.expectResultOk
     doAssert o.json["bas"]["aliases"].getInt >= 6, $o.json
+
+  block cellRefusal:
+    # greet is `vbaExport`, addInts `vbaFormula`: the module must refuse a cell for the one
+    # and not for the other.
+    const test = "    If TypeName(Application.Caller) = \"Range\" Then\r\n"
+    proc refusal(name: string): string =
+      test & "        Err.Raise 20003, \"MyLib\", \"" & name &
+        " cannot be used in a cell: it is not marked vbaFormula\"\r\n    End If\r\n"
+    let greetHeader = "Public Function greet(ByVal name As String) As String\r\n"
+    let lost = copyOf("Lost.bas", basText.plant(greetHeader & refusal("greet"), greetHeader))
+    run(dll, "--bas", lost).expectError(1, lost & " line " & $basText.lineOf(greetHeader.strip) &
+      ": export greet is \"cell\": false, but its function does not first refuse")
+    let late = copyOf("Late.bas", basText.plant(greetHeader & refusal("greet"),
+      greetHeader & "    Dim x As Long\r\n" & refusal("greet")))
+    run(dll, "--bas", late).expectError(1, "export greet is \"cell\": false")
+    let addHeader =
+      "Public Function addInts(ByVal a As Long, ByVal b As Long) As Long\r\n"
+    let extra = copyOf("Extra.bas", basText.plant(addHeader, addHeader & refusal("addInts")))
+    run(dll, "--bas", extra).expectError(1, "export addInts refuses a call from a worksheet " &
+      "cell, but is not a function with \"cell\": false")
+    let notBool = copyOf("NotBool.json", manifestText.replace("\"cell\": false", "\"cell\": 0"))
+    run(dll, "--manifest", notBool).expectError(2, "field \"cell\" is not true or false")
 
   block staleAlias:
     let alias = "Alias \"" & symbol("addInts") & "\""

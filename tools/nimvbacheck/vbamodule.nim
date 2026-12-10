@@ -384,6 +384,17 @@ func publicProcs*(data: string): seq[Signature] =
             sig.params.add p
         result.add sig
 
+func procBody*(data: string; line: int): seq[seq[Token]] =
+  ## The statements of the procedure whose header is on logical line `line`, up to its
+  ## `End Function` or `End Sub`.
+  for l in logicalLines(data):
+    if l.line > line:
+      for s in statements(l.code):
+        if s.len > 1 and s[0].isWord("End") and (s[1].isWord("Function") or
+            s[1].isWord("Sub")):
+          return
+        result.add s
+
 func isDeclaration(s: seq[Token]): bool =
   ## A statement that declares rather than calls: `Dim`, `Const`, a procedure header, a
   ## module-level variable, a `Type` field (`name As Type`).

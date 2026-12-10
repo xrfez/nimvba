@@ -24,11 +24,12 @@ template internalNames*(check: untyped) =
   check exportTypeOf, compiles(exportTypeOf(default(NimTypeKind)))
   # codegen
   check NimvbaVersion, compiles(NimvbaVersion.len)
-  check PassResultVariable, compiles(PassResultVariable)
   check vbaSignature, compiles(vbaSignature(default(ExportInfo)))
   check renderBas, compiles(renderBas("", []))
   check renderManifest, compiles(renderManifest("", []))
   check writeVbaFiles, compiles(writeVbaFiles(newEmptyNode()))
+  # excelnames
+  check isExcelFunction, compiles(isExcelFunction(""))
   # vbanames
   check moduleNameProblem, compiles(moduleNameProblem(""))
   check isVbaKeyword, compiles(isVbaKeyword(""))

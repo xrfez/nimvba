@@ -35,9 +35,9 @@ func param(name: string; kind: ExportType; shape = vsScalar; writeBack = false;
     shape: shape, writeBack: writeBack, default: default)
 
 func anExport(name: string; params: seq[ExportParam]; form = efFunction; doc = "";
-    res = etFloat64; shape = vsScalar; nimType = ""): ExportInfo =
+    res = etFloat64; shape = vsScalar; nimType = ""; cell = false): ExportInfo =
   var info = ExportInfo(name: name, doc: doc, form: form, params: params,
-    hasResult: form != efSub)
+    hasResult: form != efSub, cell: cell or form == efMap)
   if info.hasResult:
     info.resultKind = res
     info.resultShape = shape
@@ -48,12 +48,12 @@ func anExport(name: string; params: seq[ExportParam]; form = efFunction; doc = "
 func goldenExports(): seq[ExportInfo] =
   @[
     anExport("addInts", @[param("a", etInt32), param("b", etInt32)], res = etInt32,
-      doc = "Adds two whole numbers."),
+      doc = "Adds two whole numbers.", cell = true),
     anExport("scaleBy", @[param("values", etFloat64, vsTable, nimType = "seq[seq[float64]]"),
       param("factor", etFloat64, default = "2")], res = etFloat64, shape = vsTable,
-      doc = "Multiplies every number."),
+      doc = "Multiplies every number.", cell = true),
     anExport("summarize", @[param("cells", etFloat64, vsTable, nimType = "seq[seq[Cell]]")],
-      shape = vsTable, doc = "Counts the numbers; the answer has its own shape."),
+      shape = vsTable, doc = "Counts the numbers; the answer has its own shape.", cell = true),
     anExport("greet", @[param("name", etString, vsText)], res = etString, shape = vsText,
       doc = "Text in, text out.\nSecond line, ends _"),
     anExport("normalizeRows", @[param("values", etFloat64, vsTable, writeBack = true)],
@@ -423,7 +423,6 @@ block no_declared_name_is_reserved:
 block local_names_do_not_hide:
   for batch in hostileExports():
     assertClean(batch[0].name, renderBas("MyLib", batch))
-    assertClean(batch[0].name & " direct", renderBas("MyLib", batch, passResult = true))
 
 # ---------------------------------------------------------------------------
 # Blocks left open
@@ -608,9 +607,8 @@ block every_module_closes_its_blocks:
   var batches = hostileExports()
   batches.add scalars
   for batch in batches:
-    for passResult in [false, true]:
-      let problem = blockProblem(renderBas("MyLib", batch, passResult = passResult))
-      doAssert problem.len == 0, batch[0].name & ", passResult " & $passResult & ": " & problem
+    let problem = blockProblem(renderBas("MyLib", batch))
+    doAssert problem.len == 0, batch[0].name & ": " & problem
 
 func conditionalBranch(text, head: string; wantElse: bool): string =
   ## The body of the first `#If` line starting with `head`, or of its `#Else`.
@@ -708,10 +706,6 @@ block thirty_two_bit_excel_raises_20001:
 
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
-
-block passing_the_result_variable:
-  let direct = renderBas("MyLib", goldenExports(), "mylib.nim", passResult = true)
-  checkGolden("MyLibDirect.bas", direct)
 
 block another_copy_is_the_bound_file:
   ## Saw fail first: comparing paths with SameFile, this fails with
@@ -863,6 +857,39 @@ block every_export_has_declare_wrapper_and_bind_line:
     doAssert ("Lib \"MyLib.dll\" Alias \"" & e.symbol & "\"") in text, e.name
     doAssert ("Public " & (if e.form == efSub: "Sub " else: "Function ") & e.name & "(") in text, e.name
     doAssert ("GetProcAddress(nvl_dll, \"" & e.symbol & "\")") in text, e.name
+
+func firstStatement(text, name: string): string =
+  ## The line after the header of the public procedure `name`, whose header is one line.
+  let lines = text.splitLines
+  for i, line in lines:
+    if line.startsWith("Public Function " & name & "(") or
+        line.startsWith("Public Sub " & name & "("):
+      return lines[i + 1].strip
+  doAssert false, "no public " & name
+
+block a_function_no_cell_may_use_refuses_one_first:
+  ## Saw fail first: before the refusal, `plain` began with its `Dim`. Dropping `not e.cell`
+  ## from `refusalLines` gives `formula` the refusal; adding it after the `Dim` fails `plain`.
+  let text = renderBas("MyLib", [
+    anExport("plain", @[param("values", etFloat64, vsTable)]),
+    anExport("formula", @[param("values", etFloat64, vsTable)], cell = true),
+    anExport("mapped", @[param("c", etFloat64, vsCell)], form = efMap, shape = vsCell),
+    anExport("acts", @[param("values", etFloat64, vsTable)], form = efSub)])
+  const refusal = "If TypeName(Application.Caller) = \"Range\" Then"
+  doAssert firstStatement(text, "plain") == refusal, firstStatement(text, "plain")
+  doAssert "Err.Raise 20003, \"MyLib\", " &
+    "\"plain cannot be used in a cell: it is not marked vbaFormula\"" in text
+  for name in ["formula", "mapped"]:
+    doAssert firstStatement(text, name) != refusal, name
+  doAssert text.count(refusal) == 1, $text.count(refusal)
+
+block a_sub_has_no_refusal:
+  ## Saw fail first: with `refusalLines` testing `not e.cell` alone, the Sub begins with the
+  ## refusal. The Sub is the same text whether or not `cell` is set.
+  let acts = @[param("values", etFloat64, vsTable, writeBack = true)]
+  let plain = renderBas("MyLib", [anExport("acts", acts, form = efSub)])
+  doAssert "Application.Caller" notin plain
+  doAssert plain == renderBas("MyLib", [anExport("acts", acts, form = efSub, cell = true)])
 
 block continuation_limit:
   var params: seq[ExportParam]
@@ -1071,9 +1098,7 @@ block freed_words_the_module_uses_are_refused:
   createDir(dir)
   var modules = @[
     renderBas("MyLib", goldenExports()),
-    renderBas("MyLib", goldenExports(), passResult = true),
-    readFile(goldenDir / "MyLib.bas"),
-    readFile(goldenDir / "MyLibDirect.bas")]
+    readFile(goldenDir / "MyLib.bas")]
   for source in ["tests/windows/formsfixture.nim", "tests/windows/checkfixture.nim",
       "examples/acceptance/accept.nim"]:
     modules.add builtModule(dir, source)

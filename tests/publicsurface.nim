@@ -24,4 +24,5 @@ static:
   doAssert {ckEmpty, ckNumber, ckBoolean, ckString, ckError}.card == CellKind.high.ord + 1
   doAssert compiles(block:
     proc f(a: int32) {.vbaExport.} = discard
-    proc g(c: Cell): Cell {.vbaMap.} = c)
+    proc g(c: Cell): Cell {.vbaMap.} = c
+    proc h(a: int32): int32 {.vbaFormula.} = a)

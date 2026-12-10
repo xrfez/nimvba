@@ -4,10 +4,11 @@
 ## stubs, one public `Function` or `Sub` per export, `<Name>_SelfCheck`, `<Name>_Put`,
 ## `<Name>_Unload` and the private helpers they share.
 ## Generated locals use the `nvl_` prefix, which an export or a parameter cannot start with.
+## The function of an export no cell may use first refuses a call from a worksheet cell.
 ## `renderManifest` gives the JSON manifest of the same list. Both are pure functions of the
 ## list, so they run at compile time and in tests.
 ##
-## When a library is built, `{.vbaExport.}` writes `<Name>.bas` and `<Name>.json` beside the
+## When a library is built, an export pragma writes `<Name>.bas` and `<Name>.json` beside the
 ## output file, named after it (`-o:out/MyLib.dll` gives `out/MyLib.bas` and
 ## `out/MyLib.json`), rewritten whole as each export is seen.
 
@@ -16,14 +17,10 @@ import nimvba/[cell, registry, selfcheck, types, vbanames]
 
 const
   NimvbaVersion* = "0.2.0" ## the version the generated files name
-  PassResultVariable* = false
-    ## How a wrapper gets a Variant result: false (always valid VBA) lets the stub fill a
-    ## local that is then assigned to the function's result, at the cost of one copy of an
-    ## array; true passes the function's own result variable to the `Declare`.
 
-  WrapWidth = 100 # preferred length of a generated line
-  MaxLineLen = 1023 # VBA's limit
-  MaxContinuations = 24 # VBA's limit for one logical line
+  WrapWidth = 100          # preferred length of a generated line
+  MaxLineLen = 1023        # VBA's limit
+  MaxContinuations = 24    # VBA's limit for one logical line
 
 # ---------------------------------------------------------------------------
 # Lines
@@ -190,7 +187,18 @@ func variantHelper(e: ExportInfo): seq[string] {.raises: [ValueError].} =
   result.add statement("    " & self & " = nv_" & e.name & "(", callArgs(e, names, slot), ")")
   result.add "End Function"
 
-func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [ValueError].} =
+func refusalLines(e: ExportInfo; module: string): seq[string] =
+  ## For a function no cell may use, its first statement: the module's usual error when the
+  ## caller is a worksheet cell, before `Bind` and before any argument is read.
+  if e.form == efFunction and not e.cell:
+    result = @[
+      "    If TypeName(Application.Caller) = \"Range\" Then",
+      "        Err.Raise 20003, \"" & module & "\", \"" & e.name &
+        " cannot be used in a cell: it is not marked vbaFormula\"",
+      "    End If"]
+
+func wrapperLines(e: ExportInfo; module: string): seq[string]
+    {.raises: [ValueError].} =
   var params, names, objects: seq[string]
   var variants: seq[int]
   for i, p in e.params:
@@ -201,16 +209,15 @@ func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [Value
   let kind = if e.form == efSub: "Sub" else: "Function"
   let tail = if e.form == efSub: ")" else: ") As " & resultType(e)
   let reads = variants.filterIt(not e.params[it].writeBack)
-  let direct = passResult and e.form != efSub and resultType(e) == "Variant"
-  let res = if direct: e.name else: freeName("r")
+  let res = freeName("r")
   let held = freeName("held")
 
   result = commentLines(e.doc)
   result.add statement("Public " & kind & " " & e.name & "(", params, tail)
+  result.add refusalLines(e, module)
   if reads.len == 1 and variants.len == 1:
     result.add "    Dim " & held & " As Variant"
-  if not direct:
-    result.add "    Dim " & res & " As Variant"
+  result.add "    Dim " & res & " As Variant"
   result.add "    If Not ready Then Bind"
   for i in variants:
     let p = e.params[i]
@@ -232,7 +239,7 @@ func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [Value
     result.add statement("    If nvc_" & e.name & "(", args, ") <> 0 Then " & failCall(e, res))
   else:
     result.add checkedCall(e, "    ", "If", names, res)
-  if e.form != efSub and not direct:
+  if e.form != efSub:
     result.add "    " & e.name & " = " & res
   result.add "End " & kind
   if reads.len > 0 and variants.len > 1:
@@ -582,8 +589,7 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo]): seq[string]
     ["ByRef anchor As Variant", "ByRef value As Variant"])
   result.add publicStub(module, "Sub", module & "_Unload", [])
 
-func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
-    passResult = PassResultVariable): string =
+func renderBas*(name: string; exports: openArray[ExportInfo]; source = ""): string =
   ## The text of the VBA module `<name>` for `<name>.dll`, ASCII with CRLF line ends.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
   ## outside ASCII is written as `?`. Raises `ValueError` for a line VBA cannot hold.
@@ -613,7 +619,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   lines.add [
     "Private ready As Boolean"]
   for e in exports:
-    lines.add wrapperLines(e, passResult)
+    lines.add wrapperLines(e, name)
   lines.add bindLines(name, exports)
   lines.add messageLines(name)
   lines.add oneDriveLines(name)
@@ -667,12 +673,13 @@ proc manifestEntry(e: ExportInfo): JsonNode =
   var res = newJNull()
   if e.form != efSub:
     res = %*{"nim": validUtf8(e.resultNimType), "vba": resultType(e)}
-  %*{"name": e.name, "symbol": e.symbol, "form": $e.form, "doc": validUtf8(e.doc),
+  %*{"name": e.name, "symbol": e.symbol, "form": $e.form, "cell": e.cell,
+    "doc": validUtf8(e.doc),
     "params": params, "result": res, "vbaSignature": vbaSignature(e)}
 
 func renderManifest*(name: string; exports: openArray[ExportInfo]): string =
   ## The text of `<name>.json`: `dll`, `module`, the `nimvba` version and per export `name`,
-  ## `symbol`, `form`, `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
+  ## `symbol`, `form`, `cell` (whether a worksheet cell may use it), `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
   ## literal, "" for none), `result` (`nim`, `vba`; null for a Sub) and `vbaSignature`, the
   ## wrapper's logical line: physical continuation lines joined with single spaces, not one
   ## physical `.bas` line. Keys are in that order; the text is ASCII (other
@@ -687,7 +694,7 @@ func renderManifest*(name: string; exports: openArray[ExportInfo]): string =
 # The compile-time hook of `{.vbaExport.}`
 # ---------------------------------------------------------------------------
 
-proc makeDir(dir: string; at: NimNode) {.compileTime.} =
+proc makeDir(dir: string; at: NimNode; pragma: string) {.compileTime.} =
   ## The compiler creates the output folder only when it links, after this module's files
   ## are written, and its VM has no `createDir`: the host's shell makes it.
   if dirExists(dir):
@@ -699,9 +706,9 @@ proc makeDir(dir: string; at: NimNode) {.compileTime.} =
     else: "mkdir -p " & quoteShellPosix(dir)
   let (output, code) = gorgeEx(command)
   if code != 0:
-    error("{.vbaExport.} could not create the output folder " & dir & ": " & output, at)
+    error(pragma & " could not create the output folder " & dir & ": " & output, at)
 
-proc writeOut(path, text: string; at: NimNode) {.compileTime.} =
+proc writeOut(path, text: string; at: NimNode; pragma: string) {.compileTime.} =
   ## A path that cannot be written is a compile error at `at`, naming the path and the
   ## reason. A POSIX host probes with the same open the write will do (`: > path`); a
   ## non-zero exit is that error, the shell's reason, or the exit code when the reason is
@@ -711,7 +718,7 @@ proc writeOut(path, text: string; at: NimNode) {.compileTime.} =
   let windowsHost = querySetting(SingleValueSetting.libPath).substr(1, 1) == ":"
   if windowsHost:
     if dirExists(path):
-      error("{.vbaExport.} could not write " & path & ": Is a directory", at)
+      error(pragma & " could not write " & path & ": Is a directory", at)
     else:
       writeFile(path, text)
   else:
@@ -720,12 +727,12 @@ proc writeOut(path, text: string; at: NimNode) {.compileTime.} =
       var reason = output.strip(leading = false, trailing = true)
       if reason.len == 0:
         reason = "exit " & $code
-      error("{.vbaExport.} could not write " & path & ": " & reason, at)
+      error(pragma & " could not write " & path & ": " & reason, at)
     else:
       writeFile(path, text)
 
-proc writeVbaFiles*(procDef: NimNode) {.compileTime.} =
-  ## Called by `{.vbaExport.}` once the proc is in the list. In a library build it refuses,
+proc writeVbaFiles*(procDef: NimNode; pragma = "{.vbaExport.}") {.compileTime.} =
+  ## Called by an export pragma, named `pragma` in errors, once the proc is in the list. In a library build it refuses,
   ## at the proc's line, a name the VBA module cannot hold, then writes `<Name>.bas` and
   ## `<Name>.json`, `<Name>` being the output file's base name, with every export so far.
   ## With no output name (`nim check` without `-o`) only the rules on `<Name>` itself, and
@@ -740,15 +747,15 @@ proc writeVbaFiles*(procDef: NimNode) {.compileTime.} =
   if why.len == 0:
     why = exportNameProblem(exports[^1], module)
   if why.len > 0:
-    error("{.vbaExport.} " & why, procDef)
+    error(pragma & " " & why, procDef)
   var bas, manifest = ""
   try:
     bas = renderBas(module, exports,
       querySetting(SingleValueSetting.projectFull).extractFilename)
     manifest = renderManifest(module, exports)
   except ValueError as e:
-    error("{.vbaExport.} " & e.msg, procDef)
+    error(pragma & " " & e.msg, procDef)
   let dir = querySetting(SingleValueSetting.outDir)
-  makeDir(dir, procDef)
-  writeOut(dir & "/" & module & ".bas", bas, procDef)
-  writeOut(dir & "/" & module & ".json", manifest, procDef)
+  makeDir(dir, procDef, pragma)
+  writeOut(dir & "/" & module & ".bas", bas, procDef, pragma)
+  writeOut(dir & "/" & module & ".json", manifest, procDef, pragma)

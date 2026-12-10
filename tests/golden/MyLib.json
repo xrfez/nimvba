@@ -7,6 +7,7 @@
       "name": "addInts",
       "symbol": "addInts_0123abcd",
       "form": "function",
+      "cell": true,
       "doc": "Adds two whole numbers.",
       "params": [
         {
@@ -34,6 +35,7 @@
       "name": "scaleBy",
       "symbol": "scaleBy_0123abcd",
       "form": "function",
+      "cell": true,
       "doc": "Multiplies every number.",
       "params": [
         {
@@ -61,6 +63,7 @@
       "name": "summarize",
       "symbol": "summarize_0123abcd",
       "form": "function",
+      "cell": true,
       "doc": "Counts the numbers; the answer has its own shape.",
       "params": [
         {
@@ -81,6 +84,7 @@
       "name": "greet",
       "symbol": "greet_0123abcd",
       "form": "function",
+      "cell": false,
       "doc": "Text in, text out.\nSecond line, ends _",
       "params": [
         {
@@ -101,6 +105,7 @@
       "name": "normalizeRows",
       "symbol": "normalizeRows_0123abcd",
       "form": "sub",
+      "cell": false,
       "doc": "Rewrites the caller's variable.",
       "params": [
         {
@@ -118,6 +123,7 @@
       "name": "twice",
       "symbol": "twice_0123abcd",
       "form": "map",
+      "cell": true,
       "doc": "",
       "params": [
         {
@@ -138,6 +144,7 @@
       "name": "typed",
       "symbol": "typed_0123abcd",
       "form": "function",
+      "cell": false,
       "doc": "",
       "params": [
         {
@@ -200,6 +207,7 @@
       "name": "isIt",
       "symbol": "isIt_0123abcd",
       "form": "function",
+      "cell": false,
       "doc": "",
       "params": [],
       "result": {
@@ -212,6 +220,7 @@
       "name": "combine",
       "symbol": "combine_0123abcd",
       "form": "function",
+      "cell": false,
       "doc": "",
       "params": [
         {
@@ -253,6 +262,7 @@
       "name": "r",
       "symbol": "r_0123abcd",
       "form": "function",
+      "cell": false,
       "doc": "",
       "params": [
         {
@@ -280,6 +290,7 @@
       "name": "longNames",
       "symbol": "longNames_0123abcd",
       "form": "sub",
+      "cell": false,
       "doc": "",
       "params": [
         {

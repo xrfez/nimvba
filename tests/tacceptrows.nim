@@ -69,6 +69,9 @@ let
   excel1004 = "ERROR 1004 Microsoft Excel: Application-defined or object-defined error"
   typedText = "ERROR 20003 MyLib: normalizeRows: values: a typed array cannot hold this " &
     "value; declare the variable As Variant"
+  specialCells = @[@[err(numCode), err(numCode), err(numCode)],
+    @[err(numCode), err(numCode), err(numCode)]]
+  raised = @[@[n(453), t"VBAProject", t"Can't find DLL entry point", e()]]
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
       t("c:\\book\\ACCEPT.dll"), t"commit abc", t"first"]], bad: @[@[t"16.0",
@@ -156,8 +159,8 @@ let
       bad: @[@[t"ERROR 20003 Stale: ping: 1"]], says: "got \"ERROR 20003 Stale: ping: 1\""),
     Plant(id: "i-still", good: @[@[n(3)]], bad: @[@[t(missing.replace("Gone", "MyLib"))]],
       says: "ERROR 20001 MyLib: MyLib.dll was not found"),
-    Plant(id: "z-special", fact: true, good: @[@[n(NaN), n(Inf), n(NegInf)]],
-      bad: @[@[t(excel1004)]], says: "ERROR 1004"),
+    Plant(id: "z-special", good: specialCells,
+      bad: specialCells.changed(1, 1, n(0)), says: "row 1, column 1: got 0, want #NUM!"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
       says: "row 1, column 1: got 199999, want 200000"),
     Plant(id: "z-put", good: @[@[n(101), n(20_000_096), e()]],
@@ -174,7 +177,9 @@ let
     Plant(id: "z-close", good: @[@[t"closed"]], bad: @[@[e()]],
       says: "row 1, column 1: got Empty, want \"closed\""),
     Plant(id: "z-swap", good: @[@[t"next"]], bad: @[@[t"first"]],
-      says: "the old DLL is still bound")]
+      says: "the old DLL is still bound"),
+    Plant(id: "z-swap-first", fact: true, good: @[@[n(0), t"", t"", t"next"]],
+      bad: raised, says: "first call: ERROR 453 VBAProject: Can't find DLL entry point")]
 
 block planted_good_and_bad:
   # Check 1: one good and one bad `got` for every row, and no plant without its row.
@@ -214,12 +219,6 @@ block details:
     differs.detail
   doAssert verdict("g-special", @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
     @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
-  # The fact row never fails, whatever it got; the planted `got` shapes are
-  # an error, a table of no rows, and one cell.
-  doAssert verdict("z-special", @[], folder, 2, 0).status == "fact"
-  doAssert verdict("z-special", @[@[n(1.0)]], folder, 2, 0).status == "fact"
-  let held = verdict("z-special", @[@[n(NaN), n(Inf), n(NegInf)]], folder, 2, 0)
-  doAssert held.detail == "W1:Y1: nan, inf, -inf; row 2.00 s", held.detail
   doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
     "ok, nimvba 0.2.0"
 
@@ -325,7 +324,8 @@ block big_digest:
   doAssert digestOf("b-add", big)[3] == "no digest row named b-add"
 
 block order_and_budgets:
-  # Check 2: unique plain ids; the risky rows last, each with a budget; z-swap the very last.
+  # Check 2: unique plain ids; the risky rows last, each with a budget; z-swap the very last,
+  # after the row that swaps the DLL and makes the first call.
   var seen: seq[string]
   var risky = false
   for row in kitRows:
@@ -342,27 +342,53 @@ block order_and_budgets:
     for line in row.vba:
       doAssert line.allCharsInSet({' '..'~'}), row.id & ": not printable ASCII: " & line
   doAssert risky, "no risky row"
-  doAssert kitRows[^1].id == "z-swap", "z-swap is not last"
+  doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
+    "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 47 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
+  doAssert kitRows.len == 48 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
 
-block specials_are_a_fact:
-  # The judged row only reads X3 (`#NUM!`); the writing of NaN and infinities
-  # is the fact row z-special, a risky row before z-make, so it is saved before it runs.
-  # Putting `Accept.specials()` back into g-special (rows.nim) fails the first check; with
-  # z-special's `fact` status made `FAIL`, the planted check fails.
-  var judged, fact: Row
-  var factAt, makeAt = -1
-  for i, row in kitRows:
-    if row.id == "g-special": judged = row
-    if row.id == "z-special":
-      fact = row
-      factAt = i
-    if row.id == "z-make": makeAt = i
-  doAssert not ("specials" in judged.vba.join("; ")), judged.vba.join("; ")
-  doAssert fact.kind == rkRisky and fact.budget > 0 and fact.expect.kind == ekFact
-  doAssert factAt >= 0 and factAt < makeAt, "z-special is not before z-make"
-  doAssert "MyLib_Put work.Range(\"W1\"), Accept.specials()" in fact.vba, fact.vba.join("; ")
+block specials_are_judged:
+  # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
+  # each show `#NUM!`: a number in any of the six cells fails the row. z-special stays the
+  # first risky row, before z-make, with its budget. With z-special back to a fact row
+  # (rows.nim) the planted number is not a FAIL; with the formula line removed, the line
+  # check fails.
+  for r in 1 .. 2:
+    for c in 1 .. 3:
+      let v = verdict("z-special", specialCells.changed(r, c, n(1)), folder, 0, 0)
+      doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
+        ": got 1, want #NUM!"), v.status & " " & v.detail
+  doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
+  let row = kitRows[38]
+  doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
+  doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
+    "work.Range(\"W2\").Formula2 = \"=specials()\"",
+    "got = work.Range(\"W1:Y2\").Value2"], row.vba.join("; ")
+
+const trapped = ["On Error Resume Next", "v = Accept.version()",
+  "got = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
+  "On Error GoTo Failed"]
+  ## The only lines of a row that may trap an error: the swap's first call.
+
+block swap_is_called_twice:
+  # The row z-swap-first swaps the DLL and makes the first call trapped; its outcome is a
+  # fact: it never fails the run, whether it raised, returned the old value or was never
+  # made. The error is cleared there. The row z-swap makes the second call, which fails it
+  # when it is the old value. With the first call left out of z-swap-first (rows.nim) the
+  # line check fails; with its `fact` status made `FAIL`, the planted checks fail.
+  let row = kitRows[^2]
+  doAssert row.vba == @["Accept_Unload",
+    "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
+    "v = Empty"] & @trapped, row.vba.join("; ")
+  doAssert kitRows[^1].vba == @["got = Accept.version()"], kitRows[^1].vba.join("; ")
+  let old = verdict("z-swap", @[@[t"first"]], folder, 0, 0)
+  doAssert old.status == "FAIL" and old.detail.startsWith("the old DLL is still bound")
+  for (got, says) in {raised: "first call: ERROR 453 VBAProject: Can't find DLL entry point",
+      @[@[n(0), t"", t"", t"first"]]: "first call: \"first\"",
+      @[@[e()]]: "first call: not made",
+      @[@[t(excel1004)]]: "first call: not made: " & excel1004}:
+    let v = verdict("z-swap-first", got, folder, 0, 2)
+    doAssert v.status == "fact" and v.detail == says & "; row 0.00 s", v.status & " " & v.detail
 
 # ---------------------------------------------------------------------------
 # The rendered runner
@@ -372,7 +398,7 @@ const
   libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
   builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
-    "FileCopy", "To"]
+    "FileCopy", "To", "Err"]
   bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark"]
   forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
 
@@ -500,6 +526,34 @@ func basProblems(text: string): seq[string] =
       if cont > 24: result.add "more than 24 continuations"
     else: cont = 0
 
+func untrapped(lines: seq[string]): seq[string] =
+  ## `lines` without the three error statements of the one allowed trap, `trapped`.
+  result = lines
+  let at = lines.find(trapped[0])
+  if at >= 0 and at + trapped.len <= lines.len and lines[at ..< at + trapped.len] == trapped:
+    result = lines[0 ..< at] & @[lines[at + 1], lines[at + 2]] & lines[at + trapped.len .. ^1]
+
+func swapOrderProblem(text: string): string =
+  ## Why the first call's outcome could be lost to a hang or crash in the second call, or
+  ## "". The two calls must sit in two arms, the first's earlier, and the runner must write
+  ## each row's verdict to the table after running it and save before running a risky one.
+  var arm, first, second = 0
+  var loop: seq[string]
+  for line in text.split("\r\n"):
+    let s = line.strip
+    if s.startsWith("Case "): arm = parseInt(s["Case ".len .. ^1])
+    elif s == "v = Accept.version()": first = arm
+    elif s == "got = Accept.version()": second = arm
+    elif s in ["ThisWorkbook.Save", "RunRow i, got",
+        "table.Cells(i + 1, 2).Resize(1, 2).Value2 = pair"]:
+      loop.add s
+  if first == 0 or second == 0: "a call is missing"
+  elif first >= second: "the second call is not in a later arm than the first"
+  elif loop != @["ThisWorkbook.Save", "RunRow i, got",
+      "table.Cells(i + 1, 2).Resize(1, 2).Value2 = pair", "ThisWorkbook.Save"]:
+    "the runner does not save, run, then write each row"
+  else: ""
+
 func structureProblems(text: string): seq[string] =
   var sel, ifs, fors = 0
   for name in keywordNames(text):
@@ -521,7 +575,8 @@ func structureProblems(text: string): seq[string] =
   if sel != 0: result.add "Select Case not balanced"
   if ifs != 0: result.add "If not balanced"
   if fors != 0: result.add "For not balanced"
-  for line in bodyLines(text):
+  let body = untrapped(bodyLines(text))
+  for line in body:
     if formOf(line).len == 0:
       result.add "not an allowed statement: " & line
     let bare = stripStrings(line)
@@ -529,7 +584,7 @@ func structureProblems(text: string): seq[string] =
       if hasWord(bare, word): result.add "forbidden " & word & " in " & line
   let decls = declarations(text)
   var used: seq[string]
-  for line in bodyLines(text):
+  for line in body:
     for name in variablesOf(line):
       if name notin used: used.add name
   for name in used:
@@ -548,6 +603,23 @@ func goldenDiff(text, want: string): string =
     let b = if i < lines.len: lines[i] else: "<end>"
     if a != b: return "line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
   "differs in line ends"
+
+block first_outcome_is_on_the_sheet_before_the_second_call:
+  # With both calls back in one row, or the rows in the other order (rows.nim), the first
+  # assertion fails.
+  let text = renderRunner(kitRows)
+  doAssert swapOrderProblem(text) == "", swapOrderProblem(text)
+  var joined = kitRows
+  joined[^2].vba.add "got = Accept.version()"
+  joined[^1].vba = @["got = Empty"]
+  doAssert swapOrderProblem(renderRunner(joined)) ==
+    "the second call is not in a later arm than the first"
+  var reversed = kitRows
+  swap(reversed[^2], reversed[^1])
+  doAssert swapOrderProblem(renderRunner(reversed)) ==
+    "the second call is not in a later arm than the first"
+  doAssert swapOrderProblem(text.replace("            ThisWorkbook.Save\r\n", "")) ==
+    "the runner does not save, run, then write each row"
 
 block runner:
   # Checks 3, 4 and 5. A planted defect must be rejected, so removing the guard fails here.
@@ -575,6 +647,9 @@ block runner:
   doAssert "not an allowed statement" in structureProblems(bare).join("; ")
   let swallowed = text.replace("got = MyLib.addInts(3, 4)", "On Error Resume Next")
   doAssert "forbidden On Error" in structureProblems(swallowed).join("; ")
+  # A trap that does not end with the handler restored is not the allowed one.
+  let open = text.replace("            On Error GoTo Failed\r\n", "")
+  doAssert "forbidden On Error" in structureProblems(open).join("; ")
   let extra = text.replace("got = MyLib.addInts(3, 4)", "extra = 1")
   doAssert "extra declared 0 times" in structureProblems(extra).join("; ")
   # A declared name VBA reserves, here a local of the runner. Saw fail first: without the
