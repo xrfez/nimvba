@@ -40,8 +40,10 @@
 ## `nimvbacheck/variantjson`). A missing trailing argument takes the parameter's `default`,
 ## the VBA literal the generator writes (`""` for none, `2`, `0.5`, `True`/`False`,
 ## `"text"` with doubled quotes). `""` is required and is refused before the DLL is loaded.
-## `@<file>` reads that array from a UTF-8 file (Wine mangles non-ASCII arguments unless
-## the locale is UTF-8, and a long array may not fit on the command line). A lone surrogate
+## `@<file>` reads that array from a file. The file and the command-line JSON are refused,
+## exit 2, before any call, when a byte is not valid UTF-8 (RFC 3629); the message names
+## that byte's offset. Wine mangles non-ASCII arguments unless the locale is UTF-8, and a
+## long array may not fit on the command line. A lone surrogate
 ## escape (`"\ud800"`) is refused as not JSON. Loading a DLL runs its start code: check only
 ## a DLL you trust. `call` calls the stub through `DispCallFunc` with a `VARIANT *result`
 ## and prints `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each
@@ -76,9 +78,8 @@
 ## read, or a Nim exception in the tool.
 
 import std/[json, options, os, strutils, widestrs]
-from std/unicode import validateUtf8
 import winim/inc/[objbase, windef, winbase, winerror]
-import nimvbacheck/[child, manifest, pe, variantjson, vbamodule]
+import nimvbacheck/[child, manifest, pe, utf8, variantjson, vbamodule]
 
 const
   defaultSeconds = 60       ## the `--timeout` default
@@ -211,15 +212,20 @@ proc readText(path, what: string): string =
       getCurrentExceptionMsg().strip & ")")
 
 proc argumentText(arg: string): string =
-  ## The JSON array: `arg` itself, or the UTF-8 file named by a leading `@`.
+  ## The JSON array: `arg` itself, or the file named by a leading `@`.
+  ## Either is refused, before it is parsed, when a byte is not RFC 3629 UTF-8.
+  proc refuse(where, text: string) =
+    let at = invalidUtf8At(text)
+    if at >= 0:
+      usage(where & " is not valid UTF-8 at byte " & $at)
   if arg.len > 0 and arg[0] == '@':
     if arg.len == 1:
       usage("@ needs a file name")
     let path = arg[1 .. ^1]
     result = readText(path, "arguments")
-    if validateUtf8(result) >= 0:
-      usage(path & " is not valid UTF-8")
+    refuse(path, result)
   else:
+    refuse("the arguments", arg)
     result = arg
 
 proc readManifest(path: string): Manifest =

@@ -193,8 +193,10 @@ also holds every process the DLL starts (Wine starts its debugger after an unhan
 exception, whatever the error mode): each one started during a command ends when the tool
 exits, and so cannot keep the temporary files or the tool's output open.
 `SetErrorMode(SEM_NOGPFAULTERRORBOX)` is inherited so Windows shows no dialog. `call` takes
-`@<file>` (a UTF-8 JSON array) when the command line would mangle non-ASCII or is too
-short. Loading the DLL runs its start code: check only a DLL you trust.
+`@<file>` (a JSON array) when the command line would mangle non-ASCII or is too short.
+The file and the command-line text are refused, before any call, when a byte is not valid
+UTF-8 (RFC 3629); the message names that byte's offset. Loading the DLL runs its start
+code: check only a DLL you trust.
 `tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
 `Declare` statements (each parameter and the return type), `Attribute VB_Name` and the

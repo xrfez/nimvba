@@ -325,10 +325,12 @@ check only a DLL you trust. It then reads `MyLib.json` beside the DLL
 when `GetProcAddress` does not find its `symbol`. A forwarded symbol is `ok`: a VBA
 `Declare` follows it the same way.
 
-`call <export> '<JSON array>'` (or `call <export> @<file>`, a UTF-8 file holding that
+`call <export> '<JSON array>'` (or `call <export> @<file>`, a file holding that
 array) calls the export's stub in the DLL through
 `DispCallFunc`, without a per-DLL host, and prints `{"status":0,"result":"héllo, Jörg"}`
-or `{"status":2,"error":"greet: name is empty"}`. Non-ASCII on the command line needs
+or `{"status":2,"error":"greet: name is empty"}`. Bytes that are not valid UTF-8 (RFC 3629),
+in the file or on the command line, are refused before the call, exit 2, and the message
+names the byte offset. Non-ASCII on the command line needs
 a UTF-8 locale under Wine (`LANG=C` mangles it before the tool sees it); otherwise pass
 the array as `@<file>`. A long array belongs in `@<file>` too: the command line is
 short. The arguments are converted by the
@@ -473,7 +475,7 @@ The tests cover:
 - `tcell`: standalone worksheet cell values.
 - `tpublic`: what `import nimvba` shows an author, and what it keeps to the library.
 - `tdeps`: the dependency checker.
-- `tutf8`: the UTF-8 replacement in what `nimvbacheck` reports as `output`.
+- `tutf8`: the UTF-8 replacement in reported `output`, and the byte offset of text that is not RFC 3629.
 - `tretry`: retrying a child start only on error 1359, at most three times.
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.

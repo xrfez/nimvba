@@ -37,7 +37,10 @@
 ## `nvc*` files, and the suspended cmd.exe that `spawns` starts holds the test's pipe
 ## open, so the test hangs there. With a `validateUtf8` loop as the replacement, a stub that writes
 ## `ok\xff\xfe\x80 mid\xed\xa0\x80 end` does not report `ok??? mid??? end`, and the
-## tool's output is not UTF-8.
+## tool's output is not UTF-8. Without the strict walk on argument text, an `@file` of
+## `\xE0\x81\x81`, `\xED\xA0\x80` or `\xF4\x90\x80\x80` reaches the stub and returns
+## status 0. Wine converts the command line, so those bytes are tested as `@file`; the
+## same walk checks the command-line text.
 import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
 from winim/inc/windef import DWORD, FALSE, LPCCH, PROCESS_TERMINATE,
   SYNCHRONIZE
@@ -251,7 +254,20 @@ proc main() =
     run(dll, "call", "greet", "@" & (work / "no-args.json")).expectError(2, "cannot read")
     let badUtf = work / "bad-utf8.json"
     writeFile(badUtf, "[\"a\xffb\"]")
-    run(dll, "call", "greet", "@" & badUtf).expectError(2, "valid UTF-8")
+    run(dll, "call", "greet", "@" & badUtf).expectError(2, "valid UTF-8", "byte 3")
+    # validateUtf8 accepts these; the strict walk refuses them before the call.
+    let overlong = work / "overlong.json"
+    writeFile(overlong, "[\"" & "\xE0\x81\x81" & "\"]")
+    run(dll, "call", "greet", "@" & overlong).expectError(2,
+      overlong & " is not valid UTF-8 at byte 2")
+    let surrogate = work / "surrogate.json"
+    writeFile(surrogate, "[\"" & "\xED\xA0\x80" & "\"]")
+    run(dll, "call", "echoCell", "@" & surrogate).expectError(2,
+      surrogate & " is not valid UTF-8 at byte 2")
+    let past = work / "past.json"
+    writeFile(past, "[\"" & "\xF4\x90\x80\x80" & "\"]")
+    run(dll, "call", "echoCell", "@" & past).expectError(2,
+      past & " is not valid UTF-8 at byte 2")
     call("greet", """["Jörg 😀"]""").expectResult("\"héllo, Jörg 😀\"")
     call("addInts", "[2, 3]").expectResult("5")
     call("mix", "[-2, 200, 1.5, 9000000000, 0.25]").expectResult("9000000199.75")

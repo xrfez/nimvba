@@ -32,6 +32,17 @@ func sequenceLen(s: string; i: int): int =
     if s[k] notin '\x80'..'\xBF':
       return 0
 
+func invalidUtf8At*(s: string): int =
+  ## The index of the first byte that is not part of a well-formed UTF-8 sequence, or -1
+  ## when every byte is (RFC 3629).
+  var i = 0
+  while i < s.len:
+    let n = sequenceLen(s, i)
+    if n == 0:
+      return i
+    i += n
+  -1
+
 proc replaceInvalidUtf8*(s: var string) =
   ## Replaces with `?` each byte of `s` that is not part of a well-formed UTF-8 sequence.
   var i = 0
