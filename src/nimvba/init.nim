@@ -1,8 +1,11 @@
 ## nimvba/init — boilerplate for initialising the Nim runtime inside a DLL.
 ##
-## Every DLL built with nimvba **must** call ``nimvbaInit()`` once from VBA
-## before invoking any other exported function.  Call ``nimvbaDeinit()`` when
-## the workbook closes to release COM resources and the Nim GC.
+## Every DLL built with nimvba **must** call ``nimvbaInit()`` from VBA before
+## invoking any other exported function.  The first call runs the Nim runtime
+## initialisation; a repeat call returns without doing anything and keeps the
+## library's state, so a workbook may call it again after it is reopened or VBA
+## is reset while Excel keeps the DLL loaded.  Call ``nimvbaDeinit()`` when the
+## workbook closes to release COM resources and the Nim GC.
 ##
 ## Usage in your DLL source::
 ##
@@ -38,14 +41,25 @@ template nimvbaSetup*() =
   ## Place this at the top level of your DLL source file, before any
   ## ``{.vbaExport.}`` procs.
 
+  # A constant initialiser is static C data, so NimMain never resets the flag;
+  # tests/tinit.nim checks this with a direct NimMain call.
+  var started = false
+
   proc nimvbaInit*() {.exportc, dynlib, stdcall.} =
     ## Initialise the Nim runtime and COM subsystem.
-    ## Call once from VBA before any other Nim function.
-    NimMain()
+    ## Call from VBA before any other Nim function.  Only the first call
+    ## initialises; a repeat call, including one after ``nimvbaDeinit``, returns
+    ## at once and keeps the library's state.  Not thread-safe: call it from
+    ## Excel's main thread, which makes every VBA call into the DLL.
+    if not started:
+      NimMain()
+      started = true
 
   proc nimvbaDeinit*() {.exportc, dynlib, stdcall.} =
     ## Release COM resources and Nim GC memory.
-    ## Call from ``Workbook_BeforeClose``.
+    ## Call from ``Workbook_BeforeClose``.  The runtime stays initialised:
+    ## exported functions keep working, and a later ``nimvbaInit`` does not
+    ## initialise it again.
     when defined(windows):
       COM_FullRelease()
     GC_fullCollect()

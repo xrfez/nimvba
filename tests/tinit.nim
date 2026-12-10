@@ -1,8 +1,8 @@
 ## Repeat-call test for the `nimvbaInit` and `nimvbaDeinit` exports of `nimvbaSetup`, on a
 ## shared library built here that keeps a module-level table filled through an export.
-## Calling NimMain on every `nimvbaInit` empties the table on the second call. Dropping
-## `{.noinit.}` from the started flag lets a direct NimMain reset it, so the next
-## `nimvbaInit` runs NimMain again.
+## Calling NimMain on every `nimvbaInit` empties the table on the second call. A started
+## flag that module initialisation resets (a top-level `started = false` after its
+## declaration) lets a direct NimMain clear it, so the next `nimvbaInit` runs NimMain again.
 
 import std/[assertions, dynlib, os, osproc, strutils]
 
