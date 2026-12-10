@@ -94,6 +94,8 @@ calls them.
   an export or parameter that is a VBA keyword, a cell reference (`XFD1048576` is the last
   cell; `XFE1` and `A1048577` are not), a name the module generates or one VBA reads as
   equal to another. A parameter may still be `left`: that name is refused only as an export.
+  The keywords are the words Excel for Microsoft 365 (64-bit) rejected as a variable,
+  parameter and procedure name in December 2026, plus every name beginning `VB_`.
 
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit

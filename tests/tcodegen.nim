@@ -20,6 +20,7 @@ import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
+from nimvba/vbanames {.all.} import Keywords
 import vbakeywords
 from ../tools/nimvbacheck/vbamodule import Call, Signature, Token, TokenKind, calls, publicProcs,
   tokens
@@ -884,7 +885,7 @@ block cell_references_keywords_and_module_names:
       "name", "text", "c"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
   doAssert exportNameProblem(anExport("ABC1", @[]), "MyLib").len > 0
-  for module in ["", "1lib", "my-lib", "my.lib", "Double", repeat('m', 32)]:
+  for module in ["", "1lib", "my-lib", "my.lib", "Double", "VB_Kit", repeat('m', 32)]:
     doAssert moduleNameProblem(module).len > 0, module
   doAssert moduleNameProblem("m" & repeat('y', 30)) == ""
 
@@ -963,6 +964,37 @@ block base_names_a_proc_and_a_parameter:
     let bas = readFile(dir / "Kit.bas")
     doAssert declaration in bas, name & ":\n" & bas
   removeDir(dir)
+
+block keyword_list_is_the_proven_words:
+  # What Excel for Microsoft 365 (64-bit) rejected as a variable, parameter and procedure
+  # name in December 2026, less `vb_name`: a change to the list or to this copy fails.
+  # Saw fail first: without `lineinput` in `vbanames.Keywords` on the count, and without the
+  # `vb_` rule of `isVbaKeyword` on `VB_Name`.
+  const proven = [
+    "abs", "addressof", "and", "any", "array", "as", "attribute", "boolean", "byref",
+    "byte", "byval", "call", "case", "cbool", "cbyte", "ccur", "cdate", "cdbl", "cdec",
+    "cdecl", "cint", "circle", "clng", "clnglng", "clngptr", "close", "const", "csng",
+    "cstr", "currency", "cvar", "cverr", "date", "debug", "decimal", "declare", "defbool",
+    "defbyte", "defcur", "defdate", "defdbl", "defdec", "defint", "deflng", "deflnglng",
+    "deflngptr", "defobj", "defsng", "defstr", "defvar", "dim", "do", "doevents",
+    "double", "each", "else", "elseif", "empty", "end", "endif", "enum", "eqv", "erase",
+    "event", "exit", "false", "fix", "for", "friend", "function", "get", "global",
+    "gosub", "goto", "if", "imp", "implements", "in", "input", "inputb", "int", "integer",
+    "is", "lbound", "len", "lenb", "let", "like", "lineinput", "local", "lock", "long",
+    "longlong", "longptr", "loop", "lset", "me", "mod", "new", "next", "not", "nothing",
+    "null", "on", "open", "option", "optional", "or", "paramarray", "preserve", "print",
+    "private", "pset", "public", "put", "raiseevent", "redim", "rem", "resume", "return",
+    "rset", "scale", "seek", "select", "set", "sgn", "shared", "single", "spc", "static",
+    "stop", "string", "sub", "tab", "then", "to", "true", "type", "typeof", "ubound",
+    "unlock", "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
+  doAssert Keywords.len == 149, $Keywords.len
+  doAssert @Keywords == @proven
+  for name in proven:
+    doAssert isVbaKeyword(name) and isVbaKeyword(name.toUpperAscii), name
+  for name in ["VB_Name", "vb_name", "Vb_Description", "vb_", "vb_anything"]:
+    doAssert isVbaKeyword(name), name
+  for name in ["vb", "vbName", "avb_name"]:
+    doAssert not isVbaKeyword(name), name
 
 block accepted_words_name_a_proc_and_a_parameter:
   # The words Excel takes as identifiers, each as a proc name and as a parameter name.

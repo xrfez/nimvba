@@ -11,7 +11,8 @@ const
   MaxName = 250      ## VBA's limit is 255; `nvs_` and `nvc_` prefix an export's name
 
   # What Excel for Microsoft 365 (64-bit) rejected as a variable, parameter and procedure
-  # name in December 2026. A word it accepted there is not reserved.
+  # name in December 2026. A word it accepted there is not reserved. `vb_name` is covered
+  # by the `vb_` rule of `isVbaKeyword`.
   Keywords = [
     "abs", "addressof", "and", "any", "array", "as", "attribute", "boolean", "byref",
     "byte", "byval", "call", "case", "cbool", "cbyte", "ccur", "cdate", "cdbl", "cdec",
@@ -22,13 +23,13 @@ const
     "double", "each", "else", "elseif", "empty", "end", "endif", "enum", "eqv", "erase",
     "event", "exit", "false", "fix", "for", "friend", "function", "get", "global",
     "gosub", "goto", "if", "imp", "implements", "in", "input", "inputb", "int", "integer",
-    "is", "lbound", "len", "lenb", "let", "like", "local", "lock", "long", "longlong",
-    "longptr", "loop", "lset", "me", "mod", "new", "next", "not", "nothing", "null", "on",
-    "open", "option", "optional", "or", "paramarray", "preserve", "print", "private",
-    "pset", "public", "put", "raiseevent", "redim", "rem", "resume", "return", "rset",
-    "scale", "seek", "select", "set", "sgn", "shared", "single", "spc", "static", "stop",
-    "string", "sub", "tab", "then", "to", "true", "type", "typeof", "ubound", "unlock",
-    "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
+    "is", "lbound", "len", "lenb", "let", "like", "lineinput", "local", "lock", "long",
+    "longlong", "longptr", "loop", "lset", "me", "mod", "new", "next", "not", "nothing",
+    "null", "on", "open", "option", "optional", "or", "paramarray", "preserve", "print",
+    "private", "pset", "public", "put", "raiseevent", "redim", "rem", "resume", "return",
+    "rset", "scale", "seek", "select", "set", "sgn", "shared", "single", "spc", "static",
+    "stop", "string", "sub", "tab", "then", "to", "true", "type", "typeof", "ubound",
+    "unlock", "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
 
   # Used inside a wrapper, where a parameter of the same name would hide them.
   WrapperNames = ["bind", "err", "fail", "isobject", "needsvariable", "rangevalues",
@@ -52,8 +53,11 @@ func columnNumber(column: string): int =
     result = result * 26 + (ord(c) - ord('A') + 1)
 
 func isVbaKeyword*(name: string): bool =
-  ## Whether `name`, in any letter case, is reserved as a VBA name by this library.
-  name.toLowerAscii in Keywords
+  ## Whether `name`, in any letter case, is reserved as a VBA name by this library: a word
+  ## that Excel for Microsoft 365 (64-bit) rejected as an identifier in December 2026, or a
+  ## name beginning `VB_`, as VBA's attribute names do.
+  let lower = name.toLowerAscii
+  lower in Keywords or lower.startsWith("vb_")
 
 func isCellReference(s: string): bool =
   ## Whether Excel reads `s` as a cell: column 1 to 16384 and row 1 to 1048576, or `R1C1`

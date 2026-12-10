@@ -26,6 +26,8 @@
 ## name, `keywordName.nim` and `cellName.nim` compiled.
 ## Saw fail first: with `local` not in `vbanames.Keywords`, `localName.nim` and
 ## `localParam.nim` compiled.
+## Saw fail first: without `lineinput` in the list `lineInputName.nim` compiled, and without
+## the `vb_` rule the three `attribute*.nim` fixtures did.
 ## Saw fail first: with a checks guard on the built-in exports (src/nimvba/builtins.nim),
 ## the checks-off fixture `mapChecks.nim` got that module's error first. `nim check` goes
 ## on after an error, so the fixture's own line was in the output too and the case passed;
@@ -225,6 +227,18 @@ proc main() =
     Case(name: "localParam", line: 3, flags: "--app:lib",
       source: "proc total(LOCAL: int32) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} parameter 'LOCAL' is a VBA keyword; rename it"),
+    Case(name: "lineInputName", line: 3, flags: "--app:lib",
+      source: "proc LineInput(a: int32) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} 'LineInput' is a VBA keyword; rename the proc"),
+    Case(name: "attributeName", line: 3, flags: "--app:lib",
+      source: "proc VB_Name(a: int32) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} 'VB_Name' is a VBA keyword; rename the proc"),
+    Case(name: "attributeParam", line: 3, flags: "--app:lib",
+      source: "proc total(vb_Other: int32) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} parameter 'vb_Other' is a VBA keyword; rename it"),
+    Case(name: "attributeMap", line: 4, flags: "--app:lib",
+      source: "import nimvba/cell\nproc VB_Twice(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "'VB_Twice' is a VBA keyword; rename the proc"),
     Case(name: "cellName", line: 3, flags: "--app:lib",
       source: "proc total(b2: int32) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} parameter 'b2' is a cell reference in Excel; rename it"),
