@@ -7,7 +7,8 @@
 ## path check, folder & DllName, the WorkbookDllPath call, LoadLibraryExW of
 ## dllPath, both GetModuleHandle compares, the bind Err.Raise, the
 ## RefuseOtherCopies call, the module compare, and the other-folder quit
-## message; put Exit Sub first in RefuseOtherCopies; commented out nimvbaInit;
+## message; made the other-folder Err.Raise a Debug.Print; put Exit Sub first in
+## RefuseOtherCopies; commented out nimvbaInit;
 ## moved nimvbaInit below nimAdd; put Static nimInitialized back in code.
 
 import std/[assertions, os, strutils]
@@ -99,8 +100,11 @@ block otherFolder:
   let body = sliceProc(code, "Private Sub RefuseOtherCopies(", "End Sub")
   let compareAt = body.find("If modules(index) <> expected Then")
   doAssert compareAt >= 0, "other-folder refusal does not compare loaded modules"
-  let raiseAt = body.find("Quit Excel completely, then reopen this workbook.", compareAt)
-  doAssert raiseAt >= 0, "other-folder refusal does not tell the user to quit Excel"
+  let raiseAt = body.find(
+    "Err.Raise DemoError, , DllName & \" is already loaded from\"", compareAt)
+  doAssert raiseAt >= 0, "other-folder refusal is not raised after the module comparison"
+  let messageAt = body.find("Quit Excel completely, then reopen this workbook.", raiseAt)
+  doAssert messageAt >= 0, "other-folder refusal does not tell the user to quit Excel"
   let exitAt = body.find("Exit Sub")
   doAssert exitAt < 0 or exitAt > raiseAt,
     "other-folder refusal returns before it reports the other folder"
