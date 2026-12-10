@@ -258,6 +258,19 @@ block texts_are_values:
   doAssert not writesFormulaIntoS(textRow.vba), textRow.vba.join("; ")
   doAssert writesFormulaIntoS(@["work.Range(\"S1\").Formula2 = \"=texts()\""])
 
+block template_adds_the_sheet:
+  # Review item 2: on the fallback path a new workbook has one sheet, so the runner adds the
+  # second before it binds `work`; `work` is `As Object`, so a property an older Excel lacks
+  # fails one row, not the compile. Removing the add (kit.nim) fails the order check; putting
+  # back `As Worksheet` fails the declaration check.
+  let text = renderRunner(kitRows)
+  let add = text.find("If ThisWorkbook.Worksheets.Count < 2 Then\r\n" &
+    "        ThisWorkbook.Worksheets.Add After:=ThisWorkbook.Worksheets(1)\r\n    End If\r\n")
+  let setWork = text.find("Set work = ThisWorkbook.Worksheets(2)")
+  doAssert add >= 0 and setWork > add, "the second sheet is not added before work is bound"
+  doAssert "Private work As Object\r\n" in text
+  doAssert "Private work As Worksheet" notin text
+
 block big_digest:
   # The 200,000 x 96 table: corners as literals, then one planted wrong cell.
   doAssert bigValue(1, 1) == 101 and bigValue(200_000, 96) == 20_000_096
