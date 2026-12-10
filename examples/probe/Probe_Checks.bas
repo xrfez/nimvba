@@ -802,6 +802,20 @@ Boom:
     SwapProbe = False
 End Function
 
+' True only when a call returned 0 and its result is the text pong-next. A result that is not
+' text (Empty after a stale jump, an array) is False, never a type mismatch.
+Private Function ReturnedPongNext(ByVal status As Long, ByVal slot As Variant) As Boolean
+    If status <> 0 Then Exit Function
+    If TypeName(slot) <> "String" Then Exit Function
+    ReturnedPongNext = (CStr(slot) = "pong-next")
+End Function
+
+' What a call that did not return pong-next gave: its status, its type and any text.
+Private Function PingDetail(ByVal status As Long, ByVal slot As Variant) As String
+    PingDetail = "status=" & CStr(status) & "; TypeName=" & TypeName(slot)
+    If TypeName(slot) = "String" Then PingDetail = PingDetail & "; text=" & CStr(slot)
+End Function
+
 ' Load by absolute path, save the two about-to-call rows, then call.
 Private Sub ReloadAndCall(ByVal base As LongPtr)
     Dim handle As LongPtr
@@ -831,16 +845,26 @@ Private Sub ReloadAndCall(ByVal base As LongPtr)
         Exit Sub
     End If
     On Error GoTo FreshBoom
+    slot = Empty
     status = probePingFresh(slot)
-    detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
-        " (pong-next is the swapped file, pong the old one)"
-    Note "J call-fresh", "ok", detail
+    If ReturnedPongNext(status, slot) Then
+        detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
+            " (pong-next is the swapped file, pong the old one)"
+        Note "J call-fresh", "ok", detail
+    Else
+        Note "J call-fresh", "stale or wrong", PingDetail(status, slot)
+    End If
     SaveWorkbook
     On Error GoTo CachedBoom
+    slot = Empty
     status = probePing(slot)
-    detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
-        " (pong-next is the swapped file, pong the old one)"
-    Note "J call-cached", "ok", detail
+    If ReturnedPongNext(status, slot) Then
+        detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
+            " (pong-next is the swapped file, pong the old one)"
+        Note "J call-cached", "ok", detail
+    Else
+        Note "J call-cached", "stale or wrong", PingDetail(status, slot)
+    End If
     SaveWorkbook
     Exit Sub
 ReloadBoom:
@@ -853,10 +877,15 @@ FreshBoom:
     Resume CallCached
 CallCached:
     On Error GoTo CachedBoom
+    slot = Empty
     status = probePing(slot)
-    detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
-        " (pong-next is the swapped file, pong the old one)"
-    Note "J call-cached", "ok", detail
+    If ReturnedPongNext(status, slot) Then
+        detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
+            " (pong-next is the swapped file, pong the old one)"
+        Note "J call-cached", "ok", detail
+    Else
+        Note "J call-cached", "stale or wrong", PingDetail(status, slot)
+    End If
     SaveWorkbook
     Exit Sub
 CachedBoom:

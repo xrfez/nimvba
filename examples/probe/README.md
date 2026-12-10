@@ -43,7 +43,8 @@ Leave the workbook alone until it finishes.
   here, the call ended Excel". If Excel closes, open the `.xlsm` again and copy
   the table. A row that still says that is the call that ended Excel. If both
   still say it, the first of those calls ended Excel. Rows that read `NOT RUN`
-  were not reached.
+  were not reached. A call that returns something other than `pong-next` reads
+  `stale or wrong`, and its detail gives the status and the type of the result.
 
 ## Send the table
 

@@ -289,6 +289,87 @@ def j_problems(text):
     return problems
 
 
+def reset_problems(text):
+    """Group J clears the result before each call and writes ok only for a pong-next result.
+
+    A stale jump returns with the slot the last call left, so a call that is not preceded by
+    `slot = Empty` can read as a success.
+    """
+    problems = []
+    body = re.search(r"^Private Sub ReloadAndCall\b.*?^End Sub", text, re.S | re.M)
+    if body is None:
+        return ["ReloadAndCall is missing"]
+    raw = [line.strip() for line in body.group(0).splitlines()]
+    lower = [line.lower() for line in raw]
+    for i, line in enumerate(lower):
+        if line in ("status = probepingfresh(slot)", "status = probeping(slot)"):
+            # guard: reset. The call must come straight after slot = Empty.
+            if i == 0 or lower[i - 1] != "slot = empty":
+                problems.append(f"{raw[i]} is not preceded by slot = Empty")
+    for row in ("J call-fresh", "J call-cached"):
+        oks = [i for i, line in enumerate(lower) if line.startswith(f'note "{row.lower()}", "ok"')]
+        if not oks:
+            problems.append(f"{row} never writes ok")
+        for i in oks:
+            prior = [line for line in lower[:i] if line.startswith("if ")]
+            # guard: ok-conditional. ok is written only inside the pong-next test.
+            if not prior or prior[-1] != "if returnedpongnext(status, slot) then":
+                problems.append(f"{row} ok is not conditional on ReturnedPongNext")
+    helper = re.search(r"^Private Function ReturnedPongNext\b.*?^End Function", text,
+                       re.S | re.M)
+    if helper is None:
+        problems.append("ReturnedPongNext is missing")
+    else:
+        code = helper.group(0).lower()
+        for need in ("status <> 0", 'typename(slot) <> "string"', '"pong-next"'):
+            # guard: status-zero, text-only and pong-next. ok needs all three to hold.
+            if need not in code:
+                problems.append(f"ReturnedPongNext does not test {need}")
+    return problems
+
+
+# Group J as the fixed module writes it, cut to the parts the check reads.
+J_SUB = (
+    'Private Function ReturnedPongNext(ByVal status As Long, ByVal slot As Variant) As Boolean\n'
+    '    If status <> 0 Then Exit Function\n'
+    '    If TypeName(slot) <> "String" Then Exit Function\n'
+    '    ReturnedPongNext = (CStr(slot) = "pong-next")\n'
+    'End Function\n'
+    'Private Sub ReloadAndCall(ByVal base As LongPtr)\n'
+    '    Dim slot As Variant\n'
+    '    Dim status As Long\n'
+    '    On Error GoTo FreshBoom\n'
+    '    slot = Empty\n'
+    '    status = probePingFresh(slot)\n'
+    '    If ReturnedPongNext(status, slot) Then\n'
+    '        Note "J call-fresh", "ok", "pong-next"\n'
+    '    Else\n'
+    '        Note "J call-fresh", "stale or wrong", PingDetail(status, slot)\n'
+    '    End If\n'
+    '    SaveWorkbook\n'
+    '    On Error GoTo CachedBoom\n'
+    '    slot = Empty\n'
+    '    status = probePing(slot)\n'
+    '    If ReturnedPongNext(status, slot) Then\n'
+    '        Note "J call-cached", "ok", "pong-next"\n'
+    '    Else\n'
+    '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
+    '    End If\n'
+    '    Exit Sub\n'
+    'CallCached:\n'
+    '    On Error GoTo CachedBoom\n'
+    '    slot = Empty\n'
+    '    status = probePing(slot)\n'
+    '    If ReturnedPongNext(status, slot) Then\n'
+    '        Note "J call-cached", "ok", "pong-next"\n'
+    '    Else\n'
+    '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
+    '    End If\n'
+    'CachedBoom:\n'
+    'End Sub\n'
+)
+
+
 J_OK = (
     'Function probePingFresh Lib "NimProbe.dll" Alias "probePing"\n'
     'Note "J unload", "ok", ""\n'
@@ -363,6 +444,29 @@ PLANTED = [
     (j_problems, J_OK.replace(
         "about to call; if this is still here, the call ended Excel", "calling", 1),
      "J call-fresh is not saved as an about-to-call row"),
+    (reset_problems, J_SUB.replace("    slot = Empty\n    status = probePingFresh(slot)",
+                                   "    status = probePingFresh(slot)"),
+     "status = probePingFresh(slot) is not preceded by slot = Empty"),
+    (reset_problems, J_SUB.replace("SaveWorkbook\n    On Error GoTo CachedBoom\n    slot = Empty\n",
+                                   "SaveWorkbook\n    On Error GoTo CachedBoom\n"),
+     "status = probePing(slot) is not preceded by slot = Empty"),
+    (reset_problems, J_SUB.replace(
+        '    If ReturnedPongNext(status, slot) Then\n        Note "J call-fresh", "ok", "pong-next"\n'
+        '    Else\n        Note "J call-fresh", "stale or wrong", PingDetail(status, slot)\n    End If',
+        '    Note "J call-fresh", "ok", "pong-next"'),
+     "J call-fresh ok is not conditional"),
+    (reset_problems, J_SUB.replace("    If status <> 0 Then Exit Function\n", ""),
+     "ReturnedPongNext does not test status <> 0"),
+    (reset_problems, J_SUB.replace("Private Function ReturnedPongNext", "Private Function Other"),
+     "ReturnedPongNext is missing"),
+    (reset_problems, J_SUB.replace('Note "J call-fresh", "ok", "pong-next"',
+                                   'Note "J call-fresh", "stale or wrong", "x"'),
+     "J call-fresh never writes ok"),
+    (reset_problems, J_SUB.replace('    If TypeName(slot) <> "String" Then Exit Function\n', ""),
+     'ReturnedPongNext does not test typename(slot) <> "string"'),
+    (reset_problems, J_SUB.replace('    ReturnedPongNext = (CStr(slot) = "pong-next")\n',
+                                   '    ReturnedPongNext = (CStr(slot) <> "")\n'),
+     'ReturnedPongNext does not test "pong-next"'),
 ]
 
 
@@ -371,6 +475,8 @@ def self_test():
         got = check(snippet)
         if not any(want in problem for problem in got):
             fail(f"self-test: {check.__name__} did not report '{want}', got {got}")
+    for problem in reset_problems(J_SUB):
+        fail(f"self-test: the fixed group J reported {problem}")
 
 
 def nim_exports(text):
@@ -503,7 +609,7 @@ def main():
     if "Public Sub RunProbes(" not in text:
         fail("Public Sub RunProbes is missing")
     for check in (name_problems, handler_problems, strptr_problems, row_problems,
-                  active_problems, fact_problems, j_problems):
+                  active_problems, fact_problems, j_problems, reset_problems):
         for problem in check(text):
             fail(problem)
     if not NIM.is_file() or not DLL.is_file():
