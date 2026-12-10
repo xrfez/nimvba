@@ -6,8 +6,11 @@
 ## `got` that differs only in a value was judged `ok`; with z-make moved before i-still,
 ## `risky_last` failed. With the column-3 compare removed, f-text's bad plant was judged
 ## `ok`; with the `#NUM!` compare removed, g-special's was; with the prefix compare removed,
-## h-selfcheck's was.
-import std/[assertions, os, strutils]
+## h-selfcheck's was. With `r`, `specials` or `MyLib.addInts` marked `{.vbaExport.}`, or
+## `sample` marked `{.vbaFormula.}`, `rows_and_cell_marks_agree` failed; so did it with
+## `c-greet` taken off the refusal list. With `c-greet` expecting greet's text, its planted
+## bad `got` was judged `ok`; with `b-greet`'s call renamed, no row called `greet` from VBA.
+import std/[assertions, json, os, osproc, strutils]
 import nimvba
 import ../examples/acceptance/kit
 import ../examples/acceptance/rows
@@ -71,6 +74,7 @@ let
     "value; declare the variable As Variant"
   specialCells = @[@[err(numCode), err(numCode), err(numCode)],
     @[err(numCode), err(numCode), err(numCode)]]
+  failed = @[@[t"ERROR 13 VBAProject: Type mismatch"]]
   raised = @[@[n(453), t"VBAProject", t"Can't find DLL entry point", e()]]
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
@@ -101,10 +105,8 @@ let
     Plant(id: "c-scale", good: times3, bad: times3[0 .. 8], says: "shape: got 9 x 4, want 10 x 4"),
     Plant(id: "c-summarize", good: summary, bad: summary[0 .. 0],
       says: "shape: got 1 x 2, want 2 x 2"),
-    Plant(id: "c-greet", good: @[@[t"hello, Jörg"]], bad: @[@[t"hello, J"]],
-      says: "row 1, column 1: got \"hello, J\", want \"hello, Jörg\""),
-    Plant(id: "c-greet-empty", good: @[@[err(valueCode)]], bad: @[@[t"hello, "]],
-      says: "row 1, column 1: got \"hello, \", want #VALUE!"),
+    Plant(id: "c-greet", good: @[@[err(valueCode)]], bad: @[@[t"hello, Jörg"]],
+      says: "row 1, column 1: got \"hello, Jörg\", want #VALUE!"),
     Plant(id: "c-twice", good: times2, bad: @[@[e()]], says: "shape: got 1 x 1, want 10 x 4"),
     Plant(id: "c-r", good: @[@[n(2)]], bad: @[@[err(nameCode)]],
       says: "row 1, column 1: got #NAME?, want 2"),
@@ -159,6 +161,12 @@ let
       bad: @[@[t"ERROR 20003 Stale: ping: 1"]], says: "got \"ERROR 20003 Stale: ping: 1\""),
     Plant(id: "i-still", good: @[@[n(3)]], bad: @[@[t(missing.replace("Gone", "MyLib"))]],
       says: "ERROR 20001 MyLib: MyLib.dll was not found"),
+    Plant(id: "j-time-vba", fact: true, good: @[@[n(100001)]], bad: failed, mark: 2.5,
+      says: "ERROR 13 VBAProject: Type mismatch"),
+    Plant(id: "j-time-formula", fact: true, good: @[@[n(100001)]], bad: failed,
+      says: "ERROR 13 VBAProject: Type mismatch"),
+    Plant(id: "j-names", fact: true, good: @[@[n(0), n(453), t""]], bad: failed,
+      says: "ERROR 13 VBAProject: Type mismatch"),
     Plant(id: "z-special", good: specialCells,
       bad: specialCells.changed(1, 1, n(0)), says: "row 1, column 1: got 0, want #NUM!"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
@@ -221,6 +229,91 @@ block details:
     @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
   doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
     "ok, nimvba 0.2.0"
+
+block timing_rows:
+  # Each times 100,000 calls and reports the seconds with three decimals, never failing the
+  # run, also across midnight. With `ekSeconds` judged `ok` (rows.nim), this block fails.
+  for (id, call) in {"j-time-vba": "v = Accept.addLongs(k, 1)",
+      "j-time-formula": "v = MyLib.addInts(k, 1)"}:
+    let v = verdict(id, @[@[n(100001)]], folder, 9, 1.2345678)
+    doAssert v.status == "fact" and v.detail == "1.235 s for 100000 calls", v.status & " " &
+      v.detail
+    doAssert verdict(id, @[@[n(100001)]], folder, 9, -86_398).detail ==
+      "2.000 s for 100000 calls"
+    for row in kitRows:
+      if row.id == id:
+        doAssert row.vba == @["mark = Timer", "For k = 1 To 100000", call, "Next",
+          "mark = Timer - mark", "got = v"], row.vba.join("; ")
+  # The VBA-only function and the formula one differ only in the pragma.
+  let accept = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/accept.nim")
+  doAssert "proc addLongs*(a, b: int32): int32 {.vbaExport.} =" in accept
+
+func namesSaveProblem(text: string): string =
+  ## Why a name that makes Excel wait could lose the results before it, or "". The names row
+  ## must be the first the runner saves before, with the two timing rows run earlier.
+  var arm, first, names, timed = 0
+  for line in text.split("\r\n"):
+    let s = line.strip
+    if s.startsWith("Private Const FirstRisky As Long = "):
+      first = parseInt(s.rsplit(' ', 1)[1])
+    elif s.startsWith("Case "): arm = parseInt(s["Case ".len .. ^1])
+    elif s == "v = Accept.excelNames()": names = arm
+    elif s == "For k = 1 To 100000": timed = arm
+  if first == 0 or names == 0 or timed == 0: "a row or the constant is missing"
+  elif names < first: "the names row runs before the first save"
+  elif names > first: "a row before the names row is already saved before"
+  elif timed >= first: "a timing row is not before the first save"
+  else: ""
+
+block names_row_runs_after_a_save:
+  # With `j-names` a safe row again (rows.nim), the first assertion fails.
+  let problem = namesSaveProblem(renderRunner(kitRows))
+  doAssert problem == "", problem
+  var unsaved = kitRows
+  for row in unsaved.mitems:
+    if row.id == "j-names": row.kind = rkCheck
+  doAssert namesSaveProblem(renderRunner(unsaved)) == "the names row runs before the first save"
+
+block unknown_names_row:
+  # The row reports the names Excel does not know, with an exact count, cut to what a cell
+  # holds, and never fails the run; as a risky row it also tells its own time. With the cut
+  # removed, or made before that time is added (rows.nim), the length check fails; with
+  # `ekUnknownNames` judged `ok`, the status check does.
+  let some = verdict("j-names", @[@[n(2), n(453), t" abs log"]], folder, 7, 0)
+  doAssert some.status == "fact" and
+    some.detail == "2 of 453 names unknown to Excel: abs log; row 7.00 s",
+    some.status & " " & some.detail
+  doAssert verdict("j-names", @[@[n(0), n(453), t""]], folder, 0, 0).detail ==
+    "0 of 453 names unknown to Excel; row 0.00 s"
+  let long = verdict("j-names", @[@[n(9000), n(9000), t(repeat(" abc", 9000))]], folder, 0, 0)
+  doAssert long.status == "fact" and long.detail.len == 32_767 and
+    long.detail.startsWith("9000 of 9000 names unknown to Excel: abc abc") and
+    long.detail.endsWith("..."), $long.detail.len
+  let odd = verdict("j-names", @[@[n(1)]], folder, 0, 0)
+  doAssert odd.status == "fact" and odd.detail == "got 1, want the unknown names; row 0.00 s",
+    odd.detail
+  # An error of the assignment, a value and another error all leave the name known: only
+  # `#NAME?`, which `CStr` gives as "Error 2029", counts. Without the clear or the reset of
+  # `res` (rows.nim) a refused formula would leave the name before it to be counted again.
+  for row in kitRows:
+    if row.id == "j-names":
+      doAssert row.kind == rkRisky and row.budget == 120
+      let at = row.vba.find("work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"")
+      doAssert at > 2 and row.vba[at - 2 .. at - 1] ==
+        @["work.Range(\"Z1\").ClearContents", "res = \"\""], row.vba.join("; ")
+      doAssert row.vba[at + 2] == "If res = \"Error 2029\" Then", row.vba.join("; ")
+      doAssert row.vba[^2] == "work.Range(\"Z1\").ClearContents", row.vba.join("; ")
+
+block readme_tells_the_new_rows:
+  # The kit's README says what each of these rows tells, and each is a row. With the section
+  # removed from README.md, this block fails.
+  let readme = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/README.md")
+  for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names"]:
+    var row = false
+    for r in kitRows:
+      if r.id == id: row = true
+    doAssert row, "no row " & id
+    doAssert id & ":" in readme or "; " & id in readme, "README.md says nothing of " & id
 
 block used_folder:
   # A second run in a folder used before loads the `next` build (the unload
@@ -345,7 +438,7 @@ block order_and_budgets:
   doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
     "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 48 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
+  doAssert kitRows.len == 50 and kitRows[40].id == "z-special" and kitRows[41].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -359,7 +452,7 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[38]
+  let row = kitRows[40]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -368,7 +461,14 @@ block specials_are_judged:
 const trapped = ["On Error Resume Next", "v = Accept.version()",
   "got = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
   "On Error GoTo Failed"]
-  ## The only lines of a row that may trap an error: the swap's first call.
+  ## The lines of the swap's first call, one of the two places a row may trap an error.
+
+const nameTrap = ["For k = LBound(v) To UBound(v)", "work.Range(\"Z1\").ClearContents",
+    "res = \"\"", "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
+    "res = CStr(work.Range(\"Z1\").Value2)", "If res = \"Error 2029\" Then",
+    "unknownCount = unknownCount + 1", "unknownNames = unknownNames & \" \" & v(k)",
+    "End If", "Next"]
+  ## The other place: the loop of the names row, between the two error statements.
 
 block swap_is_called_twice:
   # The row z-swap-first swaps the DLL and makes the first call trapped; its outcome is a
@@ -398,8 +498,9 @@ const
   libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
   builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
-    "FileCopy", "To", "Err"]
-  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark"]
+    "FileCopy", "To", "Err", "For", "Next", "If", "Then", "End", "LBound", "CStr"]
+  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark", "k",
+    "unknownCount", "unknownNames"]
   forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
 
 func stripStrings(line: string): string =
@@ -432,6 +533,11 @@ func formOf(line: string): string =
   if s == "Accept_Unload": return "unload"
   if s.startsWith("FileCopy "): return "filecopy"
   if s.startsWith("ReDim "): return "redim"
+  if s.startsWith("For ") and " = " in s and " To " in s: return "for"
+  if s == "Next": return "next"
+  if s.startsWith("If ") and s.endsWith(" Then"): return "if"
+  if s == "End If": return "endif"
+  if s.endsWith(".ClearContents"): return "clear"
   if s.startsWith("MyLib_Put "): return "put"
   if s == "bigBook.Close False": return "close"
   if s.startsWith("Set ") and " = " in s: return "set"
@@ -527,11 +633,20 @@ func basProblems(text: string): seq[string] =
     else: cont = 0
 
 func untrapped(lines: seq[string]): seq[string] =
-  ## `lines` without the three error statements of the one allowed trap, `trapped`.
-  result = lines
-  let at = lines.find(trapped[0])
-  if at >= 0 and at + trapped.len <= lines.len and lines[at ..< at + trapped.len] == trapped:
-    result = lines[0 ..< at] & @[lines[at + 1], lines[at + 2]] & lines[at + trapped.len .. ^1]
+  ## `lines` without the error statements of the two allowed traps, `trapped` and the one
+  ## around `nameTrap`.
+  let names = @["On Error Resume Next"] & @nameTrap & @["On Error GoTo Failed"]
+  var i = 0
+  while i < lines.len:
+    if i + trapped.len <= lines.len and lines[i ..< i + trapped.len] == trapped:
+      result.add [lines[i + 1], lines[i + 2]]
+      i += trapped.len
+    elif i + names.len <= lines.len and lines[i ..< i + names.len] == names:
+      result.add nameTrap
+      i += names.len
+    else:
+      result.add lines[i]
+      inc i
 
 func swapOrderProblem(text: string): string =
   ## Why the first call's outcome could be lost to a hang or crash in the second call, or
@@ -581,7 +696,7 @@ func structureProblems(text: string): seq[string] =
       result.add "not an allowed statement: " & line
     let bare = stripStrings(line)
     for word in forbidden:
-      if hasWord(bare, word): result.add "forbidden " & word & " in " & line
+      if hasWord(bare, word) and bare != "End If": result.add "forbidden " & word & " in " & line
   let decls = declarations(text)
   var used: seq[string]
   for line in body:
@@ -666,3 +781,79 @@ block runner:
   let want = readFile(path)
   doAssert goldenDiff(text, want).len == 0, goldenDiff(text, want)
   doAssert goldenDiff(text & "x", want).startsWith("line ")
+
+const
+  refusalRows = [("c-greet", "MyLib.greet(")]
+    ## The rows that type a VBA-only function into a cell on purpose, and the VBA call of it.
+  libraries = {"Accept": "examples/acceptance/accept.nim",
+    "MyLib": "examples/mylib/mylib.nim", "Gone": "examples/acceptance/side.nim"}
+
+func cellCalls(line: string): seq[string] =
+  ## The names called in a formula `line` writes as one string literal after `Formula2 = `.
+  let at = line.find("Formula2 = \"=")
+  if at < 0: return
+  var i = at + "Formula2 = \"=".len
+  while i < line.len and line[i] != '"':
+    if line[i] in IdentStartChars:
+      let start = i
+      while i < line.len and line[i] in IdentChars: inc i
+      if i < line.len and line[i] == '(': result.add line[start ..< i]
+    else: inc i
+
+proc cellMarks(dir: string): seq[tuple[name: string; cell: bool]] =
+  ## Every export of the kit's libraries with its manifest's `cell`, from a compile to C of
+  ## each library as the Windows DLL.
+  let root = currentSourcePath().parentDir.parentDir
+  for (name, source) in libraries:
+    let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+      " c --compileOnly --app:lib --os:windows --cpu:amd64 --hints:off --warnings:off" &
+      " --nimcache:" & quoteShell(dir / name & "-cache") & " -o:" &
+      quoteShell(dir / name & ".dll") & " " & quoteShell(root / source))
+    doAssert code == 0, source & ":\n" & output
+    for e in parseFile(dir / name & ".json")["exports"]:
+      result.add (e["name"].getStr, e["cell"].getBool)
+
+block rows_and_cell_marks_agree:
+  # A function a row types into a cell is marked for cells, unless the row is a refusal
+  # row; every function marked for cells is typed into a cell by some row.
+  let dir = getTempDir() / "nimvba-tacceptrows-" & $getCurrentProcessId()
+  createDir(dir)
+  let marks = cellMarks(dir)
+  removeDir(dir)
+  var used: seq[string]
+  for row in kitRows:
+    for line in row.vba:
+      for name in cellCalls(line):
+        var found, marked = false
+        for m in marks:
+          if m.name == name:
+            found = true
+            marked = marked or m.cell
+        doAssert found, row.id & " types " & name & ", which no library exports"
+        var refused = false
+        for (id, _) in refusalRows:
+          if row.id == id: refused = true
+        if refused:
+          doAssert not marked, row.id & ": " & name & " is marked for cells"
+        else:
+          doAssert marked, row.id & ": " & name & " is not marked for cells"
+          if name notin used: used.add name
+  for m in marks:
+    if m.cell:
+      doAssert m.name in used, m.name & " is marked for cells and no row types it into a cell"
+  for (id, call) in refusalRows:
+    # The refused row expects `#VALUE!`; the same function called by VBA expects its value.
+    var refusal, fromVba = false
+    for row in kitRows:
+      if row.id == id:
+        let cells = row.expect.cells
+        refusal = row.expect.kind == ekValues and cells.len == 1 and cells[0].len == 1 and
+          cells[0][0].kind == ckError and cells[0][0].errorCode == valueCode
+      for line in row.vba:
+        if call in line and row.expect.kind == ekValues and
+            row.expect.cells[0][0].kind == ckString:
+          fromVba = true
+    doAssert refusal, id & " does not expect #VALUE!"
+    doAssert fromVba, id & ": no row calls " & call & ") from VBA and expects its text"
+  doAssert cellCalls("work.Range(\"T1\").Formula2 = \"=S1*2\"").len == 0
+  doAssert cellCalls("work.Range(\"F1\").Formula2 = \"=a(b(1))\"") == @["a", "b"]

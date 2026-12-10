@@ -5,6 +5,8 @@
 ## what `version` returns. `-d:acceptCommit=<commit>` names the kit's commit in `kit`.
 import std/os
 import nimvba
+# `{.all.}`: the list is private to the module, and the kit checks the list itself.
+from nimvba/excelnames {.all.} import excelFunctionNames
 import rows
 
 const acceptCommit {.strdefine.} = "unknown"
@@ -57,17 +59,22 @@ proc pair*(a, b: var seq[seq[float64]]) {.vbaExport.} =
   for line in b.mitems:
     for x in line.mitems: x *= 10
 
-proc r*(x: float64): float64 {.vbaExport.} =
+proc r*(x: float64): float64 {.vbaFormula.} =
   ## `x + 1`: a worksheet function named like a reference.
   x + 1
 
-proc c*(x: float64): float64 {.vbaExport.} =
+proc c*(x: float64): float64 {.vbaFormula.} =
   ## `x + 2`: a worksheet function named like a reference.
   x + 2
 
-proc rc*(x: float64): float64 {.vbaExport.} =
+proc rc*(x: float64): float64 {.vbaFormula.} =
   ## `x + 3`: a worksheet function named like a reference.
   x + 3
+
+proc addLongs*(a, b: int32): int32 {.vbaExport.} =
+  ## Adds two whole numbers: `MyLib`'s `addInts` as a VBA-only function, which the kit
+  ## times against it.
+  a + b
 
 const
   fromAddress = 0x4'u32       # GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
@@ -105,11 +112,15 @@ proc acceptTwice*(x: float64): float64 {.vbaMap.} =
   ## not finite is `#NUM!`.
   x * 2
 
+proc excelNames*(): seq[string] {.vbaExport.} =
+  ## The library's list of the names of Excel's worksheet functions.
+  @excelFunctionNames
+
 proc texts*(): seq[seq[Cell]] {.vbaExport.} =
   ## The fourteen texts of the f-text row, one column, written as values into S1:S14.
   for s in kitTexts:
     result.add @[stringCell(s)]
 
-proc specials*(): seq[seq[float64]] {.vbaExport.} =
+proc specials*(): seq[seq[float64]] {.vbaFormula.} =
   ## One row: not-a-number, positive infinity and negative infinity.
   @[@[NaN, Inf, NegInf]]

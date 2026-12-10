@@ -24,6 +24,8 @@ type
     ekSpecial        ## row 3, column 2 is `#NUM!`
     ekPrefix         ## one text cell starting with `text`; the detail is that text
     ekFirstCall      ## the value or error of the swap's first call; never a FAIL
+    ekSeconds        ## the marked seconds of `TimedCalls` calls; never a FAIL
+    ekUnknownNames   ## the count, the total and the names Excel does not know; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
     bfPlain       ## `bigValue(r, c)`
@@ -55,6 +57,8 @@ type
 const
   BigRows* = 200_000              ## Rows of the large table the timing rows use.
   BigColumns* = 96                ## Columns of the large table the timing rows use.
+  TimedCalls = 100_000            ## Calls the timing rows of one function make.
+  CellChars = 32_767              ## Characters one Excel cell holds.
   valueErrorCode = 0x800A07DF'i32 # #VALUE!
   numErrorCode = 0x800A07F4'i32   # #NUM!
 
@@ -75,6 +79,12 @@ func vbaError(number: int; source, text: string): Expect =
 
 func excelError(number: int): Expect =
   Expect(kind: ekExcelError, number: number)
+
+func timedCalls(id, function: string): Row =
+  ## A row that times `TimedCalls` VBA calls of `function`, which takes two Long arguments.
+  Row(id: id, vba: @["mark = Timer", "For k = 1 To " & $TimedCalls,
+    "v = " & function & "(k, 1)", "Next", "mark = Timer - mark", "got = v"],
+    expect: Expect(kind: ekSeconds))
 
 func digestOf(form: BigForm; limit = 0.0): Expect =
   Expect(kind: ekDigest, form: form, timed: true, limit: limit)
@@ -115,6 +125,30 @@ const
     @[errorCell(valueErrorCode)], @[errorCell(valueErrorCode)],
     @[errorCell(valueErrorCode)], @[errorCell(valueErrorCode)]]
 
+  unknownNamesRow = @[
+    "v = Accept.excelNames()",
+    "unknownCount = 0",
+    "unknownNames = \"\"",
+    # Excel refuses most of these formulas for want of arguments, which is an error here
+      # and means it knows the name. The cell is cleared first and `res` is set before the
+      # read, so a refused name cannot show the one before it, and the `If` cannot raise.
+    "On Error Resume Next",
+    "For k = LBound(v) To UBound(v)",
+    "work.Range(\"Z1\").ClearContents",
+    "res = \"\"",
+    "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
+    "res = CStr(work.Range(\"Z1\").Value2)",
+    "If res = \"Error 2029\" Then",
+    "unknownCount = unknownCount + 1",
+    "unknownNames = unknownNames & \" \" & v(k)",
+    "End If",
+    "Next",
+    "On Error GoTo Failed",
+    "work.Range(\"Z1\").ClearContents",
+    "got = Array(unknownCount, UBound(v) - LBound(v) + 1, unknownNames)"]
+    ## Writes `=name()` for every name of the library's list into a scratch cell; Excel
+    ## shows `#NAME?` for one it does not know.
+
   kitTexts* = [
     " 2.5 ", "1e0001", "12345678901234567890", "-1.5", ".5", "007", "1E+2",
     "9007199254740993", "1,000", "$5", "50%", "1/2/2020", "1_000", "1e400"]
@@ -150,9 +184,7 @@ const
       "got = work.Range(\"K1\").Resize(2, 2).Value2"], expect: summary),
     Row(id: "c-greet", vba: @["work.Range(\"A12\").Value2 = \"J\" & ChrW(246) & \"rg\"",
       "work.Range(\"F14\").Formula2 = \"=greet(A12)\"", "got = work.Range(\"F14\").Value2"],
-      expect: values(@[t"hello, Jörg"])),
-    Row(id: "c-greet-empty", vba: @["work.Range(\"F15\").Formula2 = \"=greet(A13)\"",
-      "got = work.Range(\"F15\").Value2"], expect: values(@[errorCell(valueErrorCode)])),
+      expect: values(@[errorCell(valueErrorCode)])),
     Row(id: "c-twice", vba: @["work.Range(\"K5\").Formula2 = \"=twice(A1:D10)\"",
       "got = work.Range(\"K5\").Resize(10, 4).Value2"], expect: sampleTimes2),
     Row(id: "c-r", vba: @["work.Range(\"F20\").Formula2 = \"=r(1)\"",
@@ -215,6 +247,14 @@ const
       "Stale.bas does not match Stale.dll (ping changed or is missing). " &
       "Import the Stale.bas built with this DLL.")),
     Row(id: "i-still", vba: @["got = MyLib.addInts(1, 2)"], expect: values(@[n(3)])),
+    # After every judged safe row, so they cannot disturb one, and before the first risky
+    # row, whose save writes their results to disk.
+    timedCalls("j-time-vba", "Accept.addLongs"),
+    timedCalls("j-time-formula", "MyLib.addInts"),
+    # Risky, though its verdict is a fact: one formula that made Excel wait would lose
+    # every result before it. 120 s is over a quarter of a second for each of the 453 names.
+    Row(id: "j-names", kind: rkRisky, budget: 120, vba: unknownNamesRow,
+      expect: Expect(kind: ekUnknownNames)),
     Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
       "MyLib_Put work.Range(\"W1\"), Accept.specials()",
       "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -489,6 +529,26 @@ func firstCallVerdict(got: seq[seq[Cell]]): Verdict =
         cellText(got[0][2])
   Verdict(status: "fact", detail: "first call: " & outcome)
 
+func secondsVerdict(got: seq[seq[Cell]]; markSeconds: float64): Verdict =
+  let caught = errorText(got)
+  Verdict(status: "fact", detail:
+    if caught.len > 0: caught
+    else: formatFloat(seconds(markSeconds), ffDecimal, 3) & " s for " & $TimedCalls & " calls")
+
+func namesVerdict(got: seq[seq[Cell]]): Verdict =
+  # got: the count of unknown names, the count of all names and the unknown ones, each
+  # behind a space.
+  var detail = errorText(got)
+  if detail.len == 0:
+    if got.len == 1 and got[0].len == 3 and got[0][0].kind == ckNumber and
+        got[0][1].kind == ckNumber:
+      detail = show(got[0][0]) & " of " & show(got[0][1]) & " names unknown to Excel"
+      if got[0][0].number > 0:
+        detail.add ": " & cellText(got[0][2]).strip
+    else:
+      detail = "got " & show(got) & ", want the unknown names"
+  Verdict(status: "fact", detail: detail)
+
 func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
   let want = "text starting with \"" & prefix & "\""
   if got.len == 1 and got[0].len == 1 and got[0][0].kind == ckString and
@@ -548,6 +608,10 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
     result = prefixVerdict(got, e.text)
   of ekFirstCall:
     result = firstCallVerdict(got)
+  of ekSeconds:
+    result = secondsVerdict(got, markSeconds)
+  of ekUnknownNames:
+    result = namesVerdict(got)
   if e.timed:
     let s = seconds(markSeconds)
     if e.limit > 0 and s > e.limit and result.status == "ok":
@@ -560,3 +624,7 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
   if row.kind == rkRisky:
     result.detail.add "; row " & shown(seconds(rowSeconds))
   result.detail.removePrefix("; ")
+  # Last, so that what is added above cannot make a detail too long for its cell.
+  if result.detail.len > CellChars:
+    result.detail.setLen(CellChars - 3)
+    result.detail.add "..."
