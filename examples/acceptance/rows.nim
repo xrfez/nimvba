@@ -9,17 +9,20 @@ import nimvba
 
 type
   RowKind* = enum ## Whether a row may end Excel.
-    rkCheck ## safe: the rows before the risky block run in under 30 s together
-    rkRisky ## may hang or end Excel: the workbook is saved before it runs
+    rkCheck       ## safe: the rows before the risky block run in under 30 s together
+    rkRisky       ## may hang or end Excel: the workbook is saved before it runs
 
   ExpectKind* = enum ## How a row's result is judged.
-    ekValues     ## `got` equals `cells` exactly
-    ekError      ## `got` is VBA error `number` from `source` with exactly `text`
-    ekExcelError ## `got` is Excel's error `number`; its text is localised and not compared
-    ekRefusable  ## `cells`, or Excel's error `number`, which is reported as a fact
-    ekPlace      ## the DLL lies in the workbook's folder, or in a OneDrive folder
-    ekDigest     ## a digest of 200,000 x 96 numbers with no wrong cell
-    ekVersion    ## `next`, from the DLL copied over the loaded one
+    ekValues         ## `got` equals `cells` exactly
+    ekError          ## `got` is VBA error `number` from `source` with exactly `text`
+    ekExcelError     ## `got` is Excel's error `number`; its text is localised and not compared
+    ekRefusable      ## `cells`, or Excel's error `number`, which is reported as a fact
+    ekPlace          ## the DLL lies in the workbook's folder, or in a OneDrive folder
+    ekDigest         ## a digest of 200,000 x 96 numbers with no wrong cell
+    ekVersion        ## `next`, from the DLL copied over the loaded one
+    ekText           ## column 3 equals `cells`; where column 2 differs is a fact
+    ekSpecial        ## row 3, column 2 is `#NUM!`; row 1 is a fact
+    ekPrefix         ## one text cell starting with `text`; the detail is that text
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
     bfPlain       ## `bigValue(r, c)`
@@ -27,7 +30,7 @@ type
     bfTripled     ## three times that
     bfShares      ## that divided by the sum of its row
 
-  Expect* = object ## What a row expects of its result.
+  Expect* = object         ## What a row expects of its result.
     kind*: ExpectKind
     cells*: seq[seq[Cell]] ## ekValues, ekRefusable, ekVersion
     number*: int           ## the VBA error number
@@ -37,7 +40,7 @@ type
     timed*: bool           ## the detail reports the seconds the row marked
     limit*: float64        ## when above 0, more marked seconds than this are a FAIL
 
-  Row* = object ## One row of the acceptance run.
+  Row* = object       ## One row of the acceptance run.
     id*: string
     kind*: RowKind
     vba*: seq[string] ## the body: statements that set `got`
@@ -49,9 +52,10 @@ type
     detail*: string
 
 const
-  BigRows* = 200_000 ## Rows of the large table the timing rows use.
-  BigColumns* = 96 ## Columns of the large table the timing rows use.
+  BigRows* = 200_000              ## Rows of the large table the timing rows use.
+  BigColumns* = 96                ## Columns of the large table the timing rows use.
   valueErrorCode = 0x800A07DF'i32 # #VALUE!
+  numErrorCode = 0x800A07F4'i32   # #NUM!
 
 func bigValue*(r, c: int): float64 =
   ## The number at row `r` and column `c` (both from 1) of the 200,000 x 96 table.
@@ -101,6 +105,18 @@ const
   putRow = values(@[n(1), n(2), n(3)], @[e(), e(), e()])
   typedArrayText = "normalizeRows: values: a typed array cannot hold this value; " &
     "declare the variable As Variant"
+  # Literals measured from Accept.dll under Wine, not computed here.
+  textU = @[
+    @[n(5.0)], @[n(20.0)], @[n(2.4691357802469134e19)], @[n(-3.0)], @[n(1.0)],
+    @[n(14.0)], @[n(200.0)], @[n(18014398509481984.0)],
+    @[errorCell(valueErrorCode)], @[errorCell(valueErrorCode)],
+    @[errorCell(valueErrorCode)], @[errorCell(valueErrorCode)],
+    @[errorCell(valueErrorCode)], @[errorCell(valueErrorCode)]]
+
+  kitTexts* = [
+    " 2.5 ", "1e0001", "12345678901234567890", "-1.5", ".5", "007", "1E+2",
+    "9007199254740993", "1,000", "$5", "50%", "1/2/2020", "1_000", "1e400"]
+    ## The fourteen texts the f-text row writes, one per cell of S1:S14.
 
   kitRows*: seq[Row] = @[
     Row(id: "a-place", vba: @["got = Array(Application.Version, Application.OperatingSystem, " &
@@ -173,6 +189,20 @@ const
       expect: excelError(1004)),
     Row(id: "e-untouched", vba: @["got = work.Range(\"P8:R10\").Value2"],
       expect: values(@[e(), e(), e()], @[e(), e(), e()], @[e(), e(), e()])),
+    Row(id: "f-text", vba: @[
+      "work.Range(\"S1:S14\").NumberFormat = \"@\"",
+      "work.Range(\"S1\").Formula2 = \"=texts()\"",
+      "work.Range(\"T1:T14\").Formula2 = \"=S1*2\"",
+      "work.Range(\"U1\").Formula2 = \"=acceptTwice(S1:S14)\"",
+      "got = work.Range(\"S1:U14\").Value2"],
+      expect: Expect(kind: ekText, cells: textU)),
+    Row(id: "g-special", vba: @[
+      "MyLib_Put work.Range(\"W1\"), Accept.specials()",
+      "work.Range(\"W3\").Value2 = 1E+308",
+      "work.Range(\"X3\").Formula2 = \"=acceptTwice(W3)\"",
+      "got = work.Range(\"W1:Y3\").Value2"], expect: Expect(kind: ekSpecial)),
+    Row(id: "h-selfcheck", vba: @["got = MyLib_SelfCheck()"],
+      expect: Expect(kind: ekPrefix, text: "ok")),
     Row(id: "i-missing", vba: @["got = Gone.ping()"], expect: vbaError(20001, "Gone",
       "Gone.dll was not found beside this workbook ({f}\\Gone.dll). Copy it into that folder.")),
     Row(id: "i-missing-again", vba: @["got = Gone.ping()"], expect: vbaError(20001, "Gone",
@@ -380,6 +410,56 @@ func digestVerdict(id: string; got: seq[seq[Cell]]): Verdict =
     return Verdict(status: "FAIL", detail: d[2].text & " wrong cells; first: " & d[3].text)
   Verdict(status: "ok", detail: "0 wrong cells")
 
+func textVerdict(got, want: seq[seq[Cell]]): Verdict =
+  # Column 3 must match the literals. Column 2 is Excel's own doubling: a difference is a
+  # fact, not a failure.
+  let caught = errorText(got)
+  if caught.len > 0:
+    return Verdict(status: "FAIL", detail: caught)
+  var width = if got.len > 0: got[0].len else: 0
+  var shapeOk = got.len == want.len and width == 3
+  for line in got:
+    if line.len != 3: shapeOk = false
+  if not shapeOk:
+    return Verdict(status: "FAIL", detail: "shape: got " & $got.len & " x " & $width &
+      ", want " & $want.len & " x 3")
+  for i in 0 ..< want.len:
+    if not same(got[i][2], want[i][0]):
+      return Verdict(status: "FAIL", detail: "row " & $(i + 1) & ", column 3: got " &
+        show(got[i][2]) & ", want " & show(want[i][0]))
+  var facts: seq[string]
+  for i in 0 ..< want.len:
+    if not same(got[i][1], want[i][0]):
+      facts.add "row " & $(i + 1) & ": Excel " & show(got[i][1]) & ", library " &
+        show(want[i][0])
+  if facts.len == 0: Verdict(status: "ok")
+  else: Verdict(status: "ok", detail: "Excel T differs: " & facts.join("; "))
+
+func specialVerdict(got: seq[seq[Cell]]): Verdict =
+  # X3 must be #NUM!. W1:Y1 is reported and not judged.
+  let caught = errorText(got)
+  if caught.len > 0:
+    return Verdict(status: "FAIL", detail: caught)
+  var width = if got.len > 0: got[0].len else: 0
+  var shapeOk = got.len == 3 and width == 3
+  for line in got:
+    if line.len != 3: shapeOk = false
+  if not shapeOk:
+    return Verdict(status: "FAIL", detail: "shape: got " & $got.len & " x " & $width &
+      ", want 3 x 3")
+  if not same(got[2][1], errorCell(numErrorCode)):
+    return Verdict(status: "FAIL", detail: "row 3, column 2: got " & show(got[2][1]) &
+      ", want #NUM!")
+  Verdict(status: "ok", detail: "W1:Y1: " & show(got[0][0]) & ", " & show(got[0][1]) & ", " &
+    show(got[0][2]) & " (a fact, not judged)")
+
+func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
+  let want = "text starting with \"" & prefix & "\""
+  if got.len == 1 and got[0].len == 1 and got[0][0].kind == ckString and
+      got[0][0].text.startsWith(prefix):
+    return Verdict(status: "ok", detail: got[0][0].text)
+  Verdict(status: "FAIL", detail: "got " & show(got) & ", want " & want)
+
 proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markSeconds: float64;
     oneDrive: openArray[string] = []): Verdict {.raises: [].} =
   ## Judges what row `id` produced. `folder` is the workbook's folder, which replaces `{f}`
@@ -424,6 +504,12 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
       elif got.len == 1 and got[0].len == 1 and same(got[0][0], stringCell("first")):
         Verdict(status: "FAIL", detail: "the old DLL is still bound")
       else: Verdict(status: "FAIL", detail: d)
+  of ekText:
+    result = textVerdict(got, e.cells)
+  of ekSpecial:
+    result = specialVerdict(got)
+  of ekPrefix:
+    result = prefixVerdict(got, e.text)
   if e.timed:
     let s = seconds(markSeconds)
     if e.limit > 0 and s > e.limit and result.status == "ok":

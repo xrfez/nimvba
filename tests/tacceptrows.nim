@@ -4,8 +4,10 @@
 ## 200,000 x 96 rows counts wrong cells.
 ## Saw fail first: with the value compare in `same` reduced to the kinds, every planted bad
 ## `got` that differs only in a value was judged `ok`; with z-make moved before i-still,
-## `risky_last` failed.
-import std/[assertions, strutils]
+## `risky_last` failed. With the column-3 compare removed, f-text's bad plant was judged
+## `ok`; with the `#NUM!` compare removed, g-special's was; with the prefix compare removed,
+## h-selfcheck's was.
+import std/[assertions, os, strutils]
 import nimvba
 import ../examples/acceptance/rows
 
@@ -18,7 +20,17 @@ func err(code: int32): Cell = errorCell(code)
 
 const
   valueCode = 0x800A07DF'i32
+  numCode = 0x800A07F4'i32
   nameCode = 0x800A07ED'i32
+
+func fText(): seq[seq[Cell]] =
+  ## S, T and U for f-text, with T equal to the library column so no fact is listed.
+  var want: seq[seq[Cell]]
+  for row in kitRows:
+    if row.id == "f-text": want = row.expect.cells
+  doAssert want.len == kitTexts.len
+  for i, s in kitTexts:
+    result.add @[t(s), want[i][0], want[i][0]]
 
 func table(rows, cols: int; value: proc (r, c: int): float64 {.noSideEffect, nimcall.}):
     seq[seq[Cell]] =
@@ -117,6 +129,14 @@ let
     Plant(id: "e-untouched", good: @[@[e(), e(), e()], @[e(), e(), e()], @[e(), e(), e()]],
       bad: @[@[e(), e(), e()], @[e(), n(0), e()], @[e(), e(), e()]],
       says: "row 2, column 2: got 0, want Empty"),
+    Plant(id: "f-text", good: fText(), bad: fText().changed(1, 3, n(0)),
+      says: "row 1, column 3: got 0, want 5"),
+    Plant(id: "g-special", good: @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
+      @[n(1e308), err(numCode), e()]], bad: @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
+      @[n(1e308), n(1), e()]], says: "row 3, column 2: got 1, want #NUM!"),
+    Plant(id: "h-selfcheck", good: @[@[t"ok, nimvba 0.2.0"]],
+      bad: @[@[t"element 1: nimvba_about failed"]],
+      says: "got \"element 1: nimvba_about failed\", want text starting with \"ok\""),
     Plant(id: "i-missing", good: @[@[t(missing)]],
       bad: @[@[t(missing.replace("C:\\Book", "C:\\Other"))]],
       says: "got \"ERROR 20001 Gone: Gone.dll was not found beside this workbook (C:\\Other"),
@@ -174,6 +194,18 @@ block details:
   let twice = verdict("z-twice", digest("z-twice", "0", ""), folder, 2, 1.5)
   doAssert twice.detail == "0 wrong cells; 1.50 s (limit 10.00 s); row 2.00 s", twice.detail
   doAssert verdict("b-add", @[@[n(7)]], folder, 0, 0).detail == ""
+  doAssert verdict("f-text", fText(), folder, 0, 0).detail == ""
+  doAssert verdict("f-text", @[@[n(5.0)]], folder, 0, 0).detail.startsWith("shape:")
+  doAssert verdict("g-special", @[@[n(1.0)]], folder, 0, 0).detail.startsWith("shape:")
+  var excelT = fText()
+  excelT[2][1] = n(0)
+  let differs = verdict("f-text", excelT, folder, 0, 0)
+  doAssert differs.status == "ok" and differs.detail.startsWith("Excel T differs: row 3:"),
+    differs.detail
+  doAssert verdict("g-special", @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
+    @[n(1e308), err(numCode), e()]], folder, 0, 0).detail.startsWith("W1:Y1:")
+  doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
+    "ok, nimvba 0.2.0"
 
 block refusals_are_facts:
   # A formula Excel refuses (`=r(1)` read as a reference) is a fact, not a FAIL.
@@ -248,3 +280,4 @@ block order_and_budgets:
   doAssert risky, "no risky row"
   doAssert kitRows[^1].id == "z-swap", "z-swap is not last"
   doAssert kitRows[0].kind == rkCheck
+  doAssert kitRows.len == 46 and kitRows[38].id == "z-make"
