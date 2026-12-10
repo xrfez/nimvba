@@ -6,6 +6,8 @@
 ## compile; matching the written type name instead of the resolved one refuses `aliases.nim`.
 ## Removing the -d:danger or the --panics:on check lets `danger.nim` or `panics.nim` compile;
 ## removing the duplicate-name check lets `duplicate.nim` compile.
+## Saw fail first: without the checks-off refusal, `checksOff.nim`, `overflowOff.nim`,
+## `boundOff.nim`, `rangeOff.nim` and `releaseChecks.nim` compiled under those switches.
 
 import std/[os, osproc, strutils]
 
@@ -108,6 +110,21 @@ proc main() =
     Case(name: "panics", line: 3, flags: "--app:lib --panics:on",
       source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
       needle: "{.vbaExport.} ok: --panics:on makes a Defect end the process (Excel)"),
+    Case(name: "checksOff", line: 3, flags: "--app:lib --checks:off",
+      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+      needle: "{.vbaExport.} ok: --overflowChecks:off, --boundChecks:off, --rangeChecks:off"),
+    Case(name: "overflowOff", line: 3, flags: "--app:lib --overflowChecks:off",
+      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+      needle: "{.vbaExport.} ok: --overflowChecks:off turns off the checks"),
+    Case(name: "boundOff", line: 3, flags: "--app:lib --boundChecks:off",
+      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+      needle: "{.vbaExport.} ok: --boundChecks:off turns off the checks"),
+    Case(name: "rangeOff", line: 3, flags: "--app:lib --rangeChecks:off",
+      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+      needle: "{.vbaExport.} ok: --rangeChecks:off turns off the checks"),
+    Case(name: "releaseChecks", line: 3, flags: "--app:lib -d:release --checks:off",
+      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+      needle: "{.vbaExport.} ok: --overflowChecks:off, --boundChecks:off, --rangeChecks:off"),
   ]
   for c in cases:
     expectRefused(nim, cache, dir, c)
@@ -115,6 +132,12 @@ proc main() =
   # Outside a DLL there is no stub whose catch the switches would take away.
   expectAccepted(nim, cache, dir, "dangerExe", "proc ok(a: int32): int32 {.vbaExport.} = a\n",
     "-d:danger")
+  # -d:release keeps overflow, bound and range checks. A push in the author's proc is
+  # not the compiler switch, so it is not refused.
+  expectAccepted(nim, cache, dir, "releaseLib", "proc ok(a: int32): int32 {.vbaExport.} = a\n",
+    "--app:lib -d:release")
+  expectAccepted(nim, cache, dir, "pushChecks",
+    "{.push checks: off.}\nproc ok(a: int32): int32 {.vbaExport.} = a\n", "--app:lib")
 
   # Every name of the message is accepted, as parameter and as result, and so is no result.
   var all = "proc everything("

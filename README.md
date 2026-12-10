@@ -436,11 +436,14 @@ BSTR's UTF-16 data (`StrPtr`), converted strictly to UTF-8. `result` arrives Emp
 | 3 | the proc raised a Defect (an overflow, an index out of bounds) | `<proc>: <message>` |
 
 The stub starts the Nim runtime on the first call and catches every exception, Defects
-included; after a caught Defect the next call works. A nil dereference or a stack
-overflow in your proc still ends Excel. Because `-d:danger` turns off the checks that
-raise those Defects and `--panics:on` ends the process on one, building a DLL
-(`--app:lib`) from a module that uses `{.vbaExport.}` with either switch is a compile
-error.
+included; after a caught Defect the next call works. Building a DLL (`--app:lib`) from a
+module that uses `{.vbaExport.}` is a compile error with `-d:danger`, `--panics:on`,
+`--checks:off`, `--overflowChecks:off`, `--boundChecks:off` or `--rangeChecks:off`: those
+switches turn a Defect into a wrong result, or end Excel, instead of status 3.
+`-d:release` keeps the checks and is the build to use. What still ends the process, and
+is not refused: a nil dereference, a stack overflow, and `quit()`. `{.push checks: off.}`
+in the author's own code is not refused. Nim's `--nilChecks` cannot be queried (it is a
+no-op) and does not change the nil-dereference limit.
 
 `<hash8>` is the FNV-1a hash of the resolved signature (name, parameter names and
 types, result type) in eight hex digits, so changing a parameter's type changes the

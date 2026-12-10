@@ -20,8 +20,11 @@ needed to call them.
   `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
   text as a pointer to a BSTR's UTF-16 data. Status 0 leaves the value in `result`; 1 (an
   argument could not be read), 2 (the proc raised a `CatchableError`) and 3 (a Defect)
-  leave `<proc>: <message>` there. Building a DLL with `-d:danger` or `--panics:on` from a
-  module that uses the macro is a compile error: both take Defects away from the stub.
+  leave `<proc>: <message>` there. Building a DLL with `-d:danger`, `--panics:on`,
+  `--checks:off`, `--overflowChecks:off`, `--boundChecks:off` or `--rangeChecks:off` from a
+  module that uses the macro is a compile error: each takes Defects away from the stub.
+  `-d:release` keeps the checks. A nil dereference, a stack overflow and `quit()` still end
+  the process; `{.push checks: off.}` in the author's own code is not refused.
 - `src/nimvba/abi.nim`: the stubs' run-time side on Windows: starting the runtime on the
   first call (one flag in static C data that this module's own initialisation sets, so
   NimMain runs once whether a stub or DllMain ran it), strict UTF-16/UTF-8 text

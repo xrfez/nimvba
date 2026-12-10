@@ -42,13 +42,39 @@ proc refuse(procDef: NimNode; what, typ, reason: string) =
   error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & typ & reason &
     "; supported: " & supportedTypes(), procDef)
 
+proc turnedOffChecks(): string =
+  ## The overflow, bound or range switches that are off, comma-separated, or "".
+  ## `compileOption("checks")` is false by default (float checks are off), so it does not
+  ## mean `--checks:off`. `compileOption("nilChecks")` is a deprecated no-op that always
+  ## returns false and warns, so nil checks cannot be queried.
+  result = ""
+  if not compileOption("overflowChecks"):
+    result.add "--overflowChecks:off"
+  if not compileOption("boundChecks"):
+    if result.len > 0: result.add ", "
+    result.add "--boundChecks:off"
+  if not compileOption("rangeChecks"):
+    if result.len > 0: result.add ", "
+    result.add "--rangeChecks:off"
+
 proc refuseUncaughtDefects(procDef: NimNode) =
-  ## In a DLL the stub turns a Defect into status 3; both switches take that away.
+  ## In a DLL the stub turns a Defect into status 3; these switches take that away.
   if appType == "lib":
     if defined(danger):
       error("{.vbaExport.} " & $procDef.name & ": -d:danger turns off the overflow and " &
         "index checks, so a bad value gives a wrong result instead of an error the stub " &
         "reports; build the DLL without it (-d:release keeps the checks)", procDef)
+    let off = turnedOffChecks()
+    if off.len > 0:
+      let which = if ',' in off: "those switches" else: "that switch"
+      let verb = if ',' in off: " turn off" else: " turns off"
+      var why = off & verb & " the checks that make an overflow, an out-of-bounds index " &
+        "or a range error a Defect the stub reports"
+      if off == "--overflowChecks:off, --boundChecks:off, --rangeChecks:off":
+        why.add " (--checks:off turns all of them off)"
+      error("{.vbaExport.} " & $procDef.name & ": " & why &
+        "; a bad value would be a wrong result instead. Build the DLL without " & which &
+        " (-d:release keeps the checks)", procDef)
     if compileOption("panics"):
       error("{.vbaExport.} " & $procDef.name & ": --panics:on makes a Defect end the " &
         "process (Excel) instead of reaching the stub, which reports it as status 3; " &
@@ -197,8 +223,11 @@ macro vbaExport*(procDef: typed): untyped =
   ## the proc raises a `CatchableError` (or returns text that is not valid UTF-8) and 3 when
   ## it raises a Defect (an overflow, an index out of bounds); on failure `result` holds the
   ## text `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no
-  ## start-up call is needed. Building the DLL (`--app:lib`) with `-d:danger` or
-  ## `--panics:on` is a compile error: both take the Defect away from the stub.
+  ## start-up call is needed. Building the DLL (`--app:lib`) with `-d:danger`,
+  ## `--panics:on`, `--checks:off`, `--overflowChecks:off`, `--boundChecks:off` or
+  ## `--rangeChecks:off` is a compile error: each takes the Defect away from the stub.
+  ## `-d:release` keeps the checks. A nil dereference, a stack overflow and `quit()` still
+  ## end the process. `{.push checks: off.}` in the author's own code is not refused.
   let sig = parseSignature(procDef)
   let info = exportInfo(procDef, sig)
   let same = findVbaExport(info.name)
