@@ -176,10 +176,11 @@ Nothing to call: every `{.vbaExport.}` stub starts the Nim runtime on the first 
 the DLL, once. A DLL built with `--noMain` has no `DllMain`, so that first call is what
 starts it. Built without `--noMain`, the `DllMain` Nim emits starts the runtime when
 Windows loads the DLL, and the stubs do not start it again. Two first calls at the same
-time do not both start it: one waits for the other. Built with `--noMain`, a call made
-while the library is starting returns status 3 with the text
-`<proc>: called while the library is starting`; built without it, Windows starts the
-runtime when the DLL is loaded and such a call runs normally. Calls come from Excel's
+time do not both start it: one waits for the other. Built with `--noMain`, a call that the
+starting thread itself makes while the library is starting (top-level code that calls back into the DLL) returns status 3 with the text
+`<proc>: called while the library is starting`; a second thread calling meanwhile waits for
+the start and then runs normally. Built without `--noMain`, Windows starts the runtime when
+the DLL is loaded and such a call runs normally. Calls come from Excel's
 main thread, which makes every VBA call
 into the DLL. A call from another thread is not supported beyond not corrupting that
 start.
@@ -428,7 +429,7 @@ BSTR's UTF-16 data (`StrPtr`), converted strictly to UTF-8. `result` arrives Emp
 | 0 | success | the value (Empty for a proc with no result) |
 | 1 | an argument could not be read (text that is not valid UTF-16) | `<proc>: <message>` |
 | 2 | the proc raised a `CatchableError`, or returned text that is not valid UTF-8 | `<proc>: <message>` |
-| 3 | the proc raised a Defect, or, built with `--noMain`, was called while the library is starting | `<proc>: <message>` |
+| 3 | the proc raised a Defect, or, built with `--noMain`, was called by the starting thread while the library starts | `<proc>: <message>` |
 
 The stub starts the Nim runtime on the first call and reports every exception that
 reaches it: a `CatchableError` as status 2, a Defect (an overflow, a division by zero, an
@@ -444,10 +445,11 @@ instead of raising: a `{.push checks: off.}` inside a proc body, a helper module
 dependency built that way. Nim has no check for the following, so they too give a wrong
 result or end Excel: converting a `float` that is NaN or too large to an integer (test
 the value first), a nil dereference, a stack overflow, `quit()`, and memory errors
-through `cast`, `ptr` or C code. Built with `--noMain`, a call made while the library
-is starting returns status 3 with the text `<proc>: called while the library is starting`;
-built without it, Windows starts the runtime when the DLL is loaded and such a call runs
-normally.
+through `cast`, `ptr` or C code. Built with `--noMain`, a call that the starting thread itself makes while the library
+is starting (top-level code that calls back into the DLL) returns status 3 with the text
+`<proc>: called while the library is starting`; a second thread calling meanwhile waits for
+the start and then runs normally. Built without `--noMain`, Windows starts the runtime when
+the DLL is loaded and such a call runs normally.
 
 `<hash8>` is the FNV-1a hash of the resolved signature (name, parameter names and
 types, result type) in eight hex digits, so changing a parameter's type changes the

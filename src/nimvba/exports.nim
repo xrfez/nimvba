@@ -240,10 +240,11 @@ macro vbaExport*(procDef: typed): untyped =
   ## returns text that is not valid UTF-8) and 3 when it raises a Defect (an overflow, an
   ## index out of bounds, a failed assert); on failure `result` holds the text
   ## `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no start-up
-  ## call is needed. Built with `--noMain`, a call made while the library is starting
-  ## returns status 3 with the text `<proc>: called while the library is starting`;
-  ## built without it, Windows starts the runtime when the DLL is loaded and such a
-  ## call runs normally.
+  ## call is needed. Built with `--noMain`, a call that the starting thread itself makes
+  ## while the library is starting (top-level code that calls back into the DLL) returns
+  ## status 3 with the text `<proc>: called while the library is starting`; a second thread
+  ## calling meanwhile waits for the start and then runs normally. Built without `--noMain`,
+  ## Windows starts the runtime when the DLL is loaded and such a call runs normally.
   ##
   ## The rule for a DLL (`--app:lib`): every exception that reaches the stub is reported,
   ## and the build is a compile error at the exported proc when a Defect could not reach

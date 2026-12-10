@@ -17,8 +17,9 @@
 ## doAssert does not fail fails `a doAssert is status 3`.
 ## Built without `--skipParentCfg` the debug fixture is a release DLL (`the debug fixture
 ## is a debug build`). Expecting status 3 from a `--noMain:off` fixture whose top-level
-## code calls its own stub fails `a call while a DllMain-started DLL starts is status 3,
-## got 0` (the call returns status 0 and the value 1).
+## code calls its own stub is wrong: that call returns status 0 and the value 1. The case
+## fails `a call while a DllMain-started DLL starts is status 0, got <n>` or `that call
+## returned the value, got <n>` (`got 2` when the start runs twice).
 import std/[assertions, compilesettings, dynlib, os, strutils, unicode]
 import winim/inc/[objbase, windef]
 import nimvba/[registry, types]

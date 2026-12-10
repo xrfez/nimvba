@@ -32,10 +32,11 @@ needed to call them.
 - `src/nimvba/abi.nim`: the stubs' run-time side on Windows: starting the runtime on the
   first call (static C data; an interlocked compare-and-swap so one caller runs NimMain
   and a second thread's first call waits until it has returned; a thread-local flag set
-  around NimMain). Built with `--noMain`, a call made while the library is starting
-  returns status 3 with the text `<proc>: called while the library is starting`; built
-  without it, Windows starts the runtime when the DLL is loaded and such a call runs
-  normally. This module's own initialisation claims the started state if it is still
+  around NimMain). Built with `--noMain`, a call that the starting thread itself makes while the library
+  is starting (top-level code that calls back into the DLL) returns status 3 with the text
+  `<proc>: called while the library is starting`; a second thread calling meanwhile waits
+  for the start and then runs normally. Built without `--noMain`, Windows starts the runtime
+  when the DLL is loaded and such a call runs normally. This module's own initialisation claims the started state if it is still
   idle, so NimMain runs once whether a stub ran it or, in a build without `--noMain`,
   the `DllMain` Nim emits. Calls come from the host's one thread (VBA); a call from
   another thread is not supported beyond not corrupting the start. Also strict
