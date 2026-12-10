@@ -7,6 +7,7 @@
 ## the element-type check for a never-dimensioned array fails
 ## replaceNeverDimensioned. Dropping the lock check on either swap path
 ## fails replaceRejected and replaceAfterBorrow with the wrong message.
+## Dropping the 2^63 bound in fitsDouble aborts int64Edges in a debug build.
 
 import std/[times, assertions]
 import winim/inc/[objbase, windef]
@@ -458,6 +459,25 @@ block tables:
     let msg = caughtBlock:
       write[seq[seq[string]]](addr slot, @[@["ok"], @["ok"], @["a\xFF"]])
     doAssert msg == "row 3, column 1 holds text that is not valid UTF-8", msg
+
+block int64Edges:
+  # 2^63 - 512 and above round to 2^63, outside int64: converting back is
+  # undefined, and a debug build aborts on it. They must be refused.
+  let inexact = "holds an integer a double cannot store exactly"
+  for big in [high(int64), high(int64) - 511, 1'i64 shl 62 + (1'i64 shl 62 - 512)]:
+    var slot: VARIANT
+    keeps(slot, "int64 " & $big):
+      let msg = refusal("int64 " & $big):
+        write[seq[int64]](addr slot, @[0'i64, big])
+      doAssert msg == "row 1, column 2 " & inexact, msg
+    keeps(slot, "int64 table " & $big):
+      let msg = refusal("int64 table " & $big):
+        write[seq[seq[int64]]](addr slot, @[@[0'i64], @[big]])
+      doAssert msg == "row 2, column 1 " & inexact, msg
+  var slot: VARIANT
+  write[seq[int64]](addr slot, @[low(int64), high(int64) - 1023])
+  doAssert doublesOf(slot.parray, 2) == @[-9.223372036854775808e18, 9.223372036854774784e18]
+  clear(slot)
 
 block measureWrite:
   var table = newSeq[seq[float64]](200_000)

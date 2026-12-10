@@ -657,7 +657,10 @@ proc putCell(dest: ptr VARIANT; cell: Cell; row, col: int; located: bool) =
     putText(dest, cell.text, row, col, located)
 
 proc fitsDouble(i: int64): bool {.inline.} =
-  int64(float64(i)) == i
+  # From 2^63 - 512 up, `i` rounds to 2^63, which no int64 holds: converting
+  # that back is undefined, so it is refused before the conversion.
+  let f = float64(i)
+  f < 9.223372036854775808e18 and int64(f) == i
 
 proc refuseInexact(i: int64; row, col: int) =
   if not fitsDouble(i):
