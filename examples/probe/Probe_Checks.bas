@@ -285,10 +285,10 @@ End Function
 
 Private Function ScaleLocal(ByVal x As Double) As Variant
     Dim status As Long
-    Dim local As Variant
-    status = probeScale(x, local)
+    Dim localResult As Variant
+    status = probeScale(x, localResult)
     If status <> 0 Then Err.Raise 20001, "NimProbe", "probeScale status " & CStr(status)
-    ScaleLocal = local
+    ScaleLocal = localResult
 End Function
 
 Private Sub GroupC()
@@ -714,10 +714,10 @@ End Function
 
 Private Function EchoLocal(ByRef data As Variant) As Variant
     Dim status As Long
-    Dim local As Variant
-    status = probeEchoDoubles(data, local)
-    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(local)
-    EchoLocal = local
+    Dim localResult As Variant
+    status = probeEchoDoubles(data, localResult)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(localResult)
+    EchoLocal = localResult
 End Function
 
 ' The folder of a file, with its last separator.
