@@ -7,6 +7,9 @@
 ## export, changes the golden text; so does a changed or missing Bind message, OneDrive search, `_Put`, `_Unload` or `_SelfCheck`.
 ## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`. Skipping the keyword check lets
 ## `keyword.nim` compile.
+## Prefixing a local with `nv_` (`freeName`) hides Declare `nv_r` inside Function r:
+## `local_names_do_not_hide` fails with `r: local 'nv_r' hides 'nv_r'`.
+## A module variable `nv_path` duplicates Declare `nv_path` when the export is `path`.
 
 import std/[assertions, json, os, osproc, strutils]
 import nimvba/[registry, types]
@@ -80,6 +83,217 @@ proc checkGolden(file, text: string) =
       doAssert a == b, file & " line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
     doAssert false, file & " differs in line ends"
 
+# ---------------------------------------------------------------------------
+# Names a generated local must not hide
+# ---------------------------------------------------------------------------
+
+type
+  VbaProc = object
+    name: string
+    params: seq[string]
+    locals: seq[string]
+    calls: seq[string]
+
+func logicalLines(text: string): seq[string] =
+  var current = ""
+  for raw in text.splitLines:
+    let line = raw.strip
+    if line.endsWith(" _"):
+      if current.len > 0:
+        current.add " "
+      current.add line[0 ..< line.len - 2].strip
+    else:
+      if current.len > 0:
+        current.add " "
+      current.add line
+      if current.len > 0:
+        result.add current
+      current = ""
+
+func identAt(s: string; i: var int): string =
+  let start = i
+  while i < s.len and s[i] in IdentChars:
+    inc i
+  if i > start:
+    result = s.substr(start, i - 1)
+
+func namesOfDim(line: string): seq[string] =
+  ## Names in `Dim a As Long, b(0 To 1) As String` or `Const a = 1, b = 2`.
+  var i = 0
+  while i < line.len and line[i] != ' ':
+    inc i
+  while i < line.len:
+    while i < line.len and line[i] in {' ', ','}:
+      inc i
+    if i >= line.len:
+      break
+    let name = identAt(line, i)
+    if name.len == 0:
+      break
+    result.add name
+    let asAt = line.find(" As ", i)
+    let comma = line.find(',', i)
+    if comma >= 0 and (asAt < 0 or comma < asAt):
+      i = comma + 1
+    elif asAt >= 0:
+      i = asAt + 4
+      while i < line.len and line[i] != ',':
+        inc i
+    else:
+      break
+
+func paramsOf(signature: string): seq[string] =
+  let open = signature.find('(')
+  let close = signature.rfind(')')
+  if open < 0 or close < open:
+    return
+  var i = open + 1
+  while i < close:
+    while i < close and signature[i] in {' ', ','}:
+      inc i
+    let rest = signature.substr(i, close - 1)
+    var skip = 0
+    for word in ["Optional ", "ByVal ", "ByRef "]:
+      if rest.startsWith(word):
+        skip = word.len
+        break
+    i += skip
+    let name = identAt(signature, i)
+    if name.len == 0:
+      break
+    result.add name
+    let comma = signature.find(',', i)
+    if comma < 0 or comma > close:
+      break
+    i = comma + 1
+
+func procStart(line: string): string =
+  for kind in ["Sub ", "Function "]:
+    for vis in ["Public ", "Private ", ""]:
+      let head = vis & kind
+      if line.startsWith(head):
+        var i = head.len
+        return identAt(line, i)
+
+func nvCalls(line: string): seq[string] =
+  var i = 0
+  while i + 3 < line.len:
+    let at = line.find("nv_", i)
+    if at < 0:
+      break
+    if at > 0 and line[at - 1] in IdentChars:
+      i = at + 3
+      continue
+    var j = at + 3
+    if j < line.len and line[j] in Letters:
+      let name = identAt(line, j)
+      if j < line.len and line[j] == '(':
+        result.add "nv_" & name
+    i = at + 3
+
+func sameName(a, b: string): bool =
+  cmpIgnoreCase(a, b) == 0
+
+func nameProblem(text: string): string =
+  ## "" when module-level names are unique, each procedure's names are unique, no local
+  ## equals a module-level name or any parameter, and every `nv_<x>(` call is a Declare
+  ## not hidden by a parameter or local of that procedure.
+  var moduleNames, declares, parameters: seq[string]
+  var procs: seq[VbaProc]
+  var inProc = false
+  for line in logicalLines(text):
+    if line.len == 0 or line[0] == '\'' or line.startsWith("Attribute ") or line[0] == '#':
+      continue
+    if line.startsWith("End Sub") or line.startsWith("End Function"):
+      inProc = false
+      continue
+    let started = procStart(line)
+    if started.len > 0 and not line.startsWith("Declare ") and " Declare " notin line:
+      inProc = true
+      var body = VbaProc(name: started, params: paramsOf(line))
+      procs.add body
+      moduleNames.add started
+      parameters.add body.params
+      continue
+    if " Declare " in line and " Function " in line:
+      let mark = line.find(" Function ")
+      var i = mark + " Function ".len
+      let name = identAt(line, i)
+      moduleNames.add name
+      declares.add name
+      continue
+    if not inProc and (line.startsWith("Private ") or line.startsWith("Public ") or
+        line.startsWith("Dim ") or line.startsWith("Const ")):
+      moduleNames.add namesOfDim(line)
+      continue
+    if inProc and procs.len > 0 and (line.startsWith("Dim ") or line.startsWith("Const ")):
+      procs[^1].locals.add namesOfDim(line)
+    if inProc and procs.len > 0:
+      procs[^1].calls.add nvCalls(line)
+  func seen(names: seq[string]; where: string): string =
+    for i, name in names:
+      for other in names.toOpenArray(0, i - 1):
+        if sameName(name, other):
+          return where & ": '" & name & "' and '" & other & "'"
+  let dup = seen(moduleNames, "module")
+  if dup.len > 0:
+    return dup
+  for body in procs:
+    var own = @[body.name]
+    own.add body.params
+    own.add body.locals
+    let dupProc = seen(own, body.name)
+    if dupProc.len > 0:
+      return dupProc
+    for local in body.locals:
+      for name in moduleNames:
+        if sameName(local, name):
+          return body.name & ": local '" & local & "' hides '" & name & "'"
+      for name in parameters:
+        if sameName(local, name):
+          return body.name & ": local '" & local & "' hides parameter '" & name & "'"
+    for call in body.calls:
+      var declared = false
+      for name in declares:
+        if sameName(name, call):
+          declared = true
+      if not declared:
+        return body.name & ": " & call & "( is not a Declare"
+      for name in body.params:
+        if sameName(name, call):
+          return body.name & ": " & call & "( hides Declare"
+      for name in body.locals:
+        if sameName(name, call):
+          return body.name & ": " & call & "( hides Declare"
+  ""
+
+proc assertClean(label, text: string) =
+  let problem = nameProblem(text)
+  doAssert problem.len == 0, label & ": " & problem
+
+proc hostileExports(): seq[seq[ExportInfo]] =
+  const stems = ["r", "held", "text", "path", "result", "upper", "rows", "columns", "bound",
+    "dll", "stale", "buffer", "folder", "name", "value", "code", "i", "a", "b", "left",
+    "nv_r", "nvl_r", "IsList", "LoadLibraryW", "Bind", "ready"]
+  var one: seq[ExportInfo]
+  for stem in stems:
+    let bare = anExport(stem, @[], res = etFloat32)
+    if exportNameProblem(bare, "MyLib").len == 0:
+      one.add bare
+      result.add @[bare]
+    let withHeld = anExport(stem, @[param("held", etFloat64, vsTable),
+      param("result", etFloat64), param("text", etString, vsText)], res = etFloat32)
+    if exportNameProblem(withHeld, "MyLib").len == 0:
+      result.add @[withHeld]
+  if one.len > 0:
+    result.add one
+  result.add goldenExports()
+
+block local_names_do_not_hide:
+  for batch in hostileExports():
+    assertClean(batch[0].name, renderBas("MyLib", batch))
+    assertClean(batch[0].name & " direct", renderBas("MyLib", batch, passResult = true))
+
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
 
@@ -94,7 +308,7 @@ block bind_messages_are_the_failure_table:
       "MyLib.dll was not found beside this workbook (\" & path & _",
       "\"). Copy it into that folder.\"",
       " is not a 64-bit Windows library (Windows error 193).\"",
-      "\"Another MyLib.dll is already loaded from \" & folder",
+      "\"Another MyLib.dll is already loaded from \" & nvl_folder",
       "\". Close Excel, or keep one copy.\"",
       "\"MyLib.bas does not match MyLib.dll (\" & names & \" changed or \"",
       "Import the MyLib.bas built with this DLL.",
@@ -104,10 +318,10 @@ block bind_messages_are_the_failure_table:
 block web_address_is_looked_up_in_the_onedrive_folders:
   let text = renderBas("MyLib", goldenExports())
   for needle in [
-      "path = OneDriveDll(path)",
+      "nvl_path = OneDriveDll(nvl_path)",
       "Array(\"OneDrive\", \"OneDriveCommercial\", \"OneDriveConsumer\")",
-      "For tail = count To 0 Step -1",
-      "folders(count) = UrlDecode(parts(i))",
+      "For nvl_tail = nvl_count To 0 Step -1",
+      "nvl_folders(nvl_count) = UrlDecode(nvl_parts(nvl_i))",
       "could not be found for a workbook opened from",
       "was found in two OneDrive folders"]:
     doAssert needle in text, needle
@@ -116,14 +330,14 @@ block put_unload_and_self_check:
   let text = renderBas("MyLib", goldenExports())
   for needle in [
       "Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)",
-      "    anchor.Resize(rows, columns).Value2 = value\r\nEnd Sub",
-      "Public Sub MyLib_Unload()", "If FreeLibrary(dll) = 0 Then Exit For",
-      "    ready = False\r\n    For i = 1 To 1000",
+      "    anchor.Resize(nvl_rows, nvl_columns).Value2 = value\r\nEnd Sub",
+      "Public Sub MyLib_Unload()", "If FreeLibrary(nvl_dll) = 0 Then Exit For",
+      "    ready = False\r\n    For nvl_i = 1 To 1000",
       "Alias \"nimvba_about\"", "Alias \"nimvba_echo\"",
-      "Public Sub MyLib_SelfCheck()", "report(5) = \"RESULT ok\"",
-      "report(3) = \"BOUND \" & bound", "report(3) = \"MISSING\" & missing",
+      "Public Sub MyLib_SelfCheck()", "nvl_report(5) = \"RESULT ok\"",
+      "nvl_report(3) = \"BOUND \" & nvl_bound", "nvl_report(3) = \"MISSING\" & nvl_missing",
       "text and a 2 x 3 table went to the DLL and came back equal",
-      "MsgBox Join(report, vbCrLf)", "Debug.Print Join(report, vbCrLf)"]:
+      "MsgBox Join(nvl_report, vbCrLf)", "Debug.Print Join(nvl_report, vbCrLf)"]:
     doAssert needle in text, needle
 
 block golden_manifest:
@@ -146,7 +360,7 @@ block every_export_has_declare_wrapper_and_bind_line:
   for e in goldenExports():
     doAssert ("Lib \"MyLib.dll\" Alias \"" & e.symbol & "\"") in text, e.name
     doAssert ("Public " & (if e.form == efSub: "Sub " else: "Function ") & e.name & "(") in text, e.name
-    doAssert ("GetProcAddress(dll, \"" & e.symbol & "\")") in text, e.name
+    doAssert ("GetProcAddress(nvl_dll, \"" & e.symbol & "\")") in text, e.name
 
 block continuation_limit:
   var params: seq[ExportParam]
@@ -161,7 +375,8 @@ block continuation_limit:
 
 block cell_references_keywords_and_module_names:
   for name in ["a1", "A1", "XFD1048576", "r1c1", "RC2", "R2C", "Double", "select", "Bind",
-      "ready", "MyLib", "mylib_put", "MyLib_Unload", "MyLib_SelfCheck", "nv_x", "Environ",
+      "ready", "MyLib", "mylib_put", "MyLib_Unload", "MyLib_SelfCheck", "nv_x", "nvl_x",
+      "Environ",
       "caf\u00e9", "x" & repeat('y', 260)]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib").len > 0, name
   for name in ["a", "XFE1", "A0", "A1048577", "AAAA1", "rc", "total1x", "name", "text", "c"]:

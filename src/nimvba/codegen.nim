@@ -2,6 +2,7 @@
 ##
 ## `renderBas` gives the whole text of the VBA module of a DLL: private `Declare`s of the
 ## stubs, one public `Function` or `Sub` per export, and the private helpers they share.
+## Generated locals use the `nvl_` prefix, which an export or a parameter cannot start with.
 ## `renderManifest` gives the JSON manifest of the same list. Both are pure functions of the
 ## list, so they run at compile time and in tests.
 ##
@@ -111,13 +112,10 @@ func wrapperParam(p: ExportParam): string =
   if p.default.len > 0:
     result = "Optional " & result & " = " & p.default
 
-func freeName(e: ExportInfo; name: string): string =
-  ## `name` for a local or a stub argument, prefixed when a parameter or the export uses it.
-  if cmpIgnoreCase(name, e.name) == 0 or
-      e.params.anyIt(cmpIgnoreCase(it.name, name) == 0):
-    "nv_" & name
-  else:
-    name
+func freeName(name: string): string =
+  ## A generated local or stub argument. `nvl_` is refused for an export or a parameter, so
+  ## the name cannot equal a Declare, procedure, module variable, parameter or other local.
+  "nvl_" & name
 
 func vbaSignature*(e: ExportInfo): string =
   ## The first line of the export's wrapper, unwrapped.
@@ -133,7 +131,7 @@ func declareLines(e: ExportInfo; dll: string): seq[string] {.raises: [ValueError
   var params: seq[string]
   for p in e.params:
     params.add declParam(p)
-  params.add "ByRef " & freeName(e, "result") & " As Variant"
+  params.add "ByRef " & freeName("result") & " As Variant"
   statement("Private Declare PtrSafe Function nv_" & e.name & " Lib \"" & dll &
     "\" Alias \"" & e.symbol & "\" (", params, ") As Long", breakFirst = true)
 
@@ -163,30 +161,32 @@ func checkedBlock(e: ExportInfo; keyword: string; names: openArray[string];
 func rangeRead(e: ExportInfo; p: ExportParam): string =
   "RangeValues(" & p.name & ", \"" & e.name & "\", \"" & p.name & "\")"
 
-func variantHelper(e: ExportInfo; res: string): seq[string] {.raises: [ValueError].} =
+func variantHelper(e: ExportInfo): seq[string] {.raises: [ValueError].} =
   ## For two or more `Variant` parameters: a private function that replaces one object by
-  ## its values at a time and calls itself, so no array argument is copied.
+  ## its values at a time and calls itself, so no array argument is copied. The result
+  ## parameter is `nvl_slot`, never a local, so it cannot hide the wrapper's `nvl_r`.
+  const slot = "nvl_slot"
   var params, names: seq[string]
   for p in e.params:
     params.add (if p.isVariant: "ByRef " & p.name & " As Variant" else:
       "ByVal " & p.name & " As " & vbaType(p.kind))
     names.add p.name
-  params.add "ByRef " & res & " As Variant"
+  params.add "ByRef " & slot & " As Variant"
   let self = "nvc_" & e.name
-  let held = freeName(e, "held")
+  let held = freeName("held")
   result = statement("Private Function " & self & "(", params, ") As Long")
   result.add "    Dim " & held & " As Variant"
   for i, p in e.params:
     if p.isVariant and not p.writeBack:
       var inner = names
       inner[i] = held
-      inner.add res
+      inner.add slot
       result.add "    If IsObject(" & p.name & ") Then"
       result.add "        " & held & " = " & rangeRead(e, p)
       result.add statement("        " & self & " = " & self & "(", inner, ")")
       result.add "        Exit Function"
       result.add "    End If"
-  result.add statement("    " & self & " = nv_" & e.name & "(", callArgs(e, names, res), ")")
+  result.add statement("    " & self & " = nv_" & e.name & "(", callArgs(e, names, slot), ")")
   result.add "End Function"
 
 func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [ValueError].} =
@@ -201,8 +201,8 @@ func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [Value
   let tail = if e.form == efSub: ")" else: ") As " & resultType(e)
   let reads = variants.filterIt(not e.params[it].writeBack)
   let direct = passResult and e.form != efSub and resultType(e) == "Variant"
-  let res = if direct: e.name else: freeName(e, "r")
-  let held = freeName(e, "held")
+  let res = if direct: e.name else: freeName("r")
+  let held = freeName("held")
 
   result = commentLines(e.doc)
   result.add statement("Public " & kind & " " & e.name & "(", params, tail)
@@ -235,7 +235,7 @@ func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [Value
     result.add "    " & e.name & " = " & res
   result.add "End " & kind
   if reads.len > 0 and variants.len > 1:
-    result.add variantHelper(e, freeName(e, "r"))
+    result.add variantHelper(e)
 
 # ---------------------------------------------------------------------------
 # The module
@@ -248,31 +248,32 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
   let m = "\"" & module & "\""
   result = @[
     "Private Sub Bind()",
-    "    Dim path As String, bound As LongPtr, dll As LongPtr, stale As String",
+    "    Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String",
     "#If Not Win64 Then",
     "    Err.Raise 20001, " & m & ", \"" & dll & " is a 64-bit library and needs 64-bit Excel for Windows.\"",
     "#End If",
-    "    path = ThisWorkbook.Path",
-    "    If LCase$(path) Like \"http://*\" Or LCase$(path) Like \"https://*\" Then",
-    "        path = OneDriveDll(path)",
+    "    nvl_path = ThisWorkbook.Path",
+    "    If LCase$(nvl_path) Like \"http://*\" Or LCase$(nvl_path) Like \"https://*\" Then",
+    "        nvl_path = OneDriveDll(nvl_path)",
     "    Else",
-    "        path = path & \"\\" & dll & "\"",
-    "        If Not (path Like \"[A-Za-z]:\\*\" Or path Like \"\\\\*\") Then Err.Raise 20001, " &
-      m & ", LocationText(path)",
+    "        nvl_path = nvl_path & \"\\" & dll & "\"",
+    "        If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") Then " &
+      "Err.Raise 20001, " & m & ", LocationText(nvl_path)",
     "    End If",
-    "    nv_path = path",
-    "    If GetFileAttributesW(StrPtr(path)) = -1 Then Err.Raise 20001, " & m &
-    ", MissingText(path)",
+    "    nvl_file = nvl_path",
+    "    If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, " & m &
+    ", MissingText(nvl_path)",
     "    ' what a bare Lib name is already bound to, if anything",
-    "    bound = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
-    "    dll = LoadLibraryW(StrPtr(path))",
-    "    If dll = 0 Then Err.Raise 20001, " & m & ", LoadText(path, Err.LastDllError)",
-    "    If bound <> 0 And bound <> dll Then Err.Raise 20001, " & m & ", OtherCopyText(bound)"]
+    "    nvl_bound = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
+    "    nvl_dll = LoadLibraryW(StrPtr(nvl_path))",
+    "    If nvl_dll = 0 Then Err.Raise 20001, " & m & ", LoadText(nvl_path, Err.LastDllError)",
+    "    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, " & m &
+    ", OtherCopyText(nvl_bound)"]
   for e in exports:
-    result.add "    If GetProcAddress(dll, \"" & e.symbol & "\") = 0 Then stale = stale & \", " &
-      e.name & "\""
+    result.add "    If GetProcAddress(nvl_dll, \"" & e.symbol &
+      "\") = 0 Then nvl_stale = nvl_stale & \", " & e.name & "\""
   result.add [
-    "    If Len(stale) > 0 Then Err.Raise 20002, " & m & ", StaleText(Mid$(stale, 3))",
+    "    If Len(nvl_stale) > 0 Then Err.Raise 20002, " & m & ", StaleText(Mid$(nvl_stale, 3))",
     "    ready = True",
     "End Sub"]
 
@@ -296,19 +297,20 @@ func messageLines(module: string): seq[string] =
     "    End If",
     "End Function",
     "Private Function OtherCopyText(ByVal bound As LongPtr) As String",
-    "    Dim buffer As String, folder As String",
-    "    buffer = String$(32767, vbNullChar)",
-    "    folder = Left$(buffer, GetModuleFileNameW(bound, StrPtr(buffer), 32767))",
-    "    If InStrRev(folder, \"\\\") > 0 Then folder = Left$(folder, InStrRev(folder, \"\\\") - 1)",
-    "    OtherCopyText = \"Another " & dll & " is already loaded from \" & folder & _",
+    "    Dim nvl_buffer As String, nvl_folder As String",
+    "    nvl_buffer = String$(32767, vbNullChar)",
+    "    nvl_folder = Left$(nvl_buffer, GetModuleFileNameW(bound, StrPtr(nvl_buffer), 32767))",
+    "    If InStrRev(nvl_folder, \"\\\") > 0 Then nvl_folder = Left$(nvl_folder, " &
+      "InStrRev(nvl_folder, \"\\\") - 1)",
+    "    OtherCopyText = \"Another " & dll & " is already loaded from \" & nvl_folder & _",
     "        \". Close Excel, or keep one copy.\"",
     "End Function",
     "Private Function StaleText(ByVal names As String) As String",
-    "    Dim verb As String",
-    "    verb = \"is\"",
-    "    If InStr(names, \",\") > 0 Then verb = \"are\"",
+    "    Dim nvl_verb As String",
+    "    nvl_verb = \"is\"",
+    "    If InStr(names, \",\") > 0 Then nvl_verb = \"are\"",
     "    StaleText = \"" & module & ".bas does not match " & dll &
-    " (\" & names & \" changed or \" & verb & _",
+    " (\" & names & \" changed or \" & nvl_verb & _",
     "        \" missing). Import the " & module & ".bas built with this DLL.\"",
     "End Function"]
 
@@ -319,93 +321,97 @@ func oneDriveLines(module: string): seq[string] =
   let m = "\"" & module & "\""
   @[
     "Private Function OneDriveDll(ByVal address As String) As String",
-    "    Dim parts() As String, folders() As String, count As Long, i As Long, tail As Long",
-    "    Dim variable As Variant, root As String, seen As String, candidate As String",
-    "    Dim found As String, other As String, longest As Long",
-    "    parts = Split(Mid$(address, InStr(address, \"://\") + 3), \"/\")",
-    "    ReDim folders(0 To UBound(parts) + 1)",
-    "    For i = 1 To UBound(parts)",
-    "        If Len(parts(i)) > 0 Then",
-    "            count = count + 1",
-    "            folders(count) = UrlDecode(parts(i))",
+    "    Dim nvl_parts() As String, nvl_folders() As String, nvl_count As Long, nvl_i As Long",
+    "    Dim nvl_tail As Long, nvl_variable As Variant, nvl_root As String, nvl_seen As String",
+    "    Dim nvl_candidate As String, nvl_found As String, nvl_other As String, nvl_longest As Long",
+    "    nvl_parts = Split(Mid$(address, InStr(address, \"://\") + 3), \"/\")",
+    "    ReDim nvl_folders(0 To UBound(nvl_parts) + 1)",
+    "    For nvl_i = 1 To UBound(nvl_parts)",
+    "        If Len(nvl_parts(nvl_i)) > 0 Then",
+    "            nvl_count = nvl_count + 1",
+    "            nvl_folders(nvl_count) = UrlDecode(nvl_parts(nvl_i))",
     "        End If",
-    "    Next i",
-    "    longest = -1",
-    "    For Each variable In Array(\"OneDrive\", \"OneDriveCommercial\", \"OneDriveConsumer\")",
-    "        root = Environ$(CStr(variable))",
-    "        If Right$(root, 1) = \"\\\" Then root = Left$(root, Len(root) - 1)",
-    "        If Len(root) > 0 And InStr(1, seen, \"|\" & root & \"|\", vbTextCompare) = 0 Then",
-    "            seen = seen & \"|\" & root & \"|\"",
-    "            For tail = count To 0 Step -1",
-    "                candidate = root",
-    "                For i = count - tail + 1 To count",
-    "                    candidate = candidate & \"\\\" & folders(i)",
-    "                Next i",
-    "                candidate = candidate & \"\\" & dll & "\"",
-    "                If GetFileAttributesW(StrPtr(candidate)) <> -1 Then",
-    "                    If tail > longest Then",
-    "                        found = candidate",
-    "                        other = \"\"",
-    "                        longest = tail",
-    "                    ElseIf tail = longest And StrComp(found, candidate, vbTextCompare) <> 0 Then",
-    "                        other = candidate",
+    "    Next nvl_i",
+    "    nvl_longest = -1",
+    "    For Each nvl_variable In Array(\"OneDrive\", \"OneDriveCommercial\", " &
+      "\"OneDriveConsumer\")",
+    "        nvl_root = Environ$(CStr(nvl_variable))",
+    "        If Right$(nvl_root, 1) = \"\\\" Then nvl_root = Left$(nvl_root, Len(nvl_root) - 1)",
+    "        If Len(nvl_root) > 0 And InStr(1, nvl_seen, \"|\" & nvl_root & \"|\", " &
+      "vbTextCompare) = 0 Then",
+    "            nvl_seen = nvl_seen & \"|\" & nvl_root & \"|\"",
+    "            For nvl_tail = nvl_count To 0 Step -1",
+    "                nvl_candidate = nvl_root",
+    "                For nvl_i = nvl_count - nvl_tail + 1 To nvl_count",
+    "                    nvl_candidate = nvl_candidate & \"\\\" & nvl_folders(nvl_i)",
+    "                Next nvl_i",
+    "                nvl_candidate = nvl_candidate & \"\\" & dll & "\"",
+    "                If GetFileAttributesW(StrPtr(nvl_candidate)) <> -1 Then",
+    "                    If nvl_tail > nvl_longest Then",
+    "                        nvl_found = nvl_candidate",
+    "                        nvl_other = \"\"",
+    "                        nvl_longest = nvl_tail",
+    "                    ElseIf nvl_tail = nvl_longest And StrComp(nvl_found, nvl_candidate, " &
+      "vbTextCompare) <> 0 Then",
+    "                        nvl_other = nvl_candidate",
     "                    End If",
     "                    Exit For",
     "                End If",
-    "            Next tail",
+    "            Next nvl_tail",
     "        End If",
-    "    Next variable",
-    "    If Len(other) > 0 Then",
+    "    Next nvl_variable",
+    "    If Len(nvl_other) > 0 Then",
     "        Err.Raise 20001, " & m & ", \"" & dll &
-    " was found in two OneDrive folders (\" & found & _",
-    "            \" and \" & other & \") for this workbook (\" & address & _",
+    " was found in two OneDrive folders (\" & nvl_found & _",
+    "            \" and \" & nvl_other & \") for this workbook (\" & address & _",
     "            \"). Move the workbook and " & dll & " to a folder outside OneDrive.\"",
     "    End If",
-    "    If longest < 0 Then",
+    "    If nvl_longest < 0 Then",
     "        Err.Raise 20001, " & m & ", \"" & dll &
     " could not be found for a workbook opened from \" & _",
     "            \"OneDrive or SharePoint (\" & address & \"). Move the workbook and " & dll &
     " \" & _",
     "            \"to a folder outside OneDrive.\"",
     "    End If",
-    "    OneDriveDll = found",
+    "    OneDriveDll = nvl_found",
     "End Function",
     "' %XX escapes of a web address are UTF-8 bytes.",
     "Private Function UrlDecode(ByVal text As String) As String",
-    "    Dim i As Long, value As Long, code As Long, more As Long",
-    "    i = 1",
-    "    Do While i <= Len(text)",
-    "        If Mid$(text, i, 1) = \"%\" And Mid$(text, i + 1, 2) Like \"[0-9A-Fa-f][0-9A-Fa-f]\" Then",
-    "            value = CLng(\"&H\" & Mid$(text, i + 1, 2))",
-    "            i = i + 3",
-    "            If value >= &HF0 Then",
-    "                code = value And &H7",
-    "                more = 3",
-    "            ElseIf value >= &HE0 Then",
-    "                code = value And &HF",
-    "                more = 2",
-    "            ElseIf value >= &HC0 Then",
-    "                code = value And &H1F",
-    "                more = 1",
-    "            ElseIf value >= &H80 Then",
-    "                code = code * 64 + (value And &H3F)",
-    "                more = more - 1",
+    "    Dim nvl_i As Long, nvl_value As Long, nvl_code As Long, nvl_more As Long",
+    "    nvl_i = 1",
+    "    Do While nvl_i <= Len(text)",
+    "        If Mid$(text, nvl_i, 1) = \"%\" And Mid$(text, nvl_i + 1, 2) Like " &
+      "\"[0-9A-Fa-f][0-9A-Fa-f]\" Then",
+    "            nvl_value = CLng(\"&H\" & Mid$(text, nvl_i + 1, 2))",
+    "            nvl_i = nvl_i + 3",
+    "            If nvl_value >= &HF0 Then",
+    "                nvl_code = nvl_value And &H7",
+    "                nvl_more = 3",
+    "            ElseIf nvl_value >= &HE0 Then",
+    "                nvl_code = nvl_value And &HF",
+    "                nvl_more = 2",
+    "            ElseIf nvl_value >= &HC0 Then",
+    "                nvl_code = nvl_value And &H1F",
+    "                nvl_more = 1",
+    "            ElseIf nvl_value >= &H80 Then",
+    "                nvl_code = nvl_code * 64 + (nvl_value And &H3F)",
+    "                nvl_more = nvl_more - 1",
     "            Else",
-    "                code = value",
-    "                more = 0",
+    "                nvl_code = nvl_value",
+    "                nvl_more = 0",
     "            End If",
-    "            If more = 0 Then",
-    "                If code < &H10000 Then",
-    "                    UrlDecode = UrlDecode & ChrW$(code)",
+    "            If nvl_more = 0 Then",
+    "                If nvl_code < &H10000 Then",
+    "                    UrlDecode = UrlDecode & ChrW$(nvl_code)",
     "                Else",
-    "                    code = code - &H10000",
-    "                    UrlDecode = UrlDecode & ChrW$(&HD800& + code \\ &H400&) & _",
-    "                        ChrW$(&HDC00& + (code And &H3FF&))",
+    "                    nvl_code = nvl_code - &H10000",
+    "                    UrlDecode = UrlDecode & ChrW$(&HD800& + nvl_code \\ &H400&) & _",
+    "                        ChrW$(&HDC00& + (nvl_code And &H3FF&))",
     "                End If",
     "            End If",
     "        Else",
-    "            UrlDecode = UrlDecode & Mid$(text, i, 1)",
-    "            i = i + 1",
+    "            UrlDecode = UrlDecode & Mid$(text, nvl_i, 1)",
+    "            nvl_i = nvl_i + 1",
     "        End If",
     "    Loop",
     "End Function"]
@@ -414,11 +420,11 @@ func helperLines(module: string): seq[string] =
   let m = "\"" & module & "\""
   @[
     "Private Sub Fail(ByVal name As String, ByRef message As Variant)",
-    "    Dim text As String",
-    "    text = message",
-    "    If Left$(text, Len(name) + 2) <> name & \": \" Then text = name & \": \" & text",
+    "    Dim nvl_text As String",
+    "    nvl_text = message",
+    "    If Left$(nvl_text, Len(name) + 2) <> name & \": \" Then nvl_text = name & \": \" & nvl_text",
     "    message = Empty",
-    "    Err.Raise 20003, " & m & ", text",
+    "    Err.Raise 20003, " & m & ", nvl_text",
     "End Sub",
     "Private Function RangeValues(ByRef source As Variant, ByVal name As String, _",
     "    ByVal param As String) As Variant",
@@ -444,78 +450,79 @@ func toolLines(module: string; exports: openArray[ExportInfo]): seq[string] =
   let m = "\"" & module & "\""
   result = @[
     "Private Function IsList(ByRef value As Variant) As Boolean",
-    "    Dim upper As Long",
+    "    Dim nvl_upper As Long",
     "    On Error Resume Next",
-    "    upper = UBound(value, 2)",
+    "    nvl_upper = UBound(value, 2)",
     "    IsList = Err.Number <> 0",
     "End Function",
     "' Writes value at anchor: a scalar to that cell, a list as one row, a table as it is.",
     "Public Sub " & module & "_Put(ByVal anchor As Range, ByRef value As Variant)",
-    "    Dim rows As Long, columns As Long",
-    "    rows = 1",
-    "    columns = 1",
+    "    Dim nvl_rows As Long, nvl_columns As Long",
+    "    nvl_rows = 1",
+    "    nvl_columns = 1",
     "    If IsArray(value) Then",
     "        If IsList(value) Then",
-    "            columns = UBound(value) - LBound(value) + 1",
+    "            nvl_columns = UBound(value) - LBound(value) + 1",
     "        Else",
-    "            rows = UBound(value, 1) - LBound(value, 1) + 1",
-    "            columns = UBound(value, 2) - LBound(value, 2) + 1",
+    "            nvl_rows = UBound(value, 1) - LBound(value, 1) + 1",
+    "            nvl_columns = UBound(value, 2) - LBound(value, 2) + 1",
     "        End If",
     "    End If",
-    "    anchor.Resize(rows, columns).Value2 = value",
+    "    anchor.Resize(nvl_rows, nvl_columns).Value2 = value",
     "End Sub",
     "' Frees the DLL so that it can be rebuilt; the next call loads it again.",
     "Public Sub " & module & "_Unload()",
-    "    Dim dll As LongPtr, i As Long",
+    "    Dim nvl_dll As LongPtr, nvl_i As Long",
     "    ready = False",
-    "    For i = 1 To 1000",
-    "        dll = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
-    "        If dll = 0 Then Exit Sub",
-    "        If FreeLibrary(dll) = 0 Then Exit For",
-    "    Next i",
+    "    For nvl_i = 1 To 1000",
+    "        nvl_dll = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
+    "        If nvl_dll = 0 Then Exit Sub",
+    "        If FreeLibrary(nvl_dll) = 0 Then Exit For",
+    "    Next nvl_i",
     "    Err.Raise 20001, " & m & ", \"" & dll & " is still loaded. Close Excel to free it.\"",
     "End Sub",
     "Private Function SameTable(ByRef a As Variant, ByRef b As Variant) As Boolean",
-    "    Dim i As Long, j As Long",
+    "    Dim nvl_i As Long, nvl_j As Long",
     "    If Not IsArray(b) Then Exit Function",
     "    If LBound(a, 1) <> LBound(b, 1) Or UBound(a, 1) <> UBound(b, 1) Then Exit Function",
     "    If LBound(a, 2) <> LBound(b, 2) Or UBound(a, 2) <> UBound(b, 2) Then Exit Function",
-    "    For i = LBound(a, 1) To UBound(a, 1)",
-    "        For j = LBound(a, 2) To UBound(a, 2)",
-    "            If VarType(a(i, j)) <> VarType(b(i, j)) Then Exit Function",
-    "            If a(i, j) <> b(i, j) Then Exit Function",
-    "        Next j",
-    "    Next i",
+    "    For nvl_i = LBound(a, 1) To UBound(a, 1)",
+    "        For nvl_j = LBound(a, 2) To UBound(a, 2)",
+    "            If VarType(a(nvl_i, nvl_j)) <> VarType(b(nvl_i, nvl_j)) Then Exit Function",
+    "            If a(nvl_i, nvl_j) <> b(nvl_i, nvl_j) Then Exit Function",
+    "        Next nvl_j",
+    "    Next nvl_i",
     "    SameTable = True",
     "End Function",
     "' Empty when text and a 2 x 3 table come back from the DLL as they went.",
     "Private Function EchoProblem() As String",
-    "    Dim text As Variant, table(1 To 2, 1 To 3) As Variant, sent As Variant, back As Variant",
+    "    Dim nvl_text As Variant, nvl_table(1 To 2, 1 To 3) As Variant",
+    "    Dim nvl_sent As Variant, nvl_back As Variant",
     "    On Error GoTo failed",
-    "    text = \"J\" & ChrW$(246) & \"rg\"",
-    "    If nvs_echo(text, back) <> 0 Then",
-    "        EchoProblem = back",
+    "    nvl_text = \"J\" & ChrW$(246) & \"rg\"",
+    "    If nvs_echo(nvl_text, nvl_back) <> 0 Then",
+    "        EchoProblem = nvl_back",
     "        Exit Function",
     "    End If",
-    "    If VarType(back) <> vbString Then",
+    "    If VarType(nvl_back) <> vbString Then",
     "        EchoProblem = \"text did not come back as text\"",
     "        Exit Function",
     "    End If",
-    "    If StrComp(back, text, vbBinaryCompare) <> 0 Then",
+    "    If StrComp(nvl_back, nvl_text, vbBinaryCompare) <> 0 Then",
     "        EchoProblem = \"text came back changed\"",
     "        Exit Function",
     "    End If",
-    "    table(1, 1) = 1.5",
-    "    table(1, 2) = text",
-    "    table(1, 3) = True",
-    "    table(2, 1) = -3#",
-    "    table(2, 2) = Empty",
-    "    table(2, 3) = \"\"",
-    "    sent = table",
-    "    back = Empty",
-    "    If nvs_echo(sent, back) <> 0 Then",
-    "        EchoProblem = back",
-    "    ElseIf Not SameTable(sent, back) Then",
+    "    nvl_table(1, 1) = 1.5",
+    "    nvl_table(1, 2) = nvl_text",
+    "    nvl_table(1, 3) = True",
+    "    nvl_table(2, 1) = -3#",
+    "    nvl_table(2, 2) = Empty",
+    "    nvl_table(2, 3) = \"\"",
+    "    nvl_sent = nvl_table",
+    "    nvl_back = Empty",
+    "    If nvs_echo(nvl_sent, nvl_back) <> 0 Then",
+    "        EchoProblem = nvl_back",
+    "    ElseIf Not SameTable(nvl_sent, nvl_back) Then",
     "        EchoProblem = \"the table came back changed\"",
     "    End If",
     "    Exit Function",
@@ -523,66 +530,68 @@ func toolLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "    EchoProblem = Err.Description",
     "End Function",
     "Public Sub " & module & "_SelfCheck()",
-    "    Dim report(0 To 5) As String, failure As String, problem As String",
-    "    Dim bits As String, bound As String, missing As String, about As Variant, dll As LongPtr",
+    "    Dim nvl_report(0 To 5) As String, nvl_failure As String, nvl_problem As String",
+    "    Dim nvl_bits As String, nvl_bound As String, nvl_missing As String, nvl_about As Variant",
+    "    Dim nvl_dll As LongPtr",
     "#If Win64 Then",
-    "    bits = \"64-bit\"",
+    "    nvl_bits = \"64-bit\"",
     "#Else",
-    "    bits = \"32-bit\"",
+    "    nvl_bits = \"32-bit\"",
     "#End If",
-    "    report(0) = \"" & module & " self-check: Excel \" & Application.Version & \" \" & bits & _",
+    "    nvl_report(0) = \"" & module & " self-check: Excel \" & Application.Version & \" \" & " &
+      "nvl_bits & _",
     "        \"; workbook \" & ThisWorkbook.FullName",
     "    ready = False",
     "    On Error Resume Next",
     "    Bind",
-    "    If Err.Number <> 0 Then failure = Err.Description",
+    "    If Err.Number <> 0 Then nvl_failure = Err.Description",
     "    On Error GoTo 0",
-    "    dll = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
-    "    If dll = 0 Then",
-    "        report(1) = \"DLL    \" & nv_path & \" not loaded\"",
-    "        report(2) = \"ABOUT  skipped\"",
-    "        report(3) = \"BOUND  skipped\"",
-    "        report(4) = \"ECHO   skipped\"",
+    "    nvl_dll = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
+    "    If nvl_dll = 0 Then",
+    "        nvl_report(1) = \"DLL    \" & nvl_file & \" not loaded\"",
+    "        nvl_report(2) = \"ABOUT  skipped\"",
+    "        nvl_report(3) = \"BOUND  skipped\"",
+    "        nvl_report(4) = \"ECHO   skipped\"",
     "    Else",
-    "        report(1) = \"DLL    \" & nv_path & \" found, loaded\"",
+    "        nvl_report(1) = \"DLL    \" & nvl_file & \" found, loaded\"",
     "        On Error Resume Next",
-    "        If nvs_about(about) <> 0 Then problem = about",
-    "        If Err.Number <> 0 Then problem = Err.Description",
+    "        If nvs_about(nvl_about) <> 0 Then nvl_problem = nvl_about",
+    "        If Err.Number <> 0 Then nvl_problem = Err.Description",
     "        On Error GoTo 0",
-    "        If Len(problem) = 0 Then",
-    "            report(2) = \"ABOUT  " & dll & " \" & about",
+    "        If Len(nvl_problem) = 0 Then",
+    "            nvl_report(2) = \"ABOUT  " & dll & " \" & nvl_about",
     "        Else",
-    "            report(2) = \"ABOUT  failed: \" & problem",
-    "            If Len(failure) = 0 Then failure = problem",
+    "            nvl_report(2) = \"ABOUT  failed: \" & nvl_problem",
+    "            If Len(nvl_failure) = 0 Then nvl_failure = nvl_problem",
     "        End If"]
   for e in exports:
-    result.add "        If GetProcAddress(dll, \"" & e.symbol & "\") = 0 Then"
-    result.add "            missing = missing & \" " & e.name & "\""
+    result.add "        If GetProcAddress(nvl_dll, \"" & e.symbol & "\") = 0 Then"
+    result.add "            nvl_missing = nvl_missing & \" " & e.name & "\""
     result.add "        Else"
-    result.add "            bound = bound & \" " & e.name & "\""
+    result.add "            nvl_bound = nvl_bound & \" " & e.name & "\""
     result.add "        End If"
   result.add [
-    "        If Len(missing) = 0 Then",
-    "            report(3) = \"BOUND \" & bound",
+    "        If Len(nvl_missing) = 0 Then",
+    "            nvl_report(3) = \"BOUND \" & nvl_bound",
     "        Else",
-    "            report(3) = \"MISSING\" & missing",
-    "            If Len(failure) = 0 Then failure = \"missing\" & missing",
+    "            nvl_report(3) = \"MISSING\" & nvl_missing",
+    "            If Len(nvl_failure) = 0 Then nvl_failure = \"missing\" & nvl_missing",
     "        End If",
-    "        problem = EchoProblem()",
-    "        If Len(problem) = 0 Then",
-    "            report(4) = \"ECHO   text and a 2 x 3 table went to the DLL and came back equal\"",
+    "        nvl_problem = EchoProblem()",
+    "        If Len(nvl_problem) = 0 Then",
+    "            nvl_report(4) = \"ECHO   text and a 2 x 3 table went to the DLL and came back equal\"",
     "        Else",
-    "            report(4) = \"ECHO   failed: \" & problem",
-    "            If Len(failure) = 0 Then failure = problem",
+    "            nvl_report(4) = \"ECHO   failed: \" & nvl_problem",
+    "            If Len(nvl_failure) = 0 Then nvl_failure = nvl_problem",
     "        End If",
     "    End If",
-    "    If Len(failure) = 0 Then",
-    "        report(5) = \"RESULT ok\"",
+    "    If Len(nvl_failure) = 0 Then",
+    "        nvl_report(5) = \"RESULT ok\"",
     "    Else",
-    "        report(5) = \"RESULT \" & failure",
+    "        nvl_report(5) = \"RESULT \" & nvl_failure",
     "    End If",
-    "    Debug.Print Join(report, vbCrLf)",
-    "    MsgBox Join(report, vbCrLf), vbInformation, \"" & module & " self-check\"",
+    "    Debug.Print Join(nvl_report, vbCrLf)",
+    "    MsgBox Join(nvl_report, vbCrLf), vbInformation, \"" & module & " self-check\"",
     "End Sub"]
 
 func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
@@ -613,7 +622,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     "Private Declare PtrSafe Function nvs_echo Lib \"" & dll & "\" Alias \"nimvba_echo\" ( _",
     "    ByRef value As Variant, ByRef result As Variant) As Long",
     "Private ready As Boolean",
-    "Private nv_path As String"]
+    "Private nvl_file As String"]
   for e in exports:
     lines.add wrapperLines(e, passResult)
   lines.add bindLines(name, exports)

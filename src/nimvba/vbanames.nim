@@ -73,7 +73,8 @@ func problem(name, module: string): string =
     "is a VBA keyword"
   elif isCellReference(name):
     "is a cell reference in Excel"
-  elif lower.startsWith("nv_") or lower.startsWith("nvc_") or lower.startsWith("nvs_"):
+  elif lower.startsWith("nv_") or lower.startsWith("nvc_") or
+      lower.startsWith("nvs_") or lower.startsWith("nvl_"):
     "starts like a name the generated module declares"
   elif cmpIgnoreCase(name, module) == 0:
     "is the name of the module itself"

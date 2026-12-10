@@ -8,64 +8,64 @@ Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal path A
 Private Declare PtrSafe Function GetModuleFileNameW Lib "kernel32" (ByVal dll As LongPtr, ByVal name As LongPtr, ByVal size As Long) As Long
 Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal dll As LongPtr) As Long
 Private Declare PtrSafe Function nv_addInts Lib "MyLib.dll" Alias "addInts_0123abcd" ( _
-    ByVal a As Long, ByVal b As Long, ByRef result As Variant) As Long
+    ByVal a As Long, ByVal b As Long, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_scaleBy Lib "MyLib.dll" Alias "scaleBy_0123abcd" ( _
-    ByRef values As Variant, ByVal factor As Double, ByRef result As Variant) As Long
+    ByRef values As Variant, ByVal factor As Double, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_summarize Lib "MyLib.dll" Alias "summarize_0123abcd" ( _
-    ByRef cells As Variant, ByRef result As Variant) As Long
+    ByRef cells As Variant, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_greet Lib "MyLib.dll" Alias "greet_0123abcd" ( _
-    ByVal name As LongPtr, ByRef result As Variant) As Long
+    ByVal name As LongPtr, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_normalizeRows Lib "MyLib.dll" Alias "normalizeRows_0123abcd" ( _
-    ByRef values As Variant, ByRef result As Variant) As Long
+    ByRef values As Variant, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_twice Lib "MyLib.dll" Alias "twice_0123abcd" ( _
-    ByRef c As Variant, ByRef result As Variant) As Long
+    ByRef c As Variant, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_typed Lib "MyLib.dll" Alias "typed_0123abcd" ( _
     ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLong, ByVal u As Byte, _
     ByVal s As Single, ByVal flag As Long, ByVal label As LongPtr, _
-    ByRef result As Variant) As Long
+    ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_isIt Lib "MyLib.dll" Alias "isIt_0123abcd" ( _
-    ByRef result As Variant) As Long
+    ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_combine Lib "MyLib.dll" Alias "combine_0123abcd" ( _
     ByRef first As Variant, ByRef second As Variant, ByRef into As Variant, ByVal sep As LongPtr, _
-    ByRef result As Variant) As Long
+    ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_r Lib "MyLib.dll" Alias "r_0123abcd" ( _
-    ByRef held As Variant, ByVal result As Double, ByRef nv_result As Variant) As Long
+    ByRef held As Variant, ByVal result As Double, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_longNames Lib "MyLib.dll" Alias "longNames_0123abcd" ( _
     ByVal theFirstParameterWithAVeryLongName As Double, _
     ByVal theSecondParameterWithAVeryLongName As Double, _
     ByVal theThirdParameterWithAVeryLongName As Double, _
-    ByVal theFourthParameterWithAVeryLongName As Double, ByRef result As Variant) As Long
+    ByVal theFourthParameterWithAVeryLongName As Double, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nvs_about Lib "MyLib.dll" Alias "nimvba_about" ( _
     ByRef result As Variant) As Long
 Private Declare PtrSafe Function nvs_echo Lib "MyLib.dll" Alias "nimvba_echo" ( _
     ByRef value As Variant, ByRef result As Variant) As Long
 Private ready As Boolean
-Private nv_path As String
+Private nvl_file As String
 ' Adds two whole numbers.
 Public Function addInts(ByVal a As Long, ByVal b As Long) As Long
-    Dim r As Variant
+    Dim nvl_r As Variant
     If Not ready Then Bind
-    If nv_addInts(a, b, r) <> 0 Then Fail "addInts", r
-    addInts = r
+    If nv_addInts(a, b, nvl_r) <> 0 Then Fail "addInts", nvl_r
+    addInts = nvl_r
 End Function
 ' Multiplies every number.
 Public Function scaleBy(ByRef values As Variant, Optional ByVal factor As Double = 2) As Variant
-    Dim held As Variant
+    Dim nvl_held As Variant
     If Not ready Then Bind
     If IsObject(values) Then
-        held = RangeValues(values, "scaleBy", "values")
-        If nv_scaleBy(held, factor, scaleBy) <> 0 Then Fail "scaleBy", scaleBy
+        nvl_held = RangeValues(values, "scaleBy", "values")
+        If nv_scaleBy(nvl_held, factor, scaleBy) <> 0 Then Fail "scaleBy", scaleBy
     ElseIf nv_scaleBy(values, factor, scaleBy) <> 0 Then
         Fail "scaleBy", scaleBy
     End If
 End Function
 ' Counts the numbers; the answer has its own shape.
 Public Function summarize(ByRef cells As Variant) As Variant
-    Dim held As Variant
+    Dim nvl_held As Variant
     If Not ready Then Bind
     If IsObject(cells) Then
-        held = RangeValues(cells, "summarize", "cells")
-        If nv_summarize(held, summarize) <> 0 Then Fail "summarize", summarize
+        nvl_held = RangeValues(cells, "summarize", "cells")
+        If nv_summarize(nvl_held, summarize) <> 0 Then Fail "summarize", summarize
     ElseIf nv_summarize(cells, summarize) <> 0 Then
         Fail "summarize", summarize
     End If
@@ -73,24 +73,24 @@ End Function
 ' Text in, text out.
 ' Second line, ends _.
 Public Function greet(ByVal name As String) As String
-    Dim r As Variant
+    Dim nvl_r As Variant
     If Not ready Then Bind
-    If nv_greet(StrPtr(name), r) <> 0 Then Fail "greet", r
-    greet = r
+    If nv_greet(StrPtr(name), nvl_r) <> 0 Then Fail "greet", nvl_r
+    greet = nvl_r
 End Function
 ' Rewrites the caller's variable.
 Public Sub normalizeRows(ByRef values As Variant)
-    Dim r As Variant
+    Dim nvl_r As Variant
     If Not ready Then Bind
     If IsObject(values) Then NeedsVariable "normalizeRows", "values"
-    If nv_normalizeRows(values, r) <> 0 Then Fail "normalizeRows", r
+    If nv_normalizeRows(values, nvl_r) <> 0 Then Fail "normalizeRows", nvl_r
 End Sub
 Public Function twice(ByRef c As Variant) As Variant
-    Dim held As Variant
+    Dim nvl_held As Variant
     If Not ready Then Bind
     If IsObject(c) Then
-        held = RangeValues(c, "twice", "c")
-        If nv_twice(held, twice) <> 0 Then Fail "twice", twice
+        nvl_held = RangeValues(c, "twice", "c")
+        If nv_twice(nvl_held, twice) <> 0 Then Fail "twice", twice
     ElseIf nv_twice(c, twice) <> 0 Then
         Fail "twice", twice
     End If
@@ -98,16 +98,16 @@ End Function
 Public Function typed(ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLong, _
     ByVal u As Byte, ByVal s As Single, ByVal flag As Boolean, _
     Optional ByVal label As String = "x") As LongLong
-    Dim r As Variant
+    Dim nvl_r As Variant
     If Not ready Then Bind
-    If nv_typed(i, l, n, u, s, flag, StrPtr(label), r) <> 0 Then Fail "typed", r
-    typed = r
+    If nv_typed(i, l, n, u, s, flag, StrPtr(label), nvl_r) <> 0 Then Fail "typed", nvl_r
+    typed = nvl_r
 End Function
 Public Function isIt() As Boolean
-    Dim r As Variant
+    Dim nvl_r As Variant
     If Not ready Then Bind
-    If nv_isIt(r) <> 0 Then Fail "isIt", r
-    isIt = r
+    If nv_isIt(nvl_r) <> 0 Then Fail "isIt", nvl_r
+    isIt = nvl_r
 End Function
 Public Function combine(ByRef first As Variant, ByRef second As Variant, ByRef into As Variant, _
     ByVal sep As String) As Variant
@@ -116,73 +116,73 @@ Public Function combine(ByRef first As Variant, ByRef second As Variant, ByRef i
     If nvc_combine(first, second, into, sep, combine) <> 0 Then Fail "combine", combine
 End Function
 Private Function nvc_combine(ByRef first As Variant, ByRef second As Variant, _
-    ByRef into As Variant, ByVal sep As String, ByRef r As Variant) As Long
-    Dim held As Variant
+    ByRef into As Variant, ByVal sep As String, ByRef nvl_slot As Variant) As Long
+    Dim nvl_held As Variant
     If IsObject(first) Then
-        held = RangeValues(first, "combine", "first")
-        nvc_combine = nvc_combine(held, second, into, sep, r)
+        nvl_held = RangeValues(first, "combine", "first")
+        nvc_combine = nvc_combine(nvl_held, second, into, sep, nvl_slot)
         Exit Function
     End If
     If IsObject(second) Then
-        held = RangeValues(second, "combine", "second")
-        nvc_combine = nvc_combine(first, held, into, sep, r)
+        nvl_held = RangeValues(second, "combine", "second")
+        nvc_combine = nvc_combine(first, nvl_held, into, sep, nvl_slot)
         Exit Function
     End If
-    nvc_combine = nv_combine(first, second, into, StrPtr(sep), r)
+    nvc_combine = nv_combine(first, second, into, StrPtr(sep), nvl_slot)
 End Function
 Public Function r(ByRef held As Variant, ByVal result As Double) As Single
-    Dim nv_held As Variant
-    Dim nv_r As Variant
+    Dim nvl_held As Variant
+    Dim nvl_r As Variant
     If Not ready Then Bind
     If IsObject(held) Then
-        nv_held = RangeValues(held, "r", "held")
-        If nv_r(nv_held, result, nv_r) <> 0 Then Fail "r", nv_r
-    ElseIf nv_r(held, result, nv_r) <> 0 Then
-        Fail "r", nv_r
+        nvl_held = RangeValues(held, "r", "held")
+        If nv_r(nvl_held, result, nvl_r) <> 0 Then Fail "r", nvl_r
+    ElseIf nv_r(held, result, nvl_r) <> 0 Then
+        Fail "r", nvl_r
     End If
-    r = nv_r
+    r = nvl_r
 End Function
 Public Sub longNames(ByVal theFirstParameterWithAVeryLongName As Double, _
     ByVal theSecondParameterWithAVeryLongName As Double, _
     ByVal theThirdParameterWithAVeryLongName As Double, _
     ByVal theFourthParameterWithAVeryLongName As Double)
-    Dim r As Variant
+    Dim nvl_r As Variant
     If Not ready Then Bind
     If nv_longNames(theFirstParameterWithAVeryLongName, theSecondParameterWithAVeryLongName, _
         theThirdParameterWithAVeryLongName, theFourthParameterWithAVeryLongName, _
-        r) <> 0 Then Fail "longNames", r
+        nvl_r) <> 0 Then Fail "longNames", nvl_r
 End Sub
 Private Sub Bind()
-    Dim path As String, bound As LongPtr, dll As LongPtr, stale As String
+    Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String
 #If Not Win64 Then
     Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
 #End If
-    path = ThisWorkbook.Path
-    If LCase$(path) Like "http://*" Or LCase$(path) Like "https://*" Then
-        path = OneDriveDll(path)
+    nvl_path = ThisWorkbook.Path
+    If LCase$(nvl_path) Like "http://*" Or LCase$(nvl_path) Like "https://*" Then
+        nvl_path = OneDriveDll(nvl_path)
     Else
-        path = path & "\MyLib.dll"
-        If Not (path Like "[A-Za-z]:\*" Or path Like "\\*") Then Err.Raise 20001, "MyLib", LocationText(path)
+        nvl_path = nvl_path & "\MyLib.dll"
+        If Not (nvl_path Like "[A-Za-z]:\*" Or nvl_path Like "\\*") Then Err.Raise 20001, "MyLib", LocationText(nvl_path)
     End If
-    nv_path = path
-    If GetFileAttributesW(StrPtr(path)) = -1 Then Err.Raise 20001, "MyLib", MissingText(path)
+    nvl_file = nvl_path
+    If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, "MyLib", MissingText(nvl_path)
     ' what a bare Lib name is already bound to, if anything
-    bound = GetModuleHandleW(StrPtr("MyLib.dll"))
-    dll = LoadLibraryW(StrPtr(path))
-    If dll = 0 Then Err.Raise 20001, "MyLib", LoadText(path, Err.LastDllError)
-    If bound <> 0 And bound <> dll Then Err.Raise 20001, "MyLib", OtherCopyText(bound)
-    If GetProcAddress(dll, "addInts_0123abcd") = 0 Then stale = stale & ", addInts"
-    If GetProcAddress(dll, "scaleBy_0123abcd") = 0 Then stale = stale & ", scaleBy"
-    If GetProcAddress(dll, "summarize_0123abcd") = 0 Then stale = stale & ", summarize"
-    If GetProcAddress(dll, "greet_0123abcd") = 0 Then stale = stale & ", greet"
-    If GetProcAddress(dll, "normalizeRows_0123abcd") = 0 Then stale = stale & ", normalizeRows"
-    If GetProcAddress(dll, "twice_0123abcd") = 0 Then stale = stale & ", twice"
-    If GetProcAddress(dll, "typed_0123abcd") = 0 Then stale = stale & ", typed"
-    If GetProcAddress(dll, "isIt_0123abcd") = 0 Then stale = stale & ", isIt"
-    If GetProcAddress(dll, "combine_0123abcd") = 0 Then stale = stale & ", combine"
-    If GetProcAddress(dll, "r_0123abcd") = 0 Then stale = stale & ", r"
-    If GetProcAddress(dll, "longNames_0123abcd") = 0 Then stale = stale & ", longNames"
-    If Len(stale) > 0 Then Err.Raise 20002, "MyLib", StaleText(Mid$(stale, 3))
+    nvl_bound = GetModuleHandleW(StrPtr("MyLib.dll"))
+    nvl_dll = LoadLibraryW(StrPtr(nvl_path))
+    If nvl_dll = 0 Then Err.Raise 20001, "MyLib", LoadText(nvl_path, Err.LastDllError)
+    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
+    If GetProcAddress(nvl_dll, "addInts_0123abcd") = 0 Then nvl_stale = nvl_stale & ", addInts"
+    If GetProcAddress(nvl_dll, "scaleBy_0123abcd") = 0 Then nvl_stale = nvl_stale & ", scaleBy"
+    If GetProcAddress(nvl_dll, "summarize_0123abcd") = 0 Then nvl_stale = nvl_stale & ", summarize"
+    If GetProcAddress(nvl_dll, "greet_0123abcd") = 0 Then nvl_stale = nvl_stale & ", greet"
+    If GetProcAddress(nvl_dll, "normalizeRows_0123abcd") = 0 Then nvl_stale = nvl_stale & ", normalizeRows"
+    If GetProcAddress(nvl_dll, "twice_0123abcd") = 0 Then nvl_stale = nvl_stale & ", twice"
+    If GetProcAddress(nvl_dll, "typed_0123abcd") = 0 Then nvl_stale = nvl_stale & ", typed"
+    If GetProcAddress(nvl_dll, "isIt_0123abcd") = 0 Then nvl_stale = nvl_stale & ", isIt"
+    If GetProcAddress(nvl_dll, "combine_0123abcd") = 0 Then nvl_stale = nvl_stale & ", combine"
+    If GetProcAddress(nvl_dll, "r_0123abcd") = 0 Then nvl_stale = nvl_stale & ", r"
+    If GetProcAddress(nvl_dll, "longNames_0123abcd") = 0 Then nvl_stale = nvl_stale & ", longNames"
+    If Len(nvl_stale) > 0 Then Err.Raise 20002, "MyLib", StaleText(Mid$(nvl_stale, 3))
     ready = True
 End Sub
 Private Function LocationText(ByVal path As String) As String
@@ -201,114 +201,114 @@ Private Function LoadText(ByVal path As String, ByVal code As Long) As String
     End If
 End Function
 Private Function OtherCopyText(ByVal bound As LongPtr) As String
-    Dim buffer As String, folder As String
-    buffer = String$(32767, vbNullChar)
-    folder = Left$(buffer, GetModuleFileNameW(bound, StrPtr(buffer), 32767))
-    If InStrRev(folder, "\") > 0 Then folder = Left$(folder, InStrRev(folder, "\") - 1)
-    OtherCopyText = "Another MyLib.dll is already loaded from " & folder & _
+    Dim nvl_buffer As String, nvl_folder As String
+    nvl_buffer = String$(32767, vbNullChar)
+    nvl_folder = Left$(nvl_buffer, GetModuleFileNameW(bound, StrPtr(nvl_buffer), 32767))
+    If InStrRev(nvl_folder, "\") > 0 Then nvl_folder = Left$(nvl_folder, InStrRev(nvl_folder, "\") - 1)
+    OtherCopyText = "Another MyLib.dll is already loaded from " & nvl_folder & _
         ". Close Excel, or keep one copy."
 End Function
 Private Function StaleText(ByVal names As String) As String
-    Dim verb As String
-    verb = "is"
-    If InStr(names, ",") > 0 Then verb = "are"
-    StaleText = "MyLib.bas does not match MyLib.dll (" & names & " changed or " & verb & _
+    Dim nvl_verb As String
+    nvl_verb = "is"
+    If InStr(names, ",") > 0 Then nvl_verb = "are"
+    StaleText = "MyLib.bas does not match MyLib.dll (" & names & " changed or " & nvl_verb & _
         " missing). Import the MyLib.bas built with this DLL."
 End Function
 Private Function OneDriveDll(ByVal address As String) As String
-    Dim parts() As String, folders() As String, count As Long, i As Long, tail As Long
-    Dim variable As Variant, root As String, seen As String, candidate As String
-    Dim found As String, other As String, longest As Long
-    parts = Split(Mid$(address, InStr(address, "://") + 3), "/")
-    ReDim folders(0 To UBound(parts) + 1)
-    For i = 1 To UBound(parts)
-        If Len(parts(i)) > 0 Then
-            count = count + 1
-            folders(count) = UrlDecode(parts(i))
+    Dim nvl_parts() As String, nvl_folders() As String, nvl_count As Long, nvl_i As Long
+    Dim nvl_tail As Long, nvl_variable As Variant, nvl_root As String, nvl_seen As String
+    Dim nvl_candidate As String, nvl_found As String, nvl_other As String, nvl_longest As Long
+    nvl_parts = Split(Mid$(address, InStr(address, "://") + 3), "/")
+    ReDim nvl_folders(0 To UBound(nvl_parts) + 1)
+    For nvl_i = 1 To UBound(nvl_parts)
+        If Len(nvl_parts(nvl_i)) > 0 Then
+            nvl_count = nvl_count + 1
+            nvl_folders(nvl_count) = UrlDecode(nvl_parts(nvl_i))
         End If
-    Next i
-    longest = -1
-    For Each variable In Array("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
-        root = Environ$(CStr(variable))
-        If Right$(root, 1) = "\" Then root = Left$(root, Len(root) - 1)
-        If Len(root) > 0 And InStr(1, seen, "|" & root & "|", vbTextCompare) = 0 Then
-            seen = seen & "|" & root & "|"
-            For tail = count To 0 Step -1
-                candidate = root
-                For i = count - tail + 1 To count
-                    candidate = candidate & "\" & folders(i)
-                Next i
-                candidate = candidate & "\MyLib.dll"
-                If GetFileAttributesW(StrPtr(candidate)) <> -1 Then
-                    If tail > longest Then
-                        found = candidate
-                        other = ""
-                        longest = tail
-                    ElseIf tail = longest And StrComp(found, candidate, vbTextCompare) <> 0 Then
-                        other = candidate
+    Next nvl_i
+    nvl_longest = -1
+    For Each nvl_variable In Array("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
+        nvl_root = Environ$(CStr(nvl_variable))
+        If Right$(nvl_root, 1) = "\" Then nvl_root = Left$(nvl_root, Len(nvl_root) - 1)
+        If Len(nvl_root) > 0 And InStr(1, nvl_seen, "|" & nvl_root & "|", vbTextCompare) = 0 Then
+            nvl_seen = nvl_seen & "|" & nvl_root & "|"
+            For nvl_tail = nvl_count To 0 Step -1
+                nvl_candidate = nvl_root
+                For nvl_i = nvl_count - nvl_tail + 1 To nvl_count
+                    nvl_candidate = nvl_candidate & "\" & nvl_folders(nvl_i)
+                Next nvl_i
+                nvl_candidate = nvl_candidate & "\MyLib.dll"
+                If GetFileAttributesW(StrPtr(nvl_candidate)) <> -1 Then
+                    If nvl_tail > nvl_longest Then
+                        nvl_found = nvl_candidate
+                        nvl_other = ""
+                        nvl_longest = nvl_tail
+                    ElseIf nvl_tail = nvl_longest And StrComp(nvl_found, nvl_candidate, vbTextCompare) <> 0 Then
+                        nvl_other = nvl_candidate
                     End If
                     Exit For
                 End If
-            Next tail
+            Next nvl_tail
         End If
-    Next variable
-    If Len(other) > 0 Then
-        Err.Raise 20001, "MyLib", "MyLib.dll was found in two OneDrive folders (" & found & _
-            " and " & other & ") for this workbook (" & address & _
+    Next nvl_variable
+    If Len(nvl_other) > 0 Then
+        Err.Raise 20001, "MyLib", "MyLib.dll was found in two OneDrive folders (" & nvl_found & _
+            " and " & nvl_other & ") for this workbook (" & address & _
             "). Move the workbook and MyLib.dll to a folder outside OneDrive."
     End If
-    If longest < 0 Then
+    If nvl_longest < 0 Then
         Err.Raise 20001, "MyLib", "MyLib.dll could not be found for a workbook opened from " & _
             "OneDrive or SharePoint (" & address & "). Move the workbook and MyLib.dll " & _
             "to a folder outside OneDrive."
     End If
-    OneDriveDll = found
+    OneDriveDll = nvl_found
 End Function
 ' %XX escapes of a web address are UTF-8 bytes.
 Private Function UrlDecode(ByVal text As String) As String
-    Dim i As Long, value As Long, code As Long, more As Long
-    i = 1
-    Do While i <= Len(text)
-        If Mid$(text, i, 1) = "%" And Mid$(text, i + 1, 2) Like "[0-9A-Fa-f][0-9A-Fa-f]" Then
-            value = CLng("&H" & Mid$(text, i + 1, 2))
-            i = i + 3
-            If value >= &HF0 Then
-                code = value And &H7
-                more = 3
-            ElseIf value >= &HE0 Then
-                code = value And &HF
-                more = 2
-            ElseIf value >= &HC0 Then
-                code = value And &H1F
-                more = 1
-            ElseIf value >= &H80 Then
-                code = code * 64 + (value And &H3F)
-                more = more - 1
+    Dim nvl_i As Long, nvl_value As Long, nvl_code As Long, nvl_more As Long
+    nvl_i = 1
+    Do While nvl_i <= Len(text)
+        If Mid$(text, nvl_i, 1) = "%" And Mid$(text, nvl_i + 1, 2) Like "[0-9A-Fa-f][0-9A-Fa-f]" Then
+            nvl_value = CLng("&H" & Mid$(text, nvl_i + 1, 2))
+            nvl_i = nvl_i + 3
+            If nvl_value >= &HF0 Then
+                nvl_code = nvl_value And &H7
+                nvl_more = 3
+            ElseIf nvl_value >= &HE0 Then
+                nvl_code = nvl_value And &HF
+                nvl_more = 2
+            ElseIf nvl_value >= &HC0 Then
+                nvl_code = nvl_value And &H1F
+                nvl_more = 1
+            ElseIf nvl_value >= &H80 Then
+                nvl_code = nvl_code * 64 + (nvl_value And &H3F)
+                nvl_more = nvl_more - 1
             Else
-                code = value
-                more = 0
+                nvl_code = nvl_value
+                nvl_more = 0
             End If
-            If more = 0 Then
-                If code < &H10000 Then
-                    UrlDecode = UrlDecode & ChrW$(code)
+            If nvl_more = 0 Then
+                If nvl_code < &H10000 Then
+                    UrlDecode = UrlDecode & ChrW$(nvl_code)
                 Else
-                    code = code - &H10000
-                    UrlDecode = UrlDecode & ChrW$(&HD800& + code \ &H400&) & _
-                        ChrW$(&HDC00& + (code And &H3FF&))
+                    nvl_code = nvl_code - &H10000
+                    UrlDecode = UrlDecode & ChrW$(&HD800& + nvl_code \ &H400&) & _
+                        ChrW$(&HDC00& + (nvl_code And &H3FF&))
                 End If
             End If
         Else
-            UrlDecode = UrlDecode & Mid$(text, i, 1)
-            i = i + 1
+            UrlDecode = UrlDecode & Mid$(text, nvl_i, 1)
+            nvl_i = nvl_i + 1
         End If
     Loop
 End Function
 Private Sub Fail(ByVal name As String, ByRef message As Variant)
-    Dim text As String
-    text = message
-    If Left$(text, Len(name) + 2) <> name & ": " Then text = name & ": " & text
+    Dim nvl_text As String
+    nvl_text = message
+    If Left$(nvl_text, Len(name) + 2) <> name & ": " Then nvl_text = name & ": " & nvl_text
     message = Empty
-    Err.Raise 20003, "MyLib", text
+    Err.Raise 20003, "MyLib", nvl_text
 End Sub
 Private Function RangeValues(ByRef source As Variant, ByVal name As String, _
     ByVal param As String) As Variant
@@ -323,78 +323,79 @@ Private Sub NeedsVariable(ByVal name As String, ByVal param As String)
         ": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)"
 End Sub
 Private Function IsList(ByRef value As Variant) As Boolean
-    Dim upper As Long
+    Dim nvl_upper As Long
     On Error Resume Next
-    upper = UBound(value, 2)
+    nvl_upper = UBound(value, 2)
     IsList = Err.Number <> 0
 End Function
 ' Writes value at anchor: a scalar to that cell, a list as one row, a table as it is.
 Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)
-    Dim rows As Long, columns As Long
-    rows = 1
-    columns = 1
+    Dim nvl_rows As Long, nvl_columns As Long
+    nvl_rows = 1
+    nvl_columns = 1
     If IsArray(value) Then
         If IsList(value) Then
-            columns = UBound(value) - LBound(value) + 1
+            nvl_columns = UBound(value) - LBound(value) + 1
         Else
-            rows = UBound(value, 1) - LBound(value, 1) + 1
-            columns = UBound(value, 2) - LBound(value, 2) + 1
+            nvl_rows = UBound(value, 1) - LBound(value, 1) + 1
+            nvl_columns = UBound(value, 2) - LBound(value, 2) + 1
         End If
     End If
-    anchor.Resize(rows, columns).Value2 = value
+    anchor.Resize(nvl_rows, nvl_columns).Value2 = value
 End Sub
 ' Frees the DLL so that it can be rebuilt; the next call loads it again.
 Public Sub MyLib_Unload()
-    Dim dll As LongPtr, i As Long
+    Dim nvl_dll As LongPtr, nvl_i As Long
     ready = False
-    For i = 1 To 1000
-        dll = GetModuleHandleW(StrPtr("MyLib.dll"))
-        If dll = 0 Then Exit Sub
-        If FreeLibrary(dll) = 0 Then Exit For
-    Next i
+    For nvl_i = 1 To 1000
+        nvl_dll = GetModuleHandleW(StrPtr("MyLib.dll"))
+        If nvl_dll = 0 Then Exit Sub
+        If FreeLibrary(nvl_dll) = 0 Then Exit For
+    Next nvl_i
     Err.Raise 20001, "MyLib", "MyLib.dll is still loaded. Close Excel to free it."
 End Sub
 Private Function SameTable(ByRef a As Variant, ByRef b As Variant) As Boolean
-    Dim i As Long, j As Long
+    Dim nvl_i As Long, nvl_j As Long
     If Not IsArray(b) Then Exit Function
     If LBound(a, 1) <> LBound(b, 1) Or UBound(a, 1) <> UBound(b, 1) Then Exit Function
     If LBound(a, 2) <> LBound(b, 2) Or UBound(a, 2) <> UBound(b, 2) Then Exit Function
-    For i = LBound(a, 1) To UBound(a, 1)
-        For j = LBound(a, 2) To UBound(a, 2)
-            If VarType(a(i, j)) <> VarType(b(i, j)) Then Exit Function
-            If a(i, j) <> b(i, j) Then Exit Function
-        Next j
-    Next i
+    For nvl_i = LBound(a, 1) To UBound(a, 1)
+        For nvl_j = LBound(a, 2) To UBound(a, 2)
+            If VarType(a(nvl_i, nvl_j)) <> VarType(b(nvl_i, nvl_j)) Then Exit Function
+            If a(nvl_i, nvl_j) <> b(nvl_i, nvl_j) Then Exit Function
+        Next nvl_j
+    Next nvl_i
     SameTable = True
 End Function
 ' Empty when text and a 2 x 3 table come back from the DLL as they went.
 Private Function EchoProblem() As String
-    Dim text As Variant, table(1 To 2, 1 To 3) As Variant, sent As Variant, back As Variant
+    Dim nvl_text As Variant, nvl_table(1 To 2, 1 To 3) As Variant
+    Dim nvl_sent As Variant, nvl_back As Variant
     On Error GoTo failed
-    text = "J" & ChrW$(246) & "rg"
-    If nvs_echo(text, back) <> 0 Then
-        EchoProblem = back
+    nvl_text = "J" & ChrW$(246) & "rg"
+    If nvs_echo(nvl_text, nvl_back) <> 0 Then
+        EchoProblem = nvl_back
         Exit Function
     End If
-    If VarType(back) <> vbString Then
+    If VarType(nvl_back) <> vbString Then
         EchoProblem = "text did not come back as text"
         Exit Function
     End If
-    If StrComp(back, text, vbBinaryCompare) <> 0 Then
+    If StrComp(nvl_back, nvl_text, vbBinaryCompare) <> 0 Then
         EchoProblem = "text came back changed"
         Exit Function
     End If
-    table(1, 1) = 1.5
-    table(1, 2) = text
-    table(1, 3) = True
-    table(2, 1) = -3#
-    table(2, 2) = Empty
-    table(2, 3) = ""
-    sent = table
-    back = Empty
-    If nvs_echo(sent, back) <> 0 Then
-        EchoProblem = back
-    ElseIf Not SameTable(sent, back) Then
+    nvl_table(1, 1) = 1.5
+    nvl_table(1, 2) = nvl_text
+    nvl_table(1, 3) = True
+    nvl_table(2, 1) = -3#
+    nvl_table(2, 2) = Empty
+    nvl_table(2, 3) = ""
+    nvl_sent = nvl_table
+    nvl_back = Empty
+    If nvs_echo(nvl_sent, nvl_back) <> 0 Then
+        EchoProblem = nvl_back
+    ElseIf Not SameTable(nvl_sent, nvl_back) Then
         EchoProblem = "the table came back changed"
     End If
     Exit Function
@@ -402,112 +403,113 @@ failed:
     EchoProblem = Err.Description
 End Function
 Public Sub MyLib_SelfCheck()
-    Dim report(0 To 5) As String, failure As String, problem As String
-    Dim bits As String, bound As String, missing As String, about As Variant, dll As LongPtr
+    Dim nvl_report(0 To 5) As String, nvl_failure As String, nvl_problem As String
+    Dim nvl_bits As String, nvl_bound As String, nvl_missing As String, nvl_about As Variant
+    Dim nvl_dll As LongPtr
 #If Win64 Then
-    bits = "64-bit"
+    nvl_bits = "64-bit"
 #Else
-    bits = "32-bit"
+    nvl_bits = "32-bit"
 #End If
-    report(0) = "MyLib self-check: Excel " & Application.Version & " " & bits & _
+    nvl_report(0) = "MyLib self-check: Excel " & Application.Version & " " & nvl_bits & _
         "; workbook " & ThisWorkbook.FullName
     ready = False
     On Error Resume Next
     Bind
-    If Err.Number <> 0 Then failure = Err.Description
+    If Err.Number <> 0 Then nvl_failure = Err.Description
     On Error GoTo 0
-    dll = GetModuleHandleW(StrPtr("MyLib.dll"))
-    If dll = 0 Then
-        report(1) = "DLL    " & nv_path & " not loaded"
-        report(2) = "ABOUT  skipped"
-        report(3) = "BOUND  skipped"
-        report(4) = "ECHO   skipped"
+    nvl_dll = GetModuleHandleW(StrPtr("MyLib.dll"))
+    If nvl_dll = 0 Then
+        nvl_report(1) = "DLL    " & nvl_file & " not loaded"
+        nvl_report(2) = "ABOUT  skipped"
+        nvl_report(3) = "BOUND  skipped"
+        nvl_report(4) = "ECHO   skipped"
     Else
-        report(1) = "DLL    " & nv_path & " found, loaded"
+        nvl_report(1) = "DLL    " & nvl_file & " found, loaded"
         On Error Resume Next
-        If nvs_about(about) <> 0 Then problem = about
-        If Err.Number <> 0 Then problem = Err.Description
+        If nvs_about(nvl_about) <> 0 Then nvl_problem = nvl_about
+        If Err.Number <> 0 Then nvl_problem = Err.Description
         On Error GoTo 0
-        If Len(problem) = 0 Then
-            report(2) = "ABOUT  MyLib.dll " & about
+        If Len(nvl_problem) = 0 Then
+            nvl_report(2) = "ABOUT  MyLib.dll " & nvl_about
         Else
-            report(2) = "ABOUT  failed: " & problem
-            If Len(failure) = 0 Then failure = problem
+            nvl_report(2) = "ABOUT  failed: " & nvl_problem
+            If Len(nvl_failure) = 0 Then nvl_failure = nvl_problem
         End If
-        If GetProcAddress(dll, "addInts_0123abcd") = 0 Then
-            missing = missing & " addInts"
+        If GetProcAddress(nvl_dll, "addInts_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " addInts"
         Else
-            bound = bound & " addInts"
+            nvl_bound = nvl_bound & " addInts"
         End If
-        If GetProcAddress(dll, "scaleBy_0123abcd") = 0 Then
-            missing = missing & " scaleBy"
+        If GetProcAddress(nvl_dll, "scaleBy_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " scaleBy"
         Else
-            bound = bound & " scaleBy"
+            nvl_bound = nvl_bound & " scaleBy"
         End If
-        If GetProcAddress(dll, "summarize_0123abcd") = 0 Then
-            missing = missing & " summarize"
+        If GetProcAddress(nvl_dll, "summarize_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " summarize"
         Else
-            bound = bound & " summarize"
+            nvl_bound = nvl_bound & " summarize"
         End If
-        If GetProcAddress(dll, "greet_0123abcd") = 0 Then
-            missing = missing & " greet"
+        If GetProcAddress(nvl_dll, "greet_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " greet"
         Else
-            bound = bound & " greet"
+            nvl_bound = nvl_bound & " greet"
         End If
-        If GetProcAddress(dll, "normalizeRows_0123abcd") = 0 Then
-            missing = missing & " normalizeRows"
+        If GetProcAddress(nvl_dll, "normalizeRows_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " normalizeRows"
         Else
-            bound = bound & " normalizeRows"
+            nvl_bound = nvl_bound & " normalizeRows"
         End If
-        If GetProcAddress(dll, "twice_0123abcd") = 0 Then
-            missing = missing & " twice"
+        If GetProcAddress(nvl_dll, "twice_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " twice"
         Else
-            bound = bound & " twice"
+            nvl_bound = nvl_bound & " twice"
         End If
-        If GetProcAddress(dll, "typed_0123abcd") = 0 Then
-            missing = missing & " typed"
+        If GetProcAddress(nvl_dll, "typed_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " typed"
         Else
-            bound = bound & " typed"
+            nvl_bound = nvl_bound & " typed"
         End If
-        If GetProcAddress(dll, "isIt_0123abcd") = 0 Then
-            missing = missing & " isIt"
+        If GetProcAddress(nvl_dll, "isIt_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " isIt"
         Else
-            bound = bound & " isIt"
+            nvl_bound = nvl_bound & " isIt"
         End If
-        If GetProcAddress(dll, "combine_0123abcd") = 0 Then
-            missing = missing & " combine"
+        If GetProcAddress(nvl_dll, "combine_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " combine"
         Else
-            bound = bound & " combine"
+            nvl_bound = nvl_bound & " combine"
         End If
-        If GetProcAddress(dll, "r_0123abcd") = 0 Then
-            missing = missing & " r"
+        If GetProcAddress(nvl_dll, "r_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " r"
         Else
-            bound = bound & " r"
+            nvl_bound = nvl_bound & " r"
         End If
-        If GetProcAddress(dll, "longNames_0123abcd") = 0 Then
-            missing = missing & " longNames"
+        If GetProcAddress(nvl_dll, "longNames_0123abcd") = 0 Then
+            nvl_missing = nvl_missing & " longNames"
         Else
-            bound = bound & " longNames"
+            nvl_bound = nvl_bound & " longNames"
         End If
-        If Len(missing) = 0 Then
-            report(3) = "BOUND " & bound
+        If Len(nvl_missing) = 0 Then
+            nvl_report(3) = "BOUND " & nvl_bound
         Else
-            report(3) = "MISSING" & missing
-            If Len(failure) = 0 Then failure = "missing" & missing
+            nvl_report(3) = "MISSING" & nvl_missing
+            If Len(nvl_failure) = 0 Then nvl_failure = "missing" & nvl_missing
         End If
-        problem = EchoProblem()
-        If Len(problem) = 0 Then
-            report(4) = "ECHO   text and a 2 x 3 table went to the DLL and came back equal"
+        nvl_problem = EchoProblem()
+        If Len(nvl_problem) = 0 Then
+            nvl_report(4) = "ECHO   text and a 2 x 3 table went to the DLL and came back equal"
         Else
-            report(4) = "ECHO   failed: " & problem
-            If Len(failure) = 0 Then failure = problem
+            nvl_report(4) = "ECHO   failed: " & nvl_problem
+            If Len(nvl_failure) = 0 Then nvl_failure = nvl_problem
         End If
     End If
-    If Len(failure) = 0 Then
-        report(5) = "RESULT ok"
+    If Len(nvl_failure) = 0 Then
+        nvl_report(5) = "RESULT ok"
     Else
-        report(5) = "RESULT " & failure
+        nvl_report(5) = "RESULT " & nvl_failure
     End If
-    Debug.Print Join(report, vbCrLf)
-    MsgBox Join(report, vbCrLf), vbInformation, "MyLib self-check"
+    Debug.Print Join(nvl_report, vbCrLf)
+    MsgBox Join(nvl_report, vbCrLf), vbInformation, "MyLib self-check"
 End Sub

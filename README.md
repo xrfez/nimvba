@@ -485,8 +485,8 @@ VBA signature.
 
 A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
 of at most 31 characters, and an export or parameter that is a VBA keyword, a cell
-reference such as `A1` or `R1C1`, a name the module itself uses, or equal to another when
-case is ignored.
+reference such as `A1` or `R1C1`, a name the module itself uses (including a name starting
+`nv_`, `nvc_`, `nvs_` or `nvl_`), or equal to another when case is ignored.
 
 ---
 

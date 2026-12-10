@@ -49,7 +49,9 @@ calls them.
   nothing is written to disk while it fills.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
   DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export and
-  their private helpers, ASCII with CRLF line ends; `renderManifest` gives the JSON manifest
+  their private helpers, ASCII with CRLF line ends. Generated locals use the `nvl_` prefix,
+  which an export or a parameter cannot start with, so a local cannot hide a Declare or
+  another name in the module. `renderManifest` gives the JSON manifest
   of the same list. In a library build the macro writes both beside the output file, named
   after it, whole, once per export; the output folder is made with the host's shell, since
   the compiler creates it only when it links.
