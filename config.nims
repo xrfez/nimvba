@@ -74,6 +74,67 @@ task probeKit, "Build the probe DLLs, zip the Excel kit into dist/ and check the
   # guard: kit-check. The zip is checked after it is written, so a changed module fails the task.
   exec "python3 examples/probe/check_kit.py"
 
+proc taskArgs(taskName: string): seq[string] =
+  ## The command line arguments after `taskName`.
+  var seen = false
+  for i in 1 .. paramCount():
+    if seen: result.add paramStr(i)
+    elif cmpIgnoreStyle(paramStr(i), taskName) == 0: seen = true
+
+proc gitLine(args: string): string =
+  let (output, code) = gorgeEx("git -c core.quotepath=off " & args)
+  if code != 0:
+    quit "git " & args & " failed: " & output, 1
+  output.strip
+
+proc buildKitDll(dir, name, source: string; flags = "") =
+  ## `<dir>/<name>.dll` from `source` for Windows x64 as `winRelease` builds, with the
+  ## `.bas` and `.json` the build writes beside it.
+  var cmd = "c --hints:off --warnings:off"
+  for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
+  selfExec cmd & " --app:lib -d:release " & flags & " --nimcache:" &
+    quoteShell(dir / "cache" / name) & " -o:" & quoteShell(dir / name & ".dll") & " " &
+    quoteShell(thisDir() / source)
+
+task acceptanceKit, "Build the Excel acceptance kit and its zip into dist/ (or the folder given) and check both":
+  let args = taskArgs("acceptanceKit")
+  if args.len > 1 or (args.len == 1 and args[0].startsWith("-")):
+    quit "nim acceptanceKit: give at most one output folder, not " & args.join(" "), 2
+  let dir = if args.len == 0: thisDir() / "dist" else: args[0]
+  let output = if isAbsolute(dir): dir else: getCurrentDir() / dir
+  let build = output / "build"
+  let temp = build / "tmp"
+  mkDir(temp)
+  putEnv("TMPDIR", temp)
+  putEnv("TEMP", temp)
+  putEnv("TMP", temp)
+  var commit = gitLine("rev-parse HEAD")
+  if gitLine("status --porcelain --untracked-files=no").len > 0:
+    commit.add "+changes"
+  # Accept's `kit` names its build time: the commit's time, so a second build is the same.
+  putEnv("SOURCE_DATE_EPOCH", gitLine("log -1 --format=%ct HEAD"))
+  let acceptFlags = "--noMain " & quoteShell("-d:acceptCommit=" & commit)
+  buildKitDll(build, "MyLib", "examples/mylib/mylib.nim")
+  buildKitDll(build, "Accept", "examples/acceptance/accept.nim", acceptFlags)
+  buildKitDll(build, "AcceptNext", "examples/acceptance/accept.nim",
+    acceptFlags & " -d:acceptNext")
+  for name in ["Gone", "Bits", "Stale"]:
+    buildKitDll(build, name, "examples/acceptance/side.nim", "--noMain")
+  # Stale.bas names the newer `ping`, which Stale.dll lacks.
+  buildKitDll(build / "sidenew", "Stale", "examples/acceptance/side.nim", "--noMain -d:sideNew")
+  # Bits.bas stays from side.nim; Bits.dll becomes a 32-bit library.
+  exec quoteShell(thisDir() / "tools" / "zigcc") & " -target x86-windows-gnu -shared -o " &
+    quoteShell(build / "Bits.dll") & " " & quoteShell(thisDir() / "examples/acceptance/bits32.c")
+  selfExec "c -r --hints:off --warnings:off --nimcache:" & quoteShell(build / "cache" / "kit") &
+    " -o:" & quoteShell(build / "kit".toExe) & " " &
+    quoteShell(thisDir() / "examples/acceptance/kit.nim") & " " &
+    quoteShell(build / "Acceptance.bas")
+  # guard: kit-check. zipkit.py reopens the zip and the workbook it wrote and fails the task
+  # on any difference from the build.
+  let python = when defined(windows): "python" else: "python3"
+  exec python & " -B " & quoteShell(thisDir() / "examples/acceptance/zipkit.py") & " " &
+    quoteShell(build) & " " & quoteShell(output) & " " & quoteShell(commit)
+
 proc runTests(taskName: string; extraCompilerArgs = "") =
   ## Build the runner with private artifacts and forward the task arguments. `all` as the
   ## first argument stands for "no test name": runner options follow it.

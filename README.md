@@ -507,6 +507,13 @@ On Windows, build the example with
 `nimble example_mylib`. With Zig and Bash on Linux, `nim winRelease` cross-compiles the same
 Windows x64 DLL.
 
+`nim acceptanceKit` builds the Excel acceptance kit with the same flags: the DLLs, one
+workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `README.txt` and
+`KIT.txt` (the commit and each file's SHA-256), in `dist/NimAccept/` and
+`dist/NimAccept-Excel.zip`; `nim acceptanceKit <folder>` writes them into that folder
+instead. It then reopens the zip and the workbook and fails on any file that differs from
+the build.
+
 ---
 
 ## Project Layout
@@ -546,6 +553,7 @@ nimvba/
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
 │                             # example (tmylib), marshalling, nimvbacheck (tcheck)
 ├── examples/
+│   ├── acceptance/           # the Excel acceptance kit (nim acceptanceKit)
 │   ├── acceptance/book/      # writes an .xlsm with VBA modules; reads values back
 │   ├── mylib/                # the example
 │   └── probe/                # probe DLLs and checks for desktop Excel
