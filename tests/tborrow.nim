@@ -1,0 +1,83 @@
+## A `withBorrow` view cannot leave its block: copying it, returning it, adding
+## it to a seq or moving it into another variable is a compile error, while
+## ordinary reads, nested blocks and an early return compile. Each fixture is
+## compiled for 64-bit Windows to C only, so no C compiler or Wine is needed.
+## Fails when `=copy`, `=dup` or `=sink` of Borrow is not an error, or when
+## `withBorrow` binds the view as a plain local (then `return view` compiles).
+
+import std/[assertions, os, osproc, strutils]
+
+const header = """
+import winim/inc/objbase
+import nimvba/marshal
+"""
+
+const allowed = """
+proc total(src: ptr VARIANT): float64 =
+  withBorrow(src, view):
+    if view.read[:float64]() < 0:
+      return 0.0
+    withBorrow(src, again):
+      result = numberAt(view, 0, 0) + numberAt(again, 0, 0)
+discard total(nil)
+"""
+
+const escapes = [
+  ("copy", """
+var kept: Borrow
+proc keep(src: ptr VARIANT) =
+  withBorrow(src, view):
+    kept = view
+keep(nil)
+""", "'=copy' is not available for type <Borrow>"),
+  ("return", """
+proc leak(src: ptr VARIANT): Borrow =
+  withBorrow(src, view):
+    return view
+discard leak(nil)
+""", "'=copy' is not available for type <Borrow>"),
+  ("add", """
+var kept: seq[Borrow]
+proc keep(src: ptr VARIANT) =
+  withBorrow(src, view):
+    kept.add view
+keep(nil)
+""", "'=dup' is not available for type <Borrow>"),
+  ("move", """
+var kept: Borrow
+proc keep(src: ptr VARIANT) =
+  withBorrow(src, view):
+    kept = move view
+keep(nil)
+""", "'=sink' is not available for type <Borrow>"),
+  ("ensureMove", """
+proc leak(src: ptr VARIANT): Borrow =
+  withBorrow(src, view):
+    result = ensureMove(view)
+discard leak(nil)
+""", "cannot move")]
+
+proc compileFixture(dir, name, body: string): tuple[output: string, exitCode: int] =
+  let root = currentSourcePath().parentDir.parentDir
+  let src = dir / name & ".nim"
+  writeFile(src, header & body)
+  result = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+    " c --compileOnly --hints:off --warnings:off --os:windows --cpu:amd64 --mm:orc" &
+    " --path:" & quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
+    " --nimcache:" & quoteShell(dir / name & "-cache") & " " & quoteShell(src))
+
+proc main() =
+  let dir = getTempDir() / "nimvba tborrow-" & $getCurrentProcessId()
+  removeDir(dir)
+  createDir(dir)
+  try:
+    let ok = compileFixture(dir, "allowed", allowed)
+    doAssert ok.exitCode == 0, ok.output
+    for (name, body, expected) in escapes:
+      let bad = compileFixture(dir, name, body)
+      doAssert bad.exitCode != 0, name & " compiled: a view left its block"
+      doAssert expected in bad.output, name & ": " & bad.output
+  finally:
+    removeDir(dir)
+
+main()

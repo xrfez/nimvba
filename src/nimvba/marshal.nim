@@ -1,10 +1,11 @@
 ## Reads worksheet values borrowed from the caller.
 ##
-## ``borrow`` locks a scalar or a one- or two-dimensional array for the life of
-## the returned view. It follows a by-reference Variant, scalar or array, and
-## it never copies, clears or writes the caller's value. Destroying the view
-## unlocks the array. ``cellAt``, ``numberAt``, ``textAt`` and ``boolAt`` read
-## one zero-based cell. ``read`` builds a Nim value from the whole view.
+## ``withBorrow`` locks a scalar or a one- or two-dimensional array for the
+## length of its block and names a view of it there. It follows a by-reference
+## Variant, scalar or array, and it never copies, clears or writes the caller's
+## value. Leaving the block, by any way, unlocks the array. ``cellAt``,
+## ``numberAt``, ``textAt`` and ``boolAt`` read one zero-based cell. ``read``
+## builds a Nim value from the whole view.
 ## Indexing starts at the first element, whatever the array's lower bound is.
 ## A one-dimensional array is one row.
 
@@ -13,9 +14,7 @@ import nimvba/cell
 
 type
   MarshalError* = object of ValueError ## A worksheet value could not be read.
-  Borrow* = object ## A locked view of one borrowed worksheet value. It cannot be copied.
-    locked: bool
-    sa: ptr SAFEARRAY
+  Borrow* = object ## A view of one borrowed worksheet value, valid inside its `withBorrow`.
     data: pointer
     vt: VARTYPE
     rows: int
@@ -39,21 +38,13 @@ type
     i: int64
     f: float64
 
-proc `=destroy`*(b: var Borrow) =
-  ## Unlocks the worksheet array held by this view.
-  if b.locked and b.sa != nil:
-    discard SafeArrayUnaccessData(b.sa)
-    b.locked = false
-    b.sa = nil
-
-proc `=wasMoved`*(b: var Borrow) =
-  ## Clears a moved-from view so its destructor does not unlock.
-  b.locked = false
-  b.sa = nil
-  b.data = nil
-
 proc `=copy`*(dest: var Borrow; src: Borrow) {.error.}
+  ## A view cannot be copied: it points into the caller's value.
 proc `=dup`*(src: Borrow): Borrow {.error.}
+  ## A view cannot be duplicated: it points into the caller's value.
+proc `=sink`*(dest: var Borrow; src: Borrow) {.error.}
+  ## A view cannot be moved into another variable: it is valid only inside its
+  ## `withBorrow` block.
 
 const ExactIntLimit = 9007199254740992.0
 
@@ -168,7 +159,9 @@ proc product(rows, cols: int): int =
     raise newException(MarshalError, "the worksheet array is too large")
   result = rows * cols
 
-proc lockArray(found: Resolved; dest: var Borrow) =
+proc lockArray(found: Resolved; dest: var Borrow): ptr SAFEARRAY =
+  ## Returns the array it locked, or nil when there is nothing to lock.
+  result = nil
   let sa = found.sa
   let vt = found.vt
   if vt == VT_DISPATCH or vt == VT_UNKNOWN:
@@ -196,8 +189,10 @@ proc lockArray(found: Resolved; dest: var Borrow) =
   var data: pointer
   if SafeArrayAccessData(sa, addr data) < 0:
     raise newException(MarshalError, "the worksheet array could not be locked")
-  dest.locked = true
-  dest.sa = sa
+  if count > 0 and data == nil:
+    discard SafeArrayUnaccessData(sa)
+    raise newException(MarshalError, "the worksheet array could not be locked")
+  result = sa
   dest.data = data
   dest.vt = vt
   dest.rows = rows
@@ -205,8 +200,6 @@ proc lockArray(found: Resolved; dest: var Borrow) =
   dest.rank = dims
   dest.elemSize = size
   dest.variantElems = vt == VT_VARIANT
-  if count > 0 and data == nil:
-    raise newException(MarshalError, "the worksheet array could not be locked")
 
 proc acceptScalar(found: Resolved; dest: var Borrow) =
   if hasByRef(found.vt) or isArrayTag(found.vt):
@@ -229,21 +222,45 @@ proc acceptScalar(found: Resolved; dest: var Borrow) =
   dest.variantElems = found.form != fRaw
   dest.data = found.p
 
-proc borrow*(src: ptr VARIANT): Borrow =
-  ## Borrows the Variant VBA passed by reference.
-  ## A scalar, a one-dimensional array or a two-dimensional array of Variants or
-  ## of a typed element is accepted, including any lower bound. A dynamic
-  ## array that was never dimensioned has no elements. An object, an unknown
-  ## type, more than two dimensions or a missing optional argument is an
-  ## argument error. The view unlocks the array when it is destroyed.
-  result = Borrow(locked: false)
+proc attach(view: var Borrow; src: ptr VARIANT): ptr SAFEARRAY =
+  # Fills the view; returns the array it locked, or nil. Unlocks before any raise.
+  result = nil
   if src == nil:
     raise newException(MarshalError, "missing worksheet value")
   let found = resolveByRef(src)
   if found.form == fArray:
-    lockArray(found, result)
+    result = lockArray(found, view)
   else:
-    acceptScalar(found, result)
+    acceptScalar(found, view)
+
+proc release(locked: ptr SAFEARRAY) =
+  if locked != nil:
+    discard SafeArrayUnaccessData(locked)
+
+template withBorrow*(src: ptr VARIANT; name, body: untyped) =
+  ## Borrows the Variant VBA passed by reference and runs `body` with `name`
+  ## as a `var Borrow` view of it. A scalar, a one-dimensional array or a
+  ## two-dimensional array of Variants or of a typed element is accepted,
+  ## including any lower bound. A dynamic array that was never dimensioned has
+  ## no elements. An object, an unknown type, more than two dimensions or a
+  ## missing optional argument raises `MarshalError` before `body` runs. The
+  ## array is unlocked when the block is left, by any way. The view cannot be
+  ## copied, returned or stored, so nothing outlives the block.
+  ##
+  ## .. code-block:: nim
+  ##   withBorrow(arg, view):
+  ##     total = read[seq[seq[float64]]](view)
+  block:
+    var viewStorage = default(Borrow)
+    let locked = attach(viewStorage, src)
+    # Reached through a pointer, the view is never a local's last read, so
+    # every copy or move of it out of the block is a compile error.
+    let viewAddr = addr viewStorage
+    template name(): var Borrow {.used.} = viewAddr[]
+    try:
+      body
+    finally:
+      release(locked)
 
 proc openVariant(start: ptr VARIANT; row, col: int): Elem =
   if start == nil:
@@ -462,10 +479,12 @@ proc load[E](view: var Borrow; row, col: int): E =
   elif E is float32:
     let n = numberAt(view, row, col)
     if n != n or n == Inf or n == NegInf:
-      raise newException(MarshalError, place(row, col) & " holds a number that is not a 32-bit number")
+      raise newException(MarshalError, place(row, col) &
+        " holds a number that is not a 32-bit number")
     result = float32(n)
     if result != result or result == Inf or result == -Inf:
-      raise newException(MarshalError, place(row, col) & " holds a number that is not a 32-bit number")
+      raise newException(MarshalError, place(row, col) &
+        " holds a number that is not a 32-bit number")
   elif E is int16:
     result = int16(integerAt(view, row, col, low(int16).int64, high(int16).int64,
       "a 16-bit integer"))
@@ -571,7 +590,9 @@ template readAs(view: var Borrow; T: typedesc): untyped =
   elif T is seq[seq[bool]]: readTable[bool](view)
   elif T is seq[seq[string]]: readTable[string](view)
   elif T is seq[seq[Cell]]: readTable[Cell](view)
-  else: {.error: "read supports int16, int32, int64, uint8, float32, float64, bool, string, Cell and sequences of those".}
+  else:
+    {.error: "read supports int16, int32, int64, uint8, float32, float64, bool, string, " &
+      "Cell and sequences of those".}
 
 proc read*[T](view: var Borrow): T =
   ## Reads the borrowed value as `T`.

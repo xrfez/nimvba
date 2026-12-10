@@ -29,10 +29,12 @@ other text ("1,000", "$5", "50%", "1/2/2020", "1_000", "0x10", "inf"), text
 beyond the float64 range, a number that is not finite and an error cell raise
 `ValueError`.
 
-`borrow` in `nimvba/marshal` takes the `ptr VARIANT` VBA passes. It follows a
-by-reference Variant, scalar or array, accepts a scalar or a one- or
-two-dimensional SAFEARRAY, and locks that array until the view is destroyed.
-It does not copy, clear or write the caller's value. An object, an unknown tag
+`withBorrow(src, view): body` in `nimvba/marshal` takes the `ptr VARIANT` VBA
+passes. It follows a by-reference Variant, scalar or array, accepts a scalar or
+a one- or two-dimensional SAFEARRAY, and keeps that array locked while `body`
+runs; leaving the block by any way, a raise included, unlocks it. The view
+cannot be copied, returned or stored, so it cannot outlive the block. It does
+not copy, clear or write the caller's value. An object, an unknown tag
 or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
 text, a Boolean, an error, Null, a Decimal and a missing optional argument name
@@ -103,6 +105,6 @@ worksheet adapter (`tworksheet` in `tests/windows/`) and borrowed Variant reads
 (`tmarshal_read`). Outside that discovery,
 `tests/native/` checks the worksheet DLL's ABI from C.
 
-`nim docs` builds the VBA interop API reference from the source comments.
-`nim doc src/nimvba/cell.nim` builds the standalone `Cell` reference. See the
+`nim docs` builds the VBA interop API reference from the source comments, including
+`nimvba/cell` and `nimvba/marshal`, which callers import on their own. See the
 [README](../README.md#development) for checkout setup and commands.
