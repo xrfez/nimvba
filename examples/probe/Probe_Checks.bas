@@ -36,6 +36,10 @@ Public Sub RunProbes()
     On Error GoTo Boom
     Set report = Nothing
     Set report = ResultSheet()
+    If Len(ThisWorkbook.Path) = 0 Then
+        StopUnsaved
+        Exit Sub
+    End If
     Application.ScreenUpdating = False
     dllPath = ThisWorkbook.Path & "\" & ProbeDll
     StartTable
@@ -65,6 +69,18 @@ Stopped:
     Application.ScreenUpdating = updating
     ShowReport
     ReportWriteFailure
+End Sub
+
+' An unsaved workbook has no folder, so every DLL row would be error 53. One row, no save.
+Private Sub StopUnsaved()
+    report.Range("A1:C400").ClearContents
+    report.Range("A1").NumberFormat = "@"
+    report.Range("B1").NumberFormat = "@"
+    report.Range("C1").NumberFormat = "@"
+    report.Range("A1").Value = "stopped"
+    report.Range("B1").Value = "not saved"
+    report.Range("C1").Value = "ThisWorkbook.Path is empty; save this workbook as a macro-enabled file beside the DLLs, then run again"
+    ShowReport
 End Sub
 
 ' The table's own sheet of this workbook, never the sheet that happens to be active.
@@ -483,7 +499,7 @@ TryAssign:
     If dest Is Nothing Then Set dest = report.Range("H51")
     dest.Value2 = slot
     Note "F zero-row-assign", "ok", "assignment of 0-by-2 VT_R8 array to " & _
-        dest.Address & " was accepted"
+        dest.Address & " was accepted; cell=" & CellText(report.Range("H51"))
     Exit Sub
 MakeBoom:
     NotRun "F zero-row", "probeSpecial(4) failed: " & ErrorText()
@@ -492,7 +508,8 @@ ResizeBoom:
     Note "F zero-row-resize", ErrorText(), "Range.Resize(0, 2) raised"
     Resume TryAssign
 AssignBoom:
-    Note "F zero-row-assign", ErrorText(), "assigning the 0-by-2 array raised"
+    Note "F zero-row-assign", ErrorText(), "assigning the 0-by-2 array raised; cell=" & _
+        CellText(report.Range("H51"))
 End Sub
 
 Public Function ProbeRangeUdf(ByRef cells As Variant) As Variant
@@ -546,21 +563,44 @@ Public Function ProbeNanUdf() As Variant
     ProbeNanUdf = slot
 End Function
 
+Private Function CalculationText() As String
+    Dim mode As Long
+    mode = Application.Calculation
+    If mode = xlCalculationAutomatic Then
+        CalculationText = "automatic " & CStr(mode)
+    ElseIf mode = xlCalculationManual Then
+        CalculationText = "manual " & CStr(mode)
+    Else
+        CalculationText = "other " & CStr(mode)
+    End If
+End Function
+
 Private Sub GroupH()
     On Error GoTo Boom
     Dim wrote As String
+    Dim modeText As String
+    Dim calcErr As String
+    modeText = CalculationText()
     report.Range("L2").Formula = "=ProbeRangeUdf(H20)"
     report.Range("L3").Formula = "=ProbeRaiseUdf(1)"
     wrote = WriteArrayFormula(report.Range("L4"), "=ProbeArrayUdf(H40:J41)")
     report.Range("L7").Formula = "=ProbeInt64Udf()"
     report.Range("L8").Formula = "=ProbeNanUdf()"
-    Note "H udf-range", "ok", "L2=" & CellText(report.Range("L2"))
-    Note "H udf-raise", "ok", "L3.Text=" & CellText(report.Range("L3"))
-    Note "H udf-array", "ok", "L4=" & CellText(report.Range("L4")) & _
+    On Error Resume Next
+    report.Range("L2:N8").Calculate
+    If Err.Number <> 0 Then
+        calcErr = " ERROR " & CStr(Err.Number) & " " & Err.Description
+        Err.Clear
+    End If
+    On Error GoTo Boom
+    modeText = modeText & calcErr
+    Note "H udf-range", "ok", "calculation=" & modeText & "; L2=" & CellText(report.Range("L2"))
+    Note "H udf-raise", "ok", "calculation=" & modeText & "; L3.Text=" & CellText(report.Range("L3"))
+    Note "H udf-array", "ok", "calculation=" & modeText & "; L4=" & CellText(report.Range("L4")) & _
         "; M4=" & CellText(report.Range("M4")) & "; L5=" & CellText(report.Range("L5")) & _
         "; spill=" & SpillText(report.Range("L4")) & "; written with " & wrote
-    Note "H udf-int64", "ok", Shown(report.Range("L7"))
-    Note "H udf-nan", "ok", Shown(report.Range("L8"))
+    Note "H udf-int64", "ok", "calculation=" & modeText & "; " & Shown(report.Range("L7"))
+    Note "H udf-nan", "ok", "calculation=" & modeText & "; " & Shown(report.Range("L8"))
     ' A formula left in the saved workbook could call the DLL after the unload.
     report.Range("L2:N8").ClearContents
     Exit Sub

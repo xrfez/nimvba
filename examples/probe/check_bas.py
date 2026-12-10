@@ -60,6 +60,7 @@ VB_GlobalNameSpace VB_HelpID VB_Invoke_Func VB_Invoke_Property VB_Invoke_Propert
 VB_Invoke_PropertyPutRef VB_MemberFlags VB_Name VB_PredeclaredId VB_ProcData VB_TemplateDerived
 VB_UserMemId VB_VarDescription VB_VarHelpID VB_VarMemberFlags VB_VarProcData VB_VarUserMemId
 CDecl Decimal DefDec
+Error Step Mid Object Property MidB Lib
 """.split()}
 
 SCOPE = r"(?:(?:public|private|friend|global)\s+)?"
@@ -244,6 +245,33 @@ def row_problems(text):
     return problems
 
 
+def fact_problems(text):
+    """Facts the cut kit still has to record, checked as source so a deletion shows."""
+    problems = []
+    # guard: empty-path. An unsaved workbook has no folder, so every DLL row is error 53.
+    if "Len(ThisWorkbook.Path) = 0" not in text:
+        problems.append("does not stop when ThisWorkbook.Path is empty")
+    # guard: calculate. Manual calculation can leave the formula cells unread.
+    if 'Range("L2:N8").Calculate' not in text:
+        problems.append("formula cells are read without Calculate")
+    # guard: calc-mode. The detail has to say which calculation mode was in force.
+    if "Application.Calculation" not in text:
+        problems.append("calculation mode is not recorded")
+    assign = re.search(r'Note "F zero-row-assign".{0,500}', text, re.S)
+    # guard: zero-cell. The assign row has to record what H51 holds after the write.
+    if assign is None or "CellText" not in assign.group(0) or "H51" not in assign.group(0):
+        problems.append("F zero-row-assign does not record what H51 holds")
+    return problems
+
+
+FACTS = (
+    'If Len(ThisWorkbook.Path) = 0 Then\n'
+    'report.Range("L2:N8").Calculate\n'
+    "mode = Application.Calculation\n"
+    'Note "F zero-row-assign", "ok", CellText(report.Range("H51"))\n'
+)
+
+
 def active_problems(text):
     """The table belongs to this workbook, whichever one the user is looking at."""
     problems = []
@@ -279,6 +307,17 @@ PLANTED = [
     (row_problems, 'Function RowNames() As String\n    RowNames = "a|c"\nEnd Function\n'
      'Note "a", "", ""', "row c is listed but never written"),
     (active_problems, "Set report = ActiveSheet", "uses ActiveSheet"),
+    (name_problems, "Private Sub Error()\nEnd Sub", "Error is a VBA reserved word"),
+    (name_problems, "Private Sub S(ByRef Lib As LongPtr)\nEnd Sub",
+     "parameter Lib is a VBA reserved word"),
+    (fact_problems, FACTS.replace("Len(ThisWorkbook.Path) = 0", "Len(folder) = 0"),
+     "does not stop when ThisWorkbook.Path is empty"),
+    (fact_problems, FACTS.replace('Range("L2:N8").Calculate', 'Range("L2:N8").Select'),
+     "formula cells are read without Calculate"),
+    (fact_problems, FACTS.replace("Application.Calculation", "Application.Version"),
+     "calculation mode is not recorded"),
+    (fact_problems, FACTS.replace('CellText(report.Range("H51"))', "dest.Address"),
+     "does not record what H51 holds"),
 ]
 
 
@@ -417,7 +456,7 @@ def main():
     if "Public Sub RunProbes(" not in text:
         fail("Public Sub RunProbes is missing")
     for check in (name_problems, handler_problems, strptr_problems, row_problems,
-                  active_problems):
+                  active_problems, fact_problems):
         for problem in check(text):
             fail(problem)
     if not NIM.is_file() or not DLL.is_file():
