@@ -11,16 +11,21 @@
 ##   a + b
 ## ```
 ##
-## On Windows, build the example as a Windows x64 DLL for 64-bit Excel, from the repository
-## root. The build also writes ``MyLib.bas`` (the VBA module) and ``MyLib.json`` (the
-## manifest) beside the DLL, named after it.
+## The ``nim c`` line is for building on Windows, from the repository root, as a Windows x64
+## DLL for 64-bit Excel. On Linux or macOS the same DLL is cross-built with ``nim winRelease``
+## (Zig and Bash). Either way the build writes ``bin/MyLib.dll``, ``bin/MyLib.bas`` and
+## ``bin/MyLib.json``.
 ##
 ## ```
-## nim c --app:lib -d:release -o:MyLib.dll examples/mylib/mylib.nim
+## nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
 ## ```
 ##
-## In the Excel VBA editor, import ``MyLib.bas`` and ``examples/mylib/MyLib_Usage.bas``
-## using **File > Import File** and keep ``MyLib.dll`` beside the workbook. The module finds
+## ```
+## nim winRelease
+## ```
+##
+## In the Excel VBA editor, import ``bin/MyLib.bas`` and ``examples/mylib/MyLib_Usage.bas``
+## using **File > Import File** and keep the DLL beside the workbook. The module finds
 ## and loads the DLL, which starts the Nim runtime, and a failure is a VBA error. Run
 ## ``Demo`` on an empty sheet: it works on the active sheet and overwrites ``A1:D10``,
 ## ``F1:I10`` and ``K1:L2``.

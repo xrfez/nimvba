@@ -63,21 +63,28 @@ proc greet*(name: string): string {.vbaExport.} =
 
 ### 2 — Compile
 
-From the repository root:
+From the repository root. The `nim c` line is for building on Windows:
 
 ```bat
-nim c --app:lib -d:release -o:MyLib.dll examples/mylib/mylib.nim
+nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
 ```
 
-This also writes `MyLib.bas` and `MyLib.json` beside the DLL (see
-[The generated files](#the-generated-files)).
+On Linux or macOS the same DLL is cross-built with `nim winRelease` (Zig and Bash; see
+[Development](#development)):
+
+```sh
+nim winRelease
+```
+
+Either command writes a Windows DLL to `bin/MyLib.dll`, and `bin/MyLib.bas` and
+`bin/MyLib.json` beside it (see [The generated files](#the-generated-files)).
 
 ### 3 — Import into Excel
 
 1. Open the VBA IDE (`Alt-F11`).
-2. `File → Import File…` → select `MyLib.bas` and `examples/mylib/MyLib_Usage.bas`. To
+2. `File → Import File…` → select `bin/MyLib.bas` and `examples/mylib/MyLib_Usage.bas`. To
    replace one, remove the module, then import again.
-3. Copy `MyLib.dll` into the **same folder** as your workbook.
+3. Copy `bin/MyLib.dll` into the **same folder** as your workbook.
 4. Save the workbook, then type `?MyLib_SelfCheck` in the Immediate window (`Ctrl-G`).
 
 `ok, nimvba <version>` means the module found and loaded the DLL, and fixed values of each
