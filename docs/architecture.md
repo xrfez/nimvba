@@ -171,7 +171,10 @@ argument is the parameter's VBA literal `default`; integers stored sign-extended
 bytes `DispCallFunc` copies, `bool` as an `int32`
 0 or -1, text as a BSTR, a `Variant` parameter as `VT_BYREF | VT_VARIANT` to a Variant the
 tool owns), `DispCallFunc` calls the stub with `CC_STDCALL` and a `VT_I4` status, and the
-result Variant is read back to JSON in place (`SafeArrayPtrOfIndex`, no copies). Every
+result Variant is read back to JSON in place (`SafeArrayPtrOfIndex`, no copies). A first
+vectored exception handler (not the unhandled filter: mingw turns that into SIGSEGV first)
+reports a crash in the DLL as `{"status":"crash",...}` and exits; the DLL's `exit` import
+is patched for the call so `quit` is the same object. Every
 Variant the tool made, and whatever the stub left in them, is cleared before it exits.
 `tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the

@@ -39,13 +39,21 @@
 ## calls the stub through `DispCallFunc` with a `VARIANT *result` and prints
 ## `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each write-back
 ## parameter) or `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count
-## or kind is refused before the DLL is loaded. Every Variant and string the tool made is
-## freed before it exits.
+## or kind is refused before the DLL is loaded. A stub that crashes (any error-severity SEH
+## exception whose address is in the DLL, including a nil dereference or a stack overflow)
+## or calls `quit` prints `{"status":"crash","error":"..."}` and exits 1. The handler is a
+## first vectored exception handler, not `SetUnhandledExceptionFilter`: mingw turns an
+## unhandled exception into SIGSEGV before that filter runs, and continuing the search lets
+## `DispCallFunc` swallow it, so the handler writes the object and calls `ExitProcess`.
+## `quit` is the DLL's `exit`, so that import is patched for the call. A Nim exception in
+## the tool, including a defect, is one JSON object and exit 2. Every Variant and string
+## the tool made is freed before it exits.
 ##
 ## Output: one JSON object on standard output: the call's, or `{"ok": true, ...}` or
 ## `{"ok": false, "errors": [...]}`, where each error has `file`, `message` and, when they
-## apply, `export` and `line`. Exit code 0: all good; 1: a check failed or the call
-## returned a status; 2: a usage error or a file that cannot be read.
+## apply, `export` and `line`. Exit code 0: all good; 1: a check failed, the call returned
+## a status, or the stub crashed; 2: a usage error, a file that cannot be read, or a Nim
+## exception in the tool.
 
 import std/[json, options, os, strutils, widestrs]
 import winim/inc/[objbase, windef, winbase, winerror]
@@ -428,6 +436,198 @@ proc clear(f: var Frame) =
     discard VariantClear(addr v)
   discard VariantClear(addr f.res)
 
+var inCall: bool
+var callLo, callHi: uint
+var crashBuf: array[180, char]
+
+proc addRaw(at: var int; s: cstring) =
+  var i = 0
+  while s[i] != '\0' and at < crashBuf.high:
+    crashBuf[at] = s[i]
+    inc at
+    inc i
+
+proc addHex(at: var int; code: uint32) =
+  const digits = "0123456789ABCDEF"
+  addRaw(at, "0x")
+  var hex: array[8, char]
+  var n = code
+  for i in countdown(7, 0):
+    hex[i] = digits[int(n and 0xF)]
+    n = n shr 4
+  for i in 0 .. 7:
+    if at < crashBuf.high:
+      crashBuf[at] = hex[i]
+      inc at
+
+proc addUint(at: var int; n: uint32) =
+  if n == 0:
+    addRaw(at, "0")
+    return
+  var buf: array[10, char]
+  var v = n
+  var i = 10
+  while v > 0 and i > 0:
+    dec i
+    buf[i] = char(ord('0') + int(v mod 10))
+    v = v div 10
+  while i < 10 and at < crashBuf.high:
+    crashBuf[at] = buf[i]
+    inc at
+    inc i
+
+proc writeStdout(n: int) =
+  var wrote: DWORD
+  discard WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), addr crashBuf[0], DWORD(n), addr wrote, nil)
+
+proc emitCrash(what: cstring; code: int) =
+  ## One crash object, then the process ends. `code` < 0 means there is no exception code.
+  var at = 0
+  addRaw(at, "{\"status\":\"crash\",\"error\":\"")
+  addRaw(at, what)
+  if code >= 0:
+    addRaw(at, " (exception ")
+    addHex(at, uint32(code))
+    addRaw(at, ")")
+  addRaw(at, "\"}\n")
+  writeStdout(at)
+  ExitProcess(1)
+
+proc crashWhat(code: uint32): cstring =
+  if code == 0xC0000005'u32: "access violation"
+  elif code == 0xC00000FD'u32: "stack overflow"
+  elif code == 0xC0000094'u32: "integer divide by zero"
+  elif code == 0xC000001D'u32: "illegal instruction"
+  elif code == 0xC0000409'u32: "stack buffer overrun"
+  else: "exception"
+
+proc onStubException(info: ptr EXCEPTION_POINTERS): LONG {.stdcall.} =
+  ## First vectored handler, only while a stub is running. mingw reports an unhandled SEH
+  ## exception as SIGSEGV before `SetUnhandledExceptionFilter`, and continuing the search
+  ## lets `DispCallFunc` swallow it. A handler that runs out of stack on a stack overflow
+  ## cannot report that overflow; that case is not separately tested.
+  if not inCall or info == nil or info.ExceptionRecord == nil:
+    return EXCEPTION_CONTINUE_SEARCH
+  let code = uint32(info.ExceptionRecord.ExceptionCode)
+  if (code and 0xC0000000'u32) != 0xC0000000'u32:
+    return EXCEPTION_CONTINUE_SEARCH
+  let ip = cast[uint](info.ExceptionRecord.ExceptionAddress)
+  if not ((ip >= callLo and ip < callHi) or ip < 0x10000):
+    return EXCEPTION_CONTINUE_SEARCH
+  emitCrash(crashWhat(code), int(code))
+  EXCEPTION_CONTINUE_SEARCH
+
+proc stubQuit(code: UINT) {.stdcall.} =
+  ## Replaces the loaded DLL's `exit` / `ExitProcess` while a stub runs.
+  if inCall:
+    var at = 0
+    addRaw(at, "{\"status\":\"crash\",\"error\":\"the stub called quit (exit code ")
+    addUint(at, uint32(code))
+    addRaw(at, ")\"}\n")
+    writeStdout(at)
+    ExitProcess(1)
+  ExitProcess(code)
+
+type QuitHook = object
+  slot: ptr ULONGLONG
+  old: ULONGLONG
+
+var quitHooks: array[24, QuitHook]
+var quitHookCount: int
+
+proc cstrEq(a: cstring; b: string): bool =
+  var i = 0
+  while i < b.len:
+    if a[i] == '\0' or a[i] != b[i]:
+      return false
+    inc i
+  a[i] == '\0'
+
+proc isQuitName(name: cstring): bool =
+  const names = ["exit", "_exit", "_Exit", "abort", "quick_exit", "ExitProcess",
+    "TerminateProcess", "RtlExitUserProcess"]
+  for n in names:
+    if cstrEq(name, n):
+      return true
+
+proc hookSlot(slot: ptr ULONGLONG) =
+  if quitHookCount >= quitHooks.len or slot[] == cast[ULONGLONG](stubQuit):
+    return
+  var old: DWORD
+  if VirtualProtect(slot, sizeof(ULONGLONG), PAGE_READWRITE, addr old) == 0:
+    return
+  quitHooks[quitHookCount] = QuitHook(slot: slot, old: slot[])
+  slot[] = cast[ULONGLONG](stubQuit)
+  inc quitHookCount
+  var ignored: DWORD
+  discard VirtualProtect(slot, sizeof(ULONGLONG), old, addr ignored)
+
+proc unhookQuit() =
+  while quitHookCount > 0:
+    dec quitHookCount
+    let h = quitHooks[quitHookCount]
+    var old: DWORD
+    if h.slot != nil and VirtualProtect(h.slot, sizeof(ULONGLONG), PAGE_READWRITE,
+        addr old) != 0:
+      h.slot[] = h.old
+      var ignored: DWORD
+      discard VirtualProtect(h.slot, sizeof(ULONGLONG), old, addr ignored)
+
+proc quitAddresses(): seq[ULONGLONG] =
+  for dll in ["kernel32.dll", "kernelbase.dll", "ntdll.dll", "msvcrt.dll", "ucrtbase.dll"]:
+    let m = GetModuleHandleA(cast[LPCSTR](cstring(dll)))
+    if m == 0:
+      continue
+    for name in ["ExitProcess", "TerminateProcess", "RtlExitUserProcess", "exit", "_exit",
+        "_Exit", "abort", "quick_exit"]:
+      let fn = GetProcAddress(m, cast[LPCSTR](cstring(name)))
+      if fn != nil:
+        let a = cast[ULONGLONG](fn)
+        if a notin result:
+          result.add a
+
+proc setImage(base: HMODULE) =
+  callLo = cast[uint](base)
+  callHi = callLo
+  let dos = cast[ptr IMAGE_DOS_HEADER](base)
+  if dos.e_magic != 0x5A4D:
+    return
+  let nt = cast[ptr IMAGE_NT_HEADERS](cast[int](base) + int(dos.e_lfanew))
+  callHi = callLo + uint(nt.OptionalHeader.SizeOfImage)
+
+proc patchQuit(base: HMODULE) =
+  ## Points the DLL's exit imports at `stubQuit` for this call. The tool's own imports
+  ## are left alone, so its `ExitProcess` still ends the process.
+  let dos = cast[ptr IMAGE_DOS_HEADER](base)
+  if dos.e_magic != 0x5A4D:
+    return
+  let nt = cast[ptr IMAGE_NT_HEADERS](cast[int](base) + int(dos.e_lfanew))
+  let dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]
+  if dir.VirtualAddress == 0:
+    return
+  let known = quitAddresses()
+  var imp = cast[ptr IMAGE_IMPORT_DESCRIPTOR](cast[int](base) + int(dir.VirtualAddress))
+  var n = 0
+  while imp.Name != 0 and n < 64:
+    inc n
+    let oft = if imp.union1.OriginalFirstThunk != 0: imp.union1.OriginalFirstThunk
+      else: imp.FirstThunk
+    var orig = cast[ptr IMAGE_THUNK_DATA](cast[int](base) + int(oft))
+    var thunk = cast[ptr IMAGE_THUNK_DATA](cast[int](base) + int(imp.FirstThunk))
+    var k = 0
+    while orig.u1.AddressOfData != 0 and k < 512:
+      inc k
+      var take = thunk.u1.Function in known
+      if not take and not IMAGE_SNAP_BY_ORDINAL(orig.u1.Ordinal):
+        let byName = cast[ptr IMAGE_IMPORT_BY_NAME](cast[int](base) +
+          int(orig.u1.AddressOfData))
+        take = isQuitName(cast[cstring](addr byName.Name[0]))
+      if take:
+        hookSlot(addr thunk.u1.Function)
+      orig = cast[ptr IMAGE_THUNK_DATA](cast[int](orig) + sizeof(IMAGE_THUNK_DATA))
+      thunk = cast[ptr IMAGE_THUNK_DATA](cast[int](thunk) + sizeof(IMAGE_THUNK_DATA))
+    imp = cast[ptr IMAGE_IMPORT_DESCRIPTOR](cast[int](imp) + sizeof(IMAGE_IMPORT_DESCRIPTOR))
+
 proc callStub(r: var Run; f: var Frame; fn: pointer; e: Export; c: Command) =
   var refs = newSeq[ptr VARIANT](f.args.len)
   for i in 0 ..< f.args.len:
@@ -474,7 +674,17 @@ proc runCall(r: var Run; c: Command) =
         r.fail(c.dll, c.dll & " has no symbol " & e.symbol & " for export " & e.name &
           " listed in " & m.path, e.name)
       else:
-        callStub(r, f, fn, e, c)
+        setImage(dll)
+        patchQuit(dll)
+        inCall = true
+        let handler = AddVectoredExceptionHandler(ULONG(1), onStubException)
+        try:
+          callStub(r, f, fn, e, c)
+        finally:
+          inCall = false
+          if handler != nil:
+            discard RemoveVectoredExceptionHandler(handler)
+          unhookQuit()
   except ArgumentError as x:
     r.fail(c.manifest, x.msg & " (per " & c.manifest & ")", e.name)
   finally:
@@ -508,6 +718,10 @@ proc main(): Exit =
     r = Run(output: newJObject())
     r.fail(e.file, e.msg)
     result = exitUsage
+  except Exception as e:
+    r = Run(output: newJObject())
+    r.fail("", $e.name & ": " & e.msg)
+    result = exitUsage
   if not r.output.hasKey("status"):
     r.output["ok"] = %(result == exitOk)
   if r.errors.len > 0:
@@ -515,4 +729,7 @@ proc main(): Exit =
   stdout.writeLine($r.output)
 
 when isMainModule:
+  onUnhandledException = proc (msg: string) {.gcsafe.} =
+    stdout.writeLine($(%*{"ok": false, "errors": [{"file": "", "message": msg}]}))
+    quit(2)
   quit(ord(main()))

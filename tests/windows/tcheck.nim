@@ -16,7 +16,8 @@
 ## (counts, Optional, ParamArray, `<Module>.`, `<Module>_`, manifest names, strings,
 ## comments, continuations, `:`/`Then`/`Else`, declarations and shadowing names, named
 ## arguments, a call in `Dim`/`ReDim` bounds) misses a planted call in CheckLib_Broken.bas
-## or reports a good one in CheckLib_Usage.bas.
+## or reports a good one in CheckLib_Usage.bas. A stub nil write is a status number, not
+## `{"status":"crash"}`; `quit` from a stub is not that object either.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
 
 proc parent(path: string): string =
@@ -478,5 +479,21 @@ proc main() =
 
   block usageNeedsBas:
     run(dll, "--usage", usage).expectError(2, "--usage needs --bas")
+
+  block callCrash:
+    let manifest = work / "Boom.json"
+    writeFile(manifest,
+      """{"exports":[{"name":"boom","symbol":"boom","form":"sub","params":[]}]}""")
+    let o = run(dll, "--manifest", manifest, "call", "boom")
+    doAssert o.code == 1, "exit " & $o.code & ": " & $o.json
+    doAssert o.json["status"].getStr == "crash", $o.json
+    doAssert "0xC0000005" in o.json["error"].getStr, $o.json
+    let stopped = work / "Stop.json"
+    writeFile(stopped,
+      """{"exports":[{"name":"stop","symbol":"stop","form":"sub","params":[]}]}""")
+    let q = run(dll, "--manifest", stopped, "call", "stop")
+    doAssert q.code == 1, "exit " & $q.code & ": " & $q.json
+    doAssert q.json["status"].getStr == "crash", $q.json
+    doAssert "quit" in q.json["error"].getStr, $q.json
 
 main()

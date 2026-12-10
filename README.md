@@ -314,7 +314,10 @@ missing trailing argument takes the parameter's `default`: the VBA literal the g
 writes (`""` for none, `2`, `0.5`, `True` or `False`, `"text"` with doubled quotes),
 converted by that parameter's type. `""` means the argument is required and is refused
 before the DLL is loaded. A `default` that is not that text, or a wrong argument count
-or kind, is refused before the DLL is loaded. The result Variant becomes JSON: numbers,
+or kind, is refused before the DLL is loaded. A stub that crashes, or calls `quit`, prints
+`{"status":"crash","error":"..."}` (the error names the exception code) and exits 1,
+instead of a signal on standard error. A Nim exception in the tool is one JSON object
+and exit 2. The result Variant becomes JSON: numbers,
 text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, an error value as
 `{"error":2015}`; a write-back parameter's new value is printed under `writeBack`.
 Every Variant and string the tool made is freed.

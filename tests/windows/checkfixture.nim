@@ -96,6 +96,15 @@ proc doubleTable(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   res[].vt = VT_ARRAY or VT_R8
   0
 
+proc boom(): int32 {.exportc, dynlib, stdcall.} =
+  ## Writes through address 1: a real access violation, not a check the compiler deletes.
+  {.emit: "*(volatile int*)(void*)1 = 1;".}
+  0
+
+proc stop(): int32 {.exportc, dynlib, stdcall.} =
+  ## Calls `quit`: the checker must report that as a crash, not let the process vanish.
+  quit(7)
+
 proc negate(values, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Write-back: replaces a number with its negation.
   startNim()
