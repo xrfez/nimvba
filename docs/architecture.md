@@ -51,12 +51,17 @@ calls them.
   VARIANT writes of scalar results and messages; text goes through marshal.nim's
   `decodeUtf16` and `toBstr`, the library's one UTF-16/UTF-8 conversion (strict, the same
   on every platform; `toBstr` is lenient only for a failure message).
-- `src/nimvba/builtins.nim`: the two exports every DLL carries for its self-check, with
+- `src/nimvba/selfcheck.nim`: the fixed values of the self-check, each with its VBA type,
+  listed only here.
+- `src/nimvba/builtins.nim`: the three exports every DLL carries for its self-check, with
   fixed names and the one stub shape: `nimvba_about(result)` gives `built <date> <time>,
   nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` an
   exact copy of `value` in its shape (marshal.nim's `mapCells` with a proc returning its
-  cell). They are compiled with this module, so once per DLL however many modules export,
-  and are not in the export list, the manifest or the VBA module.
+  cell), and `nimvba_selfcheck(probe, result)` compares each element of the array `probe`
+  with selfcheck.nim's list, type and value, reading it with marshal.nim's `read`, and gives
+  `ok, nimvba <version>` or one line naming the first difference. They are compiled with
+  this module, so once per DLL however many modules export, and are not in the export list
+  or the manifest.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
   name, resolved type, shape, write-back and default, and the result's type and shape),
@@ -64,8 +69,9 @@ calls them.
   compiler holds it for the whole compilation, so exports of every module are in it, and
   nothing is written to disk while it fills.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
-  DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export and
-  their private helpers, ASCII with CRLF line ends. Generated locals use the `nvl_` prefix,
+  DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export,
+  `<Name>_SelfCheck` (its array rendered from selfcheck.nim's list by `selfCheckLines`),
+  `<Name>_Put`, `<Name>_Unload` and their private helpers, ASCII with CRLF line ends. Generated locals use the `nvl_` prefix,
   which an export or a parameter cannot start with, so a local cannot hide a Declare or
   another name in the module. Declares, helpers and the real procedures are under
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise

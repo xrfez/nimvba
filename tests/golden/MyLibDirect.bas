@@ -36,6 +36,8 @@ Private Declare PtrSafe Function nv_longNames Lib "MyLib.dll" Alias "longNames_0
     ByVal theSecondParameterWithAVeryLongName As Double, _
     ByVal theThirdParameterWithAVeryLongName As Double, _
     ByVal theFourthParameterWithAVeryLongName As Double, ByRef nvl_result As Variant) As Long
+Private Declare PtrSafe Function nvs_selfcheck Lib "MyLib.dll" Alias "nimvba_selfcheck" ( _
+    ByRef probe As Variant, ByRef nvl_result As Variant) As Long
 Private ready As Boolean
 ' Adds two whole numbers.
 Public Function addInts(ByVal a As Long, ByVal b As Long) As Long
@@ -361,6 +363,21 @@ Public Sub MyLib_Unload()
     Next nvl_i
     Err.Raise 20001, "MyLib", "MyLib.dll is still loaded. Close Excel to free it."
 End Sub
+' Passes fixed values to the DLL: ok and a version, or the first value that differs.
+Public Function MyLib_SelfCheck() As String
+    Dim nvl_table(1 To 2, 1 To 2) As Variant
+    Dim nvl_nested As Variant, nvl_probe As Variant, nvl_r As Variant
+    If Not ready Then Bind
+    nvl_table(1, 1) = 1.5
+    nvl_table(1, 2) = "a"
+    nvl_table(2, 1) = False
+    nvl_table(2, 2) = CLng(7)
+    nvl_nested = nvl_table
+    nvl_probe = Array(CLng(123456), CLngLng(5000000000#), 2.5, True, _
+        "J" & ChrW(246) & "rg ""quoted""", "", Empty, CVErr(2042), nvl_nested)
+    If nvs_selfcheck(nvl_probe, nvl_r) <> 0 Then Fail "MyLib_SelfCheck", nvl_r
+    MyLib_SelfCheck = nvl_r
+End Function
 #Else
 Public Function addInts(ByRef a As Variant, ByRef b As Variant) As Variant
     Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
@@ -401,6 +418,9 @@ Public Sub longNames(ByRef theFirstParameterWithAVeryLongName As Variant, _
     ByRef theFourthParameterWithAVeryLongName As Variant)
     Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
 End Sub
+Public Function MyLib_SelfCheck() As Variant
+    Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
+End Function
 Public Sub MyLib_Put(ByRef anchor As Variant, ByRef value As Variant)
     Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
 End Sub
