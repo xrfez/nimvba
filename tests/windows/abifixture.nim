@@ -54,6 +54,7 @@ proc initCount(): int32 {.vbaExport.} =
     if duringInit != 0: 99 else: inits
   else:
     inits
+proc isRelease(): bool {.vbaExport.} = defined(release)
 proc addInts(a, b: int32): int32 {.vbaExport.} = a + b
 proc failedAssert() {.vbaExport.} = assert false, "never true"
 proc failedDoAssert() {.vbaExport.} = doAssert false, "never true either"

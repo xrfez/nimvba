@@ -15,6 +15,8 @@
 ## dropping the wait does; a stub that ignores the refusal fails `the re-entrant call is
 ## status 3, got 0`. An assert without its message fails `assert message`; a proc whose
 ## doAssert does not fail fails `a doAssert is status 3`.
+## Built without `--skipParentCfg` the debug fixture is a release DLL (`the debug fixture
+## is a debug build`).
 import std/[assertions, compilesettings, dynlib, os, strutils, unicode]
 import winim/inc/[objbase, windef]
 import nimvba/[registry, types]
@@ -30,7 +32,9 @@ const
   crossBuild = "--os:windows" in querySetting(SingleValueSetting.commandLine)
 
 proc buildFixture(name, flags: string): string {.compileTime.} =
-  ## Builds the fixture as `<outDir>/<name>.dll` and returns that path.
+  ## Builds the fixture as `<outDir>/<name>.dll` and returns that path. The project's
+  ## config.nims adds `-d:release` to every `--app:lib` build under this tree; only
+  ## `--skipParentCfg` in `flags` gives a debug DLL.
   let nim = quoteShell(getCurrentCompilerExe())
   let src = root & "/tests/windows/abifixture.nim"
   var cmd = nim & " c --hints:off --warnings:off --app:lib " & flags
@@ -55,6 +59,7 @@ const
   raceDll = buildFixture("abirace", "--noMain -d:raceStart")
   dllMainDll = buildFixture("abidllmain", "--noMain:off")
   reentryDll = buildFixture("abireentry", "--noMain -d:reentry")
+  debugDll = buildFixture("abidebug", "--skipParentCfg --noMain")
 
 type
   Status = int32
@@ -180,6 +185,33 @@ int nimvbaRaceOnce(NimvbaFn fn, NimvbaYield yieldFn, NimvbaCreate createFn,
 proc raceOnce(fn, yieldFn, createFn, waitFn, closeFn: pointer; aStatus, aVal,
     bStatus, bVal: ptr int32): int32 {.importc: "nimvbaRaceOnce", nodecl.}
 
+proc checkBugs(lib: LibHandle; build: string) =
+  ## A bug Nim detects is status 3 with its message, and the next call works.
+  var r: VARIANT
+  let addInts = load[proc(a, b: int32; r: Out): Status {.stdcall.}](lib,
+      symbol("addInts", [etInt32, etInt32], [etInt32]))
+  doAssert addInts(high(int32), 1, addr r) == 3, build & ": an overflow is status 3"
+  expectText(r, "addInts: over- or underflow", build & ": overflow message")
+  doAssert addInts(1, 2, addr r) == 0, build & ": the call after a Defect works"
+  doAssert r.vt == VT_I4 and r.lVal == 3
+  let charAt = load[proc(a: ptr uint16; b: int32; r: Out): Status {.stdcall.}](lib,
+      symbol("charAt", [etString, etInt32], [etInt32]))
+  let s = bstr(unitsOf("abc"))
+  doAssert charAt(cast[ptr uint16](s), 5, addr r) == 3, build & ": an index error is status 3"
+  doAssert textUnits(r)[0 ..< 23] == unitsOf("charAt: index 5 not in "), build & ": index message"
+  doAssert VariantClear(addr r) == 0
+  doAssert charAt(cast[ptr uint16](s), 1, addr r) == 0 and r.lVal == ord('b')
+  SysFreeString(s)
+  let failedAssert = load[proc(r: Out): Status {.stdcall.}](lib,
+      symbol("failedAssert", [], []))
+  let asserted = failedAssert(addr r)
+  doAssert asserted == 3, "an assert is status 3, got " & $asserted
+  expectTextEnds(r, "failedAssert: ", "`false` never true", "assert message")
+  let failedDoAssert = load[proc(r: Out): Status {.stdcall.}](lib,
+      symbol("failedDoAssert", [], []))
+  doAssert failedDoAssert(addr r) == 3, "a doAssert is status 3"
+  expectTextEnds(r, "failedDoAssert: ", "`false` never true either", "doAssert message")
+
 proc main() =
   let lib = loadLib(mainDll)
   doAssert lib != nil, "load " & mainDll
@@ -304,30 +336,11 @@ proc main() =
     doAssert touch(addr r) == 0
     doAssert callCount(addr r) == 0 and r.lVal == 2, "state kept between calls"
 
-  block defects:
-    let addInts = load[proc(a, b: int32; r: Out): Status {.stdcall.}](lib,
-        symbol("addInts", [etInt32, etInt32], [etInt32]))
-    doAssert addInts(high(int32), 1, addr r) == 3, "an overflow is status 3"
-    expectText(r, "addInts: over- or underflow", "overflow message")
-    doAssert addInts(1, 2, addr r) == 0, "the call after a Defect works"
-    doAssert r.vt == VT_I4 and r.lVal == 3
-    let charAt = load[proc(a: ptr uint16; b: int32; r: Out): Status {.stdcall.}](lib,
-        symbol("charAt", [etString, etInt32], [etInt32]))
-    let s = bstr(unitsOf("abc"))
-    doAssert charAt(cast[ptr uint16](s), 5, addr r) == 3, "an index error is status 3"
-    doAssert textUnits(r)[0 ..< 23] == unitsOf("charAt: index 5 not in "), "index message"
-    doAssert VariantClear(addr r) == 0
-    doAssert charAt(cast[ptr uint16](s), 1, addr r) == 0 and r.lVal == ord('b')
-    SysFreeString(s)
-    let failedAssert = load[proc(r: Out): Status {.stdcall.}](lib,
-        symbol("failedAssert", [], []))
-    let asserted = failedAssert(addr r)
-    doAssert asserted == 3, "an assert is status 3, got " & $asserted
-    expectTextEnds(r, "failedAssert: ", "`false` never true", "assert message")
-    let failedDoAssert = load[proc(r: Out): Status {.stdcall.}](lib,
-        symbol("failedDoAssert", [], []))
-    doAssert failedDoAssert(addr r) == 3, "a doAssert is status 3"
-    expectTextEnds(r, "failedDoAssert: ", "`false` never true either", "doAssert message")
+  block bugsInRelease:
+    let isRelease = load[proc(r: Out): Status {.stdcall.}](lib,
+        symbol("isRelease", [], [etBool]))
+    doAssert isRelease(addr r) == 0 and r.boolVal == VARIANT_TRUE, "the main fixture is -d:release"
+    checkBugs(lib, "release")
 
   block nilResult:
     let echoI32 = load[proc(a: int32; r: Out): Status {.stdcall.}](lib,
@@ -371,6 +384,17 @@ proc main() =
       doAssert initCount(addr r) == 0
       doAssert r.lVal == 1, "a DllMain-started DLL is not started again, got " & $r.lVal
     unloadLib(started)
+
+  block bugsInDebug:
+    # A DLL without -d:release (no optimisation, stack traces on): the same statuses and
+    # messages as the release DLL.
+    let debug = loadLib(debugDll)
+    doAssert debug != nil, "load " & debugDll
+    let isRelease = load[proc(r: Out): Status {.stdcall.}](debug,
+        symbol("isRelease", [], [etBool]))
+    doAssert isRelease(addr r) == 0 and r.boolVal == VARIANT_FALSE, "the debug fixture is a debug build"
+    checkBugs(debug, "debug")
+    unloadLib(debug)
 
   block reentry:
     # The fixture's top-level code calls one of its own stubs, so the thread that runs
