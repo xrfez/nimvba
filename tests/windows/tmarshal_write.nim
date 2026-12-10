@@ -8,9 +8,11 @@
 ## replaceNeverDimensioned. Dropping the lock check on either swap path
 ## fails replaceRejected and replaceAfterBorrow with the wrong message.
 ## Dropping the 2^63 bound in fitsDouble aborts int64Edges in a debug build.
+## Not freeing the old value (VariantClear on the Variant path,
+## SafeArrayDestroy on the typed path) fails replaceFreesOld.
 
 import std/[times, assertions]
-import winim/inc/[objbase, windef]
+import winim/inc/[objbase, psapi, winbase, windef]
 import nimvba/[cell, marshal]
 
 type
@@ -772,6 +774,38 @@ block replaceAfterBorrow:
   withBorrow(addr outer, view):
     doAssert textAt(view, 0, 0) == "5.0"
   clear(inner)
+
+proc privateBytes(): int =
+  # The commit charge is the process's private bytes. Wine leaves the
+  # PrivateUsage field of the extended counters at 0, so it is not used.
+  var counters = PROCESS_MEMORY_COUNTERS(cb: DWORD(sizeof(PROCESS_MEMORY_COUNTERS)))
+  doAssert GetProcessMemoryInfo(GetCurrentProcess(), addr counters, counters.cb) != 0,
+    "memory info"
+  int(counters.PagefileUsage)
+
+block replaceFreesOld:
+  # Each replace frees the caller's old 8 MB array; keeping it would add
+  # 320 MB over 40 calls. Checked on the Variant and the typed by-reference path.
+  const mb = 1 shl 20
+  var big = newSeq[seq[float64]](1000)
+  for r in 0 ..< big.len:
+    big[r] = newSeq[float64](1000)
+  for byRef in [false, true]:
+    var slot: VARIANT
+    write[seq[seq[float64]]](addr slot, big)
+    var typed: VARIANT
+    typed.vt = VT_BYREF or VT_ARRAY or VT_R8
+    typed.pparray = addr slot.parray
+    let target = if byRef: addr typed else: addr slot
+    for _ in 1 .. 4:
+      replace[seq[seq[float64]]](target, big)
+    let before = privateBytes()
+    for _ in 1 .. 40:
+      replace[seq[seq[float64]]](target, big)
+    let grown = privateBytes() - before
+    doAssert grown < 16 * mb, (if byRef: "by reference" else: "Variant") &
+      " grew " & $(grown div mb) & " MB over 40 replaces"
+    clear(slot)
 
 block measureReplace:
   var table = newSeq[seq[float64]](200_000)
