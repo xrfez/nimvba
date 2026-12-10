@@ -138,6 +138,9 @@ proc baseType(t: ExportType): NimNode =
   of etBool: bindSym"bool"
   of etString: bindSym"string"
 
+func shapeOf(t: ExportType): ValueShape =
+  if t == etString: vsText else: vsScalar
+
 proc abiType(t: ExportType): NimNode =
   ## The stub's C argument type: `bool` as `int32`, text as a pointer to UTF-16 units.
   case t
@@ -162,12 +165,15 @@ proc docComment(procDef: NimNode): string =
       return ""
 
 proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
-  result = ExportInfo(name: sig.name, doc: docComment(procDef), hasResult: sig.hasResult)
+  result = ExportInfo(name: sig.name, doc: docComment(procDef), hasResult: sig.hasResult,
+    form: if sig.hasResult: efFunction else: efSub)
   for p in sig.params:
-    result.params.add ExportParam(name: p.name, nimType: p.typeNode.repr, kind: p.kind)
+    result.params.add ExportParam(name: p.name, nimType: p.typeNode.repr, kind: p.kind,
+      shape: shapeOf(p.kind))
   if sig.hasResult:
     result.resultNimType = sig.resultType.repr
     result.resultKind = sig.resultKind
+    result.resultShape = shapeOf(sig.resultKind)
   result.symbol = symbolFor(result)
 
 proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =

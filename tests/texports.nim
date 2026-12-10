@@ -4,7 +4,8 @@
 ## and a Windows-target check without TEMP failed to open `/tmp\nimvba_decls.tmp`
 ## (`crossCheckWritesNothing`). Hashing only the name keeps the symbol when a type changes.
 ## Making `vbaExports` an argument-less compile-time proc folds it to the list as it was where
-## `listedLater` is defined (1 entry).
+## `listedLater` is defined (1 entry). Filling every export's `form` as a function, or every
+## `shape` as a scalar, fails the static assertions on them.
 
 import std/[macros, os, osproc, strutils]
 import nimvba/types
@@ -69,6 +70,10 @@ static:
   doAssert num.resultNimType == "Num" and num.resultKind == etInt32
   let greeting = list[4]
   doAssert not greeting.hasResult and greeting.params[0].kind == etString
+  doAssert add.form == efFunction and greeting.form == efSub
+  doAssert add.params[0].shape == vsScalar and add.resultShape == vsScalar
+  doAssert greeting.params[0].shape == vsText
+  doAssert not add.params[0].writeBack and add.params[0].default == ""
   doAssert vbaType(greeting.params[0].kind) == "String"
   doAssert readVbaDecls().len == list.len, "one declaration per export, nothing else"
   doAssert ("Alias \"" & add.symbol & "\"") in readVbaDecls()[1]
