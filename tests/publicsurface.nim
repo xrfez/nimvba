@@ -2,7 +2,7 @@
 ## `tpublic` checks it. Its procs must compile with that import alone, as a native module and
 ## as a Windows library (where the stubs are generated), and the names below stay hidden.
 
-include windows/mylib
+include "../examples/mylib/mylib"
 include publicnames
 
 template hidden(name: untyped; usable: bool) =

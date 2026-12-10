@@ -216,11 +216,11 @@ block symbol_covers_every_form_of_a_real_proc:
   removeDir(dir)
 
 block entries_of_every_form:
-  # The list entry of each proc of the design's whole file.
+  # The list entry of each proc of the example.
   let root = currentSourcePath().parentDir.parentDir
   let dir = getTempDir() / "nimvba-texports-entries-" & $getCurrentProcessId()
   createDir(dir)
-  discard nimCheckEcho(dir, "entries", readFile(root / "tests" / "windows" / "mylib.nim") & """
+  discard nimCheckEcho(dir, "entries", readFile(root / "examples" / "mylib" / "mylib.nim") & """
 
 import nimvba/[registry, types]
 

@@ -15,7 +15,7 @@ const
   crossBuild = "--os:windows" in querySetting(SingleValueSetting.commandLine)
 
 proc buildFixture*(source, name, flags: string): string {.compileTime.} =
-  ## Builds `tests/windows/<source>` as `<outDir>/<name>.dll` and returns the DLL's file
+  ## Builds `source`, a path relative to `tests/windows/`, as `<outDir>/<name>.dll` and returns the DLL's file
   ## name; the build writes `<name>.bas` and `<name>.json` beside it.
   let nim = quoteShell(getCurrentCompilerExe())
   var cmd = nim & " c --hints:off --warnings:off --app:lib " & flags
