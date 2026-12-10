@@ -1106,13 +1106,15 @@ Private Function FreeProbe() As Long
     Dim handle As LongPtr
     Dim i As Long
     Dim dllName As String
+    Dim freed As Long
     dllName = ProbeDll
     For i = 1 To 32
         handle = GetModuleHandleW(StrPtr(dllName))
         If handle = 0 Then Exit For
         If FreeLibrary(handle) = 0 Then Exit For
-        FreeProbe = FreeProbe + 1
+        freed = freed + 1
     Next i
+    FreeProbe = freed
 End Function
 
 ' Copy NimProbeNext.dll over the loaded DLL's file, then ask which text answers.
