@@ -234,6 +234,30 @@ static:
 """)
   removeDir(dir)
 
+block proc_func_and_marker_play_no_part:
+  ## Saw fail first: with the formula macro taking only a `proc`, the `func` fixture does not
+  ## compile; with a `*` marking a cell function, `marked` is `true` for `exported`.
+  let dir = getTempDir() / "nimvba-texports-kinds-" & $getCurrentProcessId()
+  createDir(dir)
+  discard nimCheckEcho(dir, "kinds", """
+import nimvba/[exports, registry]
+proc plain(x: float64): float64 {.vbaFormula.} = x
+func pure(x: float64): float64 {.vbaFormula.} = x
+proc exported*(x: float64): float64 {.vbaExport.} = x
+func hidden(x: float64): float64 {.vbaExport.} = x
+proc neither*(x: float64): float64 = x
+func alsoNeither(x: float64): float64 = x
+static:
+  var names: seq[string]
+  var marked: seq[bool]
+  for e in vbaExports():
+    names.add e.name
+    marked.add e.cell
+  doAssert names == @["plain", "pure", "exported", "hidden"], $names
+  doAssert marked == @[true, true, false, false], $marked
+""")
+  removeDir(dir)
+
 block entries_of_every_form:
   # The list entry of each proc of the example.
   let root = currentSourcePath().parentDir.parentDir

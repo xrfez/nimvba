@@ -154,6 +154,9 @@ function a cell calls, so a call through your own VBA function in a cell is refu
 A formula cannot change its arguments and must return a value, so `{.vbaFormula.}` on a proc
 with a `var` parameter or with no result is a compile error.
 
+The pragma alone decides: `proc` or `func`, and the `*` marker, play no part, and a proc with
+none of the three pragmas is not exported.
+
 ### Mixed worksheet cells in Nim
 
 `import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds, constructors and
