@@ -1,0 +1,37 @@
+## The DLL `tabi` builds and calls: one `{.vbaExport.}` proc per case it checks. Parameters
+## are named a, b, ... because `tabi` computes each stub's symbol from that signature.
+import nimvba/exports
+
+when defined(retyped):
+  type Num = int64
+else:
+  type Num = int32
+
+type
+  Id = distinct int64
+  Name = distinct string
+
+var calls = 0
+
+proc echoI16(a: int16): int16 {.vbaExport.} = a
+proc echoI32(a: int32): int32 {.vbaExport.} = a
+proc echoI64(a: int64): int64 {.vbaExport.} = a
+proc echoInt(a: int): int {.vbaExport.} = a
+proc echoU8(a: uint8): uint8 {.vbaExport.} = a
+proc echoF32(a: float32): float32 {.vbaExport.} = a
+proc echoF64(a: float64): float64 {.vbaExport.} = a
+proc echoFloat(a: float): float {.vbaExport.} = a
+proc echoBool(a: bool): bool {.vbaExport.} = a
+proc notBool(a: bool): bool {.vbaExport.} = not a
+proc echoText(a: string): string {.vbaExport.} = a
+proc textBytes(a: string): int32 {.vbaExport.} = int32(a.len)
+
+proc greet(a: Name): string {.vbaExport.} =
+  if string(a).len == 0:
+    raise newException(ValueError, "name is empty")
+  "héllo, " & string(a)
+
+proc badText(): string {.vbaExport.} = "a\xffb"
+proc aliases(a: Num; b: Id): Num {.vbaExport.} = a + Num(int64(b))
+proc touch() {.vbaExport.} = inc calls
+proc callCount(): int32 {.vbaExport.} = int32(calls)

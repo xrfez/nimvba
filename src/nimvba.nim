@@ -8,7 +8,7 @@
 ## setVbaDllName("MyLib.dll")
 ## nimvbaSetup()
 ##
-## proc nimAdd*(a, b: int32): int32 {.vbaExport, raises: [].} =
+## proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
 ##   a + b
 ##
 ## generateVbaModule("MyLib.bas")
@@ -26,12 +26,16 @@
 ## the workbook. Put the following VBA usage code in a separate standard
 ## module. Run ``Demo`` once to print ``7`` in the Immediate window.
 ## ``nimvbaInit`` initializes the Nim runtime and must run before any other
-## Nim export. A repeat call is harmless and keeps the DLL's state.
+## Nim export. A repeat call is harmless and keeps the DLL's state. Each export
+## takes its arguments, then a Variant that receives the result, and returns a
+## status: 0 on success, otherwise the Variant holds the error message.
 ##
 ## ```
 ## Sub Demo()
+##     Dim r As Variant
 ##     nimvbaInit
-##     Debug.Print nimAdd(3, 4)
+##     If nimAdd(3, 4, r) <> 0 Then Err.Raise vbObjectError + 1, "MyLib", r
+##     Debug.Print r
 ## End Sub
 ## ```
 

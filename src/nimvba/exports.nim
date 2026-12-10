@@ -9,6 +9,9 @@
 
 import std/[macros, options]
 import nimvba/[cell, registry, types]
+when defined(windows):
+  import winim/inc/objbase
+  import nimvba/abi
 
 type
   Param = object
@@ -72,24 +75,95 @@ proc parseSignature(procDef: NimNode): Signature =
     result.resultType = ret
     result.resultKind = kind.get
 
-proc legacyKind(t: ExportType): VbaTypeKind =
+proc baseType(t: ExportType): NimNode =
   case t
-  of etInt16: vtkInteger
-  of etInt32: vtkLong
-  of etInt64, etInt: vtkLongLong
-  of etUInt8: vtkByte
-  of etFloat32: vtkSingle
-  of etFloat64, etFloat: vtkDouble
-  of etBool: vtkBoolean
-  of etString: vtkLongPtr
+  of etInt16: bindSym"int16"
+  of etInt32: bindSym"int32"
+  of etInt64: bindSym"int64"
+  of etInt: bindSym"int"
+  of etUInt8: bindSym"uint8"
+  of etFloat32: bindSym"float32"
+  of etFloat64: bindSym"float64"
+  of etBool: bindSym"bool"
+  of etString: bindSym"string"
+
+proc abiType(t: ExportType): NimNode =
+  ## The stub's C argument type: `bool` as `int32`, text as a pointer to UTF-16 units.
+  case t
+  of etBool: bindSym"int32"
+  of etString: nnkPtrTy.newTree(bindSym"uint16")
+  else: baseType(t)
+
+proc exportInfo(sig: Signature): ExportInfo =
+  result = ExportInfo(name: sig.name, hasResult: sig.hasResult)
+  for p in sig.params:
+    result.params.add ExportParam(name: p.name, nimType: p.typeNode.repr, kind: p.kind)
+  if sig.hasResult:
+    result.resultNimType = sig.resultType.repr
+    result.resultKind = sig.resultKind
+  result.symbol = symbolFor(result)
+
+proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
+  ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
+  ## reads the arguments (status 1 on failure), calls the proc and writes its result
+  ## (status 2 when it raises).
+  when defined(windows):
+    let output = genSym(nskParam, "result")
+    let name = newLit(sig.name)
+    var formals = nnkFormalParams.newTree(bindSym"int32")
+    var reads = newStmtList()
+    var call = newCall(procDef.name)
+    for p in sig.params:
+      let raw = genSym(nskParam, p.name)
+      formals.add newIdentDefs(raw, abiType(p.kind))
+      case p.kind
+      of etBool:
+        call.add newCall(p.typeNode, infix(raw, "!=", newLit(0'i32)))
+      of etString:
+        let text = genSym(nskVar, p.name)
+        let read = bindSym"readText"
+        let paramName = newLit(p.name)
+        reads.add quote do:
+          var `text`: string
+          try:
+            `text` = `read`(`raw`, `paramName`)
+          except ValueError as e:
+            return fail(`output`, StatusBadArgument, `name`, e.msg)
+        call.add newCall(p.typeNode, text)
+      else:
+        call.add newCall(p.typeNode, raw)
+    formals.add newIdentDefs(output, nnkPtrTy.newTree(bindSym"VARIANT"))
+    let run =
+      if sig.hasResult: newCall(bindSym"putResult", output, newCall(baseType(sig.resultKind), call))
+      else: call
+    let body = quote do:
+      if `output` == nil:
+        return StatusBadArgument
+      `reads`
+      try:
+        `run`
+        result = StatusOk
+      except CatchableError as e:
+        result = fail(`output`, StatusRaised, `name`, e.msg)
+    result = newProc(genSym(nskProc, sig.name), body = body)
+    result.params = formals
+    result.addPragma newColonExpr(ident"exportc", newLit(info.symbol))
+    result.addPragma ident"dynlib"
+    result.addPragma ident"stdcall"
+    result.addPragma newColonExpr(ident"raises", nnkBracket.newTree())
+  else:
+    result = newEmptyNode()
 
 macro vbaExport*(procDef: typed): untyped =
-  ## Checks an exported proc's signature against the supported types and registers its
-  ## VBA declaration. The proc itself stays as written.
+  ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim;
+  ## the macro adds a stub `<name>_<hash8>` with the C signature
+  ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and registers its VBA
+  ## `Declare`. Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a
+  ## pointer to a BSTR's UTF-16 data (VBA's `StrPtr`). The stub returns 0 with the value in
+  ## `result`, 1 when an argument cannot be read (text that is not valid UTF-16) and 2 when
+  ## the proc raises a `CatchableError` (or returns text that is not valid UTF-8); on
+  ## failure `result` holds the text `<proc>: <message>`.
   let sig = parseSignature(procDef)
-  var params: seq[VbaParam]
-  for p in sig.params:
-    params.add VbaParam(name: p.name, vbaType: legacyKind(p.kind), passBy: pbByVal)
-  let ret = if sig.hasResult: legacyKind(sig.resultKind) else: vtkVoid
-  appendVbaDecl(buildVbaDecl(sig.name, params, ret, vbaModuleDllName))
-  result = procDef
+  let info = exportInfo(sig)
+  appendVbaDecl(stubDeclare(info, vbaModuleDllName))
+  result = newStmtList(procDef, stub(procDef, sig, info))

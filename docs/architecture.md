@@ -15,7 +15,13 @@ needed to call them.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro. It is a typed macro: the compiler
   resolves each parameter and result type first, so an alias or a `distinct` type is followed
   to its base before the check against `ExportTypes`. A refusal is a compile error at the
-  proc's line naming the parameter, its type and the supported list.
+  proc's line naming the parameter, its type and the supported list. The proc stays as
+  written; on Windows the macro adds a stub `<name>_<hash8>` with the one export shape
+  `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
+  text as a pointer to a BSTR's UTF-16 data. Status 0 leaves the value in `result`; 1 (an
+  argument could not be read) and 2 (the proc raised) leave `<proc>: <message>` there.
+- `src/nimvba/abi.nim`: the stubs' run-time side on Windows: strict UTF-16/UTF-8 text
+  conversion and the raw VARIANT writes of results and messages.
 - `src/nimvba/registry.nim`: compile-time VBA `Declare` lines and `setVbaDllName`.
 - `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
 - `src/nimvba/init.nim`: `nimvbaSetup`, which emits the DLL's VBA lifecycle exports. Only the
@@ -145,7 +151,8 @@ or `wineserver` on `PATH` the
 test is reported as skipped and the exit status does not change.
 
 The tests it discovers cover type mapping (`ttypes`), export declarations
-(`texports`), compile-time refusals of unsupported export types (`trefuse`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
+(`texports`), compile-time refusals of unsupported export types (`trefuse`), the stub ABI of an
+export DLL under Wine (`tabi` in `tests/windows/`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
 repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
 (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the

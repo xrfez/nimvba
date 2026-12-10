@@ -18,14 +18,14 @@ type
     etInt = "int"
     etUInt8 = "uint8"
     etFloat32 = "float32"
-    etFloat64 = "float64"
-    etFloat = "float"
+    etFloat64 = "float64" ## also written `float`: the same Nim type
     etBool = "bool"
     etString = "string"
 
   ExportTypeInfo* = object
     ## How one `ExportType` is recognised and how VBA sees it.
     nimKind*: NimTypeKind ## the kind a resolved type has in a macro (`typeKind`)
+    otherName*: string    ## another name of the same Nim type, listed in messages
     vbaType*: string      ## the VBA type the caller works with
     declareType*: string  ## the VBA type of the stub's argument in a `Declare`
 
@@ -36,8 +36,8 @@ const ExportTypes*: array[ExportType, ExportTypeInfo] = [
   etInt: ExportTypeInfo(nimKind: ntyInt, vbaType: "LongLong", declareType: "LongLong"),
   etUInt8: ExportTypeInfo(nimKind: ntyUInt8, vbaType: "Byte", declareType: "Byte"),
   etFloat32: ExportTypeInfo(nimKind: ntyFloat32, vbaType: "Single", declareType: "Single"),
-  etFloat64: ExportTypeInfo(nimKind: ntyFloat64, vbaType: "Double", declareType: "Double"),
-  etFloat: ExportTypeInfo(nimKind: ntyFloat, vbaType: "Double", declareType: "Double"),
+  etFloat64: ExportTypeInfo(nimKind: ntyFloat, otherName: "float", vbaType: "Double",
+    declareType: "Double"),
   etBool: ExportTypeInfo(nimKind: ntyBool, vbaType: "Boolean", declareType: "Long"),
   etString: ExportTypeInfo(nimKind: ntyString, vbaType: "String", declareType: "LongPtr"),
 ]
@@ -47,10 +47,12 @@ func vbaType*(t: ExportType): string =
   ExportTypes[t].vbaType
 
 func supportedTypes*(): string =
-  ## Every supported type name, comma-separated, in the order of `ExportType`.
+  ## Every name of a supported type, comma-separated, in the order of `ExportType`.
   var names: seq[string]
   for t in ExportType:
     names.add $t
+    if ExportTypes[t].otherName.len > 0:
+      names.add ExportTypes[t].otherName
   names.join(", ")
 
 func exportTypeOf*(kind: NimTypeKind): Option[ExportType] =

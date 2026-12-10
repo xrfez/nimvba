@@ -55,6 +55,58 @@ macro setVbaDllName*(name: static[string]): untyped =
   result = newEmptyNode()
 
 # ---------------------------------------------------------------------------
+# Exports: resolved signature, symbol and declaration
+# ---------------------------------------------------------------------------
+
+type
+  ExportParam* = object
+    ## One parameter of an export.
+    name*: string
+    nimType*: string  ## the type as written in the proc, e.g. an alias
+    kind*: ExportType ## the resolved base type
+
+  ExportInfo* = object
+    ## One `{.vbaExport.}` proc: what the stub is called and what crosses.
+    name*: string           ## the Nim proc's name, the name VBA calls
+    symbol*: string         ## the stub's DLL symbol, `<name>_<hash8>`
+    doc*: string            ## the proc's doc comment, "" when it has none
+    params*: seq[ExportParam]
+    hasResult*: bool
+    resultNimType*: string  ## the result type as written; "" without a result
+    resultKind*: ExportType ## the resolved result type; meaningful when `hasResult`
+
+func signature*(e: ExportInfo): string =
+  ## The resolved signature the symbol hash covers, e.g. `addInts(a: int32, b: int32): int32`.
+  result = e.name & "("
+  for i, p in e.params:
+    if i > 0:
+      result.add ", "
+    result.add p.name & ": " & $p.kind
+  result.add ")"
+  if e.hasResult:
+    result.add ": " & $e.resultKind
+
+func fnv1a32(s: string): uint32 =
+  result = 2166136261'u32
+  for c in s:
+    result = (result xor uint32(c)) * 16777619'u32
+
+func symbolFor*(e: ExportInfo): string =
+  ## `<name>_<hash8>`: the FNV-1a hash of the resolved signature, 8 lower-case hex digits.
+  ## Changing a parameter's name or resolved type, or the result type, changes the symbol;
+  ## an alias of the same base type does not.
+  e.name & "_" & toHex(fnv1a32(signature(e)), 8).toLowerAscii
+
+func stubDeclare*(e: ExportInfo; dllName: string): string =
+  ## The VBA `Declare` of the stub: the arguments, then `result` ByRef As Variant, returning
+  ## the status As Long.
+  result = "Public Declare PtrSafe Function " & e.name & " _\n    Lib \"" & dllName &
+    "\" Alias \"" & e.symbol & "\" ( _\n"
+  for p in e.params:
+    result.add "        ByVal " & p.name & " As " & ExportTypes[p.kind].declareType & ", _\n"
+  result.add "        ByRef result As Variant) As Long"
+
+# ---------------------------------------------------------------------------
 # Pure declaration builder (works at runtime and compileTime)
 # ---------------------------------------------------------------------------
 
@@ -70,9 +122,9 @@ func buildVbaDeclParts(params: seq[VbaParam]): string =
     "( _\n        " & items.join(", _\n        ") & ")"
 
 func buildVbaDecl*(
-    procName: string,
-    params: seq[VbaParam],
-    retKind: VbaTypeKind,
+    procName: string;
+    params: seq[VbaParam];
+    retKind: VbaTypeKind;
     dllName: string
 ): string =
   ## Render a single VBA ``Declare PtrSafe`` line.

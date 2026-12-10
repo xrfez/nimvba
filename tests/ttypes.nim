@@ -1,5 +1,6 @@
 ## ttypes.nim — the closed list of export types and the hand-written Declare names.
-## Saw fail first: giving `etFloat` the kind ntyFloat64 fails `every_kind_maps_back`.
+## Saw fail first: giving `etFloat64` the kind ntyFloat64 (a kind no resolved type has: `float64`
+## and `float` are one type) fails `float_is_float64`.
 
 import std/[macros, options, strutils]
 import nimvba/types
@@ -7,6 +8,9 @@ import nimvba/types
 block every_kind_maps_back:
   for t in ExportType:
     doAssert exportTypeOf(ExportTypes[t].nimKind) == some(t), $t
+
+block float_is_float64:
+  doAssert exportTypeOf(ntyFloat) == some(etFloat64)
 
 block unsupported_kinds_have_no_export_type:
   for k in [ntyUInt32, ntyUInt, ntyInt8, ntyChar, ntyCString, ntyPointer, ntyPtr, ntyObject,
@@ -27,7 +31,6 @@ block vba_types:
   doAssert vbaType(etUInt8) == "Byte"
   doAssert vbaType(etFloat32) == "Single"
   doAssert vbaType(etFloat64) == "Double"
-  doAssert vbaType(etFloat) == "Double"
   doAssert vbaType(etBool) == "Boolean"
   doAssert vbaType(etString) == "String"
 
