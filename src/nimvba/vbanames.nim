@@ -10,29 +10,25 @@ const
   MaxModuleName = 31 ## VBA's limit for a module name
   MaxName = 250      ## VBA's limit is 255; `nvs_` and `nvc_` prefix an export's name
 
-  # Reserved as any identifier: statements, type names, operators, and the VBA functions
-  # that are statements too (`mid`) or that a public name hides in a way the module cannot
-  # compile (`rnd`, `spc`, `tab` and the rest of the math functions beside `abs`).
+  # What Excel for Microsoft 365 (64-bit) rejected as a variable, parameter and procedure
+  # name in December 2026. A word it accepted there is not reserved.
   Keywords = [
-    "abs", "addressof", "alias", "and", "any", "append", "array", "as", "atn", "attribute",
-    "binary", "boolean", "byref", "byte", "byval", "call", "case", "cbool", "cbyte",
-    "ccur", "cdate", "cdbl", "cdec", "cdecl", "cint", "circle", "clng", "clnglng", "clngptr",
-    "close", "const", "cos", "csng", "cstr", "currency", "cvar", "cverr", "date", "debug",
-    "decimal", "declare", "defbool", "defbyte", "defcur", "defdate", "defdbl", "defdec",
-    "defint", "deflng", "deflnglng", "deflngptr", "defobj", "defsng", "defstr", "defvar",
-    "dim", "do", "doevents", "double", "each", "else", "elseif", "empty", "end", "endif",
-    "enum", "eqv", "erase", "error", "event", "exit", "exp", "false", "fix", "for", "friend",
-    "function", "get", "global", "gosub", "goto", "if", "imp", "implements", "in", "input",
-    "inputb", "int", "integer", "is", "lbound", "len", "lenb", "let", "lib", "like", "line",
-    "local", "lock", "log", "long", "longlong", "longptr", "loop", "lset", "me", "mid",
-    "midb", "mod", "new", "next", "not", "nothing", "null", "object", "on", "open",
-    "option", "optional",
-    "or", "paramarray", "preserve", "print", "private", "property", "pset", "ptrsafe",
-    "public", "put", "raiseevent", "redim", "rem", "resume", "return", "rnd", "rset",
-    "scale", "seek", "select", "set", "sgn", "shared", "sin", "single", "spc", "sqr",
-    "static", "step", "stop", "string", "sub", "tab", "tan", "then", "to", "true", "type",
-    "typeof", "ubound", "unlock", "until", "variant", "wend", "while", "with", "withevents",
-    "write", "xor"]
+    "abs", "addressof", "and", "any", "array", "as", "attribute", "boolean", "byref",
+    "byte", "byval", "call", "case", "cbool", "cbyte", "ccur", "cdate", "cdbl", "cdec",
+    "cdecl", "cint", "circle", "clng", "clnglng", "clngptr", "close", "const", "csng",
+    "cstr", "currency", "cvar", "cverr", "date", "debug", "decimal", "declare", "defbool",
+    "defbyte", "defcur", "defdate", "defdbl", "defdec", "defint", "deflng", "deflnglng",
+    "deflngptr", "defobj", "defsng", "defstr", "defvar", "dim", "do", "doevents",
+    "double", "each", "else", "elseif", "empty", "end", "endif", "enum", "eqv", "erase",
+    "event", "exit", "false", "fix", "for", "friend", "function", "get", "global",
+    "gosub", "goto", "if", "imp", "implements", "in", "input", "inputb", "int", "integer",
+    "is", "lbound", "len", "lenb", "let", "like", "local", "lock", "long", "longlong",
+    "longptr", "loop", "lset", "me", "mod", "new", "next", "not", "nothing", "null", "on",
+    "open", "option", "optional", "or", "paramarray", "preserve", "print", "private",
+    "pset", "public", "put", "raiseevent", "redim", "rem", "resume", "return", "rset",
+    "scale", "seek", "select", "set", "sgn", "shared", "single", "spc", "static", "stop",
+    "string", "sub", "tab", "then", "to", "true", "type", "typeof", "ubound", "unlock",
+    "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
 
   # Used inside a wrapper, where a parameter of the same name would hide them.
   WrapperNames = ["bind", "err", "fail", "isobject", "needsvariable", "rangevalues",

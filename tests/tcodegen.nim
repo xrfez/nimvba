@@ -893,8 +893,7 @@ block parameter_names:
     exportNameProblem(anExport("f", params), "MyLib")
   doAssert "'b1' is a cell reference" in problemOf(@[param("b1", etInt32)])
   doAssert "'Sub' is a VBA keyword" in problemOf(@[param("Sub", etInt32)])
-  for name in ["mid", "midb", "object", "error", "line", "property", "rnd", "spc", "tab",
-      "atn", "cos", "exp", "log", "sin", "sqr", "tan"]:
+  for name in ["spc", "tab", "abs", "fix", "int", "sgn", "len"]:
     doAssert "'$#' is a VBA keyword" % name in problemOf(@[param(name, etInt32)]), name
     doAssert "'$#' is a VBA keyword" % name in
       exportNameProblem(anExport(name, @[]), "MyLib"), name
@@ -963,6 +962,29 @@ block base_names_a_proc_and_a_parameter:
     doAssert code == 0, name & " refused:\n" & output
     let bas = readFile(dir / "Kit.bas")
     doAssert declaration in bas, name & ":\n" & bas
+  removeDir(dir)
+
+block accepted_words_name_a_proc_and_a_parameter:
+  # The words Excel takes as identifiers, each as a proc name and as a parameter name.
+  # Saw fail first: with these words in `vbanames.Keywords`, the compile was refused with
+  # `'alias' is a VBA keyword`.
+  const accepted = ["alias", "append", "atn", "base", "binary", "cos", "error", "exp", "lib",
+    "line", "log", "mid", "midb", "object", "property", "ptrsafe", "rnd", "sin", "sqr", "step",
+    "tan"]
+  var source = ""
+  for name in accepted:
+    source.add "proc `" & name & "`(a: int32) {.vbaExport.} = discard\n"
+    source.add "proc takes_" & name & "(`" & name & "`: int32) {.vbaExport.} = discard\n"
+  let dir = getTempDir() / "nimvba-tcodegen-accepted-" & $getCurrentProcessId()
+  createDir(dir)
+  # A compile, not a check, which writes no module.
+  let (output, code) = nimCheck(dir, "accepted", source,
+    "--app:lib -o:" & quoteShell(dir / "Kit.dll"), command = "c --compileOnly")
+  doAssert code == 0, output
+  let bas = readFile(dir / "Kit.bas")
+  for name in accepted:
+    doAssert "Public Sub " & name & "(ByVal a As Long)" in bas, name
+    doAssert "Public Sub takes_" & name & "(ByVal " & name & " As Long)" in bas, name
   removeDir(dir)
 
 block module_is_ascii_with_crlf_and_short_lines:
