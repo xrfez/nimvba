@@ -176,7 +176,10 @@ Variant type compared with the manifest's `result`. Every Variant the tool made,
 whatever the stub left in them, is cleared before it exits. Every command runs in a child
 process (`tools/nimvbacheck/child.nim`): the tool starts itself again as `--child
 <handle>` with its own command line, suspended, assigns it to a job with
-`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then resumes it. The parent's death, by any
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then resumes it. A start that fails with error
+1359 is tried again, three times with 400 ms between tries (`tools/nimvbacheck/retry.nim`),
+because Wine's CreateProcessW returns that while the previous tool process's job is
+still being torn down; no other error is retried. The parent's death, by any
 means, closes that job and ends the child, which frees the temporary files. The child
 writes its JSON object to that inherited delete-on-close temporary file while its
 standard output and error go to a second one. The parent never loads the DLL; it prints

@@ -64,8 +64,10 @@
 ## Text the child printed (the DLL's own `echo`, Nim's SIGSEGV message) is not passed on: the
 ## object holds its first 2,000 bytes as `output`, with `?` for each byte that is not
 ## part of valid UTF-8 (RFC 3629). Windows is asked to show no error dialog
-## for the child. `--child` is the tool's own option for that child: typed by hand it is
-## refused.
+## for the child. A start that fails with error 1359 is tried again, three times with
+## 400 ms between tries, because Wine's CreateProcessW returns that while the previous
+## tool process's job is still being torn down; any other error is reported at once.
+## `--child` is the tool's own option for that child: typed by hand it is refused.
 ##
 ## Output: one JSON object on standard output: the call's, or `{"ok": true, ...}` or
 ## `{"ok": false, "errors": [...]}`, where each error has `file`, `message` and, when they

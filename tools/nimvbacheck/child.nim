@@ -9,7 +9,7 @@
 
 import std/[os, strutils, widestrs]
 import winim/inc/[windef, winbase]
-import utf8
+import retry, utf8
 
 const
   outputLimit* = 2000                   ## how many bytes of the child's own output are kept
@@ -63,12 +63,8 @@ proc argumentTail(): string =
       inc i
   line[i .. ^1]
 
-proc runChild*(seconds: int): ChildEnd =
-  ## Runs this program again as `<program> --child <handle> <this command line's arguments>`
-  ## and waits at most `seconds` for it; a child still running then is stopped. The child
-  ## starts suspended, is assigned to a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then
-  ## resumes, so this process's death ends it. Windows is asked to show no error dialog
-  ## for the child's crash.
+proc runOnce(seconds: int): ChildEnd =
+  ## One attempt to start the child and wait for it.
   discard SetErrorMode(SEM_FAILCRITICALERRORS or SEM_NOGPFAULTERRORBOX)
   let res = scratchFile()
   let outp = scratchFile()
@@ -118,6 +114,20 @@ proc runChild*(seconds: int): ChildEnd =
     for h in [res, outp]:
       if h != INVALID_HANDLE_VALUE:
         discard CloseHandle(h)
+
+proc runChild*(seconds: int): ChildEnd =
+  ## Runs this program again as `<program> --child <handle> <this command line's arguments>`
+  ## and waits at most `seconds` for it; a child still running then is stopped. The child
+  ## starts suspended, is assigned to a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then
+  ## resumes, so this process's death ends it. Windows is asked to show no error dialog
+  ## for the child's crash. Wine's CreateProcessW returns 1359 while the previous tool
+  ## process's job is still being torn down, so only that error is tried again.
+  var got = ChildEnd()
+  proc once(): int =
+    got = runOnce(seconds)
+    if got.started: 0 else: int(got.error)
+  discard startWithRetry(once)
+  got
 
 proc childHandle*(text: string): HANDLE =
   ## The result file a parent passed as `--child <handle>`, or `INVALID_HANDLE_VALUE` when
