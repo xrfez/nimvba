@@ -31,10 +31,12 @@ conversion clears partial output and returns `VT_ERROR` with SCODE `0x800A07DF`.
 `config.nims` adds the library's source directory and selects ORC. `nim.cfg` contains the
 dependency paths from `atlas.lock`, which pins winim for checkout builds.
 `nim depsCheck` verifies configuration agreement and compiler path existence.
-It requires a project manifest when the lock records one, follows direct and
-transitive Nimble requirements, and reports missing or unused lock entries.
-URL requirements match by repository URL, including the owner. The check ignores
-trailing comments and unselected feature blocks.
+It requires the exact project manifest recorded in the lock and reports missing
+or unused lock entries. It follows direct and transitive Nimble requirements
+and feature blocks explicitly selected on dependencies. A full commit pin must
+match the locked commit. URL requirements and supported forge aliases match by
+repository URL, including the owner. Line and block comments are skipped, and
+blank or comment-only lines can appear inside multiline requirement lists.
 `nim depsStatus` reports the locked and checked-out revisions. In a fresh clone,
 `nim depsSync` fetches the missing checkout at the locked revision.
 

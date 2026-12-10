@@ -1,25 +1,36 @@
 ## Guard test for tools/deps.nim check: the nimble file's `requires` and atlas.lock must agree,
 ## on throwaway projects: direct and transitive requirements locked, every entry required, URLs
-## matched with their owner, unselected features and comments ignored, the nimble file present.
+## matched with their owner (forge aliases too), commit pins kept, features followed only when
+## selected, comments and blank lines inside lists handled, the recorded nimble file present;
+## and `deps add`'s report on a package's own requirements.
+## With the name-only checker, a mismatched commit pin and a requirement after a comment
+## line both pass the check.
+## Removing the visited-feature check makes a two-package cycle time out. Using an absolute
+## add argument truncates the reported name when the fixture path contains spaces. Matching
+## only the package name marks the other owner's requirement as locked. Restoring commit
+## signing makes fixture setup fail under a signing policy with no available signer.
 
-import std/[json, os, osproc, strutils]
+import std/[json, monotimes, os, osproc, strutils, times]
 
 type Dep = tuple[key, url, nimble: string] ## nimble: the package's own nimble text ("" = none)
 
 proc main*() =
-  let fx = getTempDir() / "nimvba-tdeps-" & $getCurrentProcessId()
+  ## Runs dependency checks against temporary projects and a local Git package.
+  let fx = getTempDir() / "nimvba tdeps-" & $getCurrentProcessId()
   removeDir(fx)
   createDir(fx)
   let tool = fx / "deps".addFileExt(ExeExt)
   let src = currentSourcePath().parentDir.parentDir / "tools" / "deps.nim"
+  # The nested build has a private cache and accepts optional NIM_TEST_FLAGS.
   let (cout, ccode) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-    " c --hints:off --warnings:off -o:" & quoteShell(tool) & " " & quoteShell(src))
+    " c --hints:off --warnings:off " & getEnv("NIM_TEST_FLAGS") & " --nimcache:" &
+    quoteShell(fx / "cache") & " -o:" & quoteShell(tool) & " " & quoteShell(src))
   doAssert ccode == 0, cout
   var n = 0
 
-  # A project whose nim.cfg, paths and nimble copy agree with its lock, so only `requires`
-  # can make check fail. Returns check's output and exit code.
-  proc check(nimble: string; deps: seq[Dep]; keepNimble = true): (string, int) =
+  # The config, paths and Nimble copy agree with the lock, isolating requirement validation.
+  proc project(nimble: string; deps: seq[Dep]; keepNimble = true; nimbleName = "proj.nimble";
+      commit = "0".repeat(40)): string =
     inc n
     let root = fx / ("p" & $n)
     var cfg = @["############# begin Atlas config section ##########", "--noNimblePath"]
@@ -27,7 +38,7 @@ proc main*() =
     for d in deps:
       createDir(root / "deps" / d.key)
       if d.nimble.len > 0: writeFile(root / "deps" / d.key / d.key & ".nimble", d.nimble)
-      items[d.key] = %*{"dir": "$deps/" & d.key, "url": d.url, "commit": "0".repeat(40),
+      items[d.key] = %*{"dir": "$deps/" & d.key, "url": d.url, "commit": commit,
                         "version": ""}
       cfg.add "--path:\"deps/" & d.key & "\""
     cfg.add ["############# end Atlas config section   ##########", ""]
@@ -36,7 +47,12 @@ proc main*() =
                   "nimbleFile": {"filename": "proj.nimble", "content": nimble.split('\n')}}
     writeFile(root / "atlas.lock", lock.pretty)
     writeFile(root / "nim.cfg", cfg.join("\n"))
-    if keepNimble: writeFile(root / "proj.nimble", nimble)
+    if keepNimble: writeFile(root / nimbleName, nimble)
+    result = root
+
+  proc check(nimble: string; deps: seq[Dep]; keepNimble = true; nimbleName = "proj.nimble";
+      commit = "0".repeat(40)): (string, int) =
+    let root = project(nimble, deps, keepNimble, nimbleName, commit)
     execCmdEx(quoteShell(tool) & " check --root:" & quoteShell(root))
 
   const winim = "https://github.com/khchen/winim"
@@ -73,6 +89,66 @@ proc main*() =
 
     (o, c) = check("requires \"winim\"\n", @[("winim", winim, "")], keepNimble = false)
     doAssert c == 1 and "proj.nimble" in o, "a missing nimble file the lock records:\n" & o
+
+    (o, c) = check("requires \"winim\"\n", @[("winim", winim, "")], nimbleName = "other.nimble")
+    doAssert c == 1 and "proj.nimble" in o, "another nimble file stood in for the recorded one:\n" & o
+
+    let extras = "feature \"extras\":\n  requires \"child\"\n"
+    (o, c) = check("requires \"winim >= 3.9 [extras]\"\n", @[("winim", winim, extras)])
+    doAssert c == 1 and "child" in o, "a selected feature's requirement was skipped:\n" & o
+    (o, c) = check("requires \"winim >= 3.9 [extras]\"\n", @[("winim", winim, extras), child])
+    doAssert c == 0, "a selected feature's locked requirement:\n" & o
+
+    block dependencyCycle:
+      const timeoutMs = 5_000
+      let root = project("requires \"winim [extras]\"\n", @[
+        ("winim", winim, extras),
+        ("child", child.url, "requires \"winim [extras]\"\n")])
+      let process = startProcess(tool, args = ["check", "--root:" & root],
+        options = {poParentStreams})
+      defer: process.close()
+      let started = getMonoTime()
+      let code = process.waitForExit(timeoutMs)
+      # On Windows, waitForExit can return zero after terminating a timed-out process.
+      doAssert (getMonoTime() - started).inMilliseconds < timeoutMs and code == 0,
+        "the two-package cycle did not pass within 5 seconds (exit " & $code & ")"
+
+    (o, c) = check("requires \"winim\",\n  # a note\n\n  \"missing\"\n", @[("winim", winim, "")])
+    doAssert c == 1 and "missing" in o, "a comment line ended a requires list:\n" & o
+    (o, c) = check("requires(\n  \"winim\", # a note\n  \"missing\"\n)\n", @[("winim", winim, "")])
+    doAssert c == 1 and "missing" in o, "a parenthesised list:\n" & o
+    (o, c) = check("#[\nrequires \"obsolete\"\n]#\nrequires \"winim\"\n", @[("winim", winim, "")])
+    doAssert c == 0, "a requirement inside a block comment counted:\n" & o
+
+    (o, c) = check("requires \"gh:other-owner/winim\"\n", @[("winim", winim, "")])
+    doAssert c == 1 and "other-owner" in o, "a forge alias lost its owner:\n" & o
+    (o, c) = check("requires \"gh:khchen/winim >= 3.9\"\n", @[("winim", winim, "")])
+    doAssert c == 0, "the forge alias of the locked URL:\n" & o
+
+    (o, c) = check("requires \"winim\", \"https://github.com/other-owner/nim\"\n",
+      @[("winim", winim, "")])
+    doAssert c == 1 and "other-owner/nim" in o, "a repository called nim passed as the compiler:\n" & o
+
+    (o, c) = check("requires \"winim#" & "1".repeat(40) & "\"\n", @[("winim", winim, "")])
+    doAssert c == 1 and "1".repeat(40) in o, "a commit pin other than the locked one:\n" & o
+    (o, c) = check("requires \"winim#" & "a".repeat(40) & "\"\n", @[("winim", winim, "")],
+      commit = "A".repeat(40))
+    doAssert c == 0, "a commit pin of the locked commit:\n" & o
+
+    # add: a package a/foo that requires b/foo is not "in the lock" because of its own name.
+    let repo = fx / "a" / "foo"
+    createDir(repo)
+    writeFile(repo / "foo.nimble", "requires \"https://github.com/b/foo\"\n")
+    let git = "git -c user.name=t -c user.email=t@t -c init.defaultBranch=main"
+    for cmd in [" init -q", " add -- foo.nimble", " commit -q --no-gpg-sign -m x"]:
+      let (gout, gcode) = execCmdEx(git & cmd, workingDir = repo)
+      doAssert gcode == 0, gout
+    let root = project("", @[])
+    (o, c) = execCmdEx(quoteShell(tool) & " add a/foo --dry --root:" & quoteShell(root),
+      workingDir = fx)
+    doAssert c == 0 and o.startsWith("add   foo @ "), "add did not report package foo:\n" & o
+    doAssert "requires https://github.com/b/foo  NOT IN THE LOCK" in o,
+      "add counted b/foo as the package itself:\n" & o
   finally:
     removeDir(fx)
 
