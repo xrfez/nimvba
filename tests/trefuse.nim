@@ -8,6 +8,8 @@
 ## removing the duplicate-name check lets `duplicate.nim` compile.
 ## Saw fail first: without the checks-off refusal, `checksOff.nim`, `overflowOff.nim`,
 ## `boundOff.nim`, `rangeOff.nim` and `releaseChecks.nim` compiled under those switches.
+## Saw fail first: before the macro emitted its `when` beside the stub, `objOff.nim`
+## compiled: only the global overflow, bound and range switches were seen.
 ## A seq or Cell result omitted "not supported yet". `typedesc` and `static[int]` were
 ## refused as a generic proc, without the supported list.
 
@@ -16,9 +18,11 @@ import std/[os, osproc, strutils]
 const
   supported = "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
   head = "import nimvba/exports\n\n"
+  okProc = "proc ok(a: int32): int32 {.vbaExport.} = a\n"
 
 type Case = object
   name, source, needle, flags: string
+  top: string ## text above the import, "" for none
   line: int
 
 proc refused(name, param, typ: string; line = 3; source = ""): Case =
@@ -40,13 +44,18 @@ proc notYet(name, param, typ: string; line = 3; source = ""): Case =
     needle: "{.vbaExport.} bad: parameter '" & param & "' has type " & typ &
       ": not supported yet; supported: " & supported)
 
+proc checkOff(name, check, flags: string; line = 3; source = okProc; top = ""): Case =
+  ## A DLL fixture whose exported proc `ok` is compiled with `check` off.
+  Case(name: name, source: source, top: top, line: line, flags: "--app:lib " & flags,
+    needle: "{.vbaExport.} ok: " & check & " is off at this proc")
+
 proc nimCheck(nim, cache, path: string; flags = ""): (string, int) =
   execCmdEx(nim & " check --hints:off --warnings:off " & flags & " --nimcache:" &
     quoteShell(cache) & " " & quoteShell(path))
 
 proc expectRefused(nim, cache, dir: string; c: Case) =
   let path = dir / c.name & ".nim"
-  writeFile(path, head & c.source)
+  writeFile(path, c.top & head & c.source)
   let (output, code) = nimCheck(nim, cache / c.name, path, c.flags)
   doAssert code != 0, c.name & ".nim compiled:\n" & output
   doAssert c.needle in output, c.name & ".nim missing '" & c.needle & "':\n" & output
@@ -137,6 +146,20 @@ proc main() =
     Case(name: "releaseChecks", line: 3, flags: "--app:lib -d:release --checks:off",
       source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
       needle: "{.vbaExport.} ok: --overflowChecks:off, --boundChecks:off, --rangeChecks:off"),
+    checkOff("objOff", "objChecks", "--objChecks:off"),
+    checkOff("fieldOff", "fieldChecks", "--fieldChecks:off"),
+    checkOff("assertionsOff", "assertions", "--assertions:off"),
+    # However the check was turned off: a push above the proc, a push at the top of the
+      # module, the bare pragma statement.
+    checkOff("pushChecks", "overflowChecks", "", 4, "{.push checks: off.}\n" & okProc),
+    checkOff("pushTop", "overflowChecks", "", 6, "proc helper(a: int32): int32 = a\n\n" & okProc,
+      "{.push checks: off.}\n"),
+    checkOff("pushBound", "boundChecks", "-d:release", 4,
+      "{.push boundChecks: off.}\n" & okProc),
+    checkOff("bareOverflow", "overflowChecks", "", 4, "{.overflowChecks: off.}\n" & okProc),
+    # The error is at the proc's line, not at the pragma's.
+    checkOff("wrapped", "overflowChecks", "", 4,
+      "{.push checks: off.}\nproc ok(\n    a: int32): int32 {.vbaExport.} = a\n"),
   ]
   for c in cases:
     expectRefused(nim, cache, dir, c)
@@ -144,12 +167,14 @@ proc main() =
   # Outside a DLL there is no stub whose catch the switches would take away.
   expectAccepted(nim, cache, dir, "dangerExe", "proc ok(a: int32): int32 {.vbaExport.} = a\n",
     "-d:danger")
-  # -d:release keeps overflow, bound and range checks. A push in the author's proc is
-  # not the compiler switch, so it is not refused.
-  expectAccepted(nim, cache, dir, "releaseLib", "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-    "--app:lib -d:release")
-  expectAccepted(nim, cache, dir, "pushChecks",
-    "{.push checks: off.}\nproc ok(a: int32): int32 {.vbaExport.} = a\n", "--app:lib")
+  # -d:release and a debug build keep the six checks. What is off only inside the proc's
+  # body, or was popped before the proc, is not off at the proc.
+  expectAccepted(nim, cache, dir, "releaseLib", okProc, "--app:lib -d:release")
+  expectAccepted(nim, cache, dir, "debugLib", okProc, "--app:lib")
+  expectAccepted(nim, cache, dir, "pushInBody", "proc ok(a: int32): int32 {.vbaExport.} =\n" &
+    "  {.push checks: off.}\n  result = a + 1\n  {.pop.}\n", "--app:lib")
+  expectAccepted(nim, cache, dir, "poppedPush", "{.push checks: off.}\n" &
+    "proc helper(a: int32): int32 = a + 1\n{.pop.}\n" & okProc, "--app:lib")
 
   # Every name of the message is accepted, as parameter and as result, and so is no result.
   var all = "proc everything("

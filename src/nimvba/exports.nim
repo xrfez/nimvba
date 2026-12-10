@@ -98,6 +98,28 @@ proc refuseUncaughtDefects(procDef: NimNode) =
         "process (Excel) instead of reaching the stub, which reports it as status 3; " &
         "build the DLL without it", procDef)
 
+const guardedChecks = ["overflowChecks", "boundChecks", "rangeChecks", "objChecks",
+  "fieldChecks", "assertions"] # the checks `-d:danger` removes
+
+proc checksGuard(procDef: NimNode): NimNode =
+  ## In a DLL, a `when` emitted beside the stub: the first of `guardedChecks` that is off at
+  ## the exported proc is a compile error at its line. The compiler evaluates
+  ## `compileOption` there, so it sees the switches, the config files and every `{.push.}`
+  ## in effect at the proc; inside the macro it would see the global switches only. The
+  ## nodes made here carry the position of the proc's name, so the error is at its line.
+  if appType != "lib":
+    return newEmptyNode()
+  result = nnkWhenStmt.newTree()
+  for check in guardedChecks:
+    let message = "{.vbaExport.} " & $procDef.name & ": " & check & " is off at this proc, " &
+      "so a bug it would catch gives a wrong result or ends Excel instead of status 3; an " &
+      "exported proc of a DLL needs overflowChecks, boundChecks, rangeChecks, objChecks, " &
+      "fieldChecks and assertions on (-d:release keeps them; -d:danger, --checks:off or a " &
+      "{.push.} above the proc turns them off)"
+    result.add nnkElifBranch.newTree(
+      newCall(bindSym"not", newCall(bindSym"compileOption", newLit(check))),
+      nnkPragma.newTree(newColonExpr(ident"error", newLit(message))))
+
 proc parseSignature(procDef: NimNode): Signature =
   ## Reads and checks the exported proc's signature; a refusal stops the compile.
   if procDef.kind notin {nnkProcDef, nnkFuncDef}:
@@ -255,4 +277,4 @@ macro vbaExport*(procDef: typed): untyped =
     error("{.vbaExport.} " & info.name & ": another export is already named " &
       vbaExports()[same].name & " (VBA names ignore case)", procDef)
   addVbaExport(info)
-  result = newStmtList(procDef, stub(procDef, sig, info))
+  result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))
