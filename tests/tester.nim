@@ -4,7 +4,7 @@
 ## tools). Test names are file names without `.nim` and must be unique across both folders.
 ##
 ##   nim test [names] [options]
-##   nim test -- [options]    # use -- when an option immediately follows test
+##   nim test all [options]   # no test name: options follow the word `all`
 ##   nim c -r tests/tester.nim [names] [options]
 ##
 ## Options:

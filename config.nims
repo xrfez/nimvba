@@ -68,16 +68,38 @@ task probeKit, "Build the probe DLLs, zip the Excel kit into dist/ and check the
   exec "python3 examples/probe/check_kit.py"
 
 proc runTests(taskName: string; extraCompilerArgs = "") =
-  ## Build the runner with private artifacts and forward the task arguments.
-  var compilerArgs, testArgs: string
+  ## Build the runner with private artifacts and forward the task arguments. `all` as the
+  ## first argument stands for "no test name": runner options follow it.
+  for name in ["all", "tall"]:
+    for folder in ["tests", "tests/windows"]:
+      let file = folder / name & ".nim"
+      if fileExists(thisDir() / file):
+        quit "nim " & taskName & ": `all` is a reserved word of this task; rename " & file, 2
+
+  var compilerArgs: string
+  var args: seq[string]
   var seen = false
   for i in 1 .. paramCount():
     let arg = paramStr(i)
-    if seen:
-      if arg != "--":
-        testArgs.add " " & quoteShell(arg)
+    if seen: args.add arg
     elif cmpIgnoreStyle(arg, taskName) == 0: seen = true
     else: compilerArgs.add " " & quoteShell(arg)
+
+  if args.len > 0 and args[0] == "all":
+    args.delete(0)
+    for arg in args:
+      if not arg.startsWith("-"):
+        quit "nim " & taskName & ": only options follow `all`; to pick tests leave it out: nim " &
+          taskName & " " & quoteShell(arg), 2
+  elif args.len > 0 and args[0].startsWith("-"):
+    var line = "nim " & taskName & " all"
+    for arg in args:
+      if arg notin ["-", "--"]: line.add " " & quoteShell(arg)
+    quit "nim " & taskName & ": options without a test name follow `all`: " & line, 2
+
+  var testArgs: string
+  for arg in args:
+    if arg != "--": testArgs.add " " & quoteShell(arg)
 
   # Reserve a directory before building the runner so simultaneous tasks cannot share it.
   let makeTempDir =
@@ -97,10 +119,10 @@ proc runTests(taskName: string; extraCompilerArgs = "") =
     " -o:" & quoteShell(privateDir / toExe("tester")) & " tests/tester.nim" &
     testArgs
 
-task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it)":
+task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it, or all <options>)":
   runTests("test")
 
-task asan, "Run the tests under AddressSanitizer (clang; names narrow it)":
+task asan, "Run the tests under AddressSanitizer (clang; names narrow it, or all <options>)":
   let flags = "--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
     "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address"
   runTests("asan", " " & quoteShell("-d:testerRequiredFlags=" & flags))
