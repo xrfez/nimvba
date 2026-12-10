@@ -5,7 +5,10 @@ needed to call them.
 
 ## Modules
 - `src/nimvba.nim`: re-exports the VBA interop modules.
-- `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values.
+- `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values
+  and `toNumber`.
+- `src/nimvba/marshal.nim`: borrowed reads, fresh results, and write-back into a
+  caller's Variant. Internal to the library, not an API for users. Not re-exported.
 - `src/nimvba/types.nim`: parameter kinds and registry types.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
@@ -19,7 +22,60 @@ needed to call them.
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
 worksheet error code. Strings retain their bytes, and errors retain their codes.
-`Cell` is independent of `VbaVariant` and numeric-only worksheet coercion.
+`Cell` is independent of `VbaVariant`. `toNumber` is the value a cell contributes
+to worksheet arithmetic: a finite number unchanged, Empty as 0, a Boolean as 1
+or 0, and text only when it is a plain decimal number: an optional sign, digits
+with an optional decimal point, an optional exponent, and spaces around it. Any
+other text ("1,000", "$5", "50%", "1/2/2020", "1_000", "0x10", "inf") and text
+too large for a cell raise `ValueError`. A value too small to be a float64
+rounds to 0. A number that is not finite and an error cell also raise
+`ValueError`.
+
+`withBorrow(src, view): body` in `nimvba/marshal` takes the `ptr VARIANT` VBA
+passes. It follows a by-reference Variant, scalar or array, accepts a scalar or
+a one- or two-dimensional SAFEARRAY, and keeps that array locked while `body`
+runs. Copying, moving or returning the view is a compile error; `addr`, `swap`,
+a `{.cursor.}` variable and a closure are not prevented and leave a dangling
+view. The array is unlocked in every case. It does not copy, clear or write the caller's value. An object, an unknown tag
+or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
+`textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
+text, a Boolean, an error, Null, a Decimal and a missing optional argument
+fail, naming a cell or, for a scalar, "the value". Dates and currency are
+numbers. `read[T](src)` is the one door a stub uses: it borrows, reads and
+unlocks, including when the read is rejected. `read[T](view)` builds a scalar, a
+`seq[T]` or a `seq[seq[T]]` from that view without copying the input beyond the
+result. A dynamic array that was never dimensioned reads as an empty `seq` or a
+table of zero rows. An empty one-dimensional array read as a table also has
+zero rows. A 1 x 1 array reads as one value. A scalar names itself "the value",
+not a cell. A missing optional
+argument passed whole fails with "the argument is missing". An `int64` target
+refuses a Double beyond 2^53 as too large to convert exactly. `write[T]` stores
+a scalar, a `seq[T]` or a `seq[seq[T]]` into an empty result Variant. A scalar
+uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0),
+`int64` is `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
+1-based SAFEARRAY. Number elements are `VT_R8`. `bool`, `string` and `Cell`
+elements are `VT_VARIANT`. A `seq` is one-dimensional. A `seq` of sequences is
+two-dimensional. A ragged table is an error naming the first row whose length
+differs. Zero rows are a zero-row array, not Empty. Rows that are all empty
+are rows by zero columns. An `int64` a double cannot hold exactly is an error
+naming the cell. Embedded NUL bytes are kept. Invalid UTF-8 is an error. A
+`Cell` keeps Empty and the error code exact. A failed write frees any BSTR or
+array it made and leaves the Variant as it arrived. `replace` writes a caller's
+Variant back. It builds the replacement completely, and only then clears the
+old value and moves the new one in. A failure before that swap leaves the
+caller's Variant, array pointer and bytes unchanged. A plain Variant, direct
+or by reference, takes any new value, whatever array or value it holds. A typed
+VBA array (`Dim a() As Double`, passed as `VT_BYREF or VT_ARRAY or <type>`) is
+replaced only when the new value is an array of the same element type;
+otherwise the error says to declare the variable `As Variant`. A typed array
+that was never dimensioned takes an array of its own element type. An array
+VBA frees itself (`FADF_FIXEDSIZE`, `FADF_STATIC`, `FADF_EMBEDDED` or
+`FADF_AUTO`, as from `Dim a(1 To 3) As Double`) is refused untouched on both
+paths: "a fixed-size array cannot be replaced; declare it without bounds or As
+Variant". A locked array is an error and is not freed. `replace` runs after
+the `withBorrow` block of the same argument has ended: the stub reads a copy
+inside the block, runs the proc, then replaces. Inside the block the array is
+still locked, and `replace` refuses it with a message saying so.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
@@ -90,9 +146,11 @@ repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
 (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the Windows
-worksheet adapter (`tworksheet` in `tests/windows/`). Outside that discovery,
+worksheet adapter (`tworksheet` in `tests/windows/`), borrowed Variant reads
+(`tmarshal_read`) and result writes (`tmarshal_write`). Outside that discovery,
 `tests/native/` checks the worksheet DLL's ABI from C.
 
-`nim docs` builds the VBA interop API reference from the source comments.
-`nim doc src/nimvba/cell.nim` builds the standalone `Cell` reference. See the
+`nim docs` builds the VBA interop API reference from the source comments, including
+`nimvba/cell`, which callers import on their own. `nimvba/marshal` is internal to
+the library, not an API for users. See the
 [README](../README.md#development) for checkout setup and commands.

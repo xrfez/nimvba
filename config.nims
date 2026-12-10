@@ -80,6 +80,10 @@ task fmt, "Format every Nim file with nimpretty":
 
 task docs, "HTML documentation into htmldocs/":
   selfExec "doc --project --outdir:htmldocs " & main
+  # Modules callers import on their own, which `main` does not import. They are
+  # documented as on Windows, the platform they are built for.
+  for module in ["src/nimvba/cell.nim", "src/nimvba/marshal.nim"]:
+    selfExec "doc --os:windows --outdir:htmldocs/nimvba " & module
 
 task depsStatus, "Each locked dependency: locked vs checked-out commit, mounts, local changes":
   selfExec "r --hints:off --warnings:off tools/deps.nim status"
