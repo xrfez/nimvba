@@ -549,6 +549,7 @@ nimvba/
 │   ├── ttesterwine.nim       # runner tests under Wine
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tworkbook.nim         # workbook writer and reader (runs their Python tests)
+│   ├── tkitcheck.nim         # the acceptance kit's check (runs its Python tests)
 │   ├── tester.nim            # test runner
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
 │                             # example (tmylib), marshalling, nimvbacheck (tcheck)

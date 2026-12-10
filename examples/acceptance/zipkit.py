@@ -18,6 +18,7 @@ import re
 import shutil
 import struct
 import sys
+import warnings
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -132,7 +133,10 @@ def machine(data):
 def olevba_modules(data):
     """``{module: code}`` as olevba reads the standard modules, or None without oletools."""
     try:
-        from oletools.olevba import VBA_Parser
+        with warnings.catch_warnings():
+            # Its parser library warns about deprecated names on import.
+            warnings.simplefilter("ignore")
+            from oletools.olevba import VBA_Parser
     except ImportError:
         return None
     parser = VBA_Parser("Acceptance.xlsm", data=data)
@@ -203,6 +207,7 @@ def check_readme(data):
         text = data.decode("ascii")
     except UnicodeDecodeError:
         return ["README.txt is not ASCII"]
+    # guard: readme-crlf. Notepad of older Windows shows a file with LF ends as one line.
     if "\n" in text.replace("\r\n", "") or "\r" in text.replace("\r\n", ""):
         problems.append("README.txt has a line not ending in CRLF")
     for word in ["Acceptance.xlsm", "RunAcceptance"] + [f"{m}.bas" for m in MODULES]:

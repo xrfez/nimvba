@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Tests of zipkit.py on a small kit: fake DLLs that are only a PE header, and
+short modules. Each planted defect must fail the check with its own message.
+
+    python3 -B test_zipkit.py
+"""
+
+import random
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import zipkit  # noqa: E402
+
+
+def pe(machine):
+    """The headers of a PE file for ``machine``: enough for ``zipkit.machine``."""
+    return b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + \
+        struct.pack("<H", machine) + bytes(20)
+
+
+def bas(name, code=b"Option Explicit\r\n"):
+    return f'Attribute VB_Name = "{name}"\r\n'.encode("ascii") + code
+
+
+def incompressible(size, seed=7):
+    """ASCII lines ending in CRLF that do not compress: random printable characters."""
+    rng = random.Random(seed)
+    out = b""
+    while len(out) < size:
+        out += bytes(rng.randrange(33, 127) for _ in range(78)) + b"\r\n"
+    return out
+
+
+class KitTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="zipkit-"))
+        self.build = self.tmp / "build"
+        self.out = self.tmp / "out"
+        (self.build / "sidenew").mkdir(parents=True)
+        for name, machine in zipkit.DLLS.items():
+            (self.build / name).write_bytes(pe(machine))
+        for module in zipkit.MODULES:
+            folder = self.build / "sidenew" if module == "Stale" else self.build
+            (folder / f"{module}.bas").write_bytes(bas(module))
+        self.folder = self.out / zipkit.KIT
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def make(self):
+        """Stage and zip the kit; return the padding the writer reported."""
+        padding = zipkit.stage(self.build, self.out, "c0ffee")
+        zipkit.write_zip(self.folder, self.out / zipkit.ZIP)
+        return padding
+
+    def rezip(self):
+        """KIT.txt and the zip again, after a planted change to the folder."""
+        (self.folder / "KIT.txt").write_bytes(zipkit.kit_text(self.folder, "c0ffee"))
+        zipkit.write_zip(self.folder, self.out / zipkit.ZIP)
+
+    def problems(self, padding=None):
+        return zipkit.check(self.build, self.out, "c0ffee", padding)[0]
+
+    def assertProblem(self, text, padding=None):
+        found = self.problems(padding)
+        self.assertTrue(any(text in p for p in found), f"no {text!r} in {found}")
+
+    def test_good_kit_passes(self):
+        """The kit as built passes, and the notes say which readers ran."""
+        self.make()
+        problems, notes = zipkit.check(self.build, self.out, "c0ffee")
+        self.assertEqual(problems, [])
+        self.assertEqual(len(notes), 1)
+        self.assertIn("readbook.py", notes[0])
+        self.assertEqual(zipkit.kit_files(self.folder), zipkit.expected_files())
+        self.assertNotIn("modules/Gone.dll", zipkit.expected_files())
+        self.assertNotIn("Gone.dll", zipkit.expected_files())
+
+    def test_same_bytes_twice(self):
+        """Two runs on the same build give the same zip."""
+        self.make()
+        first = (self.out / zipkit.ZIP).read_bytes()
+        self.make()
+        self.assertEqual((self.out / zipkit.ZIP).read_bytes(), first)
+
+    def test_extra_file(self):
+        """Seen to fail with the file-list guard removed."""
+        self.make()
+        (self.folder / "Accept.pdb").write_bytes(b"debug")
+        self.rezip()
+        self.assertProblem("the zip holds")
+
+    def test_missing_dll(self):
+        """Seen to fail with the file-list guard removed."""
+        self.make()
+        (self.folder / "Stale.dll").unlink()
+        self.rezip()
+        self.assertProblem("the zip holds")
+
+    def test_one_byte_changed_in_a_module(self):
+        """The workbook's Accept module differs from modules/Accept.bas by one byte.
+        Seen to fail with the module-bytes guard removed."""
+        self.make()
+        modules = [(m, b"Option Explicit\r\n") for m in zipkit.MODULES]
+        modules[1] = ("Accept", b"Option Explicip\r\n")
+        data, _ = zipkit.writer_padding(modules)
+        (self.folder / "Acceptance.xlsm").write_bytes(data)
+        self.rezip()
+        found = self.problems()
+        self.assertTrue(any(p.startswith("readbook.py: module Accept") for p in found), found)
+        self.assertEqual(len([p for p in found if "module Accept" in p]),
+                         2 if zipkit.olevba_modules(data) is not None else 1, found)
+
+    def test_x64_bits(self):
+        """Seen to fail with the machine guard removed."""
+        (self.build / "Bits.dll").write_bytes(pe(zipkit.X64))
+        self.make()
+        self.assertProblem("Bits.dll has machine 0x8664, want 0x14c")
+
+    def test_not_a_dll(self):
+        """Seen to fail with the machine guard removed."""
+        (self.build / "MyLib.dll").write_bytes(b"MZ")
+        self.make()
+        self.assertProblem("MyLib.dll has machine none, want 0x8664")
+
+    def test_staged_differs_from_build(self):
+        """A module staged and zipped consistently, but not the one built.
+        Seen to fail with the as-built guard removed."""
+        self.make()
+        (self.build / "sidenew" / "Stale.bas").write_bytes(bas("Stale", b"Dim x\r\n"))
+        self.assertProblem("modules/Stale.bas differs from the built")
+
+    def test_kit_digest(self):
+        """Seen to fail with the kit-digest guard removed."""
+        self.make()
+        (self.folder / "README.txt").write_bytes(
+            (self.folder / "README.txt").read_bytes() + b"more\r\n")
+        zipkit.write_zip(self.folder, self.out / zipkit.ZIP)
+        self.assertProblem("KIT.txt: the SHA-256 of README.txt does not match")
+
+    def test_kit_commit(self):
+        self.make()
+        found = zipkit.check(self.build, self.out, "beef")[0]
+        self.assertIn("KIT.txt does not name commit beef", found)
+
+    def test_sheet_names(self):
+        """Seen to fail with the sheets guard removed."""
+        self.make()
+        modules = [(m, b"Option Explicit\r\n") for m in zipkit.MODULES]
+        data = zipkit.workbook_bytes(("Results", "Other"), modules)
+        (self.folder / "Acceptance.xlsm").write_bytes(data)
+        self.rezip()
+        self.assertProblem("workbook sheets are ('Results', 'Other')")
+
+    def test_readme_lf(self):
+        """Seen to fail with the readme-crlf guard removed."""
+        self.make()
+        text = (self.folder / "README.txt").read_bytes().replace(b"\r\n", b"\n")
+        (self.folder / "README.txt").write_bytes(text)
+        self.rezip()
+        self.assertProblem("README.txt has a line not ending in CRLF")
+
+    def test_padded_module(self):
+        """A module whose last window does not compress is in the workbook padded; the
+        check expects exactly the padding the writer reported, or asks the writer again.
+        Seen to fail with the padding left out of ``want`` in check_workbook."""
+        (self.build / "Accept.bas").write_bytes(bas("Accept", incompressible(3900)))
+        padding = self.make()
+        self.assertIn("Accept", padding)
+        self.assertEqual(self.problems(padding), [])
+        self.assertEqual(self.problems(), [])
+        self.assertProblem("module Accept in the workbook differs", {})
+
+
+if __name__ == "__main__":
+    unittest.main()
