@@ -32,9 +32,12 @@
 ## are not one JSON object, and `--timeout` is unknown. Without `TerminateProcess` the
 ## hanging child keeps the test waiting. With the doubled-quote rule always true, the
 ## defaults `"a"b"` and `"ab""` are accepted.
+## When the child leaves its result and output files inheritable, the suspended cmd.exe
+## that `spawns` starts keeps both temporary files; when the parent passes its own
+## standard output on, that process holds the test's pipe open and the test hangs.
 import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
-from winim/inc/windef import DWORD
-from winim/inc/winbase import CloseHandle
+from winim/inc/windef import DWORD, FALSE, PROCESS_TERMINATE
+from winim/inc/winbase import CloseHandle, OpenProcess, TerminateProcess
 from winim/inc/tlhelp32 import CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW,
   Process32NextW, TH32CS_SNAPPROCESS
 
@@ -607,6 +610,14 @@ proc main() =
       $p.json
     doAssert p.json["output"].getStr.strip == "noise from stub", $p.json
     stub("hang", "--timeout", "3").crashed("no result within 3 s: the command was stopped")
+    # A process the DLL leaves running (Wine starts its debugger so after a crash) must not
+    # keep the temporary files or the tool's output open.
+    let spawned = stub("spawns")
+    doAssert spawned.code == 0 and spawned.json["status"].getInt == 0, $spawned.json
+    defer:
+      let h = OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(spawned.json["result"].getInt))
+      discard TerminateProcess(h, 0)
+      discard CloseHandle(h)
     putEnv("TMP", oldTemp[0])
     putEnv("TEMP", oldTemp[1])
     var left: seq[string]

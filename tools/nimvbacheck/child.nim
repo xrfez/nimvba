@@ -58,11 +58,19 @@ proc argumentTail(): string =
       inc i
   line[i .. ^1]
 
+proc noInherit(handles: openArray[HANDLE]) =
+  ## Keeps `handles` out of every process this one starts.
+  for h in handles:
+    discard SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0)
+
 proc runChild*(seconds: int): ChildEnd =
   ## Runs this program again as `<program> --child <handle> <this command line's arguments>`
   ## and waits at most `seconds` for it; a child still running then is stopped. Windows is
   ## asked to show no error dialog for the child's crash.
   discard SetErrorMode(SEM_FAILCRITICALERRORS or SEM_NOGPFAULTERRORBOX)
+  # This process's own output is not the child's: a process the DLL leaves running must
+  # not hold it open after this one has printed.
+  noInherit([GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)])
   let res = scratchFile()
   let outp = scratchFile()
   try:
@@ -112,6 +120,12 @@ proc childHandle*(text: string): HANDLE =
     INVALID_HANDLE_VALUE
   else:
     h
+
+proc keepToSelf*(h: HANDLE) =
+  ## Makes the result file `h` and this child's standard output and error non-inheritable:
+  ## a process the DLL starts (Wine's debugger after a crash) cannot keep the temporary
+  ## files alive after the child has ended.
+  noInherit([h, GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)])
 
 proc writeResult*(h: HANDLE; text: string) =
   ## Writes the child's JSON object to the parent's result file.

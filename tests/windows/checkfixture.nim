@@ -128,6 +128,23 @@ proc prints(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   res[].vt = VT_I4
   0
 
+proc spawns(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Starts a suspended cmd.exe that inherits every inheritable handle of this process and
+  ## leaves it running, as Wine's debugger does after a crash; returns its process id.
+  startNim()
+  var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))
+  var pi: PROCESS_INFORMATION
+  let cmd = newWideCString("cmd.exe")
+  if CreateProcessW(nil, cast[LPWSTR](toWideCString(cmd)), nil, nil, TRUE, CREATE_SUSPENDED,
+      nil, nil, addr si, addr pi) == 0:
+    setText(res, "spawns: CreateProcessW failed")
+    return 1
+  discard CloseHandle(pi.hThread)
+  discard CloseHandle(pi.hProcess)
+  res[].lVal = int32(pi.dwProcessId)
+  res[].vt = VT_I4
+  0
+
 proc hang(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Never returns.
   startNim()

@@ -653,6 +653,7 @@ when isMainModule:
       stdout.writeLine(refusal("", "--child is the tool's own option for its child process " &
         "and needs the handle its parent passes; " & usageText))
       quit(ord(exitUsage))
+    keepToSelf(h)
     onUnhandledException = proc (msg: string) {.gcsafe.} =
       {.cast(gcsafe).}:
         writeResult(h, refusal("", msg))
