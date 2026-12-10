@@ -24,6 +24,10 @@
 ## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
 ## Saw fail first: while the macro skipped the whole of `writeVbaFiles` for an empty output
 ## name, `keywordName.nim` and `cellName.nim` compiled.
+## Saw fail first: with a checks guard on the built-in exports (src/nimvba/builtins.nim),
+## the checks-off fixture `mapChecks.nim` got that module's error first. `nim check` goes
+## on after an error, so the fixture's own line was in the output too and the case passed;
+## a build stops at the first. Every compiler `Error:` line is at the proc now.
 
 import std/[os, osproc, strutils]
 
@@ -103,6 +107,8 @@ proc expectRefused(nim, cache, dir: string; c: Case) =
   doAssert c.needle in output, c.name & ".nim missing '" & c.needle & "':\n" & output
   let at = c.name & ".nim(" & $c.line & ", "
   doAssert at in output, c.name & ".nim error not on line " & $c.line & ":\n" & output
+  for line in output.splitLines:
+    doAssert ") Error:" notin line or at in line, c.name & ".nim: an error elsewhere:\n" & line
 
 proc expectAccepted(nim, cache, dir, name, source: string; flags = "") =
   let path = dir / name & ".nim"
