@@ -39,6 +39,37 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 
 ---
 
+## Install
+
+nimvba is not on the Nim package list: install it from its repository address. The machine
+needs:
+
+- Nim 2.4.2, the version nimvba is tested with (the package file accepts 2.0 or newer).
+- A C compiler that targets 64-bit Windows. On Windows this is the compiler of your Nim
+  installation, such as MinGW-w64 GCC. On Linux nimvba cross-builds with
+  [Zig](https://ziglang.org/): `zig` must be on `PATH`.
+- Git, which Nimble and Atlas use to fetch the repository.
+
+With Nimble, from any folder:
+
+```sh
+nimble install https://github.com/xrfez/nimvba
+```
+
+Or with Atlas, in your project's folder, which needs a `.nimble` file (an empty
+`mytool.nimble` will do):
+
+```sh
+atlas init
+atlas use https://github.com/xrfez/nimvba
+```
+
+Either one also fetches [winim](https://github.com/khchen/winim). Nimble installs for every
+project on the machine; Atlas keeps the sources in `deps/` and writes their paths into the
+folder's `nim.cfg`. After either, `import nimvba` works with no extra build option.
+
+---
+
 ## Quick Start
 
 [`examples/mylib/`](examples/mylib/) is a complete library with the VBA that calls it. These
