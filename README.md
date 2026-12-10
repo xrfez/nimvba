@@ -198,8 +198,9 @@ nim c ^
   mylib.nim
 ```
 
-That command is what builds a library today. Only `examples/basic` builds a DLL;
-the other examples do not build with this version, so there is no example task to run.
+That command is what builds a library today. Only `examples/basic` builds a DLL, so it
+has the one nimble example task that works; it writes into `bin/`. The other examples do
+not build with this version.
 
 ### config.nims shortcut
 
@@ -351,6 +352,10 @@ Testing the DLL from Excel requires Windows.
 nim fmt   # Format the library, tests, and tools with nimpretty on Linux
 nim docs  # Build the API reference in htmldocs/
 ```
+
+On Windows, build the basic example with
+`nim c -d:dll -o:bin/NimBasic.dll examples/basic/basic.nim`. With Zig and Bash
+on Linux, `nim winRelease` cross-compiles the same Windows x64 DLL.
 
 ---
 
