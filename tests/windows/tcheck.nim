@@ -42,9 +42,10 @@
 ## status 0. Wine converts the command line, so those bytes are tested as `@file`; the
 ## same walk checks the command-line text.
 ## Wine can return 1359 when this test starts the tool, before the tool runs. That start
-## is tried again, three times with 400 ms between, the same bound the tool uses for its
-## child. Saw fail first: a loop's fourth `nim test tcheck` raised `Internal error` from
-## `execCmdEx` on `call badUtf8`.
+## is tried at most three times in all, with 400 ms between, the same bound the tool uses
+## for its child. Saw fail first: a loop's fourth `nim test tcheck` raised `Internal error`
+## from `execCmdEx` on `call badUtf8`. With `validateUtf8` in `utf16`, `call echoCell` on
+## the lone low surrogate `["\udc00"]` exits 0 with `"�"`; the strict walk refuses it, exit 1.
 import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
 import ../../tools/nimvbacheck/retry
 from winim/inc/windef import DWORD, FALSE, LPCCH, PROCESS_TERMINATE,
@@ -404,8 +405,11 @@ proc main() =
           message)
     call("nope", "[]").expectError(1, "has no export nope")
     call("greet", "not json").expectError(2, "the arguments are not JSON")
-    # std/json refuses a lone surrogate; an escaped backslash before "ud800" is plain text.
+    # std/json refuses a lone high surrogate; an escaped backslash before "ud800" is plain text.
     call("greet", """["\ud800"]""").expectError(2, "the arguments are not JSON")
+    # std/json accepts a lone low surrogate; the strict UTF-8 walk refuses it as other invalid
+    # text is refused (exit 1, "expected valid UTF-8 text").
+    call("echoCell", """["\udc00"]""").expectError(1, "expected valid UTF-8 text")
     call("greet", """["\\ud800"]""").expectResult("\"héllo, \\\\ud800\"")
     call("greet", """{"name": 1}""").expectError(2, "the arguments are not a JSON array")
 

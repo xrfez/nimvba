@@ -343,9 +343,10 @@ missing trailing argument takes the parameter's `default`: the VBA literal the g
 writes (`""` for none, `2`, `0.5`, `True` or `False`, `"text"` with doubled quotes),
 converted by that parameter's type. `""` means the argument is required and is refused
 before the DLL is loaded. A `default` that is not that text, or a wrong argument count
-or kind, is refused before the DLL is loaded. A lone surrogate escape (`"\ud800"`) is
-refused as not JSON; the escaped text `"\\ud800"` is six ordinary characters. A Nim exception in the tool is one JSON
-object and exit 2. The result Variant becomes JSON: numbers,
+or kind, is refused before the DLL is loaded. A lone surrogate escape is refused:
+`"\ud800"` as not JSON (exit 2), `"\udc00"` as not valid UTF-8 (exit 1); the escaped text
+`"\\ud800"` is six ordinary characters. A Nim exception in the tool is one JSON object and
+exit 2. The result Variant becomes JSON: numbers,
 text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, an error value as
 `{"error":2015}`; a write-back parameter's new value is printed under `writeBack`.
 A status-0 result whose Variant type is not the one the manifest's `result` names

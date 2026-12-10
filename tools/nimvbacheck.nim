@@ -43,9 +43,10 @@
 ## `@<file>` reads that array from a file. The file and the command-line JSON are refused,
 ## exit 2, before any call, when a byte is not valid UTF-8 (RFC 3629); the message names
 ## that byte's offset. Wine mangles non-ASCII arguments unless the locale is UTF-8, and a
-## long array may not fit on the command line. A lone surrogate
-## escape (`"\ud800"`) is refused as not JSON. Loading a DLL runs its start code: check only
-## a DLL you trust. `call` calls the stub through `DispCallFunc` with a `VARIANT *result`
+## long array may not fit on the command line. A lone surrogate escape is refused:
+## `"\ud800"` as not JSON (exit 2), `"\udc00"` as not valid UTF-8 (exit 1). Loading a DLL runs
+## its start code: check only a DLL you trust. `call` calls the stub through `DispCallFunc`
+## with a `VARIANT *result`
 ## and prints `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each
 ## write-back parameter, always a Variant: the manifest is refused otherwise) or
 ## `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count or kind is

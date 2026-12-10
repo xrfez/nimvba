@@ -17,6 +17,7 @@
 import std/[json, math, parseutils, strutils, unicode]
 import winim/inc/[objbase, windef, winerror]
 import ./manifest
+import ./utf8
 
 type ArgumentError* = object of ValueError
   ## A JSON value the parameter cannot take; raised before the call.
@@ -30,7 +31,7 @@ proc refuse(where, expected: string; got: JsonNode) {.noreturn.} =
 
 proc utf16(s, where: string): seq[uint16] =
   ## The UTF-16 of `s`; raises `ArgumentError` when `s` is not valid UTF-8.
-  if validateUtf8(s) >= 0:
+  if invalidUtf8At(s) >= 0:
     refuse(where, "valid UTF-8 text", %s)
   for r in s.runes:
     let cp = int(r)
