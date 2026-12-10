@@ -23,14 +23,18 @@
 
 when defined(windows):
   import winim/inc/[objbase, windef]
+  import nimvba/marshal
 
   const
     StatusOk* = 0'i32          ## `result` holds the value (Empty for a proc with no result)
-    StatusBadArgument* = 1'i32 ## an argument could not be read; `result` holds the message
-    StatusRaised* = 2'i32      ## the proc raised a `CatchableError`; `result` holds the message
-    StatusDefect* = 3'i32      ## the proc raised a Defect, or, built with `--noMain`, was
-                               ## called by the starting thread while the library starts;
+    StatusBadArgument* = 1'i32 ## an argument could not be used (invalid UTF-16; a cell of
+                               ## the wrong kind; a shape the parameter cannot take);
                                ## `result` holds the message
+    StatusRaised* = 2'i32      ## the proc raised an ordinary error, or a result or write-back
+                               ## could not be delivered; `result` holds the message
+    StatusDefect* = 3'i32      ## a bug Nim detected, or, built with `--noMain`, the starting
+                               ## thread called while the library starts; `result` holds the
+                               ## message
 
   proc NimMain() {.importc, cdecl, codegenDecl: "N_LIB_EXPORT N_CDECL($1, $2)$3".}
     # Declared exactly as the compiler defines it in a DLL's main module, so the C compiler
@@ -89,115 +93,18 @@ when defined(windows):
 
   markStartedIfIdle()
 
-  type Units = ptr UncheckedArray[uint16]
-
-  proc addUtf8(s: var string; cp: uint32) =
-    if cp < 0x80:
-      s.add char(cp)
-    elif cp < 0x800:
-      s.add char(0xC0 or (cp shr 6))
-      s.add char(0x80 or (cp and 0x3F))
-    elif cp < 0x10000:
-      s.add char(0xE0 or (cp shr 12))
-      s.add char(0x80 or ((cp shr 6) and 0x3F))
-      s.add char(0x80 or (cp and 0x3F))
-    else:
-      s.add char(0xF0 or (cp shr 18))
-      s.add char(0x80 or ((cp shr 12) and 0x3F))
-      s.add char(0x80 or ((cp shr 6) and 0x3F))
-      s.add char(0x80 or (cp and 0x3F))
-
   proc readText*(text: ptr uint16; parameter: string): string {.raises: [ValueError].} =
     ## Converts the UTF-16 text of a BSTR, whose length prefix gives its size (embedded NULs
-    ## are kept), strictly to UTF-8. A null pointer is "". Odd byte lengths and unpaired
-    ## surrogates raise `ValueError`.
-    if text == nil:
-      return ""
-    let bstr = BSTR(text)
-    if SysStringByteLen(bstr) mod 2 != 0:
+    ## are kept), strictly to UTF-8 with marshal.nim's `decodeUtf16`, the library's one
+    ## conversion. A null pointer is "". Odd byte lengths and unpaired surrogates raise
+    ## `ValueError`.
+    let fault = decodeUtf16(BSTR(text), result)
+    if fault == -1:
       raise newException(ValueError,
         "parameter '" & parameter & "' is not UTF-16 text (odd byte length)")
-    let n = int(SysStringLen(bstr))
-    let units = cast[Units](text)
-    result = newStringOfCap(n)
-    var i = 0
-    while i < n:
-      let u = uint32(units[i])
-      if u in 0xD800'u32..0xDBFF'u32 and i + 1 < n and
-          uint32(units[i + 1]) in 0xDC00'u32..0xDFFF'u32:
-        result.addUtf8(0x10000'u32 + ((u - 0xD800) shl 10) + (uint32(units[i + 1]) - 0xDC00))
-        i += 2
-      elif u in 0xD800'u32..0xDFFF'u32:
-        raise newException(ValueError, "parameter '" & parameter &
-          "' is not valid UTF-16 text (unpaired surrogate at character " & $(i + 1) & ")")
-      else:
-        result.addUtf8(u)
-        inc i
-
-  proc nextCodePoint(s: string; i: var int): int32 =
-    ## Decodes the UTF-8 sequence at `i` and moves past it. An invalid sequence (truncated,
-    ## overlong, a surrogate or above U+10FFFF) gives -1 and moves one byte.
-    let b0 = uint32(s[i])
-    var need = 0
-    var cp, least: uint32
-    if b0 < 0x80:
-      inc i
-      return int32(b0)
-    elif b0 in 0xC2'u32..0xDF'u32:
-      (need, cp, least) = (1, b0 and 0x1F, 0x80'u32)
-    elif b0 in 0xE0'u32..0xEF'u32:
-      (need, cp, least) = (2, b0 and 0x0F, 0x800'u32)
-    elif b0 in 0xF0'u32..0xF4'u32:
-      (need, cp, least) = (3, b0 and 0x07, 0x10000'u32)
-    else:
-      inc i
-      return -1
-    if i + need >= s.len:
-      inc i
-      return -1
-    for k in 1..need:
-      let b = uint32(s[i + k])
-      if (b and 0xC0) != 0x80:
-        inc i
-        return -1
-      cp = (cp shl 6) or (b and 0x3F)
-    if cp < least or cp > 0x10FFFF or cp in 0xD800'u32..0xDFFF'u32:
-      inc i
-      return -1
-    i += need + 1
-    int32(cp)
-
-  proc toBstr(s: string; strict: bool): BSTR {.raises: [ValueError].} =
-    ## A fresh BSTR holding `s` as UTF-16. Invalid UTF-8 raises `ValueError` when `strict`,
-    ## and becomes U+FFFD otherwise. Nil when the allocation fails.
-    var n = 0
-    var i = 0
-    while i < s.len:
-      let at = i
-      let cp = nextCodePoint(s, i)
-      if cp < 0 and strict:
-        raise newException(ValueError,
-          "the result is not valid UTF-8 text (byte " & $(at + 1) & ")")
-      n += (if cp >= 0x10000: 2 else: 1)
-    result = SysAllocStringLen(nil, UINT(n))
-    if pointer(result) == nil:
-      return
-    let units = cast[Units](result)
-    var j = 0
-    i = 0
-    while i < s.len:
-      let cp = nextCodePoint(s, i)
-      if cp < 0:
-        units[j] = 0xFFFD
-        inc j
-      elif cp >= 0x10000:
-        let v = uint32(cp) - 0x10000
-        units[j] = uint16(0xD800'u32 + (v shr 10))
-        units[j + 1] = uint16(0xDC00'u32 + (v and 0x3FF))
-        j += 2
-      else:
-        units[j] = uint16(cp)
-        inc j
+    if fault > 0:
+      raise newException(ValueError, "parameter '" & parameter &
+        "' is not valid UTF-16 text (unpaired surrogate at character " & $fault & ")")
 
   proc reset(output: ptr VARIANT) {.inline.} =
     discard VariantClear(output)

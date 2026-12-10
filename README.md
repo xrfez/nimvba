@@ -91,7 +91,7 @@ No start-up call is needed. The same functions can be used in a cell: `=nimAdd(A
 
 ### Mixed worksheet cells in Nim
 
-Import `nimvba/cell` to use `Cell` in a pure Nim callback. Build values with
+`import nimvba` brings `Cell` (from `nimvba/cell`, which a pure Nim callback can import alone). Build values with
 `emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
 or `errorCell(2042)`. Use `case cell.kind` to select the corresponding field
 (`number`, `boolean`, `text`, or `errorCode`). `ckEmpty` has no payload.
@@ -113,9 +113,11 @@ with a nonraising `Cell -> Cell` callback. A scalar yields a scalar. A rectangul
 array yields a one-based array with the same rows and columns. The input stays borrowed,
 and the caller owns the result and releases it with `VariantClear`. An unsupported value,
 including an object anywhere in the input, yields one scalar Excel `#VALUE!` error.
-`Cell` is not yet a `{.vbaExport.}` parameter type. `examples/worksheet/` used a
-hand-written `exportc` proc for that, but that example does not build with this
-version. It is replaced before 1.0.
+An export takes and returns `Cell` directly (see [Lists, tables and
+cells](#lists-tables-and-cells)), and `{.vbaMap.}` calls a `Cell` proc once per cell (see
+[Per-cell functions](#per-cell-functions-vbamap)). `examples/worksheet/` used a hand-written
+`exportc` proc for that, but that example does not build with this version. It is replaced
+before 1.0.
 
 ---
 
@@ -142,6 +144,9 @@ Variant.
 
 A `{.vbaExport.}` proc takes and returns only these types (or returns nothing). An alias or a
 `distinct` type of one of them crosses as its base: `type Num = int32` is a `Long`.
+A parameter or the result may also be a `Cell` (one worksheet value), a list `seq[T]` or a
+table `seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
+[Lists, tables and cells](#lists-tables-and-cells).
 
 | Nim type | VBA type | In the declaration | In the result Variant |
 |---|---|---|---|
@@ -157,8 +162,66 @@ A `{.vbaExport.}` proc takes and returns only these types (or returns nothing). 
 Any other type is a compile error at the proc's line that names the parameter (or
 "result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
 `ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
-`Natural`, `sink` parameters and generic procs. Lists and tables (`seq`), `Cell`, `var`
-parameters and default values are refused as "not supported yet".
+`Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` on a scalar
+or text parameter is refused with what `var` supports.
+
+### Lists, tables and cells
+
+A `seq[T]`, `seq[seq[T]]` or `Cell` parameter is declared `ByRef As Variant`: the caller
+passes a Variant, a typed array such as `Dim a() As Double`, or a Range's `Value2`. The DLL
+borrows it for the call and never changes it, whether the call succeeds or not. A list takes
+a one-dimensional array, one row, one column or one value; a table takes a two-dimensional
+array, a one-dimensional array as one row, or one value; a `Cell` takes one value or a 1 x 1
+array. A number element is strict: Empty, text, a Boolean or an error cell is refused; dates
+and currency count as numbers. A value that cannot be read fails the call (status 1) with
+`<proc>: <parameter>: row R, column C holds <kind>, expected <what>`, for example
+`sumTable: values: row 2, column 3 holds text, expected a number`.
+
+A list, table or `Cell` result needs no input of its shape: the proc builds it as it goes
+and its size is whatever it returns. A list comes back as a one-dimensional 1-based
+array (one row), a table as a two-dimensional one; numbers as a `Double()` array,
+everything else as an array of Variants; zero rows as an array of zero rows. A table whose
+rows differ in length, an `int64` or `int` a double cannot hold exactly (beyond 2^53) and
+text that is not valid UTF-8 fail the call (status 2) with a message naming the row, or
+the row and column.
+
+### Write-back: `var` parameters
+
+`var` on a `seq[T]`, `seq[seq[T]]` or `Cell` parameter makes the call change the caller's
+Variant variable: the generated `Sub` or `Function` passes it `ByRef`. The DLL reads
+the variable, runs the proc on its own copy, builds the new value and only then frees the
+old one and moves the new one in. When the proc raises (a Defect included) or the new value
+cannot be built or stored, the call fails and the variable is exactly as it was. A proc may
+have several `var` parameters: every new value is built and checked before the first
+variable changes, so either all change or none. When the same VBA variable is passed for
+two write-back parameters, the last one written wins. A typed array (`Dim a() As Double`)
+takes a new value only of its own element type; otherwise the error says to declare the
+variable `As Variant`. A fixed-size array (`Dim a(1 To 3)`) cannot be replaced.
+
+### Default values
+
+A literal default on a number, `bool` or `string` parameter (`factor = 2.0`, `name = "x"`,
+`flag = true`) makes the parameter `Optional` in VBA, with the same value; the DLL always
+receives a value. A default on a list, table, `Cell` or `var` parameter, a default that is
+not a literal (a constant's name, a call), a whole number beyond 2^53, a number that is not
+finite, text that is not printable ASCII, and a parameter without a default after one with
+a default are compile errors at the proc's line.
+
+### Per-cell functions: `{.vbaMap.}`
+
+```nim
+proc twice*(c: Cell): Cell {.vbaMap.} =
+  if c.kind == ckNumber: numberCell(c.number * 2) else: c
+```
+
+A `{.vbaMap.}` proc is `(c: Cell): Cell` or `(x: float64): float64`; any other signature,
+`var` included, is a compile error showing these two. VBA passes one value, a row or a table
+(a Range's `Value2` too) and gets the same shape back: the proc is called once per cell and
+the input is not copied, so it is the form for very big ranges. The `float64` form follows
+worksheet arithmetic, as `=A1*2` does: Empty is 0, a Boolean 1 or 0, text a number only
+when it is a plain decimal number; an error cell passes through unchanged, a cell that is
+not a number becomes `#VALUE!` and a result that is not finite `#NUM!`, in that cell only.
+A raise inside the proc fails the whole call with `<proc>: row R, column C: <message>`.
 
 ---
 
@@ -370,9 +433,11 @@ nimvba/
 │       ├── worksheet.nim      # Windows x64 worksheet value adapter
 │       ├── types.nim         # the closed list of export types
 │       ├── abi.nim           # run-time side of the stubs (Windows)
+│       ├── marshal.nim       # reading, writing and mapping worksheet values (Windows)
+│       ├── builtins.nim      # nimvba_about and nimvba_echo (Windows DLL)
 │       ├── variant.nim       # VbaVariant, seq pack/unpack helpers
 │       ├── registry.nim      # compile-time list of exports
-│       ├── exports.nim       # {.vbaExport.} macro
+│       ├── exports.nim       # {.vbaExport.} and {.vbaMap.} macros
 │       ├── codegen.nim       # the generated .bas and .json
 │       ├── vbanames.nim      # names the VBA module can hold
 │       └── init.nim          # nimvbaSetup template
@@ -393,7 +458,8 @@ nimvba/
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tester.nim            # test runner
 │   ├── native/               # C check of the worksheet DLL ABI
-│   └── windows/              # Under Wine: worksheet adapter, stub ABI (tabi)
+│   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
+│                             # design's six procs (tmylib), marshalling, worksheet adapter
 ├── examples/                 # only basic builds; others are replaced before 1.0
 │   ├── basic/
 │   ├── arrays/
@@ -437,9 +503,9 @@ BSTR's UTF-16 data (`StrPtr`), converted strictly to UTF-8. `result` arrives Emp
 | Status | Meaning | `result` holds |
 |---|---|---|
 | 0 | success | the value (Empty for a proc with no result) |
-| 1 | an argument could not be read (text that is not valid UTF-16) | `<proc>: <message>` |
-| 2 | the proc raised a `CatchableError`, or returned text that is not valid UTF-8 | `<proc>: <message>` |
-| 3 | the proc raised a Defect, or, built with `--noMain`, was called by the starting thread while the library starts | `<proc>: <message>` |
+| 1 | an argument could not be used (invalid UTF-16 text; a cell of the wrong kind, `<proc>: <parameter>: row R, column C holds ...`; a shape the parameter cannot take) | `<proc>: <message>` |
+| 2 | the proc raised an ordinary error, or its result or a write-back could not be delivered (a ragged table, a whole number too large for a cell, invalid UTF-8 text, a typed VBA array that cannot hold the new value) | `<proc>: <message>` |
+| 3 | a bug Nim detected, or, built with `--noMain`, the starting thread called while the library starts | `<proc>: <message>` |
 
 The stub starts the Nim runtime on the first call and reports every exception that
 reaches it: a `CatchableError` as status 2, a Defect (an overflow, a division by zero, an
@@ -465,6 +531,15 @@ the DLL is loaded and such a call runs normally.
 the name, each parameter's name, resolved type, shape, write-back and default, and the
 result's type and shape. Changing any of those changes the symbol, so a declaration
 written for the old signature no longer binds. An alias of the same base type does not.
+
+### The built-in exports
+
+Every nimvba DLL also exports `nimvba_about` and `nimvba_echo`, with these fixed names and the
+stub shape above, for a self-check: `nimvba_about(result)` gives `built <date> <time>,
+nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` returns
+an exact copy of any value a function can take, cell by cell, in its shape. They are not in
+the VBA module or the manifest. The build rules above are checked at your exported procs, so
+a library that exports no proc of its own is not checked.
 
 ### The generated files
 

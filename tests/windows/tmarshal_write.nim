@@ -837,3 +837,59 @@ block measureReplace:
   doAssert elemTag(slot) == VT_R8
   doAssert doublesOf(slot.parray, 1) == @[1.0]
   clear(slot)
+
+block intElements:
+  # `int` is in the closed list: before it was, `write[seq[int]]` did not compile.
+  var slot: VARIANT
+  write[int](addr slot, high(int))
+  doAssert slot.vt == VT_I8 and slot.llVal == high(int64)
+  clear(slot)
+  write[seq[int]](addr slot, @[1, -2])
+  doAssert elemTag(slot) == VT_R8
+  doAssert doublesOf(slot.parray, 2) == @[1.0, -2.0]
+  clear(slot)
+  keeps(slot, "inexact int"):
+    let msg = refusal("inexact int"):
+      write[seq[seq[int]]](addr slot, @[@[1], @[int(9007199254740993'i64)]])
+    doAssert msg == "row 2, column 1 holds an integer a double cannot store exactly", msg
+
+block prepareThenCommit:
+  # Two write-back parameters: both are built and checked before either is swapped in, so
+  # a refusal of the second leaves the first as it was. Before `prepare` existed, `replace`
+  # swapped the first before the second was built.
+  var first: VARIANT
+  write[seq[float64]](addr first, @[1.0, 2.0])
+  var owned: VARIANT
+  write[seq[float64]](addr owned, @[5.0])
+  var second: VARIANT
+  second.vt = VT_BYREF or VT_ARRAY or VT_R8
+  second.pparray = addr owned.parray
+  keeps(first, "first untouched"):
+    keeps(second, "second untouched"):
+      let msg = caughtBlock:
+        var a = prepare[seq[float64]](addr first, @[7.0])
+        var b = prepare[seq[string]](addr second, @["no"])
+        commit(a)
+        commit(b)
+      doAssert msg == typedMsg, msg
+  var a = prepare[seq[float64]](addr first, @[7.0])
+  var b = prepare[seq[float64]](addr second, @[8.0, 9.0])
+  doAssert doublesOf(first.parray, 2) == @[1.0, 2.0], "prepare changes nothing"
+  commit(a)
+  commit(b)
+  doAssert doublesOf(first.parray, 1) == @[7.0]
+  doAssert doublesOf(owned.parray, 2) == @[8.0, 9.0]
+  let again = caughtBlock:
+    commit(a)
+  doAssert again == "the replacement was already committed", again
+  # An Empty cell is a value like any other.
+  var e = prepare[Cell](addr first, emptyCell())
+  commit(e)
+  doAssert first.vt == VT_EMPTY
+  # The same variable prepared twice: the second commit finds what the first put there.
+  var x = prepare[seq[float64]](addr second, @[1.0])
+  var y = prepare[seq[float64]](addr second, @[2.0])
+  commit(x)
+  commit(y)
+  doAssert doublesOf(owned.parray, 1) == @[2.0]
+  clear(owned)

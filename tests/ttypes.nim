@@ -6,7 +6,7 @@ import std/[macros, options, strutils]
 import nimvba/types
 
 block every_kind_maps_back:
-  for t in ExportType:
+  for t in etInt16..etString:
     doAssert exportTypeOf(ExportTypes[t].nimKind) == some(t), $t
 
 block float_is_float64:
@@ -19,7 +19,7 @@ block unsupported_kinds_have_no_export_type:
 
 block supported_list_names_every_type:
   doAssert supportedTypes() ==
-    "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
+    "int16, int32, int64, int, uint8, float32, float64, float, bool, string, Cell"
   for t in ExportType:
     doAssert $t in supportedTypes().split(", ")
 
@@ -33,6 +33,12 @@ block vba_types:
   doAssert vbaType(etFloat64) == "Double"
   doAssert vbaType(etBool) == "Boolean"
   doAssert vbaType(etString) == "String"
+  doAssert vbaType(etCell) == "Variant"
+
+block cell_is_not_a_kind:
+  # A Cell is recognised by its type: giving it `ntyObject` would let every object cross.
+  doAssert exportTypeOf(ntyNone).isNone
+  doAssert exportTypeOf(ntyObject).isNone
 
 block declare_types:
   # bool crosses as a 32-bit integer and text as a pointer to its UTF-16 data.

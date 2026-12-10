@@ -9,6 +9,8 @@
 ## Hashing name and ExportType only (`signature` without shape, write-back, default, result
 ## shape or form) keeps one symbol for a scalar and a list, for `var` and by-value, for two
 ## defaults, and for a function and a map (`symbol_covers_every_part_of_the_signature`).
+## Recording every real parameter as a scalar gives `f(x: float64)` and `f(x: seq[float64])`
+## one symbol (`symbol_covers_every_form_of_a_real_proc`).
 
 import std/[macros, os, osproc, strutils]
 import nimvba/types
@@ -167,3 +169,77 @@ block macro_generated_procs_are_callable:
 
 block func_keyword_is_accepted:
   doAssert nimSquare(7) == 49
+
+proc nimCheckEcho(dir, name, source: string): string =
+  ## `nim check` of `source` as `<dir>/<name>.nim`; its output, which must say it passed.
+  let root = currentSourcePath().parentDir.parentDir
+  writeFile(dir / name & ".nim", source)
+  let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+    " check --hints:off --warnings:off --path:" & quoteShell(root / "src") & " --path:" &
+    quoteShell(root / "deps" / "winim") & " " & quoteShell(dir / name & ".nim"))
+  doAssert code == 0, name & ":\n" & output
+  output
+
+block symbol_covers_every_form_of_a_real_proc:
+  # One export `f` per compile, in each form: no two share a symbol. With the shape, the
+  # write-back or the default left out of a real proc's entry, `f(x: float64)` and
+  # `f(x: seq[float64])` (or `var`, or two defaults) share one.
+  let dir = getTempDir() / "nimvba-texports-forms-" & $getCurrentProcessId()
+  createDir(dir)
+  const forms = ["proc f(x: float64) {.vbaExport.} = discard",
+    "proc f(x: seq[float64]) {.vbaExport.} = discard",
+    "proc f(x: seq[seq[float64]]) {.vbaExport.} = discard",
+    "proc f(x: seq[Cell]) {.vbaExport.} = discard",
+    "proc f(x: seq[seq[Cell]]) {.vbaExport.} = discard",
+    "proc f(x: Cell) {.vbaExport.} = discard",
+    "proc f(x: var seq[float64]) {.vbaExport.} = discard",
+    "proc f(x: var Cell) {.vbaExport.} = discard",
+    "proc f(x = 1.0) {.vbaExport.} = discard",
+    "proc f(x = 2.0) {.vbaExport.} = discard",
+    "proc f(x: float64): float64 {.vbaExport.} = x",
+    "proc f(x: float64): float64 {.vbaMap.} = x",
+    "proc f(x: Cell): Cell {.vbaExport.} = x",
+    "proc f(x: Cell): Cell {.vbaMap.} = x",
+    "proc f(): seq[float64] {.vbaExport.} = @[]",
+    "proc f(): seq[seq[float64]] {.vbaExport.} = @[]",
+    "proc f(): float64 {.vbaExport.} = 0"]
+  var symbols: seq[string]
+  for i, form in forms:
+    let output = nimCheckEcho(dir, "form" & $i, "import nimvba/[cell, exports, registry]\n" &
+      form & "\nstatic: echo \"SYMBOL \", vbaExports()[0].symbol\n")
+    let at = output.find("SYMBOL ")
+    doAssert at >= 0, output
+    let symbol = output[at + 7 ..< output.find('\n', at)]
+    let same = symbols.find(symbol)
+    doAssert same < 0, forms[same] & " and " & form & " share " & symbol
+    symbols.add symbol
+  removeDir(dir)
+
+block entries_of_every_form:
+  # The list entry of each proc of the design's whole file.
+  let root = currentSourcePath().parentDir.parentDir
+  let dir = getTempDir() / "nimvba-texports-entries-" & $getCurrentProcessId()
+  createDir(dir)
+  discard nimCheckEcho(dir, "entries", readFile(root / "tests" / "windows" / "mylib.nim") & """
+
+static:
+  let list = vbaExports()
+  doAssert list.len == 6
+  let (add, scale, summary, greeting, normal, twin) =
+    (list[0], list[1], list[2], list[3], list[4], list[5])
+  doAssert add.form == efFunction and add.params[0].shape == vsScalar
+  doAssert scale.form == efFunction and scale.params[0].shape == vsTable
+  doAssert scale.params[0].kind == etFloat64 and scale.params[0].default == ""
+  doAssert scale.params[1].shape == vsScalar and scale.params[1].default == "2"
+  doAssert scale.resultShape == vsTable and scale.resultKind == etFloat64
+  doAssert summary.params[0].kind == etCell and summary.params[0].shape == vsTable
+  doAssert summary.resultKind == etCell and summary.resultShape == vsTable
+  doAssert greeting.params[0].shape == vsText and greeting.resultShape == vsText
+  doAssert normal.form == efSub and not normal.hasResult
+  doAssert normal.params[0].writeBack and normal.params[0].shape == vsTable
+  doAssert twin.form == efMap and twin.params[0].kind == etCell
+  doAssert twin.params[0].shape == vsCell and twin.resultShape == vsCell
+  for e in list:
+    doAssert e.symbol == symbolFor(e), e.name
+""")
+  removeDir(dir)

@@ -18,10 +18,16 @@ calls them.
   proc's line naming the parameter, its type and the supported list. The proc stays as
   written; on Windows the macro adds a stub `<name>_<hash8>` with the one export shape
   `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
-  text as a pointer to a BSTR's UTF-16 data. Status 0 leaves the value in `result`; 1 (an
-  argument could not be read), 2 (the proc raised a `CatchableError`) and 3 (a Defect)
-  leave `<proc>: <message>` there. Building a DLL (`--app:lib`) is a compile error at the
-  exported proc in two cases. A Defect could not reach the stub (`--panics:on`,
+  text as a pointer to a BSTR's UTF-16 data, a list, table or `Cell` as a pointer to the
+  caller's Variant, read with marshal.nim's `read` (an argument error names the parameter
+  before marshal.nim's `row R, column C holds ...`). Status 0 leaves the value in `result`.
+  Status 1 is an argument that could not be used: invalid UTF-16 text, a cell of the wrong
+  kind (`<proc>: <parameter>: row R, column C holds ...`), or a shape the parameter cannot
+  take. Status 2 is the proc raising an ordinary error, or a result or write-back that could
+  not be delivered (a ragged table, a whole number too large for a cell, invalid UTF-8 text,
+  a typed VBA array that cannot hold the new value). Status 3 is a bug Nim detected. On
+  failure `result` holds `<proc>: <message>`. Building a DLL (`--app:lib`) is a
+  compile error at the exported proc in two cases. A Defect could not reach the stub (`--panics:on`,
   `-d:nimPanics`, `--exceptions:quirky`): the switches are global, so the macro tests
   them itself. Or `overflowChecks`, `boundChecks`, `rangeChecks`, `objChecks`,
   `fieldChecks` or `assertions` is off at that proc: the macro emits a
@@ -39,8 +45,16 @@ calls them.
   when the DLL is loaded and such a call runs normally. This module's own initialisation claims the started state if it is still
   idle, so NimMain runs once whether a stub ran it or, in a build without `--noMain`,
   the `DllMain` Nim emits. Calls come from the host's one thread (VBA); a call from
-  another thread is not supported beyond not corrupting the start. Also strict
-  UTF-16/UTF-8 text conversion and the raw VARIANT writes of results and messages.
+  another thread is not supported beyond not corrupting the start. Also the raw
+  VARIANT writes of scalar results and messages; text goes through marshal.nim's
+  `decodeUtf16` and `toBstr`, the library's one UTF-16/UTF-8 conversion (strict, the same
+  on every platform; `toBstr` is lenient only for a failure message).
+- `src/nimvba/builtins.nim`: the two exports every DLL carries for its self-check, with
+  fixed names and the one stub shape: `nimvba_about(result)` gives `built <date> <time>,
+  nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` an
+  exact copy of `value` in its shape (marshal.nim's `mapCells` with a proc returning its
+  cell). They are compiled with this module, so once per DLL however many modules export,
+  and are not in the export list, the manifest or the VBA module.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
   name, resolved type, shape, write-back and default, and the result's type and shape),
@@ -100,23 +114,24 @@ or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
 text, a Boolean, an error, Null, a Decimal and a missing optional argument
 fail, naming a cell or, for a scalar, "the value". Dates and currency are
-numbers. `read[T](src)` is the one door a stub uses: it borrows, reads and
+numbers. `cellAt` refuses Null, a Decimal, an object and a missing argument
+with "expected a number, text, a Boolean, an error or Empty". `read[T](src)` is the one door a stub uses: it borrows, reads and
 unlocks, including when the read is rejected. `read[T](view)` builds a scalar, a
 `seq[T]` or a `seq[seq[T]]` from that view without copying the input beyond the
 result. A dynamic array that was never dimensioned reads as an empty `seq` or a
 table of zero rows. An empty one-dimensional array read as a table also has
 zero rows. A 1 x 1 array reads as one value. A scalar names itself "the value",
 not a cell. A missing optional
-argument passed whole fails with "the argument is missing". An `int64` target
+argument passed whole fails with "the argument is missing". An `int64` or `int` target
 refuses a Double beyond 2^53 as too large to convert exactly. `write[T]` stores
 a scalar, a `seq[T]` or a `seq[seq[T]]` into an empty result Variant. A scalar
 uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0),
-`int64` is `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
+`int64` and `int` are `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
 1-based SAFEARRAY. Number elements are `VT_R8`. `bool`, `string` and `Cell`
 elements are `VT_VARIANT`. A `seq` is one-dimensional. A `seq` of sequences is
 two-dimensional. A ragged table is an error naming the first row whose length
 differs. Zero rows are a zero-row array, not Empty. Rows that are all empty
-are rows by zero columns. An `int64` a double cannot hold exactly is an error
+are rows by zero columns. An `int64` or `int` a double cannot hold exactly is an error
 naming the cell. Embedded NUL bytes are kept. Invalid UTF-8 is an error. A
 `Cell` keeps Empty and the error code exact. A failed write frees any BSTR or
 array it made and leaves the Variant as it arrived. `replace` writes a caller's
@@ -135,6 +150,18 @@ Variant". A locked array is an error and is not freed. `replace` runs after
 the `withBorrow` block of the same argument has ended: the stub reads a copy
 inside the block, runs the proc, then replaces. Inside the block the array is
 still locked, and `replace` refuses it with a message saying so.
+`mapCells` and `mapNumbers` are the per-cell path of `{.vbaMap.}`: they borrow the
+input, call the proc once per cell in storage order and write a fresh scalar or
+1-based array of Variants of the same shape; `mapNumbers` turns a cell into a number
+by `toNumber`, passes an error through, and writes `#VALUE!` for a cell that is not a
+number and `#NUM!` for a result that is not finite. A raise in the proc propagates
+with the cell's place put in front of its message; a cell that cannot be read raises
+`MarshalError`, a result cell that cannot be written `ValueError`. `replace` is
+`prepare` (build the replacement and check the caller's Variant can take it,
+changing nothing) followed by `commit` (free the old value, move the new one in).
+A stub with several write-back parameters prepares each before the first commit,
+so a refusal of any leaves every caller variable as it was (D42). When the same VBA
+variable is passed for two write-back parameters, the last one written wins.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the

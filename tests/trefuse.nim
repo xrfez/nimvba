@@ -13,15 +13,27 @@
 ## `overflowChecks` the message of `danger.nim` names another check. Dropping the
 ## `nimPanics` test lets `panics.nim` and `nimPanics.nim` compile, dropping the quirky
 ## test lets `quirky.nim` compile.
-## A seq or Cell result omitted "not supported yet". `typedesc` and `static[int]` were
-## refused as a generic proc, without the supported list.
+## A seq or Cell result omitted "not supported yet"; before such results were written, the
+## result procs of `forms.nim` were refused. Before write-back, `var` on any parameter was
+## "not supported yet"; accepting it on a scalar compiles `varInt.nim`. Before defaults, every
+## default was "not supported yet"; dropping the literal check compiles `defaultConst.nim`,
+## dropping the order check compiles `defaultOrder.nim`. Accepting any one-parameter proc for
+## `{.vbaMap.}` compiles `mapInt.nim`. Before lists, tables and cells were read,
+## `forms.nim` was refused; reading the element of a `seq` without following a `distinct`
+## refuses its `seq[Id]`, and recognising `Cell` by `ntyObject` refuses its alias `Value`.
+## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
 ## Saw fail first: while the macro skipped the whole of `writeVbaFiles` for an empty output
 ## name, `keywordName.nim` and `cellName.nim` compiled.
+## Saw fail first: with a checks guard on the built-in exports (src/nimvba/builtins.nim),
+## the checks-off fixture `mapChecks.nim` got that module's error first. `nim check` goes
+## on after an error, so the fixture's own line was in the output too and the case passed;
+## a build stops at the first. Every compiler `Error:` line is at the proc now.
 
 import std/[os, osproc, strutils]
 
 const
-  supported = "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
+  types = "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
+  supported = types & ", Cell, and seq[T] and seq[seq[T]] of those"
   head = "import nimvba/exports\n\n"
   okProc = "proc ok(a: int32): int32 {.vbaExport.} = a\n"
 
@@ -40,14 +52,37 @@ proc refused(name, param, typ: string; line = 3; source = ""): Case =
   Case(name: name, source: src, line: line,
     needle: "{.vbaExport.} bad: " & what & " has type " & typ & "; supported: " & supported)
 
-proc notYet(name, param, typ: string; line = 3; source = ""): Case =
-  ## A fixture whose parameter is a form a later step of the export builds.
+proc noDefault(name, param, decl: string; line = 3; top = ""): Case =
+  ## A fixture whose list, table or Cell parameter has a default.
+  Case(name: name, line: line,
+    source: top & "proc bad(" & param & ": " & decl & ") {.vbaExport.} = discard\n",
+    needle: "{.vbaExport.} bad: parameter '" & param & "' has a default value: a default " &
+      "is supported only on a number, bool or string parameter")
+
+proc badDefault(name, param, decl, shown, why: string; line = 3; top = ""): Case =
+  ## A fixture whose scalar or text parameter has a default VBA cannot write as a literal.
+  Case(name: name, line: line,
+    source: top & "proc bad(" & param & ": " & decl & ") {.vbaExport.} = discard\n",
+    needle: "{.vbaExport.} bad: parameter '" & param & "' has the default " & shown & ": " &
+      why)
+
+proc mapCase(name, signature, why: string; sep = ": "; top = ""): Case =
+  ## A `{.vbaMap.}` fixture with a signature other than the two accepted ones.
+  Case(name: name, line: 4 + top.count('\n'),
+    source: "import nimvba/cell\n" & top & "proc bad" & signature &
+      " {.vbaMap.} = discard\n",
+    needle: "{.vbaMap.} bad" & sep & why & "; a per-cell proc takes and returns one Cell " &
+      "or one float64: proc f(c: Cell): Cell or proc f(x: float64): float64")
+
+proc varScalar(name, param, typ: string; line = 3; source = ""): Case =
+  ## A fixture with `var` on a scalar or text parameter.
   let src =
     if source.len > 0: source
     else: "proc bad(" & param & ": " & typ & ") {.vbaExport.} = discard\n"
   Case(name: name, source: src, line: line,
     needle: "{.vbaExport.} bad: parameter '" & param & "' has type " & typ &
-      ": not supported yet; supported: " & supported)
+      ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
+      "replaces the caller's Variant")
 
 proc checkOff(name, check, flags: string; line = 3; source = okProc; top = ""): Case =
   ## A DLL fixture whose exported proc `ok` is compiled with `check` off.
@@ -72,6 +107,8 @@ proc expectRefused(nim, cache, dir: string; c: Case) =
   doAssert c.needle in output, c.name & ".nim missing '" & c.needle & "':\n" & output
   let at = c.name & ".nim(" & $c.line & ", "
   doAssert at in output, c.name & ".nim error not on line " & $c.line & ":\n" & output
+  for line in output.splitLines:
+    doAssert ") Error:" notin line or at in line, c.name & ".nim: an error elsewhere:\n" & line
 
 proc expectAccepted(nim, cache, dir, name, source: string; flags = "") =
   let path = dir / name & ".nim"
@@ -111,24 +148,40 @@ proc main() =
     refused("resultObject", "", "Point", 5,
       "type Point = object\n  x: int32\nproc bad(): Point {.vbaExport.} = discard\n"),
     refused("secondParam", "b", "char", 3, "proc bad(a: int32; b: char) {.vbaExport.} = discard\n"),
-    notYet("seq", "a", "seq[float64]"),
-    notYet("table", "a", "seq[seq[float64]]"),
-    notYet("var", "a", "var int32"),
-    notYet("cell", "c", "Cell", 4,
-      "import nimvba/cell\nproc bad(c: Cell) {.vbaExport.} = discard\n"),
-    Case(name: "seqResult", line: 3,
-      source: "proc bad(): seq[float64] {.vbaExport.} = discard\n",
-      needle: "{.vbaExport.} bad: result has type seq[float64]: not supported yet; supported: " &
-        supported),
-    Case(name: "cellResult", line: 4,
-      source: "import nimvba/cell\nproc bad(): Cell {.vbaExport.} = discard\n",
-      needle: "{.vbaExport.} bad: result has type Cell: not supported yet; supported: " &
-        supported),
+    refused("seqElement", "a", "seq[uint32]"),
+    refused("tableElement", "a", "seq[seq[char]]"),
+    refused("threeLevels", "a", "seq[seq[seq[float64]]]"),
+    refused("seqObject", "a", "seq[Point]", 5,
+      "type Point = object\n  x: int32\nproc bad(a: seq[Point]) {.vbaExport.} = discard\n"),
+    varScalar("varInt", "a", "var int32"),
+    varScalar("varText", "s", "var string"),
+    varScalar("varAlias", "n", "var Num", 4, "type Num = float64\nproc bad(n: var Num) {.vbaExport.} = discard\n"),
+    refused("listResult", "", "seq[uint32]"),
+    refused("threeLevelResult", "", "seq[seq[seq[Cell]]]", 4,
+      "import nimvba/cell\nproc bad(): seq[seq[seq[Cell]]] {.vbaExport.} = discard\n"),
     refused("typedesc", "a", "typedesc"),
     refused("staticInt", "a", "static[int]"),
-    Case(name: "default", line: 3,
-      source: "proc bad(a: int32 = 5) {.vbaExport.} = discard\n",
-      needle: "{.vbaExport.} bad: parameter 'a' has a default value: not supported yet"),
+    noDefault("defaultList", "a", "seq[float64] = @[1.0]"),
+    noDefault("defaultTable", "a", "seq[seq[Cell]] = @[]", 4, "import nimvba/cell\n"),
+    noDefault("defaultCell", "c", "Cell = emptyCell()", 4, "import nimvba/cell\n"),
+    badDefault("defaultConst", "f", "float64 = K", "K",
+      "a default must be a literal: a number, true, false or a string", 4,
+      "const K = 2.0\n"),
+    badDefault("defaultCall", "f", "float64 = k()", "k()",
+      "a default must be a literal: a number, true, false or a string", 4,
+      "proc k(): float64 = 2.0\n"),
+    badDefault("defaultBig", "n", "int64 = 9007199254740993", "9007199254740993'i64",
+      "VBA has no exact literal for a whole number beyond 2^53"),
+    badDefault("defaultNan", "x", "float64 = NaN", "NaN",
+      "a default must be a literal: a number, true, false or a string"),
+    badDefault("defaultInf", "x", "float64 = 1e400", "inf",
+      "VBA has no literal for a number that is not finite"),
+    badDefault("defaultUnicode", "s", "string = \"J\xc3\xb6rg\"", "\"J\xc3\xb6rg\"",
+      "a text default must be printable ASCII, as the VBA module is"),
+    Case(name: "defaultOrder", line: 3,
+      source: "proc bad(a = 1'i32; b: int32) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} bad: parameter 'b' has no default value but follows 'a', " &
+        "which has one; VBA's Optional parameters come last"),
     Case(name: "generic", line: 3,
       source: "proc bad[T](a: T) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} bad: a generic proc cannot be exported"),
@@ -136,6 +189,29 @@ proc main() =
       source: "proc addInts(a: int32) {.vbaExport.} = discard\n" &
         "proc AddInts(a: int64) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case)"),
+    mapCase("mapTwo", "(a, b: float64): float64", "takes 2 parameters"),
+    mapCase("mapNone", "(): Cell", "takes 0 parameters"),
+    mapCase("mapVar", "(c: var Cell): Cell", "parameter 'c' is var, but a per-cell proc " &
+      "returns its new cell"),
+    mapCase("mapInt", "(x: int32): int32", "(x: int32): int32 cannot be a per-cell proc", ""),
+    mapCase("mapMixed", "(c: Cell): float64", "(c: Cell): float64 cannot be a per-cell proc",
+      ""),
+    mapCase("mapNoResult", "(x: float64)", "(x: float64) cannot be a per-cell proc", ""),
+    mapCase("mapList", "(x: seq[float64]): seq[float64]",
+      "(x: seq[float64]): seq[float64] cannot be a per-cell proc", ""),
+    mapCase("mapDistinct", "(x: Amount): Amount", "(x: Amount): Amount cannot be a per-cell " &
+      "proc", "", "type Amount = distinct float64\n"),
+    mapCase("mapDefault", "(x = 1.0): float64", "parameter 'x' has a default value"),
+    Case(name: "mapChecks", line: 3, flags: "--app:lib --overflowChecks:off",
+      source: "proc ok(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.} ok: overflowChecks is off at this proc"),
+    Case(name: "mapPanics", line: 3, flags: "--app:lib --panics:on",
+      source: "proc ok(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.} ok: --panics:on, -d:nimPanics or --exceptions:quirky"),
+    Case(name: "mapDuplicate", line: 4,
+      source: "proc twice(x: float64): float64 {.vbaExport.} = x\n" &
+        "proc Twice(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.} Twice: another export is already named twice"),
     # The VBA name rules need no DLL name: a check without -o applies them too.
     Case(name: "keywordName", line: 3, flags: "--app:lib",
       source: "proc `end`(a: int32) {.vbaExport.} = discard\n",
@@ -186,15 +262,39 @@ proc main() =
   # Every name of the message is accepted, as parameter and as result, and so is no result.
   var all = "proc everything("
   var i = 0
-  for t in supported.split(", "):
+  for t in types.split(", "):
     if i > 0: all.add "; "
     all.add "p" & $i & ": " & t
     inc i
   all.add ") {.vbaExport.} = discard\n"
-  for t in supported.split(", "):
+  for t in types.split(", "):
     all.add "proc give_" & t & "(): " & t & " {.vbaExport.} = default(" & t & ")\n"
   all.add "func pure(x: int32): int32 {.vbaExport.} =\n  x\n"
   expectAccepted(nim, cache, dir, "supported", all)
+
+  # A list, a table and a Cell of every supported type, aliases and distinct types included.
+  var forms = "import nimvba/cell\ntype\n  Id = distinct int64\n  Row = seq[float64]\n" &
+    "  Value = Cell\n  Num = int32\nproc lists("
+  i = 0
+  for t in types.split(", ") & @["Cell", "Id", "Value"]:
+    if i > 0: forms.add "; "
+    forms.add "list" & $i & ": seq[" & t & "]; table" & $i & ": seq[seq[" & t & "]]"
+    inc i
+  forms.add "; c: Cell; v: Value; r: seq[Row]) {.vbaExport.} = discard\n"
+  i = 0
+  for t in types.split(", ") & @["Cell", "Id", "Value"]:
+    forms.add "proc list" & $i & "(): seq[" & t & "] {.vbaExport.} = discard\n"
+    forms.add "proc table" & $i & "(): seq[seq[" & t & "]] {.vbaExport.} = discard\n"
+    inc i
+  forms.add "proc one(): Cell {.vbaExport.} = discard\n"
+  forms.add "proc defaults(a = 2.0; b = \"x\"; c = true; d: int16 = -3; e: float32 = 1.5; " &
+    "f: uint8 = 7; g = 5'i64; h: Num = 4) {.vbaExport.} = discard\n"
+  forms.add "proc m1(c: Cell): Cell {.vbaMap.} = c\nfunc m2(x: float): float {.vbaMap.} = x\n" &
+    "proc m3(v: Value): Value {.vbaMap.} = v\nproc m4(x: float64): float64 {.vbaMap.} =\n" &
+    "  ## Doubles.\n  x * 2\n"
+  forms.add "proc back(a: var seq[int16]; b: var seq[seq[Cell]]; c: var Cell; d: var Value; " &
+    "e: var seq[Id]; f: var seq[Row]) {.vbaExport.} = discard\n"
+  expectAccepted(nim, cache, dir, "forms", forms)
 
   # An alias or a distinct type of a supported type resolves to its base.
   expectAccepted(nim, cache, dir, "aliases", """
