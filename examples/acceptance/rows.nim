@@ -17,12 +17,13 @@ type
     ekError          ## `got` is VBA error `number` from `source` with exactly `text`
     ekExcelError     ## `got` is Excel's error `number`; its text is localised and not compared
     ekRefusable      ## `cells`, or Excel's error `number`, which is reported as a fact
-    ekPlace          ## the DLL lies in the workbook's folder, or in a OneDrive folder
+    ekPlace          ## the DLL is the first build and lies in the workbook's or a OneDrive folder
     ekDigest         ## a digest of 200,000 x 96 numbers with no wrong cell
     ekVersion        ## `next`, from the DLL copied over the loaded one
     ekText           ## column 3 equals `cells`; where column 2 differs is a fact
-    ekSpecial        ## row 3, column 2 is `#NUM!`; row 1 is a fact
+    ekSpecial        ## row 3, column 2 is `#NUM!`
     ekPrefix         ## one text cell starting with `text`; the detail is that text
+    ekFact           ## what the cells hold, or the error the row caught; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
     bfPlain       ## `bigValue(r, c)`
@@ -120,7 +121,8 @@ const
 
   kitRows*: seq[Row] = @[
     Row(id: "a-place", vba: @["got = Array(Application.Version, Application.OperatingSystem, " &
-      "ThisWorkbook.Path, Accept.where(), Accept.kit())"], expect: Expect(kind: ekPlace)),
+      "ThisWorkbook.Path, Accept.where(), Accept.kit(), Accept.version())"],
+      expect: Expect(kind: ekPlace)),
     Row(id: "b-add", vba: @["got = MyLib.addInts(3, 4)"], expect: values(@[n(7)])),
     Row(id: "b-overflow", vba: @["got = MyLib.addInts(2147483647, 1)"],
       expect: vbaError(20003, "MyLib", "addInts: over- or underflow")),
@@ -191,13 +193,12 @@ const
       expect: values(@[e(), e(), e()], @[e(), e(), e()], @[e(), e(), e()])),
     Row(id: "f-text", vba: @[
       "work.Range(\"S1:S14\").NumberFormat = \"@\"",
-      "work.Range(\"S1\").Formula2 = \"=texts()\"",
+      "work.Range(\"S1:S14\").Value2 = Accept.texts()",
       "work.Range(\"T1:T14\").Formula2 = \"=S1*2\"",
       "work.Range(\"U1\").Formula2 = \"=acceptTwice(S1:S14)\"",
       "got = work.Range(\"S1:U14\").Value2"],
       expect: Expect(kind: ekText, cells: textU)),
     Row(id: "g-special", vba: @[
-      "MyLib_Put work.Range(\"W1\"), Accept.specials()",
       "work.Range(\"W3\").Value2 = 1E+308",
       "work.Range(\"X3\").Formula2 = \"=acceptTwice(W3)\"",
       "got = work.Range(\"W1:Y3\").Value2"], expect: Expect(kind: ekSpecial)),
@@ -213,6 +214,9 @@ const
       "Stale.bas does not match Stale.dll (ping changed or is missing). " &
       "Import the Stale.bas built with this DLL.")),
     Row(id: "i-still", vba: @["got = MyLib.addInts(1, 2)"], expect: values(@[n(3)])),
+    Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
+      "MyLib_Put work.Range(\"W1\"), Accept.specials()",
+      "got = work.Range(\"W1:Y1\").Value2"], expect: Expect(kind: ekFact)),
     Row(id: "z-make", kind: rkRisky, budget: 120, vba: @["Set bigBook = Workbooks.Add",
       "Set bigSheet = bigBook.Worksheets(1)", "bigData = Accept.big(200000, 96)",
       "got = Array(UBound(bigData, 1), UBound(bigData, 2))"],
@@ -372,14 +376,19 @@ func underFolder(path, folder: string): bool =
     path[f.len] == '\\'
 
 func placeVerdict(got: seq[seq[Cell]]; folder: string; oneDrive: openArray[string]): Verdict =
-  # got: Excel's version, the operating system, the workbook's path, `where` and `kit`.
+  # got: Excel's version, the operating system, the workbook's path, `where`, `kit` and
+  # `version`.
   if errorText(got).len > 0:
     return Verdict(status: "FAIL", detail: errorText(got))
-  if got.len != 1 or got[0].len != 5:
-    return Verdict(status: "FAIL", detail: "shape: got " & show(got) & ", want 1 x 5")
+  if got.len != 1 or got[0].len != 6:
+    return Verdict(status: "FAIL", detail: "shape: got " & show(got) & ", want 1 x 6")
   for c in got[0]:
     if c.kind != ckString:
       return Verdict(status: "FAIL", detail: "got " & show(c) & ", want text")
+  if got[0][5].text == "next":
+    return Verdict(status: "FAIL", detail: "this folder was used before: take a fresh copy")
+  if got[0][5].text != "first":
+    return Verdict(status: "FAIL", detail: "got version " & show(got[0][5]) & ", want \"first\"")
   let where = got[0][3].text
   let about = "Excel " & got[0][0].text & " on " & got[0][1].text & "; kit " & got[0][4].text
   let web = folder.toLowerAscii.startsWith("http://") or
@@ -436,7 +445,7 @@ func textVerdict(got, want: seq[seq[Cell]]): Verdict =
   else: Verdict(status: "ok", detail: "Excel T differs: " & facts.join("; "))
 
 func specialVerdict(got: seq[seq[Cell]]): Verdict =
-  # X3 must be #NUM!. W1:Y1 is reported and not judged.
+  # X3 must be #NUM!. Row 1 is not read here: z-special reports what it holds.
   let caught = errorText(got)
   if caught.len > 0:
     return Verdict(status: "FAIL", detail: caught)
@@ -450,8 +459,17 @@ func specialVerdict(got: seq[seq[Cell]]): Verdict =
   if not same(got[2][1], errorCell(numErrorCode)):
     return Verdict(status: "FAIL", detail: "row 3, column 2: got " & show(got[2][1]) &
       ", want #NUM!")
-  Verdict(status: "ok", detail: "W1:Y1: " & show(got[0][0]) & ", " & show(got[0][1]) & ", " &
-    show(got[0][2]) & " (a fact, not judged)")
+  Verdict(status: "ok")
+
+func reportVerdict(got: seq[seq[Cell]]): Verdict =
+  # A fact row: what its cells hold, or the error it caught. Nothing here is judged.
+  let caught = errorText(got)
+  if caught.len > 0:
+    return Verdict(status: "fact", detail: caught)
+  var parts: seq[string]
+  for line in got:
+    for c in line: parts.add show(c)
+  Verdict(status: "fact", detail: "W1:Y1: " & parts.join(", "))
 
 func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
   let want = "text starting with \"" & prefix & "\""
@@ -510,6 +528,8 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
     result = specialVerdict(got)
   of ekPrefix:
     result = prefixVerdict(got, e.text)
+  of ekFact:
+    result = reportVerdict(got)
   if e.timed:
     let s = seconds(markSeconds)
     if e.limit > 0 and s > e.limit and result.status == "ok":

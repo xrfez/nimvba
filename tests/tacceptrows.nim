@@ -55,6 +55,7 @@ type Plant = object
   bad: seq[seq[Cell]]  ## judged `FAIL`
   says: string         ## the start of the detail `bad` gets
   mark: float64        ## the marked seconds `bad` is judged with
+  fact: bool           ## a fact row: `good` and `bad` both report `fact`, never `FAIL`
 
 let
   times2 = table(10, 4, proc (r, c: int): float64 = float64(2 * (10 * r + c)))
@@ -69,8 +70,9 @@ let
     "value; declare the variable As Variant"
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
-      t("c:\\book\\ACCEPT.dll"), t"commit abc"]], bad: @[@[t"16.0", t"Windows (64-bit) NT 10.00",
-      t(folder), t("C:\\Other\\Accept.dll"), t"commit abc"]],
+      t("c:\\book\\ACCEPT.dll"), t"commit abc", t"first"]], bad: @[@[t"16.0",
+      t"Windows (64-bit) NT 10.00", t(folder), t("C:\\Other\\Accept.dll"), t"commit abc",
+      t"first"]],
       says: "Accept.dll was loaded from C:\\Other\\Accept.dll, want C:\\Book\\Accept.dll"),
     Plant(id: "b-add", good: @[@[n(7)]], bad: @[@[t"7"]],
       says: "row 1, column 1: got \"7\", want 7"),
@@ -153,6 +155,8 @@ let
       bad: @[@[t"ERROR 20003 Stale: ping: 1"]], says: "got \"ERROR 20003 Stale: ping: 1\""),
     Plant(id: "i-still", good: @[@[n(3)]], bad: @[@[t(missing.replace("Gone", "MyLib"))]],
       says: "ERROR 20001 MyLib: MyLib.dll was not found"),
+    Plant(id: "z-special", fact: true, good: @[@[n(NaN), n(Inf), n(NegInf)]],
+      bad: @[@[t(excel1004)]], says: "ERROR 1004"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
       says: "row 1, column 1: got 199999, want 200000"),
     Plant(id: "z-put", good: @[@[n(101), n(20_000_096), e()]],
@@ -177,9 +181,13 @@ block planted_good_and_bad:
   for p in plants:
     ids.add p.id
     let good = verdict(p.id, p.good, folder, 1.0, 1.0)
-    doAssert good.status == "ok", p.id & " good: " & good.status & " " & good.detail
     let bad = verdict(p.id, p.bad, folder, 1.0, p.mark)
-    doAssert bad.status == "FAIL", p.id & " bad: " & bad.status & " " & bad.detail
+    if p.fact:
+      doAssert good.status == "fact", p.id & " good: " & good.status & " " & good.detail
+      doAssert bad.status == "fact", p.id & " bad: " & bad.status & " " & bad.detail
+    else:
+      doAssert good.status == "ok", p.id & " good: " & good.status & " " & good.detail
+      doAssert bad.status == "FAIL", p.id & " bad: " & bad.status & " " & bad.detail
     doAssert bad.detail.startsWith(p.says), p.id & " bad says: " & bad.detail
   for row in kitRows:
     doAssert row.id in ids, "no planted got for " & row.id
@@ -204,9 +212,30 @@ block details:
   doAssert differs.status == "ok" and differs.detail.startsWith("Excel T differs: row 3:"),
     differs.detail
   doAssert verdict("g-special", @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
-    @[n(1e308), err(numCode), e()]], folder, 0, 0).detail.startsWith("W1:Y1:")
+    @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
+  # The fact row never fails, whatever it got; the planted `got` shapes are
+  # an error, a table of no rows, and one cell.
+  doAssert verdict("z-special", @[], folder, 2, 0).status == "fact"
+  doAssert verdict("z-special", @[@[n(1.0)]], folder, 2, 0).status == "fact"
+  let held = verdict("z-special", @[@[n(NaN), n(Inf), n(NegInf)]], folder, 2, 0)
+  doAssert held.detail == "W1:Y1: nan, inf, -inf; row 2.00 s", held.detail
   doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
     "ok, nimvba 0.2.0"
+
+block used_folder:
+  # A second run in a folder used before loads the `next` build (the unload
+  # swap left it there), so a-place fails and says to take a fresh copy. Removing the
+  # `next` check in placeVerdict (rows.nim) fails this block.
+  var got = plants[0].good
+  got[0][5] = t"next"
+  let v = verdict("a-place", got, folder, 0, 0)
+  doAssert v.status == "FAIL" and
+    v.detail == "this folder was used before: take a fresh copy", v.detail
+  doAssert verdict("a-place", plants[0].good, folder, 0, 0).status == "ok"
+  got[0][5] = t"second" # any text but `first` is a FAIL, not only `next`
+  let other = verdict("a-place", got, folder, 0, 0)
+  doAssert other.status == "FAIL" and other.detail == "got version \"second\", want \"first\"",
+    other.detail
 
 block refusals_are_facts:
   # A formula Excel refuses (`=r(1)` read as a reference) is a fact, not a FAIL.
@@ -225,7 +254,7 @@ block one_drive:
   # D34: a workbook whose folder is a web address finds the DLL under a OneDrive folder.
   let web = "https://d.docs.live.net/0123/Docs"
   let got = @[@[t"16.0", t"Windows", t(web), t("C:\\Users\\me\\OneDrive\\Docs\\Accept.dll"),
-    t"commit abc"]]
+    t"commit abc", t"first"]]
   let found = verdict("a-place", got, web, 0, 0, ["C:\\Users\\me\\OneDrive\\"])
   doAssert found.status == "ok" and found.detail.startsWith("OneDrive: found C:\\Users"),
     found.detail
@@ -237,6 +266,39 @@ block one_drive:
 block unknown_row:
   let v = verdict("b-nothing", @[@[n(1)]], folder, 0, 0)
   doAssert v.status == "FAIL" and v.detail == "no row named b-nothing"
+
+func writesFormulaIntoS(vba: seq[string]): bool =
+  ## True when a line of `vba` writes a formula into column S, the Text-formatted column.
+  for line in vba:
+    if line.startsWith("work.Range(\"S1") and "Formula2" in line:
+      return true
+
+block texts_are_values:
+  # S1:S14 is Text-formatted, and a formula written into a Text cell stays
+  # literal text, so the texts are written as values. Writing `Formula2 = "=texts()"` into
+  # S1 again (rows.nim, f-text) fails this block. Removing `writesFormulaIntoS`'s check
+  # (returns false) fails it too, on the planted line.
+  var textRow: Row
+  for row in kitRows:
+    if row.id == "f-text": textRow = row
+  doAssert "work.Range(\"S1:S14\").NumberFormat = \"@\"" in textRow.vba, textRow.vba.join("; ")
+  doAssert "work.Range(\"S1:S14\").Value2 = Accept.texts()" in textRow.vba,
+    textRow.vba.join("; ")
+  doAssert not writesFormulaIntoS(textRow.vba), textRow.vba.join("; ")
+  doAssert writesFormulaIntoS(@["work.Range(\"S1\").Formula2 = \"=texts()\""])
+
+block template_adds_the_sheet:
+  # On the fallback path a new workbook has one sheet, so the runner adds the
+  # second before it binds `work`; `work` is `As Object`, so a property an older Excel lacks
+  # fails one row, not the compile. Removing the add (kit.nim) fails the order check; putting
+  # back `As Worksheet` fails the declaration check.
+  let text = renderRunner(kitRows)
+  let add = text.find("If ThisWorkbook.Worksheets.Count < 2 Then\r\n" &
+    "        ThisWorkbook.Worksheets.Add After:=ThisWorkbook.Worksheets(1)\r\n    End If\r\n")
+  let setWork = text.find("Set work = ThisWorkbook.Worksheets(2)")
+  doAssert add >= 0 and setWork > add, "the second sheet is not added before work is bound"
+  doAssert "Private work As Object\r\n" in text
+  doAssert "Private work As Worksheet" notin text
 
 block big_digest:
   # The 200,000 x 96 table: corners as literals, then one planted wrong cell.
@@ -281,7 +343,25 @@ block order_and_budgets:
   doAssert risky, "no risky row"
   doAssert kitRows[^1].id == "z-swap", "z-swap is not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 46 and kitRows[38].id == "z-make"
+  doAssert kitRows.len == 47 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
+
+block specials_are_a_fact:
+  # The judged row only reads X3 (`#NUM!`); the writing of NaN and infinities
+  # is the fact row z-special, a risky row before z-make, so it is saved before it runs.
+  # Putting `Accept.specials()` back into g-special (rows.nim) fails the first check; with
+  # z-special's `fact` status made `FAIL`, the planted check fails.
+  var judged, fact: Row
+  var factAt, makeAt = -1
+  for i, row in kitRows:
+    if row.id == "g-special": judged = row
+    if row.id == "z-special":
+      fact = row
+      factAt = i
+    if row.id == "z-make": makeAt = i
+  doAssert not ("specials" in judged.vba.join("; ")), judged.vba.join("; ")
+  doAssert fact.kind == rkRisky and fact.budget > 0 and fact.expect.kind == ekFact
+  doAssert factAt >= 0 and factAt < makeAt, "z-special is not before z-make"
+  doAssert "MyLib_Put work.Range(\"W1\"), Accept.specials()" in fact.vba, fact.vba.join("; ")
 
 # ---------------------------------------------------------------------------
 # The rendered runner

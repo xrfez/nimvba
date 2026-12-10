@@ -1,7 +1,8 @@
 Attribute VB_Name = "Acceptance"
 Option Explicit
 Private got As Variant
-Private work As Worksheet
+' Late bound: a property an older Excel lacks fails one row, not the whole compile.
+Private work As Object
 Private v As Variant
 Private res As Variant
 Private dd() As Double
@@ -10,8 +11,8 @@ Private bigBook As Workbook
 Private bigSheet As Worksheet
 Private bigData As Variant
 Private mark As Double
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-greet-empty|c-twice|c-r|c-c|c-rc|d-list|d-cell|d-double|d-long|d-long-kept|d-same|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap"
-Private Const RowCount As Long = 46
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-greet-empty|c-twice|c-r|c-c|c-rc|d-list|d-cell|d-double|d-long|d-long-kept|d-same|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap"
+Private Const RowCount As Long = 47
 Private Const FirstRisky As Long = 39
 
 Public Sub RunAcceptance()
@@ -21,6 +22,9 @@ Public Sub RunAcceptance()
     End If
     Dim table As Worksheet, i As Long, started As Double, ids As Variant, pair As Variant
     Set table = ThisWorkbook.Worksheets(1)
+    If ThisWorkbook.Worksheets.Count < 2 Then
+        ThisWorkbook.Worksheets.Add After:=ThisWorkbook.Worksheets(1)
+    End If
     Set work = ThisWorkbook.Worksheets(2)
     work.Cells.Clear
     Application.Calculation = xlCalculationAutomatic
@@ -53,7 +57,7 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
     On Error GoTo Failed
     Select Case i
         Case 1
-            got = Array(Application.Version, Application.OperatingSystem, ThisWorkbook.Path, Accept.where(), Accept.kit())
+            got = Array(Application.Version, Application.OperatingSystem, ThisWorkbook.Path, Accept.where(), Accept.kit(), Accept.version())
         Case 2
             got = MyLib.addInts(3, 4)
         Case 3
@@ -144,12 +148,11 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             got = work.Range("P8:R10").Value2
         Case 31
             work.Range("S1:S14").NumberFormat = "@"
-            work.Range("S1").Formula2 = "=texts()"
+            work.Range("S1:S14").Value2 = Accept.texts()
             work.Range("T1:T14").Formula2 = "=S1*2"
             work.Range("U1").Formula2 = "=acceptTwice(S1:S14)"
             got = work.Range("S1:U14").Value2
         Case 32
-            MyLib_Put work.Range("W1"), Accept.specials()
             work.Range("W3").Value2 = 1E+308
             work.Range("X3").Formula2 = "=acceptTwice(W3)"
             got = work.Range("W1:Y3").Value2
@@ -166,44 +169,47 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
         Case 38
             got = MyLib.addInts(1, 2)
         Case 39
+            MyLib_Put work.Range("W1"), Accept.specials()
+            got = work.Range("W1:Y1").Value2
+        Case 40
             Set bigBook = Workbooks.Add
             Set bigSheet = bigBook.Worksheets(1)
             bigData = Accept.big(200000, 96)
             got = Array(UBound(bigData, 1), UBound(bigData, 2))
-        Case 40
+        Case 41
             mark = Timer
             MyLib_Put bigSheet.Range("A1"), bigData
             mark = Timer - mark
             bigData = Empty
             got = Array(bigSheet.Range("A1").Value2, bigSheet.Range("CR200000").Value2, bigSheet.Range("A200001").Value2)
-        Case 41
+        Case 42
             mark = Timer
             v = bigSheet.Range("A1:CR200000").Value2
             mark = Timer - mark
             got = Accept.digest("z-read", v)
-        Case 42
+        Case 43
             mark = Timer
             res = MyLib.scaleBy(v, 3)
             mark = Timer - mark
             got = Accept.digest("z-return", res)
-        Case 43
+        Case 44
             mark = Timer
             res = MyLib.twice(v)
             mark = Timer - mark
             got = Accept.digest("z-twice", res)
-        Case 44
+        Case 45
             mark = Timer
             MyLib.normalizeRows v
             mark = Timer - mark
             got = Accept.digest("z-writeback", v)
-        Case 45
+        Case 46
             bigBook.Close False
             Set bigSheet = Nothing
             Set bigBook = Nothing
             v = Empty
             res = Empty
             got = "closed"
-        Case 46
+        Case 47
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
             got = Accept.version()

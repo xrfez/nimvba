@@ -100,12 +100,13 @@ proc version*(): string {.vbaExport.} =
   when defined(acceptNext): "next" else: "first"
 
 proc acceptTwice*(x: float64): float64 {.vbaMap.} =
-  ## Twice `x`. A text cell is a number only when it is a plain decimal; any other text is
-  ## `#VALUE!` in that cell, and a result that is not finite is `#NUM!`.
+  ## Twice `x`. A text cell is a number only when it is a plain decimal; any other text, and
+  ## a plain decimal too large for a double, is `#VALUE!` in that cell, and a result that is
+  ## not finite is `#NUM!`.
   x * 2
 
 proc texts*(): seq[seq[Cell]] {.vbaExport.} =
-  ## The fourteen texts of the f-text row, one column so a formula spills down.
+  ## The fourteen texts of the f-text row, one column, written as values into S1:S14.
   for s in kitTexts:
     result.add @[stringCell(s)]
 

@@ -7,7 +7,8 @@ import rows
 
 const declarations = [
   "Private got As Variant",
-  "Private work As Worksheet",
+  "' Late bound: a property an older Excel lacks fails one row, not the whole compile.",
+  "Private work As Object",
   "Private v As Variant",
   "Private res As Variant",
   "Private dd() As Double",
@@ -56,6 +57,9 @@ func renderRunner*(rows: seq[Row]): string =
     "    End If",
     "    Dim table As Worksheet, i As Long, started As Double, ids As Variant, pair As Variant",
     "    Set table = ThisWorkbook.Worksheets(1)",
+    "    If ThisWorkbook.Worksheets.Count < 2 Then",
+    "        ThisWorkbook.Worksheets.Add After:=ThisWorkbook.Worksheets(1)",
+    "    End If",
     "    Set work = ThisWorkbook.Worksheets(2)",
     "    work.Cells.Clear",
     "    Application.Calculation = xlCalculationAutomatic",

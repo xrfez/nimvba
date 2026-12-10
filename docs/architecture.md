@@ -212,8 +212,8 @@ their argument counts and parameter names, and the calls a hand-written module m
 them (`--usage`, including `name:=` and a call in `Dim`/`ReDim` bounds; what that scan
 cannot see is listed in the module's doc comment). `--bas` compares each
 this-DLL `Declare` with the stub shape derived from the manifest (text as `ByVal
-LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then `ByRef result As Variant`
-and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
+LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then a `ByRef ... As Variant` of any
+name for the result, and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
 DLL) and each `Public` wrapper with `vbaSignature` and `result`.
 
 ## Build and test
