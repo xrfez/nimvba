@@ -241,16 +241,69 @@ func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [Value
 # ---------------------------------------------------------------------------
 
 func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
+  ## `Bind`: finds the DLL beside the workbook, loads it, refuses another copy already
+  ## loaded and checks that every export resolves.
+  let dll = module & ".dll"
+  let m = "\"" & module & "\""
   result = @[
     "Private Sub Bind()",
-    "    Dim path As String, dll As LongPtr",
-    "    path = ThisWorkbook.Path & \"\\" & module & ".dll\"",
+    "    Dim path As String, bound As LongPtr, dll As LongPtr, stale As String",
+    "#If Not Win64 Then",
+    "    Err.Raise 20001, " & m & ", \"" & dll & " is a 64-bit library and needs 64-bit Excel for Windows.\"",
+    "#End If",
+    "    path = ThisWorkbook.Path & \"\\" & dll & "\"",
+    "    If Not (path Like \"[A-Za-z]:\\*\" Or path Like \"\\\\*\") Then Err.Raise 20001, " & m &
+      ", LocationText(path)",
+    "    If GetFileAttributesW(StrPtr(path)) = -1 Then Err.Raise 20001, " & m &
+    ", MissingText(path)",
+    "    ' what a bare Lib name is already bound to, if anything",
+    "    bound = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
     "    dll = LoadLibraryW(StrPtr(path))",
-    "    If dll = 0 Then Err.Raise 20001, \"" & module & "\", \"" & module & ".dll\""]
+    "    If dll = 0 Then Err.Raise 20001, " & m & ", LoadText(path, Err.LastDllError)",
+    "    If bound <> 0 And bound <> dll Then Err.Raise 20001, " & m & ", OtherCopyText(bound)"]
   for e in exports:
-    result.add "    If GetProcAddress(dll, \"" & e.symbol & "\") = 0 Then Err.Raise 20002, \"" &
-      module & "\", \"" & e.name & "\""
-  result.add ["    ready = True", "End Sub"]
+    result.add "    If GetProcAddress(dll, \"" & e.symbol & "\") = 0 Then stale = stale & \", " &
+      e.name & "\""
+  result.add [
+    "    If Len(stale) > 0 Then Err.Raise 20002, " & m & ", StaleText(Mid$(stale, 3))",
+    "    ready = True",
+    "End Sub"]
+
+func messageLines(module: string): seq[string] =
+  ## The texts of `Bind`'s errors.
+  let dll = module & ".dll"
+  @[
+    "Private Function LocationText(ByVal path As String) As String",
+    "    LocationText = \"" & dll & " cannot be located: save this workbook beside it in a local folder (\" & _",
+    "        path & \").\"",
+    "End Function",
+    "Private Function MissingText(ByVal path As String) As String",
+    "    MissingText = \"" & dll & " was not found beside this workbook (\" & path & _",
+    "        \"). Copy it into that folder.\"",
+    "End Function",
+    "Private Function LoadText(ByVal path As String, ByVal code As Long) As String",
+    "    If code = 193 Then",
+    "        LoadText = path & \" is not a 64-bit Windows library (Windows error 193).\"",
+    "    Else",
+    "        LoadText = path & \" could not be loaded (Windows error \" & code & \").\"",
+    "    End If",
+    "End Function",
+    "Private Function OtherCopyText(ByVal bound As LongPtr) As String",
+    "    Dim buffer As String, folder As String",
+    "    buffer = String$(32767, vbNullChar)",
+    "    folder = Left$(buffer, GetModuleFileNameW(bound, StrPtr(buffer), 32767))",
+    "    If InStrRev(folder, \"\\\") > 0 Then folder = Left$(folder, InStrRev(folder, \"\\\") - 1)",
+    "    OtherCopyText = \"Another " & dll & " is already loaded from \" & folder & _",
+    "        \". Close Excel, or keep one copy.\"",
+    "End Function",
+    "Private Function StaleText(ByVal names As String) As String",
+    "    Dim verb As String",
+    "    verb = \"is\"",
+    "    If InStr(names, \",\") > 0 Then verb = \"are\"",
+    "    StaleText = \"" & module & ".bas does not match " & dll &
+    " (\" & names & \" changed or \" & verb & _",
+    "        \" missing). Import the " & module & ".bas built with this DLL.\"",
+    "End Function"]
 
 func helperLines(module: string): seq[string] =
   let m = "\"" & module & "\""
@@ -290,13 +343,17 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     "Private Declare PtrSafe Function LoadLibraryW Lib \"kernel32\" (ByVal path As LongPtr) As LongPtr",
     "Private Declare PtrSafe Function GetModuleHandleW Lib \"kernel32\" (ByVal name As LongPtr) As LongPtr",
     "Private Declare PtrSafe Function GetProcAddress Lib \"kernel32\" (ByVal dll As LongPtr, " &
-      "ByVal name As String) As LongPtr"]
+      "ByVal name As String) As LongPtr",
+    "Private Declare PtrSafe Function GetFileAttributesW Lib \"kernel32\" (ByVal path As LongPtr) As Long",
+    "Private Declare PtrSafe Function GetModuleFileNameW Lib \"kernel32\" (ByVal dll As LongPtr, " &
+      "ByVal name As LongPtr, ByVal size As Long) As Long"]
   for e in exports:
     lines.add declareLines(e, dll)
   lines.add "Private ready As Boolean"
   for e in exports:
     lines.add wrapperLines(e, passResult)
   lines.add bindLines(name, exports)
+  lines.add messageLines(name)
   lines.add helperLines(name)
   for line in lines:
     if line.len > MaxLineLen:

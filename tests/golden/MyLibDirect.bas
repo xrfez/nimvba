@@ -4,6 +4,8 @@ Option Explicit
 Private Declare PtrSafe Function LoadLibraryW Lib "kernel32" (ByVal path As LongPtr) As LongPtr
 Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal name As LongPtr) As LongPtr
 Private Declare PtrSafe Function GetProcAddress Lib "kernel32" (ByVal dll As LongPtr, ByVal name As String) As LongPtr
+Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal path As LongPtr) As Long
+Private Declare PtrSafe Function GetModuleFileNameW Lib "kernel32" (ByVal dll As LongPtr, ByVal name As LongPtr, ByVal size As Long) As Long
 Private Declare PtrSafe Function nv_addInts Lib "MyLib.dll" Alias "addInts_0123abcd" ( _
     ByVal a As Long, ByVal b As Long, ByRef result As Variant) As Long
 Private Declare PtrSafe Function nv_scaleBy Lib "MyLib.dll" Alias "scaleBy_0123abcd" ( _
@@ -145,23 +147,62 @@ Public Sub longNames(ByVal theFirstParameterWithAVeryLongName As Double, _
         r) <> 0 Then Fail "longNames", r
 End Sub
 Private Sub Bind()
-    Dim path As String, dll As LongPtr
+    Dim path As String, bound As LongPtr, dll As LongPtr, stale As String
+#If Not Win64 Then
+    Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
+#End If
     path = ThisWorkbook.Path & "\MyLib.dll"
+    If Not (path Like "[A-Za-z]:\*" Or path Like "\\*") Then Err.Raise 20001, "MyLib", LocationText(path)
+    If GetFileAttributesW(StrPtr(path)) = -1 Then Err.Raise 20001, "MyLib", MissingText(path)
+    ' what a bare Lib name is already bound to, if anything
+    bound = GetModuleHandleW(StrPtr("MyLib.dll"))
     dll = LoadLibraryW(StrPtr(path))
-    If dll = 0 Then Err.Raise 20001, "MyLib", "MyLib.dll"
-    If GetProcAddress(dll, "addInts_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "addInts"
-    If GetProcAddress(dll, "scaleBy_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "scaleBy"
-    If GetProcAddress(dll, "summarize_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "summarize"
-    If GetProcAddress(dll, "greet_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "greet"
-    If GetProcAddress(dll, "normalizeRows_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "normalizeRows"
-    If GetProcAddress(dll, "twice_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "twice"
-    If GetProcAddress(dll, "typed_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "typed"
-    If GetProcAddress(dll, "isIt_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "isIt"
-    If GetProcAddress(dll, "combine_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "combine"
-    If GetProcAddress(dll, "r_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "r"
-    If GetProcAddress(dll, "longNames_0123abcd") = 0 Then Err.Raise 20002, "MyLib", "longNames"
+    If dll = 0 Then Err.Raise 20001, "MyLib", LoadText(path, Err.LastDllError)
+    If bound <> 0 And bound <> dll Then Err.Raise 20001, "MyLib", OtherCopyText(bound)
+    If GetProcAddress(dll, "addInts_0123abcd") = 0 Then stale = stale & ", addInts"
+    If GetProcAddress(dll, "scaleBy_0123abcd") = 0 Then stale = stale & ", scaleBy"
+    If GetProcAddress(dll, "summarize_0123abcd") = 0 Then stale = stale & ", summarize"
+    If GetProcAddress(dll, "greet_0123abcd") = 0 Then stale = stale & ", greet"
+    If GetProcAddress(dll, "normalizeRows_0123abcd") = 0 Then stale = stale & ", normalizeRows"
+    If GetProcAddress(dll, "twice_0123abcd") = 0 Then stale = stale & ", twice"
+    If GetProcAddress(dll, "typed_0123abcd") = 0 Then stale = stale & ", typed"
+    If GetProcAddress(dll, "isIt_0123abcd") = 0 Then stale = stale & ", isIt"
+    If GetProcAddress(dll, "combine_0123abcd") = 0 Then stale = stale & ", combine"
+    If GetProcAddress(dll, "r_0123abcd") = 0 Then stale = stale & ", r"
+    If GetProcAddress(dll, "longNames_0123abcd") = 0 Then stale = stale & ", longNames"
+    If Len(stale) > 0 Then Err.Raise 20002, "MyLib", StaleText(Mid$(stale, 3))
     ready = True
 End Sub
+Private Function LocationText(ByVal path As String) As String
+    LocationText = "MyLib.dll cannot be located: save this workbook beside it in a local folder (" & _
+        path & ")."
+End Function
+Private Function MissingText(ByVal path As String) As String
+    MissingText = "MyLib.dll was not found beside this workbook (" & path & _
+        "). Copy it into that folder."
+End Function
+Private Function LoadText(ByVal path As String, ByVal code As Long) As String
+    If code = 193 Then
+        LoadText = path & " is not a 64-bit Windows library (Windows error 193)."
+    Else
+        LoadText = path & " could not be loaded (Windows error " & code & ")."
+    End If
+End Function
+Private Function OtherCopyText(ByVal bound As LongPtr) As String
+    Dim buffer As String, folder As String
+    buffer = String$(32767, vbNullChar)
+    folder = Left$(buffer, GetModuleFileNameW(bound, StrPtr(buffer), 32767))
+    If InStrRev(folder, "\") > 0 Then folder = Left$(folder, InStrRev(folder, "\") - 1)
+    OtherCopyText = "Another MyLib.dll is already loaded from " & folder & _
+        ". Close Excel, or keep one copy."
+End Function
+Private Function StaleText(ByVal names As String) As String
+    Dim verb As String
+    verb = "is"
+    If InStr(names, ",") > 0 Then verb = "are"
+    StaleText = "MyLib.bas does not match MyLib.dll (" & names & " changed or " & verb & _
+        " missing). Import the MyLib.bas built with this DLL."
+End Function
 Private Sub Fail(ByVal name As String, ByRef message As Variant)
     Dim text As String
     text = message

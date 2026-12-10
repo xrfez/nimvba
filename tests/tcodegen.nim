@@ -4,7 +4,7 @@
 ##
 ## Checking runtime TMPDIR instead of basPath misses the generated .bas file when TMPDIR differs.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
-## export, changes the golden text.
+## export, changes the golden text; so does a changed or missing Bind message.
 
 import std/[assertions, math, os, strutils]
 import nimvba/[registry, types]
@@ -130,6 +130,20 @@ block golden_module:
 block passing_the_result_variable:
   let direct = renderBas("MyLib", goldenExports(), "mylib.nim", passResult = true)
   checkGolden("MyLibDirect.bas", direct)
+
+block bind_messages_are_the_failure_table:
+  let text = renderBas("MyLib", goldenExports())
+  for needle in [
+      "\"MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows.\"",
+      "MyLib.dll was not found beside this workbook (\" & path & _",
+      "\"). Copy it into that folder.\"",
+      " is not a 64-bit Windows library (Windows error 193).\"",
+      "\"Another MyLib.dll is already loaded from \" & folder",
+      "\". Close Excel, or keep one copy.\"",
+      "\"MyLib.bas does not match MyLib.dll (\" & names & \" changed or \"",
+      "Import the MyLib.bas built with this DLL.",
+      "Err.Raise 20002, \"MyLib\", StaleText(", "#If Not Win64 Then"]:
+    doAssert needle in text, needle
 
 block every_export_has_declare_wrapper_and_bind_line:
   let text = renderBas("MyLib", goldenExports())
