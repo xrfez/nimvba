@@ -55,6 +55,10 @@ func columnNumber(column: string): int =
   for c in column:
     result = result * 26 + (ord(c) - ord('A') + 1)
 
+func isVbaKeyword*(name: string): bool =
+  ## Whether `name`, in any letter case, is reserved as a VBA name by this library.
+  name.toLowerAscii in Keywords
+
 func isCellReference(s: string): bool =
   ## Whether Excel reads `s` as a cell: column 1 to 16384 and row 1 to 1048576, or `R1C1`
   ## notation. `XFD1048576` is the last cell. `XFE1` and `A1048577` are not cells; `ABC1` is.
@@ -79,7 +83,7 @@ func problem(name, module: string): string =
     "is not a VBA identifier (a letter first, then letters, digits and underscores)"
   elif name.len > MaxName:
     "is longer than VBA allows"
-  elif lower in Keywords:
+  elif isVbaKeyword(name):
     "is a VBA keyword"
   elif isCellReference(name):
     "is a cell reference in Excel"
@@ -99,7 +103,7 @@ func moduleNameProblem*(module: string): string =
   if not isIdentifier(module) or module.len > MaxModuleName:
     "the DLL name '" & module & "' (from -o) is not a VBA module name: a letter first, " &
       "then letters, digits and underscores, at most " & $MaxModuleName & " characters"
-  elif module.toLowerAscii in Keywords:
+  elif isVbaKeyword(module):
     "the DLL name '" & module & "' (from -o) is a VBA keyword and cannot name the module"
   else:
     ""

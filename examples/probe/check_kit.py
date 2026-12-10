@@ -19,7 +19,7 @@ ZIP = Path(__file__).resolve().parents[2] / "dist" / "NimProbe-Excel.zip"
 TEXT = ("Probe_Checks.bas", "README.txt")
 FILES = ("NimProbe.dll", "NimProbeNext.dll") + TEXT
 # SHA-256 of Probe_Checks.bas with line ends normalised to LF.
-PROBE_CHECKS_SHA256 = "9935b0c7a4dcdfa3ca8a42b7d297de918065c1f47a9895505b87dec1e9531930"
+PROBE_CHECKS_SHA256 = "c23c05ab3136679146297d3333ddd8bb8071fa811a748ec82c07fdaa3afb059b"
 
 
 def problems(archive):

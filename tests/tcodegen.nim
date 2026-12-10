@@ -18,6 +18,7 @@ import std/[assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
+import vbakeywords
 from ../tools/nimvbacheck/vbamodule import Call, Signature, Token, TokenKind, calls, publicProcs,
   tokens
 
@@ -233,6 +234,9 @@ func nameProblem(text: string): string =
   ## "" when module-level names are unique, each procedure's names are unique, no local
   ## equals a module-level name or any parameter, and every `nv_<x>(` call is a Declare
   ## not hidden by a parameter or local of that procedure.
+  let reserved = keywordNames(text)
+  if reserved.len > 0:
+    return "'" & reserved[0] & "' is a VBA keyword"
   var moduleNames, declares, parameters: seq[string]
   var procs: seq[VbaProc]
   var inProc = false
@@ -364,6 +368,24 @@ block readme_names_only_the_examples_there_are:
       "nimble example_basic"]:
     doAssert gone notin readme, gone
   doAssert "examples/mylib" in readme
+
+block no_declared_name_is_reserved:
+  # Saw fail first: without the keyword check of `nameProblem`, and with `Dim v` of
+  # MyLib_Usage.bas renamed `Dim local`.
+  const planted = [
+    "Private Declare PtrSafe Function Local Lib \"a\" () As Long",
+    "Private Declare PtrSafe Sub f Lib \"a\" (ByRef local As Long)",
+    "Private local As Long",
+    "Public Sub S(ByVal LOCAL As Long)\nEnd Sub",
+    "Public Sub S()\n    Dim a As Long, local As Long\nEnd Sub",
+    "Public Function local() As Long\nEnd Function"]
+  for text in planted:
+    doAssert nameProblem(text) == "'local' is a VBA keyword", text
+  let root = currentSourcePath().parentDir.parentDir
+  for file in ["tests/golden/MyLib.bas", "tests/golden/MyLibDirect.bas",
+      "examples/mylib/MyLib_Usage.bas"]:
+    let reserved = keywordNames(readFile(root / file))
+    doAssert reserved.len == 0, file & ": " & reserved.join(", ")
 
 block local_names_do_not_hide:
   for batch in hostileExports():

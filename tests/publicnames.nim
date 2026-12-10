@@ -31,6 +31,7 @@ template internalNames*(check: untyped) =
   check writeVbaFiles, compiles(writeVbaFiles(newEmptyNode()))
   # vbanames
   check moduleNameProblem, compiles(moduleNameProblem(""))
+  check isVbaKeyword, compiles(isVbaKeyword(""))
   check exportNameProblem, compiles(exportNameProblem(default(ExportInfo), ""))
   when defined(windows):
     # abi

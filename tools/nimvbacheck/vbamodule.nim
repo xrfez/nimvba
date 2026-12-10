@@ -429,6 +429,26 @@ func declaredNames(s: seq[Token]): seq[string] =
       if k < last and s[k].kind == tkWord:
         result.add s[k].text.toLowerAscii
 
+func declaredNames*(data: string): seq[string] =
+  ## Every name the module `data` declares, in lower case: procedures, `Declare`s and their
+  ## parameters, variables and constants.
+  for d in declares(data):
+    result.add d.name.toLowerAscii
+    for p in d.params:
+      result.add p.name.toLowerAscii
+  for l in logicalLines(data):
+    for s in statements(l.code):
+      if isDeclaration(s):
+        result.add declaredNames(s)
+        if isHeader(s):
+          var i = 0
+          while not (s[i].isWord("Sub") or s[i].isWord("Function") or s[i].isWord("Property")):
+            inc i
+          if s[i].isWord("Property"):
+            inc i # Get, Let or Set
+          if i + 1 < s.len:
+            result.add s[i + 1].text.toLowerAscii
+
 func calls*(data, module: string; watched: openArray[string]): seq[Call] =
   ## The calls in `data` to a name in `watched`, to a name that starts with `<module>_`, or
   ## written `<module>.<name>`, with the arguments each passes (`""` in `argNames` is

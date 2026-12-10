@@ -11,6 +11,7 @@ import std/[assertions, os, strutils]
 import nimvba
 import ../examples/acceptance/kit
 import ../examples/acceptance/rows
+import vbakeywords
 
 const folder = "C:\\Book"
 
@@ -501,6 +502,8 @@ func basProblems(text: string): seq[string] =
 
 func structureProblems(text: string): seq[string] =
   var sel, ifs, fors = 0
+  for name in keywordNames(text):
+    result.add name & " is a VBA keyword"
   for line in text.split("\r\n"):
     let s = stripStrings(line).strip
     if s.startsWith("Select Case"): inc sel
@@ -574,6 +577,10 @@ block runner:
   doAssert "forbidden On Error" in structureProblems(swallowed).join("; ")
   let extra = text.replace("got = MyLib.addInts(3, 4)", "extra = 1")
   doAssert "extra declared 0 times" in structureProblems(extra).join("; ")
+  # A declared name VBA reserves, here a local of the runner. Saw fail first: without the
+  # keyword loop of `structureProblems`.
+  let reserved = text.replace("Dim table As Worksheet", "Dim local As Worksheet")
+  doAssert "local is a VBA keyword" in structureProblems(reserved)
   doAssert declarations(text) == bodyVars
   var fromRows: seq[string]
   for row in kitRows:
