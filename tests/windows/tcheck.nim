@@ -7,6 +7,9 @@
 ## reporting every symbol `ok` misses the stale manifest's addInts. Before `call` existed
 ## every call was "unexpected argument call"; dropping one of its refusals (count, range,
 ## kind, ragged or three-level table, error object, UTF-8) lets that call reach the stub.
+## Before `--bas` existed it was an unknown option; dropping one module check (ASCII, line
+## length, LF, CR, VB_Name, alias, missing Declare, the `Lib` filter) misses its planted
+## defect or reports kernel32's aliases.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
 
 proc parent(path: string): string =
@@ -43,6 +46,7 @@ const
   toolExe = build("tools/nimvbacheck.nim", "nimvbacheck.exe", "")
   checkDll = build("tests/windows/checkfixture.nim", "CheckLib.dll", "--app:lib")
   manifestText = staticRead(fixtures & "CheckLib.json")
+  basText = staticRead(fixtures & "CheckLib.bas")
 
 type Outcome = object
   code: int
@@ -71,6 +75,9 @@ proc expectError(o: Outcome; code: int; parts: varargs[string]) =
   let text = o.messages
   for p in parts:
     doAssert p in text, "no \"" & p & "\" in:\n" & text
+
+proc expectResultOk(o: Outcome) =
+  doAssert o.code == 0 and o.json["ok"].getBool, $o.json
 
 proc main() =
   let dir = getAppDir()
@@ -231,5 +238,73 @@ proc main() =
     call("nope", "[]").expectError(1, "has no export nope")
     call("greet", "not json").expectError(2, "the arguments are not JSON")
     call("greet", """{"name": 1}""").expectError(2, "the arguments are not a JSON array")
+
+  let bas = dir / "CheckLib.bas"
+  writeFile(bas, basText)
+
+  proc checkBas(text: string; name = "Planted.bas"; manifest = ""): Outcome =
+    let path = work / name
+    writeFile(path, text)
+    if manifest.len == 0: run(dll, "--bas", path) else: run(dll, "--manifest", manifest,
+        "--bas", path)
+
+  block basGood:
+    let o = run(dll, "--bas", bas)
+    doAssert o.code == 0 and o.json["ok"].getBool, $o.json
+    doAssert o.json["bas"]["aliases"].getInt == 9, $o.json
+    doAssert o.json["bas"]["module"].getStr == "CheckLib", $o.json
+
+  block basStaleAlias:
+    let path = work / "Planted.bas"
+    let o = checkBas(basText.replace("Alias \"greet_72c9a426\"", "Alias \"greet_deadbeef\""))
+    o.expectError(1, path & " line 8: Alias \"greet_deadbeef\" (export greet) is in " &
+      "neither CheckLib.dll nor " & dir / "CheckLib.json" & "; it lists greet as " &
+      "greet_72c9a426: the module is stale, import the generated CheckLib.bas again",
+      path & " declares no stub for export greet (greet_72c9a426 in ")
+    doAssert o.json["errors"][0]["export"].getStr == "greet", $o.json
+    doAssert o.json["errors"][0]["line"].getInt == 8, $o.json
+
+  block basAliasNotInManifest:
+    var m = parseJson(manifestText)
+    m["exports"].elems.delete(4) # touch
+    let manifest = work / "NoTouch.json"
+    writeFile(manifest, $m)
+    let path = work / "Planted.bas"
+    checkBas(basText, manifest = manifest).expectError(1, path & " line 17: Alias " &
+      "\"touch_b20633fb\" (export touch) is in CheckLib.dll but not in " & manifest)
+
+  block basMissingDeclare:
+    let path = work / "Planted.bas"
+    let declare = "Private Declare PtrSafe Function nv_touch Lib \"CheckLib.dll\" Alias " &
+      "\"touch_b20633fb\" ( _\r\n    ByRef result As Variant) As Long\r\n"
+    doAssert declare in basText
+    checkBas(basText.replace(declare, "")).expectError(1, path & " declares no stub for " &
+      "export touch (touch_b20633fb in ")
+
+  block basFileRules:
+    let path = work / "Planted.bas"
+    checkBas(basText.replace("\r\n", "\n")).expectError(1, path & ": 150 line(s) end with " &
+      "LF only, the first is line 1; expected CRLF")
+    checkBas(basText.replace("Option Explicit\r\n", "Option Explicit\r")).expectError(1,
+      path & ": 1 CR(s) without LF, the first on line 3; expected CRLF")
+    checkBas(basText.replace("Option Explicit", "Option Explicit ' Jörg")).expectError(1,
+      path & " line 3 column 20: byte 0xC3 is not ASCII")
+    checkBas(basText.replace("Option Explicit", "Option Explicit '" & repeat("x", 1010))
+      ).expectError(1, path & " line 3 has 1027 characters; VBA imports lines of at most 1023")
+    checkBas(basText.replace("Option Explicit", "Option Explicit '" & repeat("x", 1006))
+      ).expectResultOk()
+
+  block basModuleName:
+    let path = work / "Planted.bas"
+    checkBas(basText.replace("VB_Name = \"CheckLib\"", "VB_Name = \"Other\"")).expectError(1,
+      path & " is module \"Other\" (Attribute VB_Name, line 1); expected \"CheckLib\", " &
+      "the DLL's base name")
+    checkBas(basText.replace("Attribute VB_Name = \"CheckLib\"\r\n", "")).expectError(1,
+      path & " has no Attribute VB_Name line; expected Attribute VB_Name = \"CheckLib\"")
+
+  block basUsage:
+    run(dll, "--bas", work / "None.bas").expectError(2, work / "None.bas" &
+      ": cannot read the VBA module")
+    run(dll, "--bas", bas, "call", "touch").expectError(2, "call takes no --bas")
 
 main()

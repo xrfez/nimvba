@@ -5,3 +5,4 @@
 examples/probe/*.bas text eol=crlf
 *.bas eol=crlf
 tests/golden/* -text -eol
+tests/windows/fixtures/check/*.bas -text

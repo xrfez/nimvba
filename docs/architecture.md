@@ -172,6 +172,10 @@ alone: `tools/nimvbacheck/variantjson.nim` turns the JSON arguments into VARIANT
 tool owns), `DispCallFunc` calls the stub with `CC_STDCALL` and a `VT_I4` status, and the
 result Variant is read back to JSON in place (`SafeArrayPtrOfIndex`, no copies). Every
 Variant the tool made, and whatever the stub left in them, is cleared before it exits.
+`tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
+(` _` continuations joined, comments dropped), tokens (a string literal is one token), the
+`Declare` statements, `Attribute VB_Name` and the file rules (ASCII, CRLF, lines of at
+most 1,023 characters).
 
 ## Build and test
 

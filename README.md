@@ -288,6 +288,7 @@ against its manifest `<Name>.json`. Build it on Windows with
 ```sh
 nimvbacheck MyLib.dll [--manifest FILE]
 nimvbacheck MyLib.dll [--manifest FILE] call greet '["Jörg"]'
+nimvbacheck MyLib.dll [--manifest FILE] --bas MyLib.bas
 ```
 
 Every command prints one JSON object on standard output and exits with 0 when all is
@@ -314,6 +315,12 @@ kind is refused before the DLL is loaded. The result Variant becomes JSON: numbe
 text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, an error value as
 `{"error":2015}`; a write-back parameter's new value is printed under `writeBack`.
 Every Variant and string the tool made is freed.
+
+`--bas MyLib.bas` also checks the generated VBA module: it is ASCII, has CRLF line
+ends and lines under 1,024 characters, its `Attribute VB_Name` is the DLL's base name,
+every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
+stale alias is reported with its line and export), and every manifest export has a
+`Declare`.
 
 The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
 `form` (`function`, `sub` or `map`), `doc`, `params` (each `name`, `nim`, `vba`,

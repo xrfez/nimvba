@@ -1,13 +1,18 @@
 ## nimvbacheck: checks a nimvba DLL without Excel. A 64-bit Windows console program; on
 ## Linux it runs under Wine.
 ##
-##   nimvbacheck <dll> [--manifest FILE]
+##   nimvbacheck <dll> [--manifest FILE] [--bas FILE]
 ##   nimvbacheck <dll> [--manifest FILE] call <export> ['<JSON array of arguments>']
 ##
 ## `<dll>` must be a 64-bit (x64, PE32+) DLL: the headers are read before any load, so a
 ## 32-bit or non-PE file is a failure in words. The manifest is `<Name>.json` beside the DLL
 ## unless `--manifest` names another. The DLL is loaded and every manifest `symbol` looked
 ## up; each export is reported `ok` or `missing`.
+##
+## `--bas FILE` checks the generated VBA module: it is ASCII, has CRLF line ends and lines
+## under 1,024 characters, its `Attribute VB_Name` is the DLL's base name, every `Alias`
+## of a `Declare` from this DLL is a symbol of the DLL and of the manifest (a stale alias is
+## reported with its export's name and line), and every manifest export has a `Declare`.
 ##
 ## `call` converts the arguments by the manifest's parameter types (see
 ## `nimvbacheck/variantjson`; a missing trailing argument takes the parameter's `default`),
@@ -24,9 +29,9 @@
 
 import std/[json, options, os, strutils, widestrs]
 import winim/inc/[objbase, windef, winbase, winerror]
-import nimvbacheck/[manifest, pe, variantjson]
+import nimvbacheck/[manifest, pe, variantjson, vbamodule]
 
-const usageText = "usage: nimvbacheck <dll> [--manifest FILE] " &
+const usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE] " &
   "[call <export> ['<JSON array of arguments>']]"
 
 type
@@ -40,7 +45,7 @@ type
     file: string ## the file it could not read, "" for the command line
 
   Command = object
-    dll, manifest: string
+    dll, manifest, bas: string
     call: bool     ## `call`: the other fields below apply
     exportName: string
     args: JsonNode ## the call's arguments, a JSON array
@@ -84,12 +89,14 @@ proc parseCommand(params: seq[string]): Command =
   var positional: seq[string]
   while i < params.len:
     let p = params[i]
-    if p == "--manifest":
-      result.manifest = value(i, p)
-    elif p.startsWith("--manifest=") or p.startsWith("--manifest:"):
-      result.manifest = p["--manifest=".len .. ^1]
-    elif p.startsWith("-"):
-      usage("unknown option " & p)
+    if p.startsWith("-"):
+      # --name FILE, --name=FILE or --name:FILE
+      let cut = p.find({'=', ':'})
+      let key = if cut < 0: p else: p[0 ..< cut]
+      if key notin ["--manifest", "--bas"]:
+        usage("unknown option " & p)
+      let file = if cut < 0: value(i, key) else: p[cut + 1 .. ^1]
+      if key == "--manifest": result.manifest = file else: result.bas = file
     else:
       positional.add p
     inc i
@@ -112,6 +119,8 @@ proc parseCommand(params: seq[string]): Command =
       usage("the arguments are not JSON (" & getCurrentExceptionMsg() & "): " & text)
     if result.args.kind != JArray:
       usage("the arguments are not a JSON array: " & text)
+  if result.call and result.bas.len > 0:
+    usage("call takes no --bas")
   if result.manifest.len == 0:
     result.manifest = result.dll.changeFileExt("json")
 
@@ -155,6 +164,54 @@ proc checkExports(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
         " listed in " & m.path & ": rebuild the DLL, or the manifest is not this DLL's",
         e.name)
   r.output["exports"] = list
+
+func exportOf(symbol: string): string =
+  ## The export a stub symbol `<name>_<hash8>` belongs to; `symbol` itself otherwise.
+  let cut = symbol.rfind('_')
+  if cut > 0 and symbol.len - cut == 9 and allCharsInSet(symbol[cut + 1 .. ^1], HexDigits):
+    symbol[0 ..< cut]
+  else:
+    symbol
+
+proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
+  ## The generated module's file rules, name and `Declare` aliases.
+  let data = readText(c.bas, "VBA module")
+  for p in formatProblems(data, c.bas):
+    r.fail(c.bas, p.message, line = p.line)
+  let base = c.dll.splitFile.name
+  let dllName = c.dll.extractFilename
+  let name = moduleName(data)
+  if name.isNone:
+    r.fail(c.bas, c.bas & " has no Attribute VB_Name line; expected Attribute VB_Name = \"" &
+      base & "\"")
+  elif name.get[0] != base:
+    r.fail(c.bas, c.bas & " is module \"" & name.get[0] & "\" (Attribute VB_Name, line " &
+      $name.get[1] & "); expected \"" & base & "\", the DLL's base name", line = name.get[1])
+  var declared: seq[string]
+  for d in declares(data):
+    if cmpIgnoreCase(d.lib, dllName) == 0 or cmpIgnoreCase(d.lib, base) == 0:
+      let symbol = if d.alias.len > 0: d.alias else: d.name
+      declared.add symbol
+      let inDll = hasSymbol(dll, symbol)
+      let inManifest = m.findSymbol(symbol) >= 0
+      if not (inDll and inManifest):
+        let exportName = exportOf(symbol)
+        var message = c.bas & " line " & $d.line & ": Alias \"" & symbol & "\" (export " &
+          exportName & ") is " & (
+            if not (inDll or inManifest): "in neither " & dllName & " nor " & m.path
+          elif inDll: "in " & dllName & " but not in " & m.path
+          else: "in " & m.path & " but not in " & dllName)
+        let k = m.find(exportName)
+        if k >= 0 and m.exports[k].symbol != symbol:
+          message.add "; it lists " & exportName & " as " & m.exports[k].symbol &
+            ": the module is stale, import the generated " & base & ".bas again"
+        r.fail(c.bas, message, exportName, d.line)
+  for e in m.exports:
+    if e.symbol notin declared:
+      r.fail(c.bas, c.bas & " declares no stub for export " & e.name & " (" & e.symbol &
+        " in " & m.path & "): import the generated " & base & ".bas again", e.name)
+  r.output["bas"] = %*{"file": c.bas, "module": (if name.isSome: name.get[0] else: ""),
+    "aliases": declared.len}
 
 func countText(e: Export): string =
   ## "takes 2 arguments (a, b)", "takes 4 to 5 arguments (...)", "takes no arguments".
@@ -257,9 +314,13 @@ proc runCheck(r: var Run; c: Command) =
   r.output["manifest"] = %c.manifest
   let dll = loadDll(r, c)
   if dll != 0:
-    let m = readManifest(c.manifest)
-    checkExports(r, dll, c, m)
-    discard FreeLibrary(dll)
+    try:
+      let m = readManifest(c.manifest)
+      checkExports(r, dll, c, m)
+      if c.bas.len > 0:
+        checkModule(r, dll, c, m)
+    finally:
+      discard FreeLibrary(dll)
 
 proc main(): Exit =
   var r = Run(output: newJObject())
