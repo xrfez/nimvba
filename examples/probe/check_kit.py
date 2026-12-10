@@ -2,9 +2,11 @@
 """Unzip dist/NimProbe-Excel.zip and check its file list, line ends and module.
 
 Run after ``nim probeKit``. Each check is first run on a planted defect.
-``check_bas.py`` and ``vbacheck.py`` both run here.
+``check_bas.py`` and ``vbacheck.py`` both run here. Probe_Checks.bas is pinned
+by the SHA-256 of its bytes with line ends normalised to LF.
 """
 
+import hashlib
 import io
 import struct
 import subprocess
@@ -16,6 +18,8 @@ from pathlib import Path
 ZIP = Path(__file__).resolve().parents[2] / "dist" / "NimProbe-Excel.zip"
 TEXT = ("Probe_Checks.bas", "README.txt")
 FILES = ("NimProbe.dll", "NimProbeNext.dll") + TEXT
+# SHA-256 of Probe_Checks.bas with line ends normalised to LF.
+PROBE_CHECKS_SHA256 = "765a7f90c97f700d2bd3c1b0c9444babef711514b9d3e4c01a0f2054f06c5612"
 
 
 def problems(archive):
@@ -187,8 +191,62 @@ def checker_problems():
     return found
 
 
+def line_ends_lf(data):
+    """Bytes with CRLF line ends rewritten as LF, so both checkouts hash alike."""
+    return data.replace(b"\r\n", b"\n")
+
+
+def module_digest(data):
+    """SHA-256 hex of module bytes after line ends are normalised to LF."""
+    return hashlib.sha256(line_ends_lf(data)).hexdigest()
+
+
+def digest_failure(got):
+    """The one line printed when Probe_Checks.bas is not the reviewed module."""
+    return (
+        "Probe_Checks.bas changed since it was reviewed "
+        f"(expected {PROBE_CHECKS_SHA256}, got {got}): "
+        "review the module again, then update the digest"
+    )
+
+
+def module_changed(data):
+    """None when data is the reviewed Probe_Checks.bas, else one failure line."""
+    got = module_digest(data)
+    # guard: module-digest. Any edit of Probe_Checks.bas has to be noticed here.
+    if got != PROBE_CHECKS_SHA256:
+        return digest_failure(got)
+    return None
+
+
+def digest_self_test(data):
+    """A one-character edit is reported; LF and CRLF of the unchanged file pass.
+
+    Broken first by skipping the digest comparison (``if got != PROBE_CHECKS_SHA256``):
+    the one-character copy was not reported.
+    """
+    failed = []
+    lf = line_ends_lf(data)
+    # One character of a copy: the 'e' of the opening Attribute line.
+    changed = lf.replace(b"Attribute", b"Attributf", 1)
+    want = digest_failure(module_digest(changed))
+    if module_changed(changed) != want:
+        failed.append("self-test: did not report a one-character change of Probe_Checks.bas")
+    if module_changed(lf) is not None:
+        failed.append("self-test: LF Probe_Checks.bas did not pass")
+    if module_changed(lf.replace(b"\n", b"\r\n")) is not None:
+        failed.append("self-test: CRLF Probe_Checks.bas did not pass")
+    return failed
+
+
 def main():
     failed = []
+    here = Path(__file__).resolve().parent
+    module = (here / "Probe_Checks.bas").read_bytes()
+    failed += digest_self_test(module)
+    changed = module_changed(module)
+    if changed:
+        failed.append(changed)
     for archive, want in (
         (planted(NimProbeNext_dot_dll=None), "file list"),
         (planted(Probe_Checks_dot_bas=b"a\n"), "CRLF"),
@@ -210,7 +268,6 @@ def main():
     if not any("still has 1 GB" in problem
                for problem in readme_problems(good_readme + "1 GB")):
         failed.append("self-test: did not report a README that still has 1 GB")
-    here = Path(__file__).resolve().parent
     built = address_problem((here / "NimProbe.dll").read_bytes(),
                             (here / "NimProbeNext.dll").read_bytes())
     if built:

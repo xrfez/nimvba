@@ -290,7 +290,7 @@ def j_problems(text):
 
 
 def pong_block(row, call):
-    """The seven lines of one pong-next check as ReloadAndCall writes them, lower-cased."""
+    """The nine lines of one pong-next check as ReloadAndCall writes them, lower-cased."""
     tag = row.lower()
     lines = [
         "slot = Empty",
@@ -321,6 +321,8 @@ def reset_problems(text):
     A stale jump returns with the slot the last call left, so a call that is not preceded by
     `slot = Empty` can read as a success. Each of the three checks must match its expected
     block line for line, so an ok outside its own `If ReturnedPongNext` cannot pass.
+    Its rules catch the listed edits only; any other edit is caught by the digest in
+    check_kit.py.
     """
     problems = []
     body = re.search(r"^Private Sub ReloadAndCall\b.*?^End Sub", text, re.S | re.M)
