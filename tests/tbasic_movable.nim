@@ -9,7 +9,8 @@
 ## RefuseOtherCopies call, the module compare, and the other-folder quit
 ## message; made the other-folder Err.Raise a Debug.Print; put Exit Sub first in
 ## RefuseOtherCopies; commented out nimvbaInit;
-## moved nimvbaInit below nimAdd; put Static nimInitialized back in code.
+## moved nimvbaInit below nimAdd; wrapped nimvbaInit in an If;
+## put Static nimInitialized back in code.
 
 import std/[assertions, os, strutils]
 
@@ -55,6 +56,19 @@ proc sliceProc(source, signature, closer: string): string =
   doAssert closerAt >= 0, "Missing " & closer & " after " & signature
   source[fromBody ..< closerAt]
 
+proc findLine(text, line: string, start: int): int =
+  ## Offset of the first line at or after `start` whose text, without indentation, is `line`.
+  var pos = start
+  while pos < text.len:
+    let stop = text.find('\n', pos)
+    let lineEnd = if stop < 0: text.len else: stop
+    if text[pos ..< lineEnd].strip == line:
+      return pos
+    if stop < 0:
+      break
+    pos = stop + 1
+  -1
+
 let code = withoutComments(raw)
 
 block absolutePath:
@@ -73,8 +87,13 @@ block absolutePath:
 
 block initBeforeCall:
   let run = sliceProc(code, "Public Sub RunExample()", "End Sub")
-  let initAt = run.find("\n    NimBridge.nimvbaInit\n")
+  let bindAt = run.find("Excel could not bind to")
+  doAssert bindAt >= 0, "RunExample has no bind check before nimvbaInit"
+  let initAt = findLine(run, "NimBridge.nimvbaInit", bindAt)
   doAssert initAt >= 0, "nimvbaInit is not called on every run"
+  for line in run[bindAt ..< initAt].splitLines:
+    doAssert not line.strip.startsWith("If "),
+      "an If block opens between the bind check and nimvbaInit"
   doAssert run.find("NimBridge.nimAdd(", initAt) >= 0,
     "nimvbaInit is not before the first exported call"
 
