@@ -460,6 +460,8 @@ block the_demo_is_one_text_and_calls_what_exists:
   # usage module's `End Sub`, with an `If` left open, with `On Error GoTo 0` gone from the
   # module doc, with another error line in a README, with `addInt` for `addInts`, with
   # one argument to `addInts` and with `isIt` only declared (no call of it).
+  # `Evaluate` is VBA's own. Leaving it out of `vbaWords` failed with
+  # "Demo uses Evaluate, which MyLib.bas does not declare".
   let root = currentSourcePath().parentDir.parentDir
   let usage = readFile(root / "examples" / "mylib" / "MyLib_Usage.bas")
   let demo = demoOf(usage)
@@ -472,7 +474,7 @@ block the_demo_is_one_text_and_calls_what_exists:
     doAssert "Error 20003: greet: name is empty" in text, file & ": the error line is not shown"
   # Every name that is not VBA's own is a Public procedure of the generated module.
   const vbaWords = ["Sub", "Demo", "End", "Dim", "v", "As", "Variant", "Range", "Debug",
-    "ChrW", "On", "Error", "Resume", "Next", "GoTo", "Err"]
+    "ChrW", "On", "Error", "Resume", "Next", "GoTo", "Err", "Evaluate"]
   let procs = publicProcs(readFile(goldenDir / "MyLib.bas"))
   var names: seq[string]
   for p in procs:
