@@ -25,6 +25,7 @@ type
     ekPrefix         ## one text cell starting with `text`; the detail is that text
     ekFirstCall      ## the value or error of the swap's first call; never a FAIL
     ekSeconds        ## the marked seconds of `TimedCalls` calls; never a FAIL
+    ekUnknownNames   ## the count, the total and the names Excel does not know; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
     bfPlain       ## `bigValue(r, c)`
@@ -57,6 +58,7 @@ const
   BigRows* = 200_000              ## Rows of the large table the timing rows use.
   BigColumns* = 96                ## Columns of the large table the timing rows use.
   TimedCalls = 100_000            ## Calls the timing rows of one function make.
+  CellChars = 32_767              ## Characters one Excel cell holds.
   valueErrorCode = 0x800A07DF'i32 # #VALUE!
   numErrorCode = 0x800A07F4'i32   # #NUM!
 
@@ -122,6 +124,30 @@ const
     @[errorCell(valueErrorCode)], @[errorCell(valueErrorCode)],
     @[errorCell(valueErrorCode)], @[errorCell(valueErrorCode)],
     @[errorCell(valueErrorCode)], @[errorCell(valueErrorCode)]]
+
+  unknownNamesRow = @[
+    "v = Accept.excelNames()",
+    "unknownCount = 0",
+    "unknownNames = \"\"",
+    # Excel refuses most of these formulas for want of arguments, which is an error here
+      # and means it knows the name. The cell is cleared first and `res` is set before the
+      # read, so a refused name cannot show the one before it, and the `If` cannot raise.
+    "On Error Resume Next",
+    "For k = LBound(v) To UBound(v)",
+    "work.Range(\"Z1\").ClearContents",
+    "res = \"\"",
+    "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
+    "res = CStr(work.Range(\"Z1\").Value2)",
+    "If res = \"Error 2029\" Then",
+    "unknownCount = unknownCount + 1",
+    "unknownNames = unknownNames & \" \" & v(k)",
+    "End If",
+    "Next",
+    "On Error GoTo Failed",
+    "work.Range(\"Z1\").ClearContents",
+    "got = Array(unknownCount, UBound(v) - LBound(v) + 1, unknownNames)"]
+    ## Writes `=name()` for every name of the library's list into a scratch cell; Excel
+    ## shows `#NAME?` for one it does not know.
 
   kitTexts* = [
     " 2.5 ", "1e0001", "12345678901234567890", "-1.5", ".5", "007", "1E+2",
@@ -225,6 +251,7 @@ const
     # row, whose save writes their results to disk.
     timedCalls("j-time-vba", "Accept.addLongs"),
     timedCalls("j-time-formula", "MyLib.addInts"),
+    Row(id: "j-names", vba: unknownNamesRow, expect: Expect(kind: ekUnknownNames)),
     Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
       "MyLib_Put work.Range(\"W1\"), Accept.specials()",
       "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -505,6 +532,23 @@ func secondsVerdict(got: seq[seq[Cell]]; markSeconds: float64): Verdict =
     if caught.len > 0: caught
     else: formatFloat(seconds(markSeconds), ffDecimal, 3) & " s for " & $TimedCalls & " calls")
 
+func namesVerdict(got: seq[seq[Cell]]): Verdict =
+  # got: the count of unknown names, the count of all names and the unknown ones, each
+  # behind a space.
+  var detail = errorText(got)
+  if detail.len == 0:
+    if got.len == 1 and got[0].len == 3 and got[0][0].kind == ckNumber and
+        got[0][1].kind == ckNumber:
+      detail = show(got[0][0]) & " of " & show(got[0][1]) & " names unknown to Excel"
+      if got[0][0].number > 0:
+        detail.add ": " & cellText(got[0][2]).strip
+    else:
+      detail = "got " & show(got) & ", want the unknown names"
+  if detail.len > CellChars:
+    detail.setLen(CellChars - 3)
+    detail.add "..."
+  Verdict(status: "fact", detail: detail)
+
 func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
   let want = "text starting with \"" & prefix & "\""
   if got.len == 1 and got[0].len == 1 and got[0][0].kind == ckString and
@@ -566,6 +610,8 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
     result = firstCallVerdict(got)
   of ekSeconds:
     result = secondsVerdict(got, markSeconds)
+  of ekUnknownNames:
+    result = namesVerdict(got)
   if e.timed:
     let s = seconds(markSeconds)
     if e.limit > 0 and s > e.limit and result.status == "ok":

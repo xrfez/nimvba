@@ -9,7 +9,7 @@
 ## failed `sameCells`; with `specials` returning zeros, `makers` failed `sameCells`.
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
-import nimvba/cell
+import nimvba/[cell, excelnames]
 import formhelp
 import ../../examples/acceptance/kit
 import ../../examples/acceptance/rows
@@ -341,6 +341,12 @@ block makers:
   var texts: seq[seq[Cell]]
   for s in kitTexts: texts.add @[stringCell(s)]
   doAssert sameCells(cellsOf(r), texts)
+  clear(r)
+  doAssert load[NoArg](accept, "excelNames")(addr r) == 0
+  doAssert dims(r) == @[453]
+  for line in cellsOf(r):
+    for name in line:
+      doAssert name.kind == ckString and isExcelFunction(name.text), $name.kind
   clear(r)
   doAssert load[NoArg](accept, "specials")(addr r) == 0
   doAssert dims(r) == @[1, 3]

@@ -12,9 +12,11 @@ Private bigSheet As Worksheet
 Private bigData As Variant
 Private mark As Double
 Private k As Long
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-twice|c-r|c-c|c-rc|d-list|d-cell|d-double|d-long|d-long-kept|d-same|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap"
-Private Const RowCount As Long = 49
-Private Const FirstRisky As Long = 40
+Private unknownCount As Long
+Private unknownNames As String
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-twice|c-r|c-c|c-rc|d-list|d-cell|d-double|d-long|d-long-kept|d-same|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap"
+Private Const RowCount As Long = 50
+Private Const FirstRisky As Long = 41
 
 Public Sub RunAcceptance()
     If ThisWorkbook.Path = "" Then
@@ -181,48 +183,66 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             mark = Timer - mark
             got = v
         Case 40
+            v = Accept.excelNames()
+            unknownCount = 0
+            unknownNames = ""
+            On Error Resume Next
+            For k = LBound(v) To UBound(v)
+            work.Range("Z1").ClearContents
+            res = ""
+            work.Range("Z1").Formula2 = "=" & v(k) & "()"
+            res = CStr(work.Range("Z1").Value2)
+            If res = "Error 2029" Then
+            unknownCount = unknownCount + 1
+            unknownNames = unknownNames & " " & v(k)
+            End If
+            Next
+            On Error GoTo Failed
+            work.Range("Z1").ClearContents
+            got = Array(unknownCount, UBound(v) - LBound(v) + 1, unknownNames)
+        Case 41
             MyLib_Put work.Range("W1"), Accept.specials()
             work.Range("W2").Formula2 = "=specials()"
             got = work.Range("W1:Y2").Value2
-        Case 41
+        Case 42
             Set bigBook = Workbooks.Add
             Set bigSheet = bigBook.Worksheets(1)
             bigData = Accept.big(200000, 96)
             got = Array(UBound(bigData, 1), UBound(bigData, 2))
-        Case 42
+        Case 43
             mark = Timer
             MyLib_Put bigSheet.Range("A1"), bigData
             mark = Timer - mark
             bigData = Empty
             got = Array(bigSheet.Range("A1").Value2, bigSheet.Range("CR200000").Value2, bigSheet.Range("A200001").Value2)
-        Case 43
+        Case 44
             mark = Timer
             v = bigSheet.Range("A1:CR200000").Value2
             mark = Timer - mark
             got = Accept.digest("z-read", v)
-        Case 44
+        Case 45
             mark = Timer
             res = MyLib.scaleBy(v, 3)
             mark = Timer - mark
             got = Accept.digest("z-return", res)
-        Case 45
+        Case 46
             mark = Timer
             res = MyLib.twice(v)
             mark = Timer - mark
             got = Accept.digest("z-twice", res)
-        Case 46
+        Case 47
             mark = Timer
             MyLib.normalizeRows v
             mark = Timer - mark
             got = Accept.digest("z-writeback", v)
-        Case 47
+        Case 48
             bigBook.Close False
             Set bigSheet = Nothing
             Set bigBook = Nothing
             v = Empty
             res = Empty
             got = "closed"
-        Case 48
+        Case 49
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
             v = Empty
@@ -231,7 +251,7 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             got = Array(Err.Number, Err.Source, Err.Description, v)
             Err.Clear
             On Error GoTo Failed
-        Case 49
+        Case 50
             got = Accept.version()
     End Select
     Exit Sub

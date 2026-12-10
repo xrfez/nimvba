@@ -5,6 +5,8 @@
 ## what `version` returns. `-d:acceptCommit=<commit>` names the kit's commit in `kit`.
 import std/os
 import nimvba
+# `{.all.}`: the list is private to the module, and the kit checks the list itself.
+from nimvba/excelnames {.all.} import excelFunctionNames
 import rows
 
 const acceptCommit {.strdefine.} = "unknown"
@@ -109,6 +111,10 @@ proc acceptTwice*(x: float64): float64 {.vbaMap.} =
   ## a plain decimal too large for a double, is `#VALUE!` in that cell, and a result that is
   ## not finite is `#NUM!`.
   x * 2
+
+proc excelNames*(): seq[string] {.vbaExport.} =
+  ## The library's list of the names of Excel's worksheet functions.
+  @excelFunctionNames
 
 proc texts*(): seq[seq[Cell]] {.vbaExport.} =
   ## The fourteen texts of the f-text row, one column, written as values into S1:S14.

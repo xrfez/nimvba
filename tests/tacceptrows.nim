@@ -165,6 +165,8 @@ let
       says: "ERROR 13 VBAProject: Type mismatch"),
     Plant(id: "j-time-formula", fact: true, good: @[@[n(100001)]], bad: failed,
       says: "ERROR 13 VBAProject: Type mismatch"),
+    Plant(id: "j-names", fact: true, good: @[@[n(0), n(453), t""]], bad: failed,
+      says: "ERROR 13 VBAProject: Type mismatch"),
     Plant(id: "z-special", good: specialCells,
       bad: specialCells.changed(1, 1, n(0)), says: "row 1, column 1: got 0, want #NUM!"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
@@ -245,6 +247,33 @@ block timing_rows:
   # The VBA-only function and the formula one differ only in the pragma.
   let accept = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/accept.nim")
   doAssert "proc addLongs*(a, b: int32): int32 {.vbaExport.} =" in accept
+
+block unknown_names_row:
+  # The row reports the names Excel does not know, with an exact count, cut to what a cell
+  # holds, and never fails the run. With the cut removed (rows.nim), the length check fails;
+  # with `ekUnknownNames` judged `ok`, the status check does.
+  let some = verdict("j-names", @[@[n(2), n(453), t" abs log"]], folder, 0, 0)
+  doAssert some.status == "fact" and some.detail == "2 of 453 names unknown to Excel: abs log",
+    some.status & " " & some.detail
+  doAssert verdict("j-names", @[@[n(0), n(453), t""]], folder, 0, 0).detail ==
+    "0 of 453 names unknown to Excel"
+  let long = verdict("j-names", @[@[n(9000), n(9000), t(repeat(" abc", 9000))]], folder, 0, 0)
+  doAssert long.status == "fact" and long.detail.len == 32_767 and
+    long.detail.startsWith("9000 of 9000 names unknown to Excel: abc abc") and
+    long.detail.endsWith("..."), $long.detail.len
+  let odd = verdict("j-names", @[@[n(1)]], folder, 0, 0)
+  doAssert odd.status == "fact" and odd.detail == "got 1, want the unknown names", odd.detail
+  # An error of the assignment, a value and another error all leave the name known: only
+  # `#NAME?`, which `CStr` gives as "Error 2029", counts. Without the clear or the reset of
+  # `res` (rows.nim) a refused formula would leave the name before it to be counted again.
+  for row in kitRows:
+    if row.id == "j-names":
+      doAssert row.kind == rkCheck and row.budget == 0
+      let at = row.vba.find("work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"")
+      doAssert at > 2 and row.vba[at - 2 .. at - 1] ==
+        @["work.Range(\"Z1\").ClearContents", "res = \"\""], row.vba.join("; ")
+      doAssert row.vba[at + 2] == "If res = \"Error 2029\" Then", row.vba.join("; ")
+      doAssert row.vba[^2] == "work.Range(\"Z1\").ClearContents", row.vba.join("; ")
 
 block used_folder:
   # A second run in a folder used before loads the `next` build (the unload
@@ -369,7 +398,7 @@ block order_and_budgets:
   doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
     "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 49 and kitRows[39].id == "z-special" and kitRows[40].id == "z-make"
+  doAssert kitRows.len == 50 and kitRows[40].id == "z-special" and kitRows[41].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -383,7 +412,7 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[39]
+  let row = kitRows[40]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -392,7 +421,14 @@ block specials_are_judged:
 const trapped = ["On Error Resume Next", "v = Accept.version()",
   "got = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
   "On Error GoTo Failed"]
-  ## The only lines of a row that may trap an error: the swap's first call.
+  ## The lines of the swap's first call, one of the two places a row may trap an error.
+
+const nameTrap = ["For k = LBound(v) To UBound(v)", "work.Range(\"Z1\").ClearContents",
+    "res = \"\"", "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
+    "res = CStr(work.Range(\"Z1\").Value2)", "If res = \"Error 2029\" Then",
+    "unknownCount = unknownCount + 1", "unknownNames = unknownNames & \" \" & v(k)",
+    "End If", "Next"]
+  ## The other place: the loop of the names row, between the two error statements.
 
 block swap_is_called_twice:
   # The row z-swap-first swaps the DLL and makes the first call trapped; its outcome is a
@@ -422,8 +458,9 @@ const
   libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
   builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
-    "FileCopy", "To", "Err", "For", "Next"]
-  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark", "k"]
+    "FileCopy", "To", "Err", "For", "Next", "If", "Then", "End", "LBound", "CStr"]
+  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark", "k",
+    "unknownCount", "unknownNames"]
   forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
 
 func stripStrings(line: string): string =
@@ -458,6 +495,9 @@ func formOf(line: string): string =
   if s.startsWith("ReDim "): return "redim"
   if s.startsWith("For ") and " = " in s and " To " in s: return "for"
   if s == "Next": return "next"
+  if s.startsWith("If ") and s.endsWith(" Then"): return "if"
+  if s == "End If": return "endif"
+  if s.endsWith(".ClearContents"): return "clear"
   if s.startsWith("MyLib_Put "): return "put"
   if s == "bigBook.Close False": return "close"
   if s.startsWith("Set ") and " = " in s: return "set"
@@ -553,11 +593,20 @@ func basProblems(text: string): seq[string] =
     else: cont = 0
 
 func untrapped(lines: seq[string]): seq[string] =
-  ## `lines` without the three error statements of the one allowed trap, `trapped`.
-  result = lines
-  let at = lines.find(trapped[0])
-  if at >= 0 and at + trapped.len <= lines.len and lines[at ..< at + trapped.len] == trapped:
-    result = lines[0 ..< at] & @[lines[at + 1], lines[at + 2]] & lines[at + trapped.len .. ^1]
+  ## `lines` without the error statements of the two allowed traps, `trapped` and the one
+  ## around `nameTrap`.
+  let names = @["On Error Resume Next"] & @nameTrap & @["On Error GoTo Failed"]
+  var i = 0
+  while i < lines.len:
+    if i + trapped.len <= lines.len and lines[i ..< i + trapped.len] == trapped:
+      result.add [lines[i + 1], lines[i + 2]]
+      i += trapped.len
+    elif i + names.len <= lines.len and lines[i ..< i + names.len] == names:
+      result.add nameTrap
+      i += names.len
+    else:
+      result.add lines[i]
+      inc i
 
 func swapOrderProblem(text: string): string =
   ## Why the first call's outcome could be lost to a hang or crash in the second call, or
@@ -607,7 +656,7 @@ func structureProblems(text: string): seq[string] =
       result.add "not an allowed statement: " & line
     let bare = stripStrings(line)
     for word in forbidden:
-      if hasWord(bare, word): result.add "forbidden " & word & " in " & line
+      if hasWord(bare, word) and bare != "End If": result.add "forbidden " & word & " in " & line
   let decls = declarations(text)
   var used: seq[string]
   for line in body:
