@@ -55,6 +55,7 @@ type Plant = object
   bad: seq[seq[Cell]]  ## judged `FAIL`
   says: string         ## the start of the detail `bad` gets
   mark: float64        ## the marked seconds `bad` is judged with
+  fact: bool           ## a fact row: `good` and `bad` both report `fact`, never `FAIL`
 
 let
   times2 = table(10, 4, proc (r, c: int): float64 = float64(2 * (10 * r + c)))
@@ -153,6 +154,8 @@ let
       bad: @[@[t"ERROR 20003 Stale: ping: 1"]], says: "got \"ERROR 20003 Stale: ping: 1\""),
     Plant(id: "i-still", good: @[@[n(3)]], bad: @[@[t(missing.replace("Gone", "MyLib"))]],
       says: "ERROR 20001 MyLib: MyLib.dll was not found"),
+    Plant(id: "z-special", fact: true, good: @[@[n(NaN), n(Inf), n(NegInf)]],
+      bad: @[@[t(excel1004)]], says: "ERROR 1004"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
       says: "row 1, column 1: got 199999, want 200000"),
     Plant(id: "z-put", good: @[@[n(101), n(20_000_096), e()]],
@@ -177,9 +180,13 @@ block planted_good_and_bad:
   for p in plants:
     ids.add p.id
     let good = verdict(p.id, p.good, folder, 1.0, 1.0)
-    doAssert good.status == "ok", p.id & " good: " & good.status & " " & good.detail
     let bad = verdict(p.id, p.bad, folder, 1.0, p.mark)
-    doAssert bad.status == "FAIL", p.id & " bad: " & bad.status & " " & bad.detail
+    if p.fact:
+      doAssert good.status == "fact", p.id & " good: " & good.status & " " & good.detail
+      doAssert bad.status == "fact", p.id & " bad: " & bad.status & " " & bad.detail
+    else:
+      doAssert good.status == "ok", p.id & " good: " & good.status & " " & good.detail
+      doAssert bad.status == "FAIL", p.id & " bad: " & bad.status & " " & bad.detail
     doAssert bad.detail.startsWith(p.says), p.id & " bad says: " & bad.detail
   for row in kitRows:
     doAssert row.id in ids, "no planted got for " & row.id
@@ -204,7 +211,13 @@ block details:
   doAssert differs.status == "ok" and differs.detail.startsWith("Excel T differs: row 3:"),
     differs.detail
   doAssert verdict("g-special", @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
-    @[n(1e308), err(numCode), e()]], folder, 0, 0).detail.startsWith("W1:Y1:")
+    @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
+  # Review item 3: the fact row never fails, whatever it got; the planted `got` shapes are
+  # an error, a table of no rows, and one cell.
+  doAssert verdict("z-special", @[], folder, 2, 0).status == "fact"
+  doAssert verdict("z-special", @[@[n(1.0)]], folder, 2, 0).status == "fact"
+  let held = verdict("z-special", @[@[n(NaN), n(Inf), n(NegInf)]], folder, 2, 0)
+  doAssert held.detail == "W1:Y1: nan, inf, -inf; row 2.00 s", held.detail
   doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
     "ok, nimvba 0.2.0"
 
@@ -314,7 +327,25 @@ block order_and_budgets:
   doAssert risky, "no risky row"
   doAssert kitRows[^1].id == "z-swap", "z-swap is not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 46 and kitRows[38].id == "z-make"
+  doAssert kitRows.len == 47 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
+
+block specials_are_a_fact:
+  # Review item 3: the judged row only reads X3 (`#NUM!`); the writing of NaN and infinities
+  # is the fact row z-special, a risky row before z-make, so it is saved before it runs.
+  # Putting `Accept.specials()` back into g-special (rows.nim) fails the first check; with
+  # z-special's `fact` status made `FAIL`, the planted check fails.
+  var judged, fact: Row
+  var factAt, makeAt = -1
+  for i, row in kitRows:
+    if row.id == "g-special": judged = row
+    if row.id == "z-special":
+      fact = row
+      factAt = i
+    if row.id == "z-make": makeAt = i
+  doAssert not ("specials" in judged.vba.join("; ")), judged.vba.join("; ")
+  doAssert fact.kind == rkRisky and fact.budget > 0 and fact.expect.kind == ekFact
+  doAssert factAt >= 0 and factAt < makeAt, "z-special is not before z-make"
+  doAssert "MyLib_Put work.Range(\"W1\"), Accept.specials()" in fact.vba, fact.vba.join("; ")
 
 # ---------------------------------------------------------------------------
 # The rendered runner
