@@ -37,7 +37,7 @@ proc setText(res: ptr VARIANT; text: string) =
 
 proc echoCell(value, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Returns its argument: a copy of the Variant.
-  startNim()
+  discard startNim()
   int32(VariantCopy(res, value))
 
 proc cellText(v: ptr VARIANT): string =
@@ -58,7 +58,7 @@ proc addElement(text: var string; a: ptr SAFEARRAY; indices: openArray[LONG]) =
 proc describe(value, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## The shape and the elements of its argument as text, read by index: row by row for a
   ## table, so a transposed table shows.
-  startNim()
+  discard startNim()
   var text = ""
   if (value[].vt and VT_ARRAY) == 0:
     text = cellText(value)
@@ -83,7 +83,7 @@ proc describe(value, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
 
 proc doubleTable(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## A 2 x 3 `Double()` array from (1, 1): row * 10 + column.
-  startNim()
+  discard startNim()
   var bounds = [SAFEARRAYBOUND(cElements: 2, lLbound: 1), SAFEARRAYBOUND(cElements: 3,
       lLbound: 1)]
   let a = SafeArrayCreate(VT_R8, 2, addr bounds[0])
@@ -103,26 +103,26 @@ proc boom(): int32 {.exportc, dynlib, stdcall.} =
 
 proc raised(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Raises a C++-style SEH exception from kernelbase, outside the DLL's own code.
-  startNim()
+  discard startNim()
   RaiseException(0xE06D7363'i32, 0, 0, nil)
   0
 
 proc oleCrash(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Status 0 with a bad BSTR: the checker's own read of the result faults inside oleaut32.
-  startNim()
+  discard startNim()
   res[].bstrVal = cast[BSTR](0x10)
   res[].vt = VT_BSTR
   0
 
 proc quitPrinting(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Calls `quit(4)` after adding an exit proc that prints.
-  startNim()
+  discard startNim()
   addExitProc(proc () = echo "exit proc ran")
   quit(4)
 
 proc prints(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Prints on standard output, then returns 42.
-  startNim()
+  discard startNim()
   echo "noise from stub"
   res[].lVal = 42
   res[].vt = VT_I4
@@ -131,7 +131,7 @@ proc prints(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
 proc spawns(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Starts a suspended cmd.exe that inherits every inheritable handle of this process and
   ## leaves it running, as Wine's debugger does after a crash; returns its process id.
-  startNim()
+  discard startNim()
   var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))
   var pi: PROCESS_INFORMATION
   let cmd = newWideCString("cmd.exe")
@@ -147,20 +147,20 @@ proc spawns(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
 
 proc hang(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Never returns.
-  startNim()
+  discard startNim()
   while true:
     Sleep(50)
 
 proc about(res: ptr VARIANT): int32 {.exportc: "nimvba_about", dynlib, stdcall.} =
   ## A support symbol of the library: the generated module declares it, the manifest does
   ## not list it.
-  startNim()
+  discard startNim()
   setText(res, "CheckLib")
   0
 
 proc negate(values, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Write-back: replaces a number with its negation.
-  startNim()
+  discard startNim()
   if values[].vt != VT_R8:
     setText(res, "negate: values is not a number")
     return 1
