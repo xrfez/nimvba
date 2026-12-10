@@ -6,6 +6,9 @@
 ## outside `read` (a hand-made view left locked) fails `lock count`; not putting the
 ## parameter's name in front of marshal.nim's message fails `bad cells` with
 ## "sumTable: row 2, column 3 holds text, expected a number".
+## Before results were written, `grow` and the other result procs were refused ("result has
+## type seq[seq[Cell]]: not supported yet"); writing a failed result as an argument error
+## (status 1) fails `result_failures`.
 import std/[assertions, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/cell
@@ -189,3 +192,67 @@ block scalars_beside_a_list:
   clear(v)
   # A null pointer where a list is expected is an argument error.
   expectFail(mixed(3, nil, nil, addr r), r, 1, "mixed: b: missing worksheet value")
+
+type
+  NoArg = proc (r: Out): Status {.stdcall.}
+  IntArg = proc (a: int32; r: Out): Status {.stdcall.}
+
+block results:
+  # D5: a result of its own shape, built without any input.
+  let grow = load[IntArg](f, "grow")
+  doAssert grow(3, addr r) == 0
+  doAssert r.vt == (VT_ARRAY or VT_VARIANT) and dims(r) == @[3, 3], $dims(r)
+  doAssert sameCells(cellsOf(r), @[
+    @[stringCell("row"), numberCell(1), emptyCell()],
+    @[stringCell("row"), numberCell(2), emptyCell()],
+    @[stringCell("row"), numberCell(3), emptyCell()]])
+  clear(r)
+  # Numbers come back as a Double() array.
+  doAssert load[NoArg](f, "numbersOut")(addr r) == 0
+  doAssert r.vt == (VT_ARRAY or VT_R8) and dims(r) == @[2, 2]
+  doAssert sameCells(cellsOf(r), @[@[numberCell(1.5), numberCell(2)],
+    @[numberCell(3), numberCell(-4)]])
+  clear(r)
+  doAssert load[NoArg](f, "noRows")(addr r) == 0
+  doAssert r.vt == (VT_ARRAY or VT_R8) and dims(r) == @[0, 0], $dims(r)
+  clear(r)
+  doAssert load[NoArg](f, "listOut")(addr r) == 0
+  doAssert r.vt == (VT_ARRAY or VT_R8) and dims(r) == @[3]
+  doAssert sameCells(cellsOf(r), @[@[numberCell(1), numberCell(2), numberCell(3)]])
+  clear(r)
+  doAssert load[NoArg](f, "textsOut")(addr r) == 0
+  doAssert r.vt == (VT_ARRAY or VT_VARIANT) and dims(r) == @[3]
+  doAssert sameCells(cellsOf(r), @[@[stringCell("a"), stringCell("Jörg"), stringCell("")]])
+  clear(r)
+  doAssert load[NoArg](f, "flagsOut")(addr r) == 0
+  doAssert sameCells(cellsOf(r), @[@[booleanCell(true)], @[booleanCell(false)]])
+  clear(r)
+  doAssert load[NoArg](f, "idsOut")(addr r) == 0
+  doAssert sameCells(cellsOf(r), @[@[numberCell(5), numberCell(-6)]])
+  clear(r)
+  let cellOut = load[IntArg](f, "cellOut")
+  doAssert cellOut(0, addr r) == 0
+  doAssert r.vt == VT_ERROR and r.scode == -2146826281'i32
+  clear(r)
+  doAssert cellOut(2, addr r) == 0
+  doAssert textOf(r) == "cell 2"
+  clear(r)
+  # A table in, the same table out: every kind of cell, exact.
+  let echoTable = load[One](f, "echoTable")
+  let cells = @[@[stringCell("a\0b"), errorCell(-2146826265'i32)],
+    @[booleanCell(true), numberCell(-0.5)], @[emptyCell(), stringCell("")]]
+  var v = grid(cells)
+  keeps(v, "a table echoed"):
+    doAssert echoTable(addr v, addr r) == 0
+  doAssert sameCells(cellsOf(r), cells)
+  clear(r)
+  clear(v)
+
+block result_failures:
+  # A failure while writing is status 2, and `result` holds only the message.
+  expectFail(load[NoArg](f, "ragged")(addr r), r, 2, "ragged: row 2 has 1 columns, expected 2")
+  expectFail(load[NoArg](f, "inexact")(addr r), r, 2,
+    "inexact: row 1, column 2 holds an integer a double cannot store exactly")
+  expectFail(load[NoArg](f, "badTexts")(addr r), r, 2,
+    "badTexts: row 1, column 2 holds text that is not valid UTF-8")
+  doAssert r.vt == VT_EMPTY

@@ -142,8 +142,8 @@ Variant.
 
 A `{.vbaExport.}` proc takes and returns only these types (or returns nothing). An alias or a
 `distinct` type of one of them crosses as its base: `type Num = int32` is a `Long`.
-A parameter may also be a `Cell` (one worksheet value), a list `seq[T]` or a table
-`seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
+A parameter or the result may also be a `Cell` (one worksheet value), a list `seq[T]` or a
+table `seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
 [Lists, tables and cells](#lists-tables-and-cells).
 
 | Nim type | VBA type | In the declaration | In the result Variant |
@@ -160,8 +160,8 @@ A parameter may also be a `Cell` (one worksheet value), a list `seq[T]` or a tab
 Any other type is a compile error at the proc's line that names the parameter (or
 "result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
 `ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
-`Natural`, `sink` parameters, a `seq` of three levels and generic procs. A list, table or
-`Cell` result, `var` parameters and default values are refused as "not supported yet".
+`Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` parameters
+and default values are refused as "not supported yet".
 
 ### Lists, tables and cells
 
@@ -174,6 +174,14 @@ array. A number element is strict: Empty, text, a Boolean or an error cell is re
 and currency count as numbers. A value that cannot be read fails the call (status 1) with
 `<proc>: <parameter>: row R, column C holds <kind>, expected <what>`, for example
 `sumTable: values: row 2, column 3 holds text, expected a number`.
+
+A list, table or `Cell` result needs no input of its shape: the proc builds it as it goes
+and its size is whatever it returns. A list comes back as a one-dimensional 1-based
+array (one row), a table as a two-dimensional one; numbers as a `Double()` array,
+everything else as an array of Variants; zero rows as an array of zero rows. A table whose
+rows differ in length, an `int64` or `int` a double cannot hold exactly (beyond 2^53) and
+text that is not valid UTF-8 fail the call (status 2) with a message naming the row, or
+the row and column.
 
 ---
 

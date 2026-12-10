@@ -3,8 +3,8 @@
 ## Write an ordinary Nim proc and mark it `{.vbaExport.}`. The macro checks its signature
 ## against the closed list of `nimvba/types` (`ExportTypes`): every parameter and the result
 ## must resolve to `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`, `float`,
-## `bool` or `string`, or the proc has no result. A parameter may also be a `Cell`, a list
-## `seq[T]` or a table `seq[seq[T]]` of those types or of `Cell`. An alias or a `distinct`
+## `bool` or `string`, or the proc has no result. A parameter or the result may also be a
+## `Cell`, a list `seq[T]` or a table `seq[seq[T]]` of those types or of `Cell`. An alias or a `distinct`
 ## type of one of these resolves to its base. Anything else is a compile error at the proc's
 ## line that names the parameter (or "result"), its type and the supported list.
 
@@ -161,8 +161,6 @@ proc parseSignature(procDef: NimNode): Signature =
     let c = crossing(ret)
     if c.isNone:
       refuse(procDef, "result", ret.repr, "")
-    if c.get.shape in {vsList, vsTable, vsCell}:
-      refuse(procDef, "result", ret.repr, ": not supported yet")
     result.hasResult = true
     result.resultType = ret
     result.resultKind = c.get.kind
@@ -208,6 +206,19 @@ when defined(windows):
     result = newSeqOfCap[seq[D]](s.len)
     for row in s:
       result.add retypeList[D, S](row)
+
+  proc fromProc(value, t: NimNode; kind: ExportType; shape: ValueShape;
+      retype: bool): NimNode =
+    ## `value`, of the proc's type `t`, converted to the base type marshal.nim writes.
+    if not retype:
+      return value
+    let base = elementNode(kind)
+    case shape
+    of vsList:
+      newCall(nnkBracketExpr.newTree(bindSym"retypeList", base, elementOf(t, vsList)), value)
+    of vsTable:
+      newCall(nnkBracketExpr.newTree(bindSym"retypeTable", base, elementOf(t, vsTable)), value)
+    else: newCall(base, value)
 
   proc toProc(value: NimNode; p: Param): NimNode =
     ## `value`, of the base type, converted to the type the proc takes.
@@ -304,14 +315,18 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
         else:
           call.add newCall(p.typeNode, raw)
     formals.add newIdentDefs(output, nnkPtrTy.newTree(bindSym"VARIANT"))
-    var value = call
-    if sig.resultRetype:
-      value = newCall(elementNode(sig.resultKind), call)
-    elif sig.hasResult and sig.resultKind == etInt:
-      value = newCall(bindSym"int64", call)
-    let run =
-      if sig.hasResult: newCall(bindSym"putResult", output, value)
-      else: call
+    var run = call
+    if sig.hasResult and sig.resultShape in {vsList, vsTable, vsCell}:
+      let base = baseNode(sig.resultKind, sig.resultShape)
+      run = newCall(nnkBracketExpr.newTree(bindSym"write", base), output,
+        fromProc(call, sig.resultType, sig.resultKind, sig.resultShape, sig.resultRetype))
+    elif sig.hasResult:
+      var value = call
+      if sig.resultRetype:
+        value = newCall(elementNode(sig.resultKind), call)
+      elif sig.resultKind == etInt:
+        value = newCall(bindSym"int64", call)
+      run = newCall(bindSym"putResult", output, value)
     let body = quote do:
       let started = startNim()
       if `output` == nil:
@@ -349,8 +364,9 @@ macro vbaExport*(procDef: typed): untyped =
   ## caller's Variant, read through `nimvba/marshal`'s `read` and never changed. The stub
   ## returns 0 with the value in `result`, 1 when an argument cannot be read (text that is not
   ## valid UTF-16; a cell, named `<parameter>: row R, column C`, that does not fit the element
-  ## type), 2 when the proc raises a
-  ## `CatchableError` (or returns text that is not valid UTF-8) and 3 when it raises a Defect
+  ## type), 2 when the proc raises a `CatchableError` or its result cannot be written (text
+  ## that is not valid UTF-8; for a list, table or `Cell`, marshal.nim's `write`: a ragged
+  ## table, an inexact `int64`), and 3 when it raises a Defect
   ## (an overflow, an index out of bounds, a failed assert); on failure `result` holds the
   ## text `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no
   ## start-up call is needed. Built with `--noMain`, a call that the starting thread itself

@@ -57,3 +57,21 @@ proc tables(a: seq[seq[int16]]; b: seq[seq[int32]]; c: seq[seq[int64]]; d: seq[s
 
 proc mixed(a: int32; b: seq[float64]; c: string): string {.vbaExport.} =
   $a & " " & $b & " " & c
+
+proc grow(a: int32): seq[seq[Cell]] {.vbaExport.} =
+  for i in 1 .. a:
+    result.add @[stringCell("row"), numberCell(float64(i)), emptyCell()]
+
+proc numbersOut(): seq[seq[float64]] {.vbaExport.} = @[@[1.5, 2.0], @[3.0, -4.0]]
+proc noRows(): seq[seq[float64]] {.vbaExport.} = @[]
+proc listOut(): seq[int32] {.vbaExport.} = @[1'i32, 2, 3]
+proc textsOut(): seq[string] {.vbaExport.} = @["a", "Jörg", ""]
+proc flagsOut(): seq[seq[bool]] {.vbaExport.} = @[@[true], @[false]]
+proc idsOut(): seq[Id] {.vbaExport.} = @[Id(5), Id(-6)]
+proc cellOut(a: int32): Cell {.vbaExport.} =
+  if a == 0: errorCell(-2146826281'i32) else: stringCell("cell " & $a)
+
+proc echoTable(a: seq[seq[Cell]]): seq[seq[Cell]] {.vbaExport.} = a
+proc ragged(): seq[seq[float64]] {.vbaExport.} = @[@[1.0, 2.0], @[3.0]]
+proc inexact(): seq[int64] {.vbaExport.} = @[1'i64, (1'i64 shl 53) + 1]
+proc badTexts(): seq[string] {.vbaExport.} = @["ok", "a\xffb"]

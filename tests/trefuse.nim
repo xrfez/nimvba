@@ -13,7 +13,8 @@
 ## `overflowChecks` the message of `danger.nim` names another check. Dropping the
 ## `nimPanics` test lets `panics.nim` and `nimPanics.nim` compile, dropping the quirky
 ## test lets `quirky.nim` compile.
-## A seq or Cell result omitted "not supported yet". Before lists, tables and cells were read,
+## A seq or Cell result omitted "not supported yet"; before such results were written, the
+## result procs of `forms.nim` were refused. Before lists, tables and cells were read,
 ## `forms.nim` was refused; reading the element of a `seq` without following a `distinct`
 ## refuses its `seq[Id]`, and recognising `Cell` by `ntyObject` refuses its alias `Value`.
 ## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
@@ -120,14 +121,9 @@ proc main() =
     refused("seqObject", "a", "seq[Point]", 5,
       "type Point = object\n  x: int32\nproc bad(a: seq[Point]) {.vbaExport.} = discard\n"),
     notYet("var", "a", "var int32"),
-    Case(name: "seqResult", line: 3,
-      source: "proc bad(): seq[float64] {.vbaExport.} = discard\n",
-      needle: "{.vbaExport.} bad: result has type seq[float64]: not supported yet; supported: " &
-        supported),
-    Case(name: "cellResult", line: 4,
-      source: "import nimvba/cell\nproc bad(): Cell {.vbaExport.} = discard\n",
-      needle: "{.vbaExport.} bad: result has type Cell: not supported yet; supported: " &
-        supported),
+    refused("listResult", "", "seq[uint32]"),
+    refused("threeLevelResult", "", "seq[seq[seq[Cell]]]", 4,
+      "import nimvba/cell\nproc bad(): seq[seq[seq[Cell]]] {.vbaExport.} = discard\n"),
     refused("typedesc", "a", "typedesc"),
     refused("staticInt", "a", "static[int]"),
     Case(name: "default", line: 3,
@@ -209,6 +205,12 @@ proc main() =
     forms.add "list" & $i & ": seq[" & t & "]; table" & $i & ": seq[seq[" & t & "]]"
     inc i
   forms.add "; c: Cell; v: Value; r: seq[Row]) {.vbaExport.} = discard\n"
+  i = 0
+  for t in types.split(", ") & @["Cell", "Id", "Value"]:
+    forms.add "proc list" & $i & "(): seq[" & t & "] {.vbaExport.} = discard\n"
+    forms.add "proc table" & $i & "(): seq[seq[" & t & "]] {.vbaExport.} = discard\n"
+    inc i
+  forms.add "proc one(): Cell {.vbaExport.} = discard\n"
   expectAccepted(nim, cache, dir, "forms", forms)
 
   # An alias or a distinct type of a supported type resolves to its base.
