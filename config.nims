@@ -19,8 +19,8 @@ const main = "src/nimvba.nim"
 
 proc winX64Flags(): seq[string] =
   ## Compiler flags that cross-compile for 64-bit Windows with Zig as the C compiler and
-  ## linker. The one definition: `winRelease` uses it, and the test runner reads it through
-  ## `nim winFlags` for files marked `## Under Wine`.
+  ## linker. The one definition: `winRelease` and `buildProbe` use it, and the test runner
+  ## reads it through `nim winFlags` for files marked `## Under Wine`.
   let zigcc = thisDir() / "tools" / "zigcc"
   @["--cc:clang", "--clang.exe:" & zigcc, "--clang.linkerexe:" & zigcc, "--os:windows",
     "--cpu:amd64", "--passC:-target x86_64-windows-gnu", "--passL:-target x86_64-windows-gnu"]
@@ -37,13 +37,14 @@ task winRelease, "Cross-compile the basic example as a Windows x64 DLL with Zig"
 task winFlags, "Print the Windows x64 cross-compile flags, one per line":
   for flag in winX64Flags(): echo flag
 
-proc buildProbe(dll, cpu, target: string; defines = "") =
+proc buildProbe(dll: string; defines = "") =
   ## One DLL from examples/probe/probe.nim, with a cache of its own.
   let cache = thisDir() / ".nimcache" / "probe" / dll.changeFileExt("")
-  selfExec "c" & zig & "--os:windows --cpu:" & cpu & " -d:dll " & defines &
-    " --passC:'-include tools/nimmain.h' --passC:'-target " & target & "' " &
-    "--passL:'-target " & target & "' --nimcache:" & quoteShell(cache) &
-    " -o:examples/probe/" & dll & " examples/probe/probe.nim"
+  var cmd = "c"
+  for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
+  selfExec cmd & " -d:dll " & defines & " --passC:'-include tools/nimmain.h' " &
+    "--nimcache:" & quoteShell(cache) & " -o:examples/probe/" & dll &
+    " examples/probe/probe.nim"
 
 proc buildProbes() =
   let temp = thisDir() / ".scratch" / "tmp"
@@ -53,10 +54,9 @@ proc buildProbes() =
   putEnv("TMP", temp)
   if getEnv("XDG_CACHE_HOME").len == 0:
     putEnv("XDG_CACHE_HOME", thisDir() / ".nimcache")
-  buildProbe("NimProbe.dll", "amd64", "x86_64-windows-gnu")
+  buildProbe("NimProbe.dll")
   # 4096-byte alignment puts probePing at a different RVA than NimProbe.dll.
-  buildProbe("NimProbeNext.dll", "amd64", "x86_64-windows-gnu",
-    "-d:probeNext --passC:-falign-functions=4096")
+  buildProbe("NimProbeNext.dll", "-d:probeNext --passC:-falign-functions=4096")
 
 task probeDll, "Cross-compile the two Excel probe DLLs into examples/probe/":
   buildProbes()
