@@ -355,10 +355,25 @@ Private Sub NeedsVariable(ByVal name As String, ByVal param As String)
         ": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)"
 End Sub
 Private Function IsList(ByRef value As Variant) As Boolean
-    Dim nvl_upper As Long
+    Dim nvl_upper As Long, nvl_saved As Long, nvl_context As Long
+    Dim nvl_text As String, nvl_source As String, nvl_help As String
+    nvl_saved = Err.Number
+    nvl_text = Err.Description
+    nvl_source = Err.Source
+    nvl_help = Err.HelpFile
+    nvl_context = Err.HelpContext
     On Error Resume Next
+    Err.Clear
     nvl_upper = UBound(value, 2)
     IsList = Err.Number <> 0
+    On Error GoTo 0
+    If nvl_saved <> 0 Then
+        Err.Number = nvl_saved
+        Err.Description = nvl_text
+        Err.Source = nvl_source
+        Err.HelpFile = nvl_help
+        Err.HelpContext = nvl_context
+    End If
 End Function
 ' Writes value at anchor: a scalar to that cell, a list as one row, a table as it is.
 Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)
@@ -438,11 +453,18 @@ End Function
 Public Sub MyLib_SelfCheck()
     Dim nvl_report(0 To 5) As String, nvl_failure As String, nvl_problem As String
     Dim nvl_bound As String, nvl_missing As String, nvl_about As Variant, nvl_dll As LongPtr
-    Dim nvl_bare As String
+    Dim nvl_bare As String, nvl_saved As Long, nvl_context As Long
+    Dim nvl_text As String, nvl_source As String, nvl_help As String
+    nvl_saved = Err.Number
+    nvl_text = Err.Description
+    nvl_source = Err.Source
+    nvl_help = Err.HelpFile
+    nvl_context = Err.HelpContext
     nvl_report(0) = "MyLib self-check: Excel " & Application.Version & " 64-bit" & _
         "; workbook " & ThisWorkbook.FullName
     ready = False
     On Error Resume Next
+    Err.Clear
     Bind
     If Err.Number <> 0 Then nvl_failure = Err.Description
     On Error GoTo 0
@@ -456,6 +478,7 @@ Public Sub MyLib_SelfCheck()
     Else
         nvl_report(1) = "DLL    " & nvl_file & " found, loaded"
         On Error Resume Next
+        Err.Clear
         If nvs_about(nvl_about) <> 0 Then nvl_problem = nvl_about
         If Err.Number <> 0 Then nvl_problem = Err.Description
         On Error GoTo 0
@@ -541,6 +564,13 @@ Public Sub MyLib_SelfCheck()
     End If
     Debug.Print Join(nvl_report, vbCrLf)
     MsgBox Join(nvl_report, vbCrLf), vbInformation, "MyLib self-check"
+    If nvl_saved <> 0 Then
+        Err.Number = nvl_saved
+        Err.Description = nvl_text
+        Err.Source = nvl_source
+        Err.HelpFile = nvl_help
+        Err.HelpContext = nvl_context
+    End If
 End Sub
 #Else
 Public Function addInts(ByRef a As Variant, ByRef b As Variant) As Variant

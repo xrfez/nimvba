@@ -194,6 +194,36 @@ func nvCalls(line: string): seq[string] =
 func sameName(a, b: string): bool =
   cmpIgnoreCase(a, b) == 0
 
+func errClearProblem(text: string): string =
+  ## An `Err.Number` read under `On Error Resume Next` needs an `Err.Clear` after that
+  ## `Resume Next` and before the read, so a caller's stale error is not the result.
+  var where = ""
+  var resumeNext = false
+  var cleared = false
+  for line in logicalLines(text):
+    if line.startsWith("End Sub") or line.startsWith("End Function"):
+      where = ""
+      resumeNext = false
+      continue
+    let started = procStart(line)
+    if started.len > 0 and not line.startsWith("Declare ") and " Declare " notin line:
+      where = started
+      resumeNext = false
+      cleared = false
+      continue
+    if line.startsWith("On Error Resume Next"):
+      resumeNext = true
+      cleared = false
+      continue
+    if line.startsWith("On Error"):
+      resumeNext = false
+      continue
+    if "Err.Clear" in line:
+      cleared = true
+    if resumeNext and "Err.Number" in line and not cleared:
+      return where & ": Err.Number under Resume Next without Err.Clear"
+  ""
+
 func nameProblem(text: string): string =
   ## "" when module-level names are unique, each procedure's names are unique, no local
   ## equals a module-level name or any parameter, and every `nv_<x>(` call is a Declare
@@ -295,6 +325,9 @@ func nameProblem(text: string): string =
         i = j + 1
         continue
     return "StrPtr( is not a plain variable name"
+  let stale = errClearProblem(text)
+  if stale.len > 0:
+    return stale
   ""
 
 proc assertClean(label, text: string) =

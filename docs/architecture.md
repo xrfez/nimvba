@@ -57,6 +57,9 @@ calls them.
   bound to, before and after `LoadLibraryW`, and raises 20001 when that file is not the
   workbook's DLL. The two paths are compared case-insensitively after `GetLongPathNameW`;
   a path Windows cannot expand is compared as returned. Module handles are not compared.
+  Each `On Error Resume Next` clears `Err` before the probed statement and reads only that
+  result. The caller's `Err` number, description, source, help file and help context are
+  saved first and written back after the last `On Error`, with no `Exit` after the write.
   `renderManifest` gives the JSON manifest
   of the same list. In a library build the macro writes both beside the output file, named
   after it, whole, once per export; the output folder is made with the host's shell, since
