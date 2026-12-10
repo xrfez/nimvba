@@ -159,6 +159,14 @@ A stub with several write-back parameters prepares each before the first commit,
 so a refusal of any leaves every caller variable as it was (D42). When the same VBA
 variable is passed for two write-back parameters, the last one written wins.
 
+## The checker
+`tools/nimvbacheck.nim` checks a built DLL without Excel; it is a 64-bit Windows program and
+uses only winim's raw `inc` API. `tools/nimvbacheck/pe.nim` reads the PE headers (MZ, PE
+signature, machine 0x8664, PE32+ magic, IMAGE_FILE_DLL) before any load;
+`tools/nimvbacheck/manifest.nim` reads `<Name>.json` and maps each parameter's VBA type to
+the kind of argument the stub takes. The DLL is loaded with `LoadLibraryExW` and each
+manifest symbol looked up with `GetProcAddress`.
+
 ## Build and test
 
 `config.nims` adds the library's source directory and selects ORC. `nim.cfg` contains the

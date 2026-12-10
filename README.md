@@ -278,6 +278,34 @@ repository.
 
 ---
 
+## Checking a DLL without Excel
+
+`tools/nimvbacheck.nim` is a 64-bit Windows console program that checks a built DLL
+against its manifest `<Name>.json`. Build it on Windows with
+`nim c -o:bin/nimvbacheck.exe tools/nimvbacheck.nim`, or on Linux with `nim winCheck`
+(Zig) and run it with Wine.
+
+```sh
+nimvbacheck MyLib.dll [--manifest FILE]
+```
+
+Every command prints one JSON object on standard output and exits with 0 when all is
+good, 1 when a check failed, and 2 for a usage error or a file that cannot be read.
+Each entry of `errors` has a `message` that names the file and what was expected, the
+`file`, and the `export` and `line` when they apply.
+
+`nimvbacheck MyLib.dll` reads the DLL's PE headers first: a 32-bit, non-PE or non-DLL
+file is reported in words, before any load. It then reads `MyLib.json` beside the DLL
+(or the `--manifest` file), loads the DLL and reports each export `ok`, or `missing`
+when its `symbol` does not resolve.
+
+The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
+`form` (`function`, `sub` or `map`), `doc`, `params` (each `name`, `nim`, `vba`,
+`writeBack`, `default`), `result` and `vbaSignature`. `name`, `symbol`, `form` and each
+parameter's `name`, `nim` and `vba` are required.
+
+---
+
 ## Development
 
 From a fresh checkout, use Nim 2.4.2 and Git. Sync the dependency checkout to
@@ -374,6 +402,8 @@ The tests cover:
 - `tabi`, `tforms`, `tmylib` (`tests/windows/`): the stubs of built DLLs, called under Wine
   on Linux; `tmylib` builds the example.
 - `tmarshal_read`, `tmarshal_write` (`tests/windows/`): reading and writing worksheet values.
+- `tcheck` (`tests/windows/`): `nimvbacheck` against a test DLL and hand-written
+  manifest and modules (`fixtures/check/`), run under Wine on Linux.
 
 Testing the DLL from Excel requires Windows.
 
@@ -421,11 +451,13 @@ nimvba/
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tester.nim            # test runner
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
-│                             # example (tmylib), marshalling
+│                             # example (tmylib), marshalling, nimvbacheck (tcheck)
 ├── examples/
 │   ├── mylib/                # the example
 │   └── probe/                # probe DLLs and checks for desktop Excel
 ├── tools/                    # dependency checker and cross-compiler wrapper
+│   ├── nimvbacheck.nim       # checks a DLL without Excel (Windows program)
+│   └── nimvbacheck/          # its PE, manifest and conversion modules
 ├── deps/                     # local dependency checkouts
 ├── atlas.lock                # locked development dependencies
 ├── nim.cfg                   # dependency paths
