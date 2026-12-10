@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check Probe_Checks.bas against NimProbe.dll exports and probe.nim signatures."""
+"""Check Probe_Checks.bas against NimProbe.dll exports and probe.nim signatures.
+
+Nothing here compiles VBA, so the module's names are also checked against the language's
+rules, and each such check is first run on a planted defect.
+"""
 
 import re
 import struct
@@ -39,6 +43,140 @@ def split_top(text):
     if buf.strip():
         parts.append(buf.strip())
     return parts
+
+
+# Reserved identifiers of the VBA language specification (MS-VBAL 3.3.5.2).
+RESERVED = {word.lower() for word in """
+Call Case Close Const Declare DefBool DefByte DefCur DefDate DefDbl DefInt DefLng DefLngLng
+DefLngPtr DefObj DefSng DefStr DefVar Dim Do Else ElseIf End EndIf Enum Erase Event Exit For
+Friend Function Get Global GoSub GoTo If Implements Input Let Lock Loop LSet Next On Open Option
+Print Private Public Put RaiseEvent ReDim Resume Return RSet Seek Select Set Static Stop Sub Type
+Unlock Wend While With Write Rem Any As ByRef ByVal Each In New Shared Until WithEvents Optional
+ParamArray Preserve Spc Tab Then To AddressOf And Eqv Imp Is Like Mod Not Or TypeOf Xor Abs CBool
+CByte CCur CDate CDbl CDec CInt CLng CLngLng CLngPtr CSng CStr CVar CVErr Date Debug DoEvents Fix
+Int Len LenB Me PSet Scale Sgn String Array Circle InputB LBound UBound Boolean Byte Currency
+Double Integer Long LongLong LongPtr Single Variant True False Nothing Empty Null Attribute
+LINEINPUT VB_Base VB_Control VB_Creatable VB_Customizable VB_Description VB_Exposed VB_Ext_KEY
+VB_GlobalNameSpace VB_HelpID VB_Invoke_Func VB_Invoke_Property VB_Invoke_PropertyPut
+VB_Invoke_PropertyPutRef VB_MemberFlags VB_Name VB_PredeclaredId VB_ProcData VB_TemplateDerived
+VB_UserMemId VB_VarDescription VB_VarHelpID VB_VarMemberFlags VB_VarProcData VB_VarUserMemId
+CDecl Decimal DefDec
+""".split()}
+
+SCOPE = r"(?:(?:public|private|friend|global)\s+)?"
+
+
+def logical_lines(text):
+    """(line number, code) with continuations joined, strings emptied and comments cut."""
+    out = []
+    pending, first = "", 0
+    for line_no, line in enumerate(text.splitlines(), 1):
+        code = re.sub(r'"(?:[^"]|"")*"', '""', line).split("'", 1)[0].strip()
+        first = first or line_no
+        if code == "_" or code.endswith(" _"):
+            pending += code[:-1]
+            continue
+        out.append((first, (pending + code).strip()))
+        pending, first = "", 0
+    return out
+
+
+def declared_names(text):
+    """Every (kind, name, line) the module declares."""
+    found = []
+    module = re.search(r'^Attribute VB_Name = "(\w+)"', text, re.M)
+    if module:
+        found.append(("module name", module.group(1), 1))
+    inside = False
+
+    def params(raw, line_no):
+        for part in split_top(raw or ""):
+            m = re.match(r"(?:(?:optional|byref|byval|paramarray)\s+)*(\w+)", part, re.I)
+            if m:
+                found.append(("parameter", m.group(1), line_no))
+
+    for line_no, code in logical_lines(text):
+        m = re.match(SCOPE + r'declare\s+(?:ptrsafe\s+)?(?:sub|function)\s+(\w+)\s+lib\s+""'
+                     r'(?:\s+alias\s+"")?\s*\((.*)\)', code, re.I)
+        if m:
+            found.append(("Declare", m.group(1), line_no))
+            params(m.group(2), line_no)
+            continue
+        m = re.match(SCOPE + r"(?:static\s+)?(sub|function|property\s+\w+)\s+(\w+)"
+                     r"\s*(?:\((.*)\))?", code, re.I)
+        if m:
+            found.append(("procedure", m.group(2), line_no))
+            params(m.group(3), line_no)
+            inside = True
+            continue
+        if re.match(r"end\s+(sub|function|property)\b", code, re.I):
+            inside = False
+            continue
+        m = re.match(SCOPE + r"const\s+(.*)", code, re.I)
+        if m:
+            kind, rest = ("local" if inside else "Const"), m.group(1)
+        else:
+            m = re.match(r"(?:dim|static|public|private|global)\s+(.*)", code, re.I)
+            if not m:
+                label = re.match(r"(\w+):(?!=)", code)
+                if label:
+                    found.append(("label", label.group(1), line_no))
+                continue
+            kind, rest = ("local" if inside else "module variable"), m.group(1)
+        for part in split_top(rest):
+            name = re.match(r"(?:withevents\s+)?(\w+)", part, re.I)
+            if name:
+                found.append((kind, name.group(1), line_no))
+    return found
+
+
+def name_problems(text):
+    problems = []
+    names = declared_names(text)
+    unique = ("module name", "Declare", "procedure", "Const", "module variable")
+    first = {}
+    for kind, name, line_no in names:
+        low = name.lower()
+        # guard: reserved. A reserved word as any identifier does not compile.
+        if low in RESERVED:
+            problems.append(f"line {line_no} {kind} {name} is a VBA reserved word")
+        # guard: duplicate. VBA names ignore case.
+        if kind in unique:
+            if low in first:
+                other = first[low]
+                problems.append(f"line {line_no} {kind} {name} is the same name as "
+                                f"{other[0]} {other[1]} on line {other[2]}")
+            else:
+                first[low] = (kind, name, line_no)
+    procedures = {name.lower() for kind, name, _ in names if kind in ("procedure", "Declare")}
+    for kind, name, line_no in names:
+        # guard: shadow. A parameter or local hides the procedure of the same name.
+        if kind in ("parameter", "local") and name.lower() in procedures:
+            problems.append(f"line {line_no} {kind} {name} shadows a procedure of the module")
+    return problems
+
+
+# Planted defects: each checker must report the text beside its snippet.
+PLANTED = [
+    (name_problems, "Private Sub ProbeX()\nEnd Sub\nPrivate Declare PtrSafe Function probeX "
+     'Lib "a" (ByRef r As Variant) As Long', "is the same name as"),
+    (name_problems, 'Attribute VB_Name = "Probe"\nPrivate probe As Long', "is the same name as"),
+    (name_problems, "Private Const Total As Long = 1\nPublic Function total()\nEnd Function",
+     "is the same name as"),
+    (name_problems, 'Private Declare PtrSafe Function f Lib "a" (ByRef input As Variant) '
+     "As Long", "parameter input is a VBA reserved word"),
+    (name_problems, "Private Sub S()\n    Dim a As Long, Len As Long\nEnd Sub",
+     "local Len is a VBA reserved word"),
+    (name_problems, "Private Sub Note()\nEnd Sub\nPrivate Sub S(ByVal note As String)\nEnd Sub",
+     "parameter note shadows"),
+]
+
+
+def self_test():
+    for check, snippet, want in PLANTED:
+        got = check(snippet)
+        if not any(want in problem for problem in got):
+            fail(f"self-test: {check.__name__} did not report '{want}', got {got}")
 
 
 def nim_exports(text):
@@ -147,6 +285,7 @@ def vba_declares(text):
 
 
 def main():
+    self_test()
     raw = BAS.read_bytes()
     if any(b > 127 for b in raw):
         fail("bas file is not ASCII")
@@ -160,6 +299,8 @@ def main():
         fail("Option Explicit is missing")
     if "Public Sub RunProbes(" not in text:
         fail("Public Sub RunProbes is missing")
+    for problem in name_problems(text):
+        fail(problem)
     if not NIM.is_file() or not DLL.is_file():
         fail("probe.nim or NimProbe.dll is missing; build the DLL first")
         print("FAILED", fails)

@@ -23,7 +23,7 @@ Private Declare PtrSafe Function probeDoubleGrid Lib "NimProbe.dll" (ByVal rows 
 Private Declare PtrSafe Function probeVariantGrid Lib "NimProbe.dll" (ByVal rows As Long, ByVal cols As Long, ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeInt64 Lib "NimProbe.dll" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeSpecial Lib "NimProbe.dll" (ByVal kind As Long, ByRef result As Variant) As Long
-Private Declare PtrSafe Function probeEchoDoubles Lib "NimProbe.dll" (ByRef input As Variant, ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeEchoDoubles Lib "NimProbe.dll" (ByRef values As Variant, ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeFail Lib "NimProbe.dll" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeMissingExport Lib "NimProbe.dll" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probePingMissing Lib "NimProbeMissing.dll" (ByRef result As Variant) As Long
@@ -189,7 +189,7 @@ Private Sub GroupB()
     ProbeLoad
     ProbeBare
     ProbeMissingDll
-    ProbeMissingExport
+    ProbeAbsentExport
 End Sub
 
 Private Sub ProbeLoad()
@@ -241,7 +241,7 @@ Boom:
         "; source=" & Err.Source & "; text=" & Err.Description
 End Sub
 
-Private Sub ProbeMissingExport()
+Private Sub ProbeAbsentExport()
     On Error GoTo Boom
     Dim slot As Variant
     Dim status As Long
