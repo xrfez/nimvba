@@ -236,10 +236,13 @@ def digest_self_test(data):
     want = digest_failure(module_digest(changed))
     if module_changed(changed) != want:
         failed.append("self-test: did not report a one-character change of Probe_Checks.bas")
-    if module_changed(lf) is not None:
-        failed.append("self-test: LF Probe_Checks.bas did not pass")
-    if module_changed(lf.replace(b"\n", b"\r\n")) is not None:
-        failed.append("self-test: CRLF Probe_Checks.bas did not pass")
+    # guard: line-end-cases. Only the reviewed module can pass as LF or CRLF; a changed one
+    # gets just the digest line from main, not a line blaming this self-test.
+    if module_changed(data) is None:
+        if module_changed(lf) is not None:
+            failed.append("self-test: LF Probe_Checks.bas did not pass")
+        if module_changed(lf.replace(b"\n", b"\r\n")) is not None:
+            failed.append("self-test: CRLF Probe_Checks.bas did not pass")
     return failed
 
 
@@ -248,6 +251,8 @@ def main():
     here = Path(__file__).resolve().parent
     module = (here / "Probe_Checks.bas").read_bytes()
     failed += digest_self_test(module)
+    # A copy that is always changed: its LF and CRLF cases must not run, so this adds no line.
+    failed += digest_self_test(module.replace(b"Attribute", b"Attributf", 1))
     changed = module_changed(module)
     if changed:
         failed.append(changed)
