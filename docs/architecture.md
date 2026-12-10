@@ -18,7 +18,9 @@ calls them.
   proc's line naming the parameter, its type and the supported list. The proc stays as
   written; on Windows the macro adds a stub `<name>_<hash8>` with the one export shape
   `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
-  text as a pointer to a BSTR's UTF-16 data. Status 0 leaves the value in `result`; 1 (an
+  text as a pointer to a BSTR's UTF-16 data, a list, table or `Cell` as a pointer to the
+  caller's Variant, read with marshal.nim's `read` (an argument error names the parameter
+  before marshal.nim's `row R, column C holds ...`). Status 0 leaves the value in `result`; 1 (an
   argument could not be read), 2 (the proc raised a `CatchableError`) and 3 (a Defect)
   leave `<proc>: <message>` there. Building a DLL (`--app:lib`) is a compile error at the
   exported proc in two cases. A Defect could not reach the stub (`--panics:on`,
@@ -100,23 +102,24 @@ or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
 text, a Boolean, an error, Null, a Decimal and a missing optional argument
 fail, naming a cell or, for a scalar, "the value". Dates and currency are
-numbers. `read[T](src)` is the one door a stub uses: it borrows, reads and
+numbers. `cellAt` refuses Null, a Decimal, an object and a missing argument
+with "expected a number, text, a Boolean, an error or Empty". `read[T](src)` is the one door a stub uses: it borrows, reads and
 unlocks, including when the read is rejected. `read[T](view)` builds a scalar, a
 `seq[T]` or a `seq[seq[T]]` from that view without copying the input beyond the
 result. A dynamic array that was never dimensioned reads as an empty `seq` or a
 table of zero rows. An empty one-dimensional array read as a table also has
 zero rows. A 1 x 1 array reads as one value. A scalar names itself "the value",
 not a cell. A missing optional
-argument passed whole fails with "the argument is missing". An `int64` target
+argument passed whole fails with "the argument is missing". An `int64` or `int` target
 refuses a Double beyond 2^53 as too large to convert exactly. `write[T]` stores
 a scalar, a `seq[T]` or a `seq[seq[T]]` into an empty result Variant. A scalar
 uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0),
-`int64` is `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
+`int64` and `int` are `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
 1-based SAFEARRAY. Number elements are `VT_R8`. `bool`, `string` and `Cell`
 elements are `VT_VARIANT`. A `seq` is one-dimensional. A `seq` of sequences is
 two-dimensional. A ragged table is an error naming the first row whose length
 differs. Zero rows are a zero-row array, not Empty. Rows that are all empty
-are rows by zero columns. An `int64` a double cannot hold exactly is an error
+are rows by zero columns. An `int64` or `int` a double cannot hold exactly is an error
 naming the cell. Embedded NUL bytes are kept. Invalid UTF-8 is an error. A
 `Cell` keeps Empty and the error code exact. A failed write frees any BSTR or
 array it made and leaves the Variant as it arrived. `replace` writes a caller's

@@ -13,15 +13,18 @@
 ## `overflowChecks` the message of `danger.nim` names another check. Dropping the
 ## `nimPanics` test lets `panics.nim` and `nimPanics.nim` compile, dropping the quirky
 ## test lets `quirky.nim` compile.
-## A seq or Cell result omitted "not supported yet". `typedesc` and `static[int]` were
-## refused as a generic proc, without the supported list.
+## A seq or Cell result omitted "not supported yet". Before lists, tables and cells were read,
+## `forms.nim` was refused; reading the element of a `seq` without following a `distinct`
+## refuses its `seq[Id]`, and recognising `Cell` by `ntyObject` refuses its alias `Value`.
+## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
 ## Saw fail first: while the macro skipped the whole of `writeVbaFiles` for an empty output
 ## name, `keywordName.nim` and `cellName.nim` compiled.
 
 import std/[os, osproc, strutils]
 
 const
-  supported = "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
+  types = "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
+  supported = types & ", Cell, and seq[T] and seq[seq[T]] of those"
   head = "import nimvba/exports\n\n"
   okProc = "proc ok(a: int32): int32 {.vbaExport.} = a\n"
 
@@ -111,11 +114,12 @@ proc main() =
     refused("resultObject", "", "Point", 5,
       "type Point = object\n  x: int32\nproc bad(): Point {.vbaExport.} = discard\n"),
     refused("secondParam", "b", "char", 3, "proc bad(a: int32; b: char) {.vbaExport.} = discard\n"),
-    notYet("seq", "a", "seq[float64]"),
-    notYet("table", "a", "seq[seq[float64]]"),
+    refused("seqElement", "a", "seq[uint32]"),
+    refused("tableElement", "a", "seq[seq[char]]"),
+    refused("threeLevels", "a", "seq[seq[seq[float64]]]"),
+    refused("seqObject", "a", "seq[Point]", 5,
+      "type Point = object\n  x: int32\nproc bad(a: seq[Point]) {.vbaExport.} = discard\n"),
     notYet("var", "a", "var int32"),
-    notYet("cell", "c", "Cell", 4,
-      "import nimvba/cell\nproc bad(c: Cell) {.vbaExport.} = discard\n"),
     Case(name: "seqResult", line: 3,
       source: "proc bad(): seq[float64] {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} bad: result has type seq[float64]: not supported yet; supported: " &
@@ -186,15 +190,26 @@ proc main() =
   # Every name of the message is accepted, as parameter and as result, and so is no result.
   var all = "proc everything("
   var i = 0
-  for t in supported.split(", "):
+  for t in types.split(", "):
     if i > 0: all.add "; "
     all.add "p" & $i & ": " & t
     inc i
   all.add ") {.vbaExport.} = discard\n"
-  for t in supported.split(", "):
+  for t in types.split(", "):
     all.add "proc give_" & t & "(): " & t & " {.vbaExport.} = default(" & t & ")\n"
   all.add "func pure(x: int32): int32 {.vbaExport.} =\n  x\n"
   expectAccepted(nim, cache, dir, "supported", all)
+
+  # A list, a table and a Cell of every supported type, aliases and distinct types included.
+  var forms = "import nimvba/cell\ntype\n  Id = distinct int64\n  Row = seq[float64]\n" &
+    "  Value = Cell\nproc lists("
+  i = 0
+  for t in types.split(", ") & @["Cell", "Id", "Value"]:
+    if i > 0: forms.add "; "
+    forms.add "list" & $i & ": seq[" & t & "]; table" & $i & ": seq[seq[" & t & "]]"
+    inc i
+  forms.add "; c: Cell; v: Value; r: seq[Row]) {.vbaExport.} = discard\n"
+  expectAccepted(nim, cache, dir, "forms", forms)
 
   # An alias or a distinct type of a supported type resolves to its base.
   expectAccepted(nim, cache, dir, "aliases", """

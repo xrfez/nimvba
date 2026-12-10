@@ -1,8 +1,9 @@
 ## nimvba/types — the closed list of Nim types an export takes and returns.
 ##
 ## `ExportTypes` is the one table both the `{.vbaExport.}` check and its error message read:
-## a type crosses when it resolves to one of these kinds. An alias or a `distinct` type of a
-## supported type resolves to its base, so `type Num = int32` crosses as `int32`.
+## a type crosses when it resolves to one of these kinds, or is `nimvba/cell`'s `Cell`. An
+## alias or a `distinct` type of a supported type resolves to its base, so `type Num = int32`
+## crosses as `int32`.
 
 import std/[macros, options, strutils]
 
@@ -18,6 +19,7 @@ type
     etFloat64 = "float64" ## also written `float`: the same Nim type
     etBool = "bool"
     etString = "string"
+    etCell = "Cell"       ## `nimvba/cell`'s `Cell`: recognised by its type, not by a kind
 
   ExportTypeInfo* = object
     ## How one `ExportType` is recognised and how VBA sees it.
@@ -37,6 +39,7 @@ const ExportTypes*: array[ExportType, ExportTypeInfo] = [
     declareType: "Double"),
   etBool: ExportTypeInfo(nimKind: ntyBool, vbaType: "Boolean", declareType: "Long"),
   etString: ExportTypeInfo(nimKind: ntyString, vbaType: "String", declareType: "LongPtr"),
+  etCell: ExportTypeInfo(nimKind: ntyNone, vbaType: "Variant", declareType: "Variant"),
 ]
 
 func vbaType*(t: ExportType): string =
@@ -53,8 +56,9 @@ func supportedTypes*(): string =
   names.join(", ")
 
 func exportTypeOf*(kind: NimTypeKind): Option[ExportType] =
-  ## The export type whose resolved kind is `kind`, or none.
-  for t in ExportType:
+  ## The export type whose resolved kind is `kind`, or none. `etCell` has no kind of its own
+  ## (every object has `ntyObject`): it is never the answer.
+  for t in etInt16..etString:
     if ExportTypes[t].nimKind == kind:
       return some(t)
   none(ExportType)

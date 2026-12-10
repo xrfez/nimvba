@@ -142,6 +142,9 @@ Variant.
 
 A `{.vbaExport.}` proc takes and returns only these types (or returns nothing). An alias or a
 `distinct` type of one of them crosses as its base: `type Num = int32` is a `Long`.
+A parameter may also be a `Cell` (one worksheet value), a list `seq[T]` or a table
+`seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
+[Lists, tables and cells](#lists-tables-and-cells).
 
 | Nim type | VBA type | In the declaration | In the result Variant |
 |---|---|---|---|
@@ -157,8 +160,20 @@ A `{.vbaExport.}` proc takes and returns only these types (or returns nothing). 
 Any other type is a compile error at the proc's line that names the parameter (or
 "result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
 `ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
-`Natural`, `sink` parameters and generic procs. Lists and tables (`seq`), `Cell`, `var`
-parameters and default values are refused as "not supported yet".
+`Natural`, `sink` parameters, a `seq` of three levels and generic procs. A list, table or
+`Cell` result, `var` parameters and default values are refused as "not supported yet".
+
+### Lists, tables and cells
+
+A `seq[T]`, `seq[seq[T]]` or `Cell` parameter is declared `ByRef As Variant`: the caller
+passes a Variant, a typed array such as `Dim a() As Double`, or a Range's `Value2`. The DLL
+borrows it for the call and never changes it, whether the call succeeds or not. A list takes
+a one-dimensional array, one row, one column or one value; a table takes a two-dimensional
+array, a one-dimensional array as one row, or one value; a `Cell` takes one value or a 1 x 1
+array. A number element is strict: Empty, text, a Boolean or an error cell is refused; dates
+and currency count as numbers. A value that cannot be read fails the call (status 1) with
+`<proc>: <parameter>: row R, column C holds <kind>, expected <what>`, for example
+`sumTable: values: row 2, column 3 holds text, expected a number`.
 
 ---
 
