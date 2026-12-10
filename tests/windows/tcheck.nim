@@ -35,6 +35,9 @@
 ## When the child leaves its result and output files inheritable, the suspended cmd.exe
 ## that `spawns` starts keeps both temporary files; when the parent passes its own
 ## standard output on, that process holds the test's pipe open and the test hangs.
+## Without the job (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigned before the child
+## runs), killing the parent of `call hang --timeout 40` leaves the child and its
+## `nvc*` files.
 import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
 from winim/inc/windef import DWORD, FALSE, PROCESS_TERMINATE
 from winim/inc/winbase import CloseHandle, OpenProcess, TerminateProcess
@@ -103,6 +106,20 @@ proc toolProcesses(): int =
   while more:
     if cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
       inc result
+    more = Process32NextW(snap, addr e) != 0
+  discard CloseHandle(snap)
+
+proc killToolProcesses() =
+  ## Stops every process of the tool, so a failed check does not leave a hang.
+  let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+  var e = PROCESSENTRY32W(dwSize: DWORD(sizeof(PROCESSENTRY32W)))
+  var more = Process32FirstW(snap, addr e) != 0
+  while more:
+    if cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
+      let h = OpenProcess(PROCESS_TERMINATE, FALSE, e.th32ProcessID)
+      if h != 0:
+        discard TerminateProcess(h, 1)
+        discard CloseHandle(h)
     more = Process32NextW(snap, addr e) != 0
   discard CloseHandle(snap)
 
@@ -638,5 +655,55 @@ proc main() =
     run(dll, "--timeout").expectError(2, "--timeout needs a number of seconds")
     let o = run(dll, "--timeout=5", "call", "addInts", "[2, 3]")
     doAssert o.code == 0 and o.json["result"].getInt == 5, $o.json
+
+  block parentKilled:
+    # The child is in a job that dies with the parent. Kill the parent; the child and its
+    # nvc* files are gone within a few seconds.
+    let temp = work / "jobtemp"
+    createDir(temp)
+    let oldTemp = (getEnv("TMP"), getEnv("TEMP"))
+    putEnv("TMP", temp)
+    putEnv("TEMP", temp)
+    let manifest = work / "hang-parent.json"
+    writeFile(manifest,
+      """{"exports":[{"name":"hang","symbol":"hang","form":"sub","params":[]}]}""")
+    let parent = startProcess(getAppDir() / toolExe, args = @[dll, "call", "hang",
+      "--timeout", "40", "--manifest", manifest])
+    defer:
+      putEnv("TMP", oldTemp[0])
+      putEnv("TEMP", oldTemp[1])
+      close(parent)
+      killToolProcesses()
+    var seen = false
+    for i in 1 .. 100:
+      if toolProcesses() >= 2:
+        seen = true
+        break
+      sleep(100)
+    doAssert seen, "call hang --timeout 40 did not start a child"
+    var held: seq[string]
+    for kind, path in walkDir(temp):
+      if path.extractFilename.toLowerAscii.startsWith("nvc"):
+        held.add path
+    doAssert held.len > 0, "the child left no nvc* file in " & temp
+    let h = OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(parent.processID))
+    doAssert h != 0, "could not open the parent to kill it"
+    discard TerminateProcess(h, 1)
+    discard CloseHandle(h)
+    var leftProcs = 0
+    var leftFiles: seq[string]
+    var gone = false
+    for i in 1 .. 50:
+      leftProcs = toolProcesses()
+      leftFiles.setLen(0)
+      for kind, path in walkDir(temp):
+        if path.extractFilename.toLowerAscii.startsWith("nvc"):
+          leftFiles.add path
+      if leftProcs == 0 and leftFiles.len == 0:
+        gone = true
+        break
+      sleep(100)
+    doAssert gone, "after the parent was killed: " & $leftProcs &
+      " tool processes, nvc files " & $leftFiles
 
 main()

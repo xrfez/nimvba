@@ -175,10 +175,13 @@ result Variant is read back to JSON in place (`SafeArrayPtrOfIndex`, no copies) 
 Variant type compared with the manifest's `result`. Every Variant the tool made, and
 whatever the stub left in them, is cleared before it exits. Every command runs in a child
 process (`tools/nimvbacheck/child.nim`): the tool starts itself again as `--child
-<handle>` with its own command line, and the child writes its JSON object to that
-inherited delete-on-close temporary file while its standard output and error go to a
-second one. The parent never loads the DLL; it prints the child's object (with what the
-child printed as `output`), or one `{"status":"crash",...}` object when the child ended
+<handle>` with its own command line, suspended, assigns it to a job with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then resumes it. The parent's death, by any
+means, closes that job and ends the child, which frees the temporary files. The child
+writes its JSON object to that inherited delete-on-close temporary file while its
+standard output and error go to a second one. The parent never loads the DLL; it prints
+the child's object (with what the child printed as `output`), or one
+`{"status":"crash",...}` object when the child ended
 without one or ran past `--timeout` (then `TerminateProcess`). There is no exception
 handler or hook in the tool: whatever ends the child, the parent still reports. The
 parent keeps its own standard output from the child, and the child makes the two files

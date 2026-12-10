@@ -3,12 +3,16 @@
 ## its standard output and error go to a second one. Both are temporary files that Windows
 ## deletes when their last handle closes, so whatever the DLL does in the child (a crash
 ## anywhere, `quit`, `TerminateProcess`, a hang, printing) the parent can still report it.
+## The child is in a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`: this process's death,
+## by any means, ends the child and so frees those files.
 
 import std/[os, strutils, widestrs]
 from std/unicode import validateUtf8
 import winim/inc/[windef, winbase]
 
-const outputLimit* = 2000 ## how many bytes of the child's own output are kept
+const
+  outputLimit* = 2000                   ## how many bytes of the child's own output are kept
+  jobObjectExtendedLimitInformation = 9 ## the class that carries KILL_ON_JOB_CLOSE
 
 type ChildEnd* = object
   ## How a child ended.
@@ -65,24 +69,45 @@ proc noInherit(handles: openArray[HANDLE]) =
 
 proc runChild*(seconds: int): ChildEnd =
   ## Runs this program again as `<program> --child <handle> <this command line's arguments>`
-  ## and waits at most `seconds` for it; a child still running then is stopped. Windows is
-  ## asked to show no error dialog for the child's crash.
+  ## and waits at most `seconds` for it; a child still running then is stopped. The child
+  ## starts suspended, is assigned to a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then
+  ## resumes, so this process's death ends it. Windows is asked to show no error dialog
+  ## for the child's crash.
   discard SetErrorMode(SEM_FAILCRITICALERRORS or SEM_NOGPFAULTERRORBOX)
   # This process's own output is not the child's: a process the DLL leaves running must
   # not hold it open after this one has printed.
   noInherit([GetStdHandle(STD_OUTPUT_HANDLE), GetStdHandle(STD_ERROR_HANDLE)])
   let res = scratchFile()
   let outp = scratchFile()
+  var job: HANDLE = 0
   try:
     var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)), dwFlags: STARTF_USESTDHANDLES,
       hStdInput: GetStdHandle(STD_INPUT_HANDLE), hStdOutput: outp, hStdError: outp)
     var pi: PROCESS_INFORMATION
     let cmd = newWideCString(quoteShellWindows(getAppFilename()) & " --child " & $res &
       argumentTail())
-    if res == INVALID_HANDLE_VALUE or outp == INVALID_HANDLE_VALUE or
-        CreateProcessW(nil, cast[LPWSTR](toWideCString(cmd)), nil, nil, TRUE, 0, nil, nil,
-          addr si, addr pi) == 0:
+    if res == INVALID_HANDLE_VALUE or outp == INVALID_HANDLE_VALUE:
       return ChildEnd(error: GetLastError())
+    job = CreateJobObjectW(nil, nil)
+    var limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if job == 0 or SetInformationJobObject(job, jobObjectExtendedLimitInformation, addr limits,
+        DWORD(sizeof(limits))) == 0:
+      let err = GetLastError()
+      if job != 0:
+        discard CloseHandle(job)
+      return ChildEnd(error: err)
+    if CreateProcessW(nil, cast[LPWSTR](toWideCString(cmd)), nil, nil, TRUE,
+        CREATE_SUSPENDED, nil, nil, addr si, addr pi) == 0 or
+        AssignProcessToJobObject(job, pi.hProcess) == 0 or ResumeThread(pi.hThread) == -1:
+      let err = GetLastError()
+      if pi.hProcess != 0:
+        discard TerminateProcess(pi.hProcess, 1)
+        discard CloseHandle(pi.hThread)
+        discard CloseHandle(pi.hProcess)
+      discard CloseHandle(job)
+      return ChildEnd(error: err)
+    # `job` stays open until this process ends. Closing it would kill the child.
     result = ChildEnd(started: true)
     if WaitForSingleObject(pi.hProcess, DWORD(seconds * 1000)) != WAIT_OBJECT_0:
       result.timedOut = true

@@ -54,7 +54,9 @@
 ## before it exits.
 ##
 ## Every command runs in a child process of the tool (`nimvbacheck/child`): the process that
-## prints never loads the DLL. A child that ends without its object (a crash anywhere, `quit`,
+## prints never loads the DLL. The child starts suspended, is assigned to a job with
+## `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then resumes, so the parent's death ends the child
+## and its temporary files. A child that ends without its object (a crash anywhere, `quit`,
 ## `TerminateProcess`) is `{"status":"crash","error":"the DLL ended the process before a
 ## result: exit code 1"}`, exit 1; one that ends with a code above 2 after its object adds
 ## that object as `finished`. A child that takes longer than `--timeout SECONDS` (default 60)
