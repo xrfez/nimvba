@@ -98,3 +98,17 @@ proc kit*(): string {.vbaExport.} =
 proc version*(): string {.vbaExport.} =
   ## `first`, or `next` from the DLL built with `-d:acceptNext`.
   when defined(acceptNext): "next" else: "first"
+
+proc acceptTwice*(x: float64): float64 {.vbaMap.} =
+  ## Twice `x`. A text cell is a number only when it is a plain decimal; any other text is
+  ## `#VALUE!` in that cell, and a result that is not finite is `#NUM!`.
+  x * 2
+
+proc texts*(): seq[seq[Cell]] {.vbaExport.} =
+  ## The fourteen texts of the f-text row, one column so a formula spills down.
+  for s in kitTexts:
+    result.add @[stringCell(s)]
+
+proc specials*(): seq[seq[float64]] {.vbaExport.} =
+  ## One row: not-a-number, positive infinity and negative infinity.
+  @[@[NaN, Inf, NegInf]]

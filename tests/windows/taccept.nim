@@ -4,7 +4,9 @@
 ## `Bits.dll` is a 32-bit library Windows refuses with error 193; `Stale.bas` names a symbol
 ## `Stale.dll` lacks; `Gone.dll` is left out.
 ## Saw fail first: with `AcceptNext` built without `-d:acceptNext`, `next_version` failed;
-## with `Stale.bas` built without `-d:sideNew`, `stale_and_gone` failed.
+## with `Stale.bas` built without `-d:sideNew`, `stale_and_gone` failed. With `acceptTwice`
+## returning `x`, `doubled_texts` failed `sameCells`; with `texts` writing `"no"`, `makers`
+## failed `sameCells`; with `specials` returning zeros, `makers` failed `sameCells`.
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
 import nimvba/cell
@@ -188,3 +190,37 @@ block stale_and_gone:
   removeFile(getAppDir() / goneDll)
   doAssert not fileExists(getAppDir() / goneDll)
   doAssert "Lib \"Gone.dll\"" in goneBas
+
+type Map = proc (src: ptr VARIANT; r: Out): Status {.stdcall.}
+
+block doubled_texts:
+  # D44, D49, D4: the DLL's per-cell doubling, including a non-finite result.
+  let fn = load[Map](accept, "acceptTwice")
+  var src: seq[seq[Cell]]
+  for s in kitTexts: src.add @[stringCell(s)]
+  var g = grid(src)
+  doAssert fn(addr g, addr r) == 0
+  var want: seq[seq[Cell]]
+  for row in kitRows:
+    if row.id == "f-text": want = row.expect.cells
+  doAssert sameCells(cellsOf(r), want)
+  clear(r)
+  clear(g)
+  var big = scalar(numberCell(1e308))
+  doAssert fn(addr big, addr r) == 0
+  let cell = cellOf(r)
+  doAssert cell.kind == ckError and cell.errorCode == 0x800A07F4'i32
+  clear(r)
+  clear(big)
+
+block makers:
+  doAssert load[NoArg](accept, "texts")(addr r) == 0
+  doAssert dims(r) == @[14, 1]
+  var texts: seq[seq[Cell]]
+  for s in kitTexts: texts.add @[stringCell(s)]
+  doAssert sameCells(cellsOf(r), texts)
+  clear(r)
+  doAssert load[NoArg](accept, "specials")(addr r) == 0
+  doAssert dims(r) == @[1, 3]
+  doAssert sameCells(cellsOf(r), @[@[numberCell(NaN), numberCell(Inf), numberCell(NegInf)]])
+  clear(r)
