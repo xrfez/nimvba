@@ -80,16 +80,12 @@ func stubParam(p: Param): StubParam =
     StubParam(byVal: true, name: p.name, typ: $p.kind)
 
 func stubParams*(e: Export): seq[StubParam] =
-  ## The stub `Declare`'s parameters: each of `e.params`, then `ByRef result As Variant`
-  ## (`nv_result` when a parameter is already named `result`). The `Declare` returns `Long`.
+  ## The stub `Declare`'s parameters: each of `e.params`, then the result slot, `ByRef ...
+  ## As Variant`. A `Declare` may name the slot anything; `result` is the name messages use.
+  ## The `Declare` returns `Long`.
   for p in e.params:
     result.add stubParam(p)
-  var slot = "result"
-  for p in e.params:
-    if cmpIgnoreCase(p.name, "result") == 0:
-      slot = "nv_result"
-      break
-  result.add StubParam(byVal: false, name: slot, typ: "Variant")
+  result.add StubParam(byVal: false, name: "result", typ: "Variant")
 
 proc fail(path, where, what: string) {.noreturn.} =
   raise newException(ManifestError, path & ": " & where & ": " & what)

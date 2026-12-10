@@ -366,8 +366,8 @@ stale alias is reported with its line and export), and every manifest export has
 `Declare`. An alias starting `nimvba_` is the library's own support symbol: it must be
 in the DLL, need not be in the manifest, and its `Declare` is not checked further. Each
 other `Declare` is checked against the manifest: parameter count, order,
-`ByVal`/`ByRef` and type, the trailing `ByRef result As Variant` (`nv_result` when a
-parameter is already named `result`) and `As Long`. Text is passed as `ByVal ... As
+`ByVal`/`ByRef` and type, the trailing `ByRef ... As Variant` that takes the result
+(under any name) and `As Long`. Text is passed as `ByVal ... As
 LongPtr`, a Boolean as `As Long` and a Variant by `ByRef`. Each `Public` wrapper, line continuations joined with single spaces,
 is compared with `vbaSignature`, and its result type with `result` when that field is
 present.

@@ -18,8 +18,8 @@
 ## An alias starting `nimvba_` is the library's own support symbol: it must be in the DLL,
 ## need not be in the manifest, and its `Declare` is not checked further.
 ## Each such `Declare`'s parameters are checked against the manifest: count, order,
-## `ByVal`/`ByRef` and type, then `ByRef result As Variant` (`nv_result` when a parameter
-## is already named `result`) and `As Long`. Text is `ByVal ... As LongPtr`; a Boolean is
+## `ByVal`/`ByRef` and type, then a trailing `ByRef ... As Variant` for the result, under
+## any name, and `As Long`. Text is `ByVal ... As LongPtr`; a Boolean is
 ## `As Long`; a Variant is `ByRef`.
 ## Each `Public` wrapper, continuations joined with single spaces, is checked against
 ## `vbaSignature`, and its result type against `result` when that field is present.
@@ -362,7 +362,8 @@ proc checkStub(r: var Run; c: Command; e: Export; d: Declare) =
   for i in 0 ..< n:
     let got = d.params[i]
     let exp = expected[i]
-    if got.byVal != exp.byVal or cmpIgnoreCase(got.name, exp.name) != 0 or
+    let named = i < e.params.len # the result slot may have any name
+    if got.byVal != exp.byVal or (named and cmpIgnoreCase(got.name, exp.name) != 0) or
         cmpIgnoreCase(got.typ, exp.typ) != 0:
       r.fail(c.bas, at & " parameter " & exp.name & ": expected " &
         passed(exp.byVal, exp.name, exp.typ) & ", got " &
