@@ -71,6 +71,7 @@ let
     "value; declare the variable As Variant"
   specialCells = @[@[err(numCode), err(numCode), err(numCode)],
     @[err(numCode), err(numCode), err(numCode)]]
+  raised = @[@[n(453), t"VBAProject", t"Can't find DLL entry point", e()]]
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
       t("c:\\book\\ACCEPT.dll"), t"commit abc", t"first"]], bad: @[@[t"16.0",
@@ -176,7 +177,9 @@ let
     Plant(id: "z-close", good: @[@[t"closed"]], bad: @[@[e()]],
       says: "row 1, column 1: got Empty, want \"closed\""),
     Plant(id: "z-swap", good: @[@[t"next"]], bad: @[@[t"first"]],
-      says: "the old DLL is still bound")]
+      says: "the old DLL is still bound"),
+    Plant(id: "z-swap-first", fact: true, good: @[@[n(0), t"", t"", t"next"]],
+      bad: raised, says: "first call: ERROR 453 VBAProject: Can't find DLL entry point")]
 
 block planted_good_and_bad:
   # Check 1: one good and one bad `got` for every row, and no plant without its row.
@@ -338,9 +341,10 @@ block order_and_budgets:
     for line in row.vba:
       doAssert line.allCharsInSet({' '..'~'}), row.id & ": not printable ASCII: " & line
   doAssert risky, "no risky row"
-  doAssert kitRows[^1].id == "z-swap", "z-swap is not last"
+  doAssert kitRows[^2].id == "z-swap" and kitRows[^1].id == "z-swap-first",
+    "z-swap and its first call are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 47 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
+  doAssert kitRows.len == 48 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -360,6 +364,31 @@ block specials_are_judged:
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
     "got = work.Range(\"W1:Y2\").Value2"], row.vba.join("; ")
 
+const trapped = ["On Error Resume Next", "v = Accept.version()",
+  "firstCall = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
+  "On Error GoTo Failed"]
+  ## The only lines of a row that may trap an error: the swap's first call.
+
+block swap_is_called_twice:
+  # The first call after the swap runs trapped, and its outcome is the fact row
+  # z-swap-first: it never fails the run, whether it raised, returned the old value or was
+  # never made. The error is cleared, then the second call is `got`, which fails the row
+  # when it is the old value. With the first call left out of z-swap (rows.nim) the line
+  # check fails; with z-swap-first's `fact` status made `FAIL`, the planted checks fail.
+  let row = kitRows[^2]
+  doAssert row.vba == @["Accept_Unload",
+    "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
+    "v = Empty"] & @trapped & @["got = Accept.version()"], row.vba.join("; ")
+  doAssert kitRows[^1].vba == @["got = firstCall"]
+  let old = verdict("z-swap", @[@[t"first"]], folder, 0, 0)
+  doAssert old.status == "FAIL" and old.detail.startsWith("the old DLL is still bound")
+  for (got, says) in {raised: "first call: ERROR 453 VBAProject: Can't find DLL entry point",
+      @[@[n(0), t"", t"", t"first"]]: "first call: \"first\"",
+      @[@[e()]]: "first call: not made",
+      @[@[t(excel1004)]]: "first call: " & excel1004}:
+    let v = verdict("z-swap-first", got, folder, 0, 2)
+    doAssert v.status == "fact" and v.detail == says & "; row 0.00 s", v.status & " " & v.detail
+
 # ---------------------------------------------------------------------------
 # The rendered runner
 # ---------------------------------------------------------------------------
@@ -368,8 +397,8 @@ const
   libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
   builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
-    "FileCopy", "To"]
-  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark"]
+    "FileCopy", "To", "Err"]
+  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark", "firstCall"]
   forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
 
 func stripStrings(line: string): string =
@@ -496,6 +525,13 @@ func basProblems(text: string): seq[string] =
       if cont > 24: result.add "more than 24 continuations"
     else: cont = 0
 
+func untrapped(lines: seq[string]): seq[string] =
+  ## `lines` without the three error statements of the one allowed trap, `trapped`.
+  result = lines
+  let at = lines.find(trapped[0])
+  if at >= 0 and at + trapped.len <= lines.len and lines[at ..< at + trapped.len] == trapped:
+    result = lines[0 ..< at] & @[lines[at + 1], lines[at + 2]] & lines[at + trapped.len .. ^1]
+
 func structureProblems(text: string): seq[string] =
   var sel, ifs, fors = 0
   for name in keywordNames(text):
@@ -517,7 +553,8 @@ func structureProblems(text: string): seq[string] =
   if sel != 0: result.add "Select Case not balanced"
   if ifs != 0: result.add "If not balanced"
   if fors != 0: result.add "For not balanced"
-  for line in bodyLines(text):
+  let body = untrapped(bodyLines(text))
+  for line in body:
     if formOf(line).len == 0:
       result.add "not an allowed statement: " & line
     let bare = stripStrings(line)
@@ -525,7 +562,7 @@ func structureProblems(text: string): seq[string] =
       if hasWord(bare, word): result.add "forbidden " & word & " in " & line
   let decls = declarations(text)
   var used: seq[string]
-  for line in bodyLines(text):
+  for line in body:
     for name in variablesOf(line):
       if name notin used: used.add name
   for name in used:
@@ -571,6 +608,9 @@ block runner:
   doAssert "not an allowed statement" in structureProblems(bare).join("; ")
   let swallowed = text.replace("got = MyLib.addInts(3, 4)", "On Error Resume Next")
   doAssert "forbidden On Error" in structureProblems(swallowed).join("; ")
+  # A trap that does not end with the handler restored is not the allowed one.
+  let open = text.replace("            On Error GoTo Failed\r\n", "")
+  doAssert "forbidden On Error" in structureProblems(open).join("; ")
   let extra = text.replace("got = MyLib.addInts(3, 4)", "extra = 1")
   doAssert "extra declared 0 times" in structureProblems(extra).join("; ")
   # A declared name VBA reserves, here a local of the runner. Saw fail first: without the
