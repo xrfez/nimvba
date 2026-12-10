@@ -115,7 +115,7 @@ nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
 
 ```vba
 Private Sub Workbook_Open()
-    nimvbaInit          ' initialise the Nim runtime once
+    nimvbaInit          ' initialise the Nim runtime (a repeat call is harmless)
 End Sub
 
 Sub Demo()
@@ -376,7 +376,7 @@ called.  `nimvbaSetup()` injects two procs into the DLL:
 
 | Proc | When to call from VBA |
 |---|---|
-| `nimvbaInit` | Once, before any other Nim function (e.g. `Workbook_Open`) |
+| `nimvbaInit` | Before any other Nim function (e.g. `Workbook_Open`) |
 | `nimvbaDeinit` | When the workbook closes (`Workbook_BeforeClose`) |
 
 ```vba
@@ -388,6 +388,13 @@ Private Sub Workbook_BeforeClose(Cancel As Boolean)
     nimvbaDeinit
 End Sub
 ```
+
+Only the first `nimvbaInit` initialises the runtime. A repeat call returns at
+once and keeps the DLL's state, so a workbook can call it again after it is
+reopened or VBA is reset while Excel keeps the DLL loaded. `nimvbaDeinit`
+releases COM objects and collects memory but leaves the runtime initialised:
+exported functions keep working, and a later `nimvbaInit` does nothing. Both
+are meant for Excel's main thread, which makes every VBA call into the DLL.
 
 ---
 

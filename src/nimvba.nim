@@ -25,8 +25,8 @@
 ## Make ``MyLib.dll`` available on Windows' DLL search path and share it with
 ## the workbook. Put the following VBA usage code in a separate standard
 ## module. Run ``Demo`` once to print ``7`` in the Immediate window.
-## ``nimvbaInit`` initializes the Nim runtime and must run once before any
-## other Nim export.
+## ``nimvbaInit`` initializes the Nim runtime and must run before any other
+## Nim export. A repeat call is harmless and keeps the DLL's state.
 ##
 ## ```
 ## Sub Demo()

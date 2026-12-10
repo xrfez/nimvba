@@ -11,7 +11,8 @@ needed to call them.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
 - `src/nimvba/registry.nim`: compile-time VBA `Declare` lines and `setVbaDllName`.
 - `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
-- `src/nimvba/init.nim`: `nimvbaSetup`, which emits the DLL's VBA lifecycle exports.
+- `src/nimvba/init.nim`: `nimvbaSetup`, which emits the DLL's VBA lifecycle exports. Only the
+  first `nimvbaInit` runs `NimMain`, so a repeat call keeps the library's state.
 
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
