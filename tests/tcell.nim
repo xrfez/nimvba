@@ -4,8 +4,11 @@
 ## left unchanged, or an error code is omitted from the failure. plainDecimal
 ## failed with "1_000" giving 1000.0 under the old parseFloat-only rule, and
 ## nonFinite failed with Inf passing through while the finite check was removed.
+## exactText failed with "1." & 500 twos giving 1.22e-7, and "1e" & 19 nines
+## giving 0.0, while the text branch called parseFloat. The too-large refusal
+## failed with Inf returned once that check was removed.
 
-import std/[assertions, sequtils]
+import std/[assertions, sequtils, strutils]
 import nimvba/cell
 
 func twiceNumbers(c: Cell): Cell =
@@ -85,3 +88,140 @@ block nonFinite:
     doAssert valueError(toNumber(numberCell(number))) == "the number is not finite"
   for text in ["1e400", "-1e400", "  1e309 "]:
     doAssert valueError(toNumber(stringCell(text))) == "text is a number too large for a cell"
+
+func bits(v: float64): uint64 = cast[uint64](v)
+
+block exactText:
+  # Section 1 of the readers' step-back: each text and the value the exact
+  # conversion must return. parseFloat got these wrong or refused a valid one.
+  doAssert valueError(toNumber(stringCell("1e" & '9'.repeat(19)))) ==
+    "text is a number too large for a cell"
+  doAssert toNumber(stringCell("1." & '2'.repeat(500))) == 1.2222222222222223
+  doAssert valueError(toNumber(stringCell("18446744073709551616e1000"))) ==
+    "text is a number too large for a cell"
+  doAssert toNumber(stringCell("1" & '0'.repeat(700) & "e-700")) == 1.0
+  doAssert toNumber(stringCell("1e0001")) == 10.0
+  doAssert toNumber(stringCell("0e" & '9'.repeat(30))) == 0.0
+  doAssert toNumber(stringCell("0." & '0'.repeat(400) & "1e401")) == 1.0
+  doAssert bits(toNumber(stringCell("9007199254740993"))) == bits(9007199254740992.0)
+  doAssert toNumber(stringCell("1.7976931348623158079e308")) == 1.7976931348623157e308
+  const dblMaxMid =
+    "179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017" &
+    "977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273" &
+    "854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704" &
+    "342711559699508093042880177904174497792"
+  doAssert valueError(toNumber(stringCell(dblMaxMid))) ==
+    "text is a number too large for a cell"
+  # The printed half is slightly above the true tie, so it rounds up.
+  doAssert bits(toNumber(stringCell("2.4703282292062328e-324"))) == 1'u64
+  doAssert bits(toNumber(stringCell("-0.0"))) == bits(-0.0)
+  doAssert bits(toNumber(stringCell("-0"))) == bits(-0.0)
+  doAssert valueError(toNumber(stringCell("1" & '0'.repeat(600)))) ==
+    "text is a number too large for a cell"
+
+when defined(linux):
+  import std/random
+  proc cStrtod(s: cstring; endp: ptr cstring): cdouble {.importc: "strtod",
+    header: "<stdlib.h>".}
+  proc setlocale(cat: cint; loc: cstring): cstring {.importc: "setlocale",
+    header: "<locale.h>".}
+  {.emit: """
+  #include <math.h>
+  #include <stdio.h>
+  static void midstr(double a, double b, char* buf, int n) {
+    long double m = ((long double)a + (long double)b) / 2.0L;
+    snprintf(buf, (size_t)n, "%.1100Le", m);
+  }
+  static double upOf(double a) { return nextafter(a, 1.0/0.0); }
+  """.}
+  proc midstr(a, b: cdouble; buf: cstring; n: cint) {.importc, nodecl.}
+  proc nextup(a: cdouble): cdouble {.importc: "upOf", nodecl.}
+
+  proc digitsOf(r: var Rand; n: int): string =
+    result = newString(n)
+    for i in 0 ..< n: result[i] = char(ord('0') + r.rand(9))
+
+  proc randomPlain(r: var Rand): string =
+    case r.rand(4)
+    of 0: result.add '-'
+    of 1: result.add '+'
+    else: discard
+    let shape = r.rand(4)
+    if shape == 0:
+      result.add digitsOf(r, r.rand(1 .. 12))
+      if r.rand(1) == 0: result.add '.' & digitsOf(r, r.rand(0 .. 6))
+      if r.rand(1) == 0:
+        result.add (if r.rand(1) == 0: "e" else: "E")
+        if r.rand(1) == 0: result.add '-'
+        elif r.rand(1) == 0: result.add '+'
+        result.add '0'.repeat(r.rand(0 .. 3)) & $r.rand(0 .. 30)
+    elif shape == 1:
+      result.add digitsOf(r, r.rand(16 .. 80))
+      if r.rand(1) == 0: result.add "e" & $r.rand(-40 .. 40)
+    elif shape == 2:
+      result.add digitsOf(r, r.rand(1 .. 4)) & '.' & digitsOf(r, r.rand(40 .. 240))
+      if r.rand(1) == 0: result.add "e" & $r.rand(-80 .. 80)
+    else:
+      result.add digitsOf(r, r.rand(1 .. 8)) & "e" & $r.rand(-400 .. 400)
+    if r.rand(5) == 0:
+      result = " ".repeat(r.rand(0 .. 2)) & result & " ".repeat(r.rand(0 .. 2))
+
+  proc converted(text: string): tuple[ok: bool; v: float64] =
+    try: (true, toNumber(stringCell(text)))
+    except ValueError as e:
+      doAssert "too large" in e.msg, text & ": " & e.msg
+      (false, Inf)
+
+  proc agreeStrtod(text: string) =
+    var stop: cstring
+    let want = cStrtod(text.cstring, addr stop)
+    doAssert stop != nil and (stop[0] == '\0' or stop[0] == ' '),
+      "strtod left " & $stop & " of " & text
+    let got = converted(text)
+    if want == Inf or want == NegInf:
+      doAssert not got.ok, text & " accepted " & $got.v
+    else:
+      doAssert got.ok, text & " refused " & $want
+      doAssert bits(got.v) == cast[uint64](want), text & " got " & $got.v & " want " & $want
+
+  block againstStrtod:
+    # Fails while parseFloat drops digits: a seeded text then disagrees with strtod.
+    discard setlocale(0, "C")
+    var r = initRand(20261210)
+    for _ in 0 ..< 100_000: agreeStrtod(randomPlain(r))
+
+  block midpoints:
+    # Fails when the conversion rounds a constructed tie the wrong way.
+    var r = initRand(7)
+    var buf = newString(1200)
+    var made = 0
+    var k = 0
+    while made < 3_000:
+      var word = r.next() and 0x7FFF_FFFF_FFFF_FFFF'u64
+      if k mod 4 == 0: word = word and 0x000F_FFFF_FFFF_FFFF'u64
+      if k mod 4 == 1: word = word and 0x0000_0000_0000_00FF'u64
+      inc k
+      let a = cast[float64](word)
+      if a == a and a != Inf and nextup(a) != Inf:
+        let b = nextup(a)
+        midstr(a, b, buf.cstring, 1200)
+        let tie = $buf.cstring
+        let even = if (cast[uint64](a) and 1) == 0: a else: b
+        let got = converted(tie)
+        doAssert got.ok, tie & " refused a finite midpoint"
+        doAssert bits(got.v) == bits(even), tie & " got " & $got.v
+        let e = tie.find('e')
+        doAssert e > 1, tie
+        var above = tie
+        above[e - 1] = '1'
+        let up = converted(above)
+        doAssert up.ok and bits(up.v) == bits(b), above
+        var below = tie
+        var last = e - 1
+        while below[last] in {'0', '.'}: dec last
+        below[last] = char(ord(below[last]) - 1)
+        for i in last + 1 ..< e:
+          if below[i] == '0': below[i] = '9'
+        let down = converted(below)
+        doAssert down.ok and bits(down.v) == bits(a), below
+        inc made
