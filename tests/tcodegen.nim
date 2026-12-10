@@ -5,8 +5,9 @@
 ## Checking runtime TMPDIR instead of basPath misses the generated .bas file when TMPDIR differs.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
 ## export, changes the golden text; so does a changed or missing Bind message, OneDrive search, `_Put`, `_Unload` or `_SelfCheck`.
+## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`.
 
-import std/[assertions, math, os, strutils]
+import std/[assertions, json, math, os, strutils]
 import nimvba/[registry, types]
 import nimvba/exports
 import nimvba/codegen
@@ -169,6 +170,21 @@ block put_unload_and_self_check:
       "text and a 2 x 3 table went to the DLL and came back equal",
       "MsgBox Join(report, vbCrLf)", "Debug.Print Join(report, vbCrLf)"]:
     doAssert needle in text, needle
+
+block golden_manifest:
+  checkGolden("MyLib.json", renderManifest("MyLib", goldenExports()))
+
+block manifest_is_valid_ascii_json_for_any_doc:
+  let doc = "quote \" back \\ tab\t nul\0 bell\7 J\u00F6rg \u{1F600} end"
+  let text = renderManifest("MyLib", [anExport("f", @[], doc = doc & "\xff!")])
+  for c in text:
+    doAssert c in {'\r', '\n', ' ' .. '~'}, $c.ord
+  let node = parseJson(text)
+  doAssert node["exports"][0]["doc"].getStr == doc & "\u{FFFD}!"
+
+block nimvba_version_is_the_package_version:
+  let nimble = readFile(currentSourcePath().parentDir.parentDir / "nimvba.nimble")
+  doAssert ("\"" & NimvbaVersion & "\"") in nimble
 
 block every_export_has_declare_wrapper_and_bind_line:
   let text = renderBas("MyLib", goldenExports())

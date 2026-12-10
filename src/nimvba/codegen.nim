@@ -8,7 +8,7 @@
 ##
 ##   generateVbaModule("MyLib.bas", dllName = "MyLib.dll")
 
-import std/[sequtils, strutils]
+import std/[json, sequtils, strutils, unicode]
 import nimvba/[registry, types]
 
 const
@@ -654,6 +654,59 @@ func buildModuleContent*(dllName: string; decls: seq[string]): string =
     lines.add ""
     lines.add decl
   lines.join("\n") & "\n"
+
+# ---------------------------------------------------------------------------
+# The manifest
+# ---------------------------------------------------------------------------
+
+func validUtf8(s: string): string =
+  ## `s` with each byte that is not part of valid UTF-8 replaced by U+FFFD.
+  var rest = s
+  while true:
+    let bad = validateUtf8(rest)
+    if bad < 0:
+      result.add rest
+      return
+    result.add rest.substr(0, bad - 1)
+    result.add "�"
+    rest = rest.substr(bad + 1)
+
+func asciiJson(s: string): string =
+  ## `s`, valid JSON text, with every character outside ASCII as `\uXXXX` escapes.
+  for r in s.runes:
+    var cp = int(r)
+    if cp < 128:
+      result.add char(cp)
+    elif cp < 0x10000:
+      result.add "\\u" & toHex(cp, 4)
+    else:
+      cp -= 0x10000
+      result.add "\\u" & toHex(0xD800 + (cp shr 10), 4)
+      result.add "\\u" & toHex(0xDC00 + (cp and 0x3FF), 4)
+
+proc manifestEntry(e: ExportInfo): JsonNode =
+  var params = newJArray()
+  for p in e.params:
+    params.add %*{"name": p.name, "nim": validUtf8(p.nimType),
+      "vba": (if p.isVariant: "Variant" else: vbaType(p.kind)), "writeBack": p.writeBack,
+      "default": validUtf8(p.default)}
+  var res = newJNull()
+  if e.form != efSub:
+    res = %*{"nim": validUtf8(e.resultNimType), "vba": resultType(e)}
+  %*{"name": e.name, "symbol": e.symbol, "form": $e.form, "doc": validUtf8(e.doc),
+    "params": params, "result": res, "vbaSignature": vbaSignature(e)}
+
+proc renderManifest*(name: string; exports: openArray[ExportInfo]): string =
+  ## The text of `<name>.json`: `dll`, `module`, the `nimvba` version and per export `name`,
+  ## `symbol`, `form`, `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
+  ## literal, "" for none), `result` (`nim`, `vba`; null for a Sub) and `vbaSignature`, the
+  ## wrapper's first line unwrapped. Keys are in that order; the text is ASCII (other
+  ## characters are `\uXXXX` escapes) with CRLF line ends.
+  var list = newJArray()
+  for e in exports:
+    list.add manifestEntry(e)
+  let root = %*{"dll": name & ".dll", "module": name, "nimvba": NimvbaVersion, "exports": list}
+  asciiJson(root.pretty).replace("\n", "\r\n") & "\r\n"
 
 # ---------------------------------------------------------------------------
 # Compile-time wrapper — reads the file channel then writes the .bas file
