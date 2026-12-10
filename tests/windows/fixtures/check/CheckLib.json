@@ -1,0 +1,104 @@
+{
+  "exports": [
+    {
+      "name": "greet",
+      "symbol": "greet_929d7ea8",
+      "form": "function",
+      "doc": "Greets a person by name.",
+      "params": [
+        {"name": "name", "nim": "string", "vba": "String", "writeBack": false, "default": ""}
+      ],
+      "result": {"nim": "string", "vba": "String"},
+      "vbaSignature": "Public Function greet(ByVal name As String) As String"
+    },
+    {
+      "name": "addInts",
+      "symbol": "addInts_1a011fbc",
+      "form": "function",
+      "doc": "",
+      "params": [
+        {"name": "a", "nim": "int32", "vba": "Long", "writeBack": false, "default": ""},
+        {"name": "b", "nim": "int32", "vba": "Long", "writeBack": false, "default": ""}
+      ],
+      "result": {"nim": "int32", "vba": "Long"},
+      "vbaSignature": "Public Function addInts(ByVal a As Long, ByVal b As Long) As Long"
+    },
+    {
+      "name": "mix",
+      "symbol": "mix_e8468c1f",
+      "form": "function",
+      "doc": "Every number kind at once; the fifth argument goes on the stack.",
+      "params": [
+        {"name": "a", "nim": "int16", "vba": "Integer", "writeBack": false, "default": ""},
+        {"name": "b", "nim": "uint8", "vba": "Byte", "writeBack": false, "default": ""},
+        {"name": "c", "nim": "float32", "vba": "Single", "writeBack": false, "default": ""},
+        {"name": "d", "nim": "int64", "vba": "LongLong", "writeBack": false, "default": ""},
+        {"name": "e", "nim": "float64", "vba": "Double", "writeBack": false, "default": "0.5"}
+      ],
+      "result": {"nim": "float64", "vba": "Double"},
+      "vbaSignature": "Public Function mix(ByVal a As Integer, ByVal b As Byte, ByVal c As Single, ByVal d As LongLong, Optional ByVal e As Double = 0.5) As Double"
+    },
+    {
+      "name": "isOn",
+      "symbol": "isOn_3347c539",
+      "form": "function",
+      "doc": "",
+      "params": [
+        {"name": "flag", "nim": "bool", "vba": "Boolean", "writeBack": false, "default": ""}
+      ],
+      "result": {"nim": "bool", "vba": "Boolean"},
+      "vbaSignature": "Public Function isOn(ByVal flag As Boolean) As Boolean"
+    },
+    {
+      "name": "touch",
+      "symbol": "touch_0fc85ad9",
+      "form": "sub",
+      "doc": "",
+      "params": [],
+      "result": null,
+      "vbaSignature": "Public Sub touch()"
+    },
+    {
+      "name": "echoCell",
+      "symbol": "echoCell",
+      "form": "function",
+      "doc": "Returns its argument: a copy of the Variant.",
+      "params": [
+        {"name": "value", "nim": "Cell", "vba": "Variant", "writeBack": false, "default": ""}
+      ],
+      "result": {"nim": "Cell", "vba": "Variant"},
+      "vbaSignature": "Public Function echoCell(ByRef value As Variant) As Variant"
+    },
+    {
+      "name": "describe",
+      "symbol": "describe",
+      "form": "function",
+      "doc": "The shape and the elements of its argument as text.",
+      "params": [
+        {"name": "value", "nim": "seq[seq[Cell]]", "vba": "Variant", "writeBack": false, "default": ""}
+      ],
+      "result": {"nim": "string", "vba": "String"},
+      "vbaSignature": "Public Function describe(ByRef value As Variant) As String"
+    },
+    {
+      "name": "doubleTable",
+      "symbol": "doubleTable",
+      "form": "function",
+      "doc": "A 2 x 3 Double() array from (1, 1): row * 10 + column.",
+      "params": [],
+      "result": {"nim": "seq[seq[float64]]", "vba": "Variant"},
+      "vbaSignature": "Public Function doubleTable() As Variant"
+    },
+    {
+      "name": "negate",
+      "symbol": "negate",
+      "form": "sub",
+      "doc": "Write-back: replaces a number with its negation.",
+      "params": [
+        {"name": "values", "nim": "var Cell", "vba": "Variant", "writeBack": true, "default": ""}
+      ],
+      "result": null,
+      "vbaSignature": "Public Sub negate(ByRef values As Variant)"
+    }
+  ]
+}

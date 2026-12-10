@@ -284,6 +284,116 @@ repository.
 
 ---
 
+## Checking a DLL without Excel
+
+`tools/nimvbacheck.nim` is a 64-bit Windows console program that checks a built DLL
+against its manifest `<Name>.json`. Build it on Windows with
+`nim c -o:bin/nimvbacheck.exe tools/nimvbacheck.nim`, or on Linux with `nim winCheck`
+(Zig) and run it with Wine.
+
+The tool needs Windows 8 or later (or Wine) and must be allowed to put its child in a job;
+where it cannot, every command answers with one JSON object saying so,
+`{"ok":false,"errors":[{"message":"nimvbacheck could not start its child process: error 5,
+Access is denied."}]}` (with the number and text Windows gives), and exit 2.
+Error 1359 is tried at most three times in all, with 400 ms between tries (800 ms in all), because
+Wine's CreateProcessW returns that while the previous tool process's job is still being
+torn down; any other error is reported at once, in that same object.
+
+```sh
+nimvbacheck MyLib.dll [--manifest FILE] [--timeout SECONDS]
+nimvbacheck MyLib.dll [--manifest FILE] call greet '["Jörg"]'
+nimvbacheck MyLib.dll [--manifest FILE] call greet @args.json
+nimvbacheck MyLib.dll [--manifest FILE] --bas MyLib.bas [--usage Mine.bas]
+```
+
+Every command runs in a child process of the tool, so the process that reports never
+loads the DLL. The child is in a job that ends when the parent dies, by any means, so
+a killed parent does not leave the child or its temporary files. Every process the DLL
+starts during a command ends when the tool exits. It prints exactly one
+JSON object on standard output, whatever the DLL does, and exits with 0 when all is good,
+1 when a check failed, a call returned a status
+or the DLL crashed or was stopped, and 2 for a usage error or a file that cannot be read.
+A child that ends without its object (a crash anywhere, `quit`, `TerminateProcess`)
+prints `{"status":"crash","error":"the DLL ended the process before a result: exit code
+1"}` (an exception code in hex, such as `0xC0000005 (access violation)`); one that ends
+with a code above 2 after its object adds that object as `finished`. A command that takes
+longer than `--timeout SECONDS` (default 60) is stopped: `{"status":"crash","error":"no
+result within 60 s: the command was stopped"}`. Text the DLL printed (an `echo`, Nim's
+`SIGSEGV` message) never reaches standard output: the object holds its first 2,000 bytes
+as `output`, with `?` for each byte that is not part of valid UTF-8 (RFC 3629). Windows is asked not to show an error dialog for a crashing child.
+Each entry of `errors` has a `message` that names the file and what was expected, the
+`file`, and the `export` and `line` when they apply.
+
+`nimvbacheck MyLib.dll` reads the DLL's PE headers first: a 32-bit, non-PE or non-DLL
+file is reported in words, before any load. Loading the DLL runs its start code, so
+check only a DLL you trust. It then reads `MyLib.json` beside the DLL
+(or the `--manifest` file), loads the DLL and reports each export `ok`, or `missing`
+when `GetProcAddress` does not find its `symbol`. A forwarded symbol is `ok`: a VBA
+`Declare` follows it the same way.
+
+`call <export> '<JSON array>'` (or `call <export> @<file>`, a file holding that
+array) calls the export's stub in the DLL through
+`DispCallFunc`, without a per-DLL host, and prints `{"status":0,"result":"héllo, Jörg"}`
+or `{"status":2,"error":"greet: name is empty"}`. Bytes that are not valid UTF-8 (RFC 3629),
+in the file or on the command line, are refused before the call, exit 2, and the message
+names the byte offset. Non-ASCII on the command line needs
+a UTF-8 locale under Wine (`LANG=C` mangles it before the tool sees it); otherwise pass
+the array as `@<file>`. A long array belongs in `@<file>` too: the command line is
+short. The arguments are converted by the
+parameters' VBA types in the manifest: numbers (whole numbers in range for `Integer`,
+`Long`, `LongLong`, `Byte`), `true`/`false`, text as UTF-16 with a BSTR length prefix
+(`null` passes VBA's `vbNullString`). A `Variant` parameter takes `null` (Empty), a
+number, text, `true`/`false`, `{"error":2015}`, a JSON array as a 1-D Variant array
+starting at 0, or an array of equally long arrays as a 2-D one starting at (1, 1). A
+missing trailing argument takes the parameter's `default`: the VBA literal the generator
+writes (`""` for none, `2`, `0.5`, `True` or `False`, `"text"` with doubled quotes),
+converted by that parameter's type. `""` means the argument is required and is refused
+before the DLL is loaded. A `default` that is not that text, or a wrong argument count
+or kind, is refused before the DLL is loaded. A lone surrogate escape is refused:
+`"\ud800"` as not JSON (exit 2), `"\udc00"` as not valid UTF-8 (exit 1); the escaped text
+`"\\ud800"` is six ordinary characters. A Nim exception in the tool is one JSON object and
+exit 2. The result Variant becomes JSON: numbers,
+text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, an error value as
+`{"error":2015}`; a write-back parameter's new value is printed under `writeBack`.
+A status-0 result whose Variant type is not the one the manifest's `result` names
+(Empty for `"result": null`, any type for a Variant) is an error naming both types,
+exit 1. Every Variant and string the tool made is freed.
+
+`--bas MyLib.bas` also checks the generated VBA module: it is ASCII, has CRLF line
+ends and lines under 1,024 characters, its `Attribute VB_Name` is the DLL's base name,
+every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
+stale alias is reported with its line and export), and every manifest export has a
+`Declare`. An alias starting `nimvba_` is the library's own support symbol: it must be
+in the DLL, need not be in the manifest, and its `Declare` is not checked further. Each
+other `Declare` is checked against the manifest: parameter count, order,
+`ByVal`/`ByRef` and type, the trailing `ByRef result As Variant` (`nv_result` when a
+parameter is already named `result`) and `As Long`. Text is passed as `ByVal ... As
+LongPtr`, a Boolean as `As Long` and a Variant by `ByRef`. Each `Public` wrapper, line continuations joined with single spaces,
+is compared with `vbaSignature`, and its result type with `result` when that field is
+present.
+
+`--usage Mine.bas` (with `--bas`) checks a hand-written module that calls the generated
+one: every call to a procedure the generated module declares `Public` passes an argument
+count its signature allows (`Optional` parameters counted). A `name:=` argument is matched
+by name: an unknown name, a name given twice, a required parameter left out, and a
+positional argument after a named one are each reported with the line. A call inside
+`Dim` or `ReDim` bounds is checked too. So is every `MyLib.<name>` call, and every bare
+call that looks like the library's (`MyLib_...` or an export of the manifest) but is not
+declared, reported with its line. The scan is not a VBA parser:
+it handles line continuations, comments, string literals, `:`-separated statements,
+single-line `If ... Then ... Else` and names hidden by a parameter or variable, but it
+cannot see calls inside `With` blocks (`.name`), late-bound calls (`Application.Run`,
+`CallByName`, calls through an object variable), `<Other>.<name>` for another module
+name, or which `#If` branch applies.
+
+The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
+`form` (`function`, `sub` or `map`), `doc`, `params` (each `name`, `nim`, `vba`,
+`writeBack`, `default`), `result` and `vbaSignature`. `name`, `symbol`, `form` and each
+parameter's `name`, `nim` and `vba` are required. `writeBack: true` is for a Variant
+parameter only; on any other type the manifest is refused.
+
+---
+
 ## Development
 
 From a fresh checkout, use Nim 2.4.2 and Git. Sync the dependency checkout to
@@ -372,6 +482,8 @@ The tests cover:
 - `tcell`: standalone worksheet cell values.
 - `tpublic`: what `import nimvba` shows an author, and what it keeps to the library.
 - `tdeps`: the dependency checker.
+- `tutf8`: the UTF-8 replacement in reported `output`, and the byte offset of text that is not RFC 3629.
+- `tretry`: retrying a child start only on error 1359, at most three times.
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.
 - `ttesterwine`: the runner's `## Under Wine` tests.
@@ -380,6 +492,8 @@ The tests cover:
 - `tabi`, `tforms`, `tmylib` (`tests/windows/`): the stubs of built DLLs, called under Wine
   on Linux; `tmylib` builds the example.
 - `tmarshal_read`, `tmarshal_write` (`tests/windows/`): reading and writing worksheet values.
+- `tcheck` (`tests/windows/`): `nimvbacheck` against a test DLL and hand-written
+  manifest and modules (`fixtures/check/`), run under Wine on Linux.
 
 Testing the DLL from Excel requires Windows.
 
@@ -423,16 +537,19 @@ nimvba/
 │   ├── tcell.nim             # worksheet cell values
 │   ├── tdeps.nim             # dependency checker
 │   ├── tformat.nim           # Nim file formatting
+│   ├── tretry.nim            # child-start retry on error 1359
 │   ├── ttester.nim           # tests of the runner
 │   ├── ttesterwine.nim       # runner tests under Wine
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tester.nim            # test runner
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
-│                             # example (tmylib), marshalling
+│                             # example (tmylib), marshalling, nimvbacheck (tcheck)
 ├── examples/
 │   ├── mylib/                # the example
 │   └── probe/                # probe DLLs and checks for desktop Excel
 ├── tools/                    # dependency checker and cross-compiler wrapper
+│   ├── nimvbacheck.nim       # checks a DLL without Excel (Windows program)
+│   └── nimvbacheck/          # its PE, manifest and conversion modules
 ├── deps/                     # local dependency checkouts
 ├── atlas.lock                # locked development dependencies
 ├── nim.cfg                   # dependency paths
