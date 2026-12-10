@@ -8,6 +8,8 @@
 ## every call was "unexpected argument call"; dropping one of its refusals (count, range,
 ## kind, ragged or three-level table, error object, UTF-8, a `default` literal) lets that
 ## call reach the stub. `default: ""` is required; a JSON number in `default` is refused.
+## Without the result-kind check a Long left for a Double result, a Boolean for a null
+## result and Empty for a Long are status 0, exit 0.
 ## Before `--bas` existed it was an unknown option; dropping one module check (ASCII, line
 ## length, LF, CR, VB_Name, alias, missing Declare, the `Lib` filter, a Declare's parameters,
 ## its `As Long`, a wrapper against `vbaSignature`, the wrapper's result type) misses its
@@ -202,6 +204,28 @@ proc main() =
     call("isOn", "[false]").expectResult("false")
     call("touch").expectResult("null")
     call("touch", "[]").expectResult("null")
+
+  block callResultKind:
+    # The stub's result Variant against the manifest's `result`: addInts leaves a Long,
+    # touch leaves Empty, isOn a Boolean.
+    var m = parseJson(manifestText)
+    m["exports"][1]["result"]["vba"] = %"Double"
+    m["exports"][3]["result"] = newJNull()
+    m["exports"][4]["result"] = %*{"nim": "int32", "vba": "Long"}
+    let manifest = work / "Kinds.json"
+    writeFile(manifest, $m)
+    proc expectKind(o: Outcome; message: string) =
+      doAssert o.code == 1 and o.json["status"].getInt == 0, $o.json
+      doAssert message in o.messages, "no \"" & message & "\" in " & $o.json
+    let o = run(dll, "--manifest", manifest, "call", "addInts", "[2, 3]")
+    o.expectKind("addInts returned status 0 with a result of Variant type 3; " &
+      "expected Double (5) (per " & manifest & ")")
+    doAssert o.json["result"].getInt == 5, $o.json
+    run(dll, "--manifest", manifest, "call", "isOn", "[true]").expectKind(
+      "isOn returned status 0 with a result of Variant type 11; expected Empty (0), " &
+      "as \"result\" is null")
+    run(dll, "--manifest", manifest, "call", "touch").expectKind(
+      "touch returned status 0 with a result of Variant type 0; expected Long (3)")
 
   block callStatus:
     call("greet", """[""]""").expectStatus(2, "greet: name is empty")

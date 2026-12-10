@@ -44,8 +44,10 @@
 ## calls the stub through `DispCallFunc` with a `VARIANT *result` and prints
 ## `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each write-back
 ## parameter) or `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count
-## or kind is refused before the DLL is loaded. A Nim exception in the tool, including a
-## defect, is one JSON object and exit 2. Every Variant and string the tool made is freed
+## or kind is refused before the DLL is loaded. A status-0 result whose Variant type is
+## not the one the manifest's `result` names (Empty for `null`, any for a Variant) is an
+## error with both types, exit 1. A Nim exception in the tool, including a defect, is one
+## JSON object and exit 2. Every Variant and string the tool made is freed
 ## before it exits.
 ##
 ## Every command runs in a child process of the tool (`nimvbacheck/child`): the process that
@@ -569,6 +571,20 @@ proc clear(f: var Frame) =
     discard VariantClear(addr v)
   discard VariantClear(addr f.res)
 
+func resultProblem(e: Export; vt: VARTYPE): string =
+  ## "" when a status-0 result of Variant type `vt` is what the manifest's `result` declares:
+  ## Empty for `null`, the Variant type of a scalar it names, anything for a Variant. The
+  ## manifest without `result` is not checked.
+  const kinds = [("Integer", VT_I2), ("Long", VT_I4), ("LongLong", VT_I8), ("Byte", VT_UI1),
+    ("Single", VT_R4), ("Double", VT_R8), ("Boolean", VT_BOOL), ("String", VT_BSTR)]
+  if e.resultSeen and not e.hasResult and vt != VT_EMPTY:
+    return "Variant type " & $vt & "; expected Empty (0), as \"result\" is null"
+  if e.hasResult:
+    for (name, kind) in kinds:
+      if cmpIgnoreCase(e.resultVba, name) == 0 and vt != VARTYPE(kind):
+        return "Variant type " & $vt & "; expected " & name & " (" & $kind & ")"
+  ""
+
 proc callStub(r: var Run; f: var Frame; fn: pointer; e: Export; c: Command) =
   var refs = newSeq[ptr VARIANT](f.args.len)
   for i in 0 ..< f.args.len:
@@ -584,6 +600,10 @@ proc callStub(r: var Run; f: var Frame; fn: pointer; e: Export; c: Command) =
   r.output["status"] = %status
   if status == 0:
     r.output["result"] = toJson(addr f.res)
+    let problem = resultProblem(e, f.res.vt)
+    if problem.len > 0:
+      r.fail(c.dll, e.name & " returned status 0 with a result of " & problem & " (per " &
+        c.manifest & ")", e.name)
     var back = newJObject()
     for i, p in e.params:
       if p.writeBack:
