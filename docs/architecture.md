@@ -55,8 +55,13 @@ binaries, compiler caches, and logs. Each compilation and execution gets a fresh
 temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
 through which Wine finds its server). This isolates the declaration
 registry during parallel compilation and files written during each retry. The
-runner removes these temporary directories at the end of the invocation, on
-SIGTERM, SIGINT or SIGHUP, and when it dies from an unhandled exception.
+runner removes these temporary directories at the end of the invocation and when
+it dies from an unhandled exception. On Linux, when the runner or its process
+group receives SIGTERM, SIGINT or SIGHUP, it also kills every running compile and
+test (each leads its own process group), removes them and exits with status
+128 + the signal. A signal sent only to the outer `nim test` process is not
+forwarded to the runner.
+On Windows a stop does none of this.
 With `--compile-only`, the runner builds the same selection it would normally
 run and skips execution.
 Quoted spans in `--flags` keep spaces inside compiler arguments and preserve
@@ -70,10 +75,12 @@ The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. A file marked
 `## Under Wine` is Windows-only: on Windows it is compiled and run natively; on
 Linux it is cross-compiled for x64 Windows with the Zig flags of `nim winRelease`
 (printed by `nim winFlags`; those flags precede the build-mode flags) and run with
-Wine, headless, in a private prefix that each invocation creates once and removes
-at the end, on SIGTERM, SIGINT or SIGHUP, and when the runner dies from an
-unhandled exception. A prefix left by SIGKILL stays until the next run, which
-removes a `wineprefix-<pid>` whose pid is no longer alive. Without `zig`, `wine`
+Wine, headless, in a private prefix that each invocation creates once and removes,
+after stopping its Wine server, at the end, on the stop signals above, and when
+the runner dies from an unhandled exception. After SIGKILL the Wine server, its
+processes and the prefix (about 0.7 GB) stay until removed by hand; the prefix is
+`nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
+temporary directory when that is unset. Without `zig`, `wine`
 or `wineserver` on `PATH` the
 test is reported as skipped and the exit status does not change.
 

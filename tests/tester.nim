@@ -33,27 +33,31 @@
 ## summary, and does not change the exit status (`--compile-only` needs only `zig`). It is
 ## skipped under `nim asan`, whose sanitizer flags do not apply to a Windows cross-build.
 ## All Wine runs of one invocation share a private prefix (WINEPREFIX) under its temporary
-## directory, one TMPDIR (Wine finds the prefix's server through it) and a wineserver the runner
-## starts for it, with WINEDEBUG=-all and no DISPLAY: Wine needs no display. The timeout kills the
-## test's process group. At the end, on SIGTERM, SIGINT or SIGHUP, and when the runner dies from an
-## unhandled exception, it stops that server with `wineserver -k` for this prefix, then by PID or
-## process group for what remains (never by name), and removes the prefix. The handler only stores
-## the signal number; cleanup runs from the main loop, then the runner exits with status 128 + the
-## signal. SIGKILL cannot be handled: the wineserver, the Wine processes and the prefix of that run
-## (about 0.7 GB) stay until removed by hand; the prefix is `nim/nimvba-tests/run-*/tmp/wineprefix`
-## under XDG_CACHE_HOME (else the temp directory).
+## directory, one TMPDIR (Wine finds the prefix's server through it) and a wineserver the
+## runner starts for it, with WINEDEBUG=-all and no DISPLAY: Wine needs no display. The timeout
+## kills the test's process group. At the end, on a stop (below), and when the runner dies from
+## an unhandled exception, it stops that server with `wineserver -k` for this prefix, then by
+## PID or process group for what remains (never by name), and removes the prefix. SIGKILL
+## cannot be handled: the wineserver, the Wine processes and the prefix of that run
+## (about 0.7 GB) stay until removed by hand; the prefix is
+## `nim/nimvba-tests/run-*/tmp/wineprefix` under XDG_CACHE_HOME (else the temp directory).
 ## A failing file is retried once unless `--once` is set. The first failure is saved
 ## as `<name>.fail.log`, and the retry writes `<name>.log`. A successful retry is
 ## reported as FLAKY. The runner prints "N of M passed, K FAILED, F flaky" (with
 ## ", S skipped" when files were skipped) and exits with status 1 for failures and flaky
 ## tests, or 2 for invalid or empty selections.
-## Each invocation gets its own build and log directories. Every compile and run
-## gets a fresh temporary directory through TMPDIR, TMP, and TEMP (Wine runs share
-## one TMPDIR, see below). The runner removes those directories at the end, and on the
-## stop signals and unhandled exceptions above. Test
-## builds inherit the runner's build mode and C compiler (Zig for `## Under Wine`)
-## before applying `--flags`. The `nim asan` task supplies required sanitizer flags
-## that are applied after `--flags`.
+## Each invocation gets its own build and log directories. Every compile and run gets a fresh
+## temporary directory through TMPDIR, TMP, and TEMP (Wine runs share one TMPDIR, see above).
+## The runner removes those directories at the end and when it dies from an unhandled
+## exception. A stop, on Linux only: when the runner or its process group receives SIGTERM,
+## SIGINT or SIGHUP (Ctrl-C and `timeout` signal the group), the handler only stores the signal
+## number; the main loop then kills the process group of every running compile and test (each
+## `--exec` child leads its own, so the group signal does not reach it), removes those
+## directories and exits with status 128 + the signal. A signal sent only to the `nim test`
+## process is not forwarded to this runner, which runs on until its tests end. Test builds
+## inherit the runner's build mode and C compiler (Zig for `## Under Wine`) before applying
+## `--flags`. The `nim asan` task supplies required sanitizer flags that are applied after
+## `--flags`.
 ## A process stopped by the runner's deadline is reported as timed out. A test
 ## that returns status 124 is reported as "exit 124".
 
