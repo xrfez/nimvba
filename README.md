@@ -230,7 +230,7 @@ Then: `nim c -d:dll -o:MyLib.dll mylib.nim`
 
 | Example | Description |
 |---|---|
-| [`examples/basic/`](examples/basic/) | Scalars, `func`, UDTs, `seq[T]`, `seq[seq[T]]`, `VbaVariant` dispatch |
+| [`examples/basic/`](examples/basic/) | Scalar procs; this example is being replaced |
 | [`examples/arrays/`](examples/arrays/) | Array ops: sum, mean, dot product, 2-D transforms |
 | [`examples/ranges/`](examples/ranges/) | Excel range round-trips, statistics, and the worksheet result writer |
 
@@ -239,9 +239,10 @@ Each folder contains:
 - A generated `.bas` declaration module to import into Excel
 - `*_Usage.bas` — hand-written VBA demo Subs you can run immediately
 
-The basic, arrays and ranges examples use the `seq`, `VbaVariant` and `VbaString`
-exports that `{.vbaExport.}` no longer accepts, and do not build with this version;
-`examples/worksheet/` exports through a hand-written `exportc` proc and builds.
+Only `basic` builds at present. Arrays and ranges still use the `seq`,
+`VbaVariant` and `VbaString` exports that `{.vbaExport.}` no longer accepts, and
+do not build. `examples/worksheet/` is not one of those examples: it exports
+through a hand-written `exportc` proc and builds.
 
 The range example's `WriteResult` clears the anchor cell for scalar `Empty`.
 A rank-two result with known bounds and zero rows raises Excel's native
