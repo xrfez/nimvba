@@ -64,6 +64,8 @@ task probeDll, "Cross-compile the two Excel probe DLLs into examples/probe/":
 task probeKit, "Build the probe DLLs and zip the Excel kit into dist/":
   buildProbes()
   exec "python3 examples/probe/make_kit.py"
+  # guard: kit-check. The zip is checked after it is written, so a changed module fails the task.
+  exec "python3 examples/probe/check_kit.py"
 
 proc runTests(taskName: string; extraCompilerArgs = "") =
   ## Build the runner with private artifacts and forward the task arguments.
