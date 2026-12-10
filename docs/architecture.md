@@ -289,13 +289,17 @@ The tests it discovers cover type mapping (`ttypes`), the export list
 (`texports`), compile-time refusals of unsupported export types (`trefuse`), the stub ABI of an
 export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and manifest (`tcodegen`), worksheet cell values (`tcell`),
 what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
-`src/` and `tools/` (`tdocs`), the dependency checker (`tdeps`), Nim file
+`src/` and `tools/` (`tdocs`), the link check of `nim docs` (`tdoclinks`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the export forms (`tforms`),
 the example built as a DLL (`tmylib`), borrowed Variant reads (`tmarshal_read`) and result
 writes (`tmarshal_write`).
 
-`nim docs` builds the API reference from the source comments into `htmldocs/`: the public
-module `nimvba`, the pages of what it re-exports (`cell`, `exports`) and `marshal`, which is
-internal to the library, not an API for users. See the
-[README](../README.md#development) for checkout setup and commands.
+`nim docs` builds the API reference from the source comments into `htmldocs/`, which it
+empties first: the public module `nimvba`, then every module under `src/nimvba/` as on
+Windows, and the index `theindex.html`. The public API is `nimvba`; a page of another module
+is there because the module can be linked to, not because it is an API for users. `nim doc`
+indexes an enum value with an anchor it does not write, so the task points those entries at
+the enum. `tools/doclinks.nim` then fails the task on a relative link or source in a page
+whose file or fragment is missing. See the [README](../README.md#development) for checkout
+setup and commands.
