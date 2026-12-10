@@ -546,6 +546,24 @@ On Windows, build the example with
 `nimble example_mylib`. With Zig and Bash on Linux, `nim winRelease` cross-compiles the same
 Windows x64 DLL.
 
+`nim acceptanceKit` builds the Excel acceptance kit with the same flags: the DLLs, one
+workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `README.txt` and
+`KIT.txt` (the commit and each file's SHA-256), in `dist/NimAccept/` and
+`dist/NimAccept-Excel.zip`; `NIMVBA_KIT_OUT=<folder> nim acceptanceKit` writes them into that
+folder instead (an absolute path, or one relative to the project folder). The folder is not a
+command argument: nim would read it as the project and never run the task. It then reopens the
+zip and the workbook and fails on any file that differs from the build. A workbook saved in
+Excel and copied back is safe from a rebuild; move it to build again.
+
+`nim acceptanceRead <workbook>` prints the first sheet of a workbook saved after
+`RunAcceptance`, whatever that sheet is named, as a table (Row, Result, Detail; numbers
+with 17 significant digits) and one line counting each result. The first line names the
+sheets read. It exits with 0 only when every row reads `ok` or `fact`; `--work` also
+prints the second sheet. A returned workbook on any path, including one outside this
+folder, is read with `python3 -B examples/acceptance/results.py <path> [--work]`.
+`nim acceptanceRead` is that same reading for a workbook inside the project folder,
+such as `dist/`.
+
 ---
 
 ## Project Layout
@@ -581,10 +599,14 @@ nimvba/
 │   ├── ttesterwine.nim       # runner tests under Wine
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tworkbook.nim         # workbook writer and reader (runs their Python tests)
+│   ├── tkitcheck.nim         # the acceptance kit's check (runs its Python tests)
+│   ├── tacceptread.nim       # nim acceptanceRead (runs its Python tests)
 │   ├── tester.nim            # test runner
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
-│                             # example (tmylib), marshalling, nimvbacheck (tcheck)
+│                             # example (tmylib), marshalling, nimvbacheck (tcheck),
+│                             # the acceptance kit (taccept, tacceptkit)
 ├── examples/
+│   ├── acceptance/           # the Excel acceptance kit (nim acceptanceKit)
 │   ├── acceptance/book/      # writes an .xlsm with VBA modules; reads values back
 │   ├── mylib/                # the example
 │   └── probe/                # probe DLLs and checks for desktop Excel

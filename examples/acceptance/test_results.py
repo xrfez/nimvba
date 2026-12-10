@@ -1,0 +1,277 @@
+#!/usr/bin/env python3
+"""Tests of results.py and ``nim acceptanceRead`` on workbooks written here: hand-made
+sheet XML (inline and shared strings) and, when it imports, openpyxl (shared strings,
+as Excel saves them).
+
+    python3 -B test_results.py
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+RESULTS = HERE / "results.py"
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+HEADER = ["Row", "Result", "Detail"]
+
+
+def column(n):
+    letters = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        letters = chr(65 + r) + letters
+    return letters
+
+
+def xml_book(path, sheets, shared=False):
+    """A workbook of ``sheets`` as ``[(name, rows)]``; texts inline or in a shared table."""
+    strings = []
+
+    def cell(ref, value):
+        if value is None:
+            return ""
+        if isinstance(value, float):
+            return f'<c r="{ref}"><v>{value!r}</v></c>'
+        if shared:
+            strings.append(value)
+            return f'<c r="{ref}" t="s"><v>{len(strings) - 1}</v></c>'
+        return f'<c r="{ref}" t="inlineStr"><is><t>{escape(value)}</t></is></c>'
+
+    parts = {}
+    rels = []
+    for i, (name, rows) in enumerate(sheets, 1):
+        data = "".join(f'<row r="{r}">' + "".join(cell(f"{column(c)}{r}", v)
+                                                    for c, v in enumerate(row, 1)) + "</row>"
+                       for r, row in enumerate(rows, 1))
+        parts[f"xl/worksheets/sheet{i}.xml"] = \
+            f'<worksheet xmlns="{MAIN}"><sheetData>{data}</sheetData></worksheet>'
+        rels.append((f"{REL}/worksheet", f"worksheets/sheet{i}.xml"))
+    if shared:
+        parts["xl/sharedStrings.xml"] = (f'<sst xmlns="{MAIN}">' + "".join(
+            f"<si><t>{escape(s)}</t></si>" for s in strings) + "</sst>")
+        rels.append((f"{REL}/sharedStrings", "sharedStrings.xml"))
+    sheet_list = "".join(f'<sheet name="{escape(name)}" sheetId="{i}" r:id="rId{i}"/>'
+                         for i, (name, _) in enumerate(sheets, 1))
+    parts["xl/workbook.xml"] = (f'<workbook xmlns="{MAIN}" xmlns:r="{REL}">'
+                                f"<sheets>{sheet_list}</sheets></workbook>")
+    parts["xl/_rels/workbook.xml.rels"] = (f'<Relationships xmlns="{PKG}">' + "".join(
+        f'<Relationship Id="rId{i}" Type="{t}" Target="{target}"/>'
+        for i, (t, target) in enumerate(rels, 1)) + "</Relationships>")
+    parts["_rels/.rels"] = (f'<Relationships xmlns="{PKG}"><Relationship Id="rId1" '
+                            f'Type="{REL}/officeDocument" Target="xl/workbook.xml"/>'
+                            "</Relationships>")
+    with zipfile.ZipFile(path, "w") as package:
+        for name, text in parts.items():
+            package.writestr(name, text)
+
+
+def results_rows(statuses):
+    return [HEADER] + [[f"r-{i}", s, f"detail {i}"] for i, s in enumerate(statuses, 1)]
+
+
+class ResultsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="results-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def run_results(self, sheets, *options, shared=True):
+        path = self.tmp / "book.xlsm"
+        xml_book(path, sheets, shared)
+        return subprocess.run([sys.executable, "-B", str(RESULTS), str(path), *options],
+                              capture_output=True, text=True)
+
+    def test_every_status(self):
+        """Seen to fail with the passing guard returning True."""
+        statuses = ["ok", "FAIL", "fact", "NOT RUN", "NO VERDICT", "about to run"]
+        for shared in (True, False):
+            run = self.run_results([("Results", results_rows(statuses)), ("Work", [])],
+                                   shared=shared)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            lines = run.stdout.splitlines()
+            self.assertEqual(lines[-1], "ok 1, FAIL 1, fact 1, NOT RUN 1, NO VERDICT 1, "
+                                        "about to run 1")
+            self.assertEqual(lines[0], "sheets: Results")
+            self.assertEqual(lines[1], "Row  Result        Detail")
+            self.assertEqual(lines[7], "r-6  about to run  detail 6")
+            self.assertEqual(lines[3], "r-2  FAIL          detail 2")
+
+    def test_only_ok_and_fact_pass(self):
+        run = self.run_results([("Results", results_rows(["ok", "fact", "ok"]))])
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stdout.splitlines()[-1], "ok 2, FAIL 0, fact 1, NOT RUN 0, "
+                                                      "NO VERDICT 0, about to run 0")
+        for bad in ["FAIL", "NOT RUN", "NO VERDICT", "about to run", "Ok", None]:
+            run = self.run_results([("Results", results_rows(["ok", bad]))])
+            self.assertEqual(run.returncode, 1, f"{bad}: {run.stdout}")
+        self.assertTrue(run.stdout.splitlines()[-1].endswith(", other 1"), run.stdout)
+
+    def test_numbers_have_17_digits(self):
+        rows = [HEADER, ["n-1", "FAIL", 0.1], [3.0, "ok", 1 / 3], ["n-3", "ok", -2.5e-17],
+                ["n-4", "ok", 1e308]]
+        run = self.run_results([("Results", rows)])
+        lines = run.stdout.splitlines()
+        self.assertEqual(lines[2], "n-1  FAIL    0.10000000000000001")
+        self.assertEqual(lines[3], "3    ok      0.33333333333333331")
+        self.assertEqual(lines[4], "n-3  ok      -2.4999999999999999e-17")
+        # The double nearest 1e308 has zeros in digits 2 to 17.
+        self.assertEqual(lines[5], "n-4  ok      1e+308")
+
+    def test_text_escapes(self):
+        run = self.run_results([("Results", [HEADER, ["t-1", "FAIL", "a\tb\\c"]])])
+        self.assertEqual(run.stdout.splitlines()[2], "t-1  FAIL    a\\tb\\\\c")
+
+    def test_empty_results(self):
+        """An empty first sheet has no Row, Result, Detail header."""
+        run = self.run_results([("Results", []), ("Work", [])])
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sheet 'Results': A1:C1 holds '', '', ''", run.stderr)
+        self.assertEqual(run.stdout, "")
+
+    def test_header_only(self):
+        """Seen to fail with ``bool(statuses) and`` left out of the passing guard."""
+        run = self.run_results([("Results", [HEADER])])
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertEqual(run.stdout.splitlines()[-1], "ok 0, FAIL 0, fact 0, NOT RUN 0, "
+                                                      "NO VERDICT 0, about to run 0")
+
+    def test_wrong_header(self):
+        run = self.run_results([("Results", [["Name", "Value"], ["ok", "ok"]])])
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sheet 'Results': A1:C1 holds 'Name', 'Value', ''", run.stderr)
+        self.assertEqual(run.stdout, "")
+
+    def test_no_results_sheet(self):
+        """A first sheet that is not the table is an error naming that sheet."""
+        run = self.run_results([("Sheet1", [["x"]]), ("Sheet2", [])])
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("sheet 'Sheet1': A1:C1 holds 'x', '', ''", run.stderr)
+        self.assertEqual(run.stdout, "")
+
+    def test_first_sheet_by_position(self):
+        """The table is the first sheet whatever its name, and --work reads the second.
+        The first line names the sheets read. Seen to fail when the reader required a
+        sheet named Results: stderr was ``no sheet 'Results'; the sheets are Sheet1,
+        Sheet2`` and stdout was empty."""
+        sheets = [("Sheet1", results_rows(["ok", "fact"])),
+                  ("Sheet2", [["w", 1.25]])]
+        run = self.run_results(sheets, "--work")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stdout.splitlines()[0], "sheets: Sheet1, Sheet2")
+        self.assertIn("r-1  ok ", run.stdout)
+        self.assertIn("Work sheet:\n", run.stdout)
+        self.assertIn("1.25", run.stdout)
+        plain = self.run_results(sheets)
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        self.assertEqual(plain.stdout.splitlines()[0], "sheets: Sheet1")
+        self.assertNotIn("Work sheet:", plain.stdout)
+
+    def test_results_sheet_not_first(self):
+        """A first sheet whose A1:C1 is not Row, Result, Detail is an error naming that
+        sheet and what A1:C1 holds, even when a later sheet is named Results.
+        Seen to fail when the reader took the sheet named Results and exited 0."""
+        run = self.run_results([
+            ("Cover", [["Title", "Date", "Note"], ["x", "y", "z"]]),
+            ("Results", results_rows(["ok"])),
+        ])
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sheet 'Cover'", run.stderr)
+        self.assertIn("A1:C1 holds 'Title', 'Date', 'Note'", run.stderr)
+        self.assertNotIn("r-1", run.stdout)
+
+    def test_not_a_workbook(self):
+        path = self.tmp / "plain.xlsm"
+        path.write_text("not a zip")
+        run = subprocess.run([sys.executable, "-B", str(RESULTS), str(path)],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("results.py:", run.stderr)
+
+    def test_usage(self):
+        run = subprocess.run([sys.executable, "-B", str(RESULTS)], capture_output=True,
+                             text=True)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("BOOK [--work]", run.stderr)
+
+    def test_work_on_request(self):
+        sheets = [("Results", results_rows(["ok"])),
+                  ("Work", [["W1", None, 0.25], [None, "longer text", None]])]
+        plain = self.run_results(sheets)
+        self.assertNotIn("Work sheet:", plain.stdout)
+        run = self.run_results(sheets, "--work")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        tail = run.stdout.split("Work sheet:\n")[1].splitlines()
+        self.assertEqual(tail, ["W1               0.25", "    longer text"])
+        empty = self.run_results([("Results", results_rows(["ok"])), ("Work", [])], "--work")
+        self.assertIn("Work sheet:\n(empty)\n", empty.stdout)
+
+    def test_openpyxl_workbook(self):
+        """A workbook written by openpyxl. openpyxl 3.1 stores text inline, not in the
+        shared-string table Excel writes; test_every_status covers that table."""
+        try:
+            import openpyxl
+        except ImportError as error:
+            self.skipTest(f"openpyxl does not import ({error}): the shared-strings form "
+                          "Excel writes is covered only by the hand-made XML")
+        book = openpyxl.Workbook()
+        results = book.active
+        results.title = "Results"
+        for row in results_rows(["ok", "fact", "FAIL"]) + [["n-1", "ok", 0.1]]:
+            results.append(row)
+        book.create_sheet("Work").append(["w", 1.5])
+        path = self.tmp / "openpyxl.xlsx"
+        book.save(path)
+        run = subprocess.run([sys.executable, "-B", str(RESULTS), str(path), "--work"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        lines = run.stdout.splitlines()
+        self.assertEqual(lines[0], "sheets: Results, Work")
+        self.assertEqual(lines[4], "r-3  FAIL    detail 3")
+        self.assertEqual(lines[5], "n-1  ok      0.10000000000000001")
+        self.assertEqual(lines[6], "ok 2, FAIL 1, fact 1, NOT RUN 0, NO VERDICT 0, "
+                                   "about to run 0")
+        self.assertEqual(lines[-1], "w  1.5")
+
+    def test_nim_task(self):
+        """``nim acceptanceRead`` run from the project folder on a workbook inside it, by a
+        relative and an absolute path: nim finds the task only in a config.nims of the
+        workbook's folder or one above it. Seen to fail with the task passing a relative
+        path on unchanged (its command runs in config.nims's folder, not the caller's)."""
+        nim = os.environ.get("NIMVBA_NIM", "nim")
+        (ROOT / "dist").mkdir(exist_ok=True)
+        inside = Path(tempfile.mkdtemp(prefix="read-", dir=ROOT / "dist"))
+        self.addCleanup(shutil.rmtree, inside)
+        good = inside / "good.xlsm"
+        xml_book(good, [("Results", results_rows(["ok", "fact"])), ("Work", [["w"]])], True)
+        bad = inside / "bad.xlsm"
+        xml_book(bad, [("Results", results_rows(["ok", "NOT RUN"]))], True)
+        for path, code in [(good, 0), (bad, 1)]:
+            run = subprocess.run([nim, "--hints:off", "acceptanceRead",
+                                  os.path.relpath(path, ROOT / "dist"), "--work"],
+                                 cwd=ROOT / "dist", capture_output=True, text=True)
+            self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+            self.assertTrue(run.stdout.startswith("sheets: Results"), run.stdout)
+            self.assertIn("\nr-1  ok ", run.stdout)
+        # bad.xlsm has no second sheet: the table comes first, then the error.
+        self.assertTrue(run.stdout.endswith("about to run 0\nresults.py: " + str(bad) +
+                                            ": no second sheet; the sheets are Results\n"),
+                        run.stdout)
+        self.assertIn("Work sheet:\nw\n", subprocess.run(
+            [nim, "--hints:off", "acceptanceRead", str(good), "--work"], cwd=ROOT,
+            capture_output=True, text=True).stdout)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
