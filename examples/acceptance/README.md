@@ -16,17 +16,14 @@ DLLs it calls beside it. It needs 64-bit Excel for Windows. One run takes a few 
 
 "about to run"
 --------------
-The last rows (z-make to z-swap) can end or hang Excel. Before each of them the workbook is
+The last rows, listed below, can end or hang Excel. Before each of them the workbook is
 saved and the row reads "about to run". If Excel closes, or shows "Not Responding" for longer
 than the row's limit below, end Excel in Task Manager. Then open Acceptance.xlsm again
 without running anything, close any recovered "Book" without saving it, and copy
 Acceptance.xlsm back. The row that still reads "about to run" is the one that stopped Excel;
 the rows after it read "NOT RUN".
 
-    z-make       2 minutes        z-twice      2 minutes
-    z-put        5 minutes        z-writeback  2 minutes
-    z-read       5 minutes        z-close      2 minutes
-    z-return     2 minutes        z-swap       30 seconds
+@risky-limits@
 
 A second run needs a fresh copy of the folder: the last row replaces Accept.dll.
 

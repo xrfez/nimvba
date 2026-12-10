@@ -166,6 +166,36 @@ class KitTest(unittest.TestCase):
         self.rezip()
         self.assertProblem("README.txt has a line not ending in CRLF")
 
+    def test_readme_limits_follow_rows(self):
+        """The staged README's time table comes from the risky rows' budgets.
+        Seen to fail when README.txt was a copy of the hand-written table: z-special
+        was absent."""
+        self.make()
+        staged = (self.folder / "README.txt").read_text(encoding="ascii")
+        self.assertNotIn("@risky-limits@", staged)
+        source = (zipkit.README.parent / "rows.nim").read_text(encoding="utf-8")
+        risky = []
+        for line in source.splitlines():
+            if "rkRisky" not in line or 'id: "' not in line or "budget:" not in line:
+                continue
+            row_id = line.split('id: "', 1)[1].split('"', 1)[0]
+            budget = int(line.split("budget:", 1)[1].split(",", 1)[0].strip())
+            risky.append((row_id, budget))
+        self.assertIn("z-special", [row_id for row_id, _ in risky])
+        for row_id, _ in risky:
+            self.assertIn(row_id, staged, staged)
+        scratch = self.tmp / "rows.nim"
+        old = 'id: "z-put", kind: rkRisky, budget: 300'
+        self.assertIn(old, source)
+        scratch.write_text(source.replace(old, 'id: "z-put", kind: rkRisky, budget: 600', 1))
+        out2 = self.tmp / "out2"
+        zipkit.stage(self.build, out2, "c0ffee", scratch)
+        changed = (out2 / zipkit.KIT / "README.txt").read_text(encoding="ascii")
+        self.assertNotEqual(changed, staged)
+        put = [line for line in changed.splitlines() if "z-put" in line]
+        self.assertTrue(put and "10 minutes" in put[0], changed)
+        self.assertNotIn("10 minutes", staged)
+
     def test_padded_module(self):
         """A module whose last window does not compress is in the workbook padded; the
         check expects exactly the padding the writer reported, or asks the writer again.

@@ -7,8 +7,9 @@
 BUILD holds the DLLs and modules ``nim acceptanceKit`` built (``Stale.bas`` in
 ``BUILD/sidenew``). OUT gets the folder ``NimAccept`` (Acceptance.xlsm with the
 six modules inside, the DLLs, README.txt, KIT.txt and ``modules/``) and
-``NimAccept-Excel.zip`` of that folder. The check reopens the zip and its
-workbook and fails on any difference from what was built.
+``NimAccept-Excel.zip`` of that folder. README.txt is README.md with its
+time-limit marker filled from the risky rows. The check reopens the zip and
+its workbook and fails on any difference from what was built.
 """
 
 import contextlib
@@ -36,6 +37,8 @@ X64, X86 = 0x8664, 0x14C
 DLLS = {"MyLib.dll": X64, "Accept.dll": X64, "AcceptNext.dll": X64, "Bits.dll": X86,
         "Stale.dll": X64}
 README = Path(__file__).resolve().parent / "README.md"
+ROWS = Path(__file__).resolve().parent / "rows.nim"
+LIMITS = "@risky-limits@"
 PADDED = re.compile(r"module (\w+): padded (\d+) bytes")
 DIGEST_LINE = re.compile(r"([0-9a-f]{64})  (\S+)")
 
@@ -88,15 +91,70 @@ def kit_text(folder, commit):
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
-def stage(build, out, commit):
-    """Write ``OUT/NimAccept`` from ``build``; return ``{module: bytes padded}``."""
+def limit_words(seconds):
+    """``seconds`` as the owner reads them: whole minutes, otherwise seconds."""
+    if seconds >= 60 and seconds % 60 == 0:
+        minutes = seconds // 60
+        unit = "minute" if minutes == 1 else "minutes"
+        return f"{minutes} {unit}"
+    unit = "second" if seconds == 1 else "seconds"
+    return f"{seconds} {unit}"
+
+
+def risky_limits(text):
+    """``[(id, budget)]`` of every risky row in a rows.nim text, in table order."""
+    found = []
+    for line in text.splitlines():
+        if "rkRisky" not in line or 'id: "' not in line or "budget:" not in line:
+            continue
+        row_id = line.split('id: "', 1)[1].split('"', 1)[0]
+        budget = int(line.split("budget:", 1)[1].split(",", 1)[0].strip())
+        found.append((row_id, budget))
+    return found
+
+
+def limits_table(pairs):
+    """The owner's two-column time table, left column first, from ``pairs``."""
+    left_n = (len(pairs) + 1) // 2
+    left, right = pairs[:left_n], pairs[left_n:]
+    name_w = max(13, max(len(row_id) for row_id, _ in pairs))
+    time_w = max(17, max(len(limit_words(budget)) for _, budget in pairs))
+    lines = []
+    for index, (row_id, budget) in enumerate(left):
+        line = "    " + row_id.ljust(name_w) + limit_words(budget).ljust(time_w)
+        if index < len(right):
+            other_id, other_budget = right[index]
+            line += other_id.ljust(name_w) + limit_words(other_budget)
+        lines.append(line.rstrip())
+    return "\n".join(lines)
+
+
+def readme_text(rows_path=None):
+    """README.md with ``@risky-limits@`` replaced by the risky rows' time table."""
+    text = README.read_text(encoding="ascii")
+    path = Path(rows_path) if rows_path is not None else ROWS
+    pairs = risky_limits(path.read_text(encoding="utf-8"))
+    if LIMITS not in text:
+        raise ValueError(f"{README.name} has no {LIMITS} line")
+    if not pairs:
+        raise ValueError(f"no risky rows in {path}")
+    return text.replace(LIMITS, limits_table(pairs))
+
+
+def stage(build, out, commit, rows_path=None):
+    """Write ``OUT/NimAccept`` from ``build``; return ``{module: bytes padded}``.
+
+    ``rows_path`` is the row table the time limits are read from; None is rows.nim.
+    """
     folder = out / KIT
     if folder.exists():
         shutil.rmtree(folder)
     (folder / "modules").mkdir(parents=True)
     for name, built in sources(build).items():
         shutil.copyfile(built, folder / name)
-    (folder / "README.txt").write_bytes(crlf_ascii(README.read_bytes(), str(README)))
+    # guard: limits. The time table comes from the risky rows, not a hand copy.
+    text = readme_text(rows_path)
+    (folder / "README.txt").write_bytes(crlf_ascii(text.encode("ascii"), str(README)))
     modules = [read_bas(folder / "modules" / f"{m}.bas") for m in MODULES]
     data, padding = writer_padding(modules)
     for module, count in padding.items():
