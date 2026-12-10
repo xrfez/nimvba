@@ -14,7 +14,8 @@
 ## `nimPanics` test lets `panics.nim` and `nimPanics.nim` compile, dropping the quirky
 ## test lets `quirky.nim` compile.
 ## A seq or Cell result omitted "not supported yet"; before such results were written, the
-## result procs of `forms.nim` were refused. Before lists, tables and cells were read,
+## result procs of `forms.nim` were refused. Before write-back, `var` on any parameter was
+## "not supported yet"; accepting it on a scalar compiles `varInt.nim`. Before lists, tables and cells were read,
 ## `forms.nim` was refused; reading the element of a `seq` without following a `distinct`
 ## refuses its `seq[Id]`, and recognising `Cell` by `ntyObject` refuses its alias `Value`.
 ## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
@@ -44,14 +45,15 @@ proc refused(name, param, typ: string; line = 3; source = ""): Case =
   Case(name: name, source: src, line: line,
     needle: "{.vbaExport.} bad: " & what & " has type " & typ & "; supported: " & supported)
 
-proc notYet(name, param, typ: string; line = 3; source = ""): Case =
-  ## A fixture whose parameter is a form a later step of the export builds.
+proc varScalar(name, param, typ: string; line = 3; source = ""): Case =
+  ## A fixture with `var` on a scalar or text parameter.
   let src =
     if source.len > 0: source
     else: "proc bad(" & param & ": " & typ & ") {.vbaExport.} = discard\n"
   Case(name: name, source: src, line: line,
     needle: "{.vbaExport.} bad: parameter '" & param & "' has type " & typ &
-      ": not supported yet; supported: " & supported)
+      ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
+      "replaces the caller's Variant")
 
 proc checkOff(name, check, flags: string; line = 3; source = okProc; top = ""): Case =
   ## A DLL fixture whose exported proc `ok` is compiled with `check` off.
@@ -120,7 +122,9 @@ proc main() =
     refused("threeLevels", "a", "seq[seq[seq[float64]]]"),
     refused("seqObject", "a", "seq[Point]", 5,
       "type Point = object\n  x: int32\nproc bad(a: seq[Point]) {.vbaExport.} = discard\n"),
-    notYet("var", "a", "var int32"),
+    varScalar("varInt", "a", "var int32"),
+    varScalar("varText", "s", "var string"),
+    varScalar("varAlias", "n", "var Num", 4, "type Num = float64\nproc bad(n: var Num) {.vbaExport.} = discard\n"),
     refused("listResult", "", "seq[uint32]"),
     refused("threeLevelResult", "", "seq[seq[seq[Cell]]]", 4,
       "import nimvba/cell\nproc bad(): seq[seq[seq[Cell]]] {.vbaExport.} = discard\n"),
@@ -211,6 +215,8 @@ proc main() =
     forms.add "proc table" & $i & "(): seq[seq[" & t & "]] {.vbaExport.} = discard\n"
     inc i
   forms.add "proc one(): Cell {.vbaExport.} = discard\n"
+  forms.add "proc back(a: var seq[int16]; b: var seq[seq[Cell]]; c: var Cell; d: var Value; " &
+    "e: var seq[Id]; f: var seq[Row]) {.vbaExport.} = discard\n"
   expectAccepted(nim, cache, dir, "forms", forms)
 
   # An alias or a distinct type of a supported type resolves to its base.

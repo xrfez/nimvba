@@ -75,3 +75,38 @@ proc echoTable(a: seq[seq[Cell]]): seq[seq[Cell]] {.vbaExport.} = a
 proc ragged(): seq[seq[float64]] {.vbaExport.} = @[@[1.0, 2.0], @[3.0]]
 proc inexact(): seq[int64] {.vbaExport.} = @[1'i64, (1'i64 shl 53) + 1]
 proc badTexts(): seq[string] {.vbaExport.} = @["ok", "a\xffb"]
+
+proc normalizeRows(values: var seq[seq[float64]]) {.vbaExport.} =
+  for row in values.mitems:
+    var sum = 0.0
+    for x in row: sum += x
+    if sum == 0: raise newException(ValueError, "a row sums to zero")
+    for x in row.mitems: x /= sum
+
+proc appendRow(a: var seq[seq[Cell]]; b: string) {.vbaExport.} =
+  a.add @[stringCell(b), numberCell(float64(a.len + 1))]
+
+proc setCell(a: var Cell) {.vbaExport.} =
+  a = if a.kind == ckNumber: numberCell(a.number + 1) else: stringCell("was " & show(a))
+
+proc growBoth(a: var seq[float64]; b: var seq[seq[Cell]]) {.vbaExport.} =
+  a.add 1.0
+  b.add @[stringCell("new")]
+
+proc raiseAfter(a: var seq[float64]) {.vbaExport.} =
+  a.add 1.0
+  raise newException(IOError, "changed my mind")
+
+proc defectAfter(a: var seq[float64]) {.vbaExport.} =
+  a.add 1.0
+  discard a[a.len + 5]
+
+proc idsBack(a: var seq[Id]) {.vbaExport.} =
+  for x in a.mitems: x = Id(int64(x) * 2)
+
+proc takeAll(a: var seq[float64]): int32 {.vbaExport.} =
+  result = int32(a.len)
+  a = @[]
+
+proc raggedBack(a: var seq[seq[float64]]) {.vbaExport.} =
+  a.add @[1.0, 2.0, 3.0]

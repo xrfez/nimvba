@@ -160,8 +160,9 @@ table `seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
 Any other type is a compile error at the proc's line that names the parameter (or
 "result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
 `ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
-`Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` parameters
-and default values are refused as "not supported yet".
+`Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` on a scalar
+or text parameter is refused with what `var` supports. Default values are refused as "not
+supported yet".
 
 ### Lists, tables and cells
 
@@ -182,6 +183,18 @@ everything else as an array of Variants; zero rows as an array of zero rows. A t
 rows differ in length, an `int64` or `int` a double cannot hold exactly (beyond 2^53) and
 text that is not valid UTF-8 fail the call (status 2) with a message naming the row, or
 the row and column.
+
+### Write-back: `var` parameters
+
+`var` on a `seq[T]`, `seq[seq[T]]` or `Cell` parameter makes the call change the caller's
+Variant variable: the generated `Sub` or `Function` passes it `ByRef`. The DLL reads
+the variable, runs the proc on its own copy, builds the new value and only then frees the
+old one and moves the new one in. When the proc raises (a Defect included) or the new value
+cannot be built or stored, the call fails and the variable is exactly as it was. A proc may
+have several `var` parameters: every new value is built and checked before the first
+variable changes, so either all change or none. A typed array (`Dim a() As Double`)
+takes a new value only of its own element type; otherwise the error says to declare the
+variable `As Variant`. A fixed-size array (`Dim a(1 To 3)`) cannot be replaced.
 
 ---
 

@@ -8,7 +8,10 @@
 ## "sumTable: row 2, column 3 holds text, expected a number".
 ## Before results were written, `grow` and the other result procs were refused ("result has
 ## type seq[seq[Cell]]: not supported yet"); writing a failed result as an argument error
-## (status 1) fails `result_failures`.
+## (status 1) fails `result_failures` ("status 1, expected 2"). Before write-back, `var`
+## parameters were refused; committing each replacement right after preparing it changes
+## the first variable before the second is refused (`the first of two: the Variant
+## changed`).
 import std/[assertions, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/cell
@@ -256,3 +259,114 @@ block result_failures:
   expectFail(load[NoArg](f, "badTexts")(addr r), r, 2,
     "badTexts: row 1, column 2 holds text that is not valid UTF-8")
   doAssert r.vt == VT_EMPTY
+
+type Two = proc (a, b: ptr VARIANT; r: Out): Status {.stdcall.}
+
+block write_back:
+  let normalizeRows = load[One](f, "normalizeRows")
+  var v = numberGrid(@[@[1.0, 3.0], @[2.0, 2.0]])
+  doAssert normalizeRows(addr v, addr r) == 0
+  doAssert r.vt == VT_EMPTY
+  doAssert v.vt == (VT_ARRAY or VT_R8), "a number table comes back as Double()"
+  doAssert sameCells(cellsOf(v), @[@[numberCell(0.25), numberCell(0.75)],
+    @[numberCell(0.5), numberCell(0.5)]])
+  # A raise leaves the caller's variable bit-identical.
+  var zero = numberGrid(@[@[1.0, -1.0]])
+  keeps(zero, "a raise"):
+    expectFail(normalizeRows(addr zero, addr r), r, 2, "normalizeRows: a row sums to zero")
+  clear(zero)
+  # A typed Double() array keeps its type; a by-reference Variant is followed.
+  var typed = doubles(1, 2, proc (r, c: int): float64 = float64(c + 1))
+  var held = typed.parray
+  var arg = refToArray(held, VT_R8)
+  doAssert normalizeRows(addr arg, addr r) == 0
+  var view: VARIANT
+  view.vt = VT_ARRAY or VT_R8
+  view.parray = held
+  doAssert sameCells(cellsOf(view), @[@[numberCell(1 / 3), numberCell(2 / 3)]])
+  doAssert SafeArrayDestroy(held) == 0
+  var inner = numberGrid(@[@[2.0, 2.0]])
+  var outer = refTo(inner)
+  doAssert normalizeRows(addr outer, addr r) == 0
+  doAssert sameCells(cellsOf(inner), @[@[numberCell(0.5), numberCell(0.5)]])
+  clear(inner)
+  clear(v)
+
+block write_back_cells:
+  let appendRow = load[proc (a: ptr VARIANT; b: ptr uint16; r: Out): Status {.stdcall.}](f,
+    "appendRow")
+  var v = grid(@[@[stringCell("a"), numberCell(1)]])
+  let text = bstrOf("b")
+  doAssert appendRow(addr v, cast[ptr uint16](text), addr r) == 0
+  SysFreeString(text)
+  doAssert sameCells(cellsOf(v), @[@[stringCell("a"), numberCell(1)],
+    @[stringCell("b"), numberCell(2)]])
+  clear(v)
+  let setCell = load[One](f, "setCell")
+  var c = scalar(numberCell(1))
+  doAssert setCell(addr c, addr r) == 0
+  doAssert c.vt == VT_R8 and c.dblVal == 2
+  var e = scalar(emptyCell())
+  doAssert setCell(addr e, addr r) == 0
+  doAssert textOf(e) == "was empty"
+  clear(e)
+  # Write-back keeps a distinct element type.
+  let idsBack = load[One](f, "idsBack")
+  var ids = row(@[numberCell(3), numberCell(-4)])
+  doAssert idsBack(addr ids, addr r) == 0
+  doAssert sameCells(cellsOf(ids), @[@[numberCell(6), numberCell(-8)]])
+  clear(ids)
+  # A result and a write-back in one call.
+  let takeAll = load[One](f, "takeAll")
+  var nums = row(@[numberCell(1), numberCell(2)])
+  doAssert takeAll(addr nums, addr r) == 0
+  doAssert r.vt == VT_I4 and r.lVal == 2
+  doAssert dims(nums) == @[0]
+  clear(nums)
+
+block write_back_failures:
+  let raiseAfter = load[One](f, "raiseAfter")
+  var v = row(@[numberCell(1)])
+  keeps(v, "a raise after a change"):
+    expectFail(raiseAfter(addr v, addr r), r, 2, "raiseAfter: changed my mind")
+  let defectAfter = load[One](f, "defectAfter")
+  keeps(v, "a Defect after a change"):
+    doAssert defectAfter(addr v, addr r) == 3
+    doAssert textOf(r).startsWith("defectAfter: index 7 not in 0 .. 1"), textOf(r)
+    clear(r)
+  # A replacement the caller's variable cannot take: a Cell table into a typed Double().
+  let appendRow = load[proc (a: ptr VARIANT; b: ptr uint16; r: Out): Status {.stdcall.}](f,
+    "appendRow")
+  var typed = doubles(1, 2, proc (r, c: int): float64 = 1.0)
+  var held = typed.parray
+  var arg = refToArray(held, VT_R8)
+  keeps(arg, "a typed array refused"):
+    expectFail(appendRow(addr arg, nil, addr r), r, 2, "appendRow: a: a typed array " &
+      "cannot hold this value; declare the variable As Variant")
+  let raggedBack = load[One](f, "raggedBack")
+  var t = numberGrid(@[@[1.0]])
+  keeps(t, "a ragged replacement"):
+    expectFail(raggedBack(addr t, addr r), r, 2,
+      "raggedBack: a: row 2 has 3 columns, expected 1")
+  clear(t)
+  clear(typed)
+  clear(v)
+
+block several_write_backs:
+  # D42: the second replacement is refused, so neither variable changes.
+  let growBoth = load[Two](f, "growBoth")
+  var a = row(@[numberCell(1)])
+  var typed = doubles(1, 1, proc (r, c: int): float64 = 1.0)
+  var held = typed.parray
+  var b = refToArray(held, VT_R8)
+  keeps(a, "the first of two"):
+    keeps(b, "the second of two"):
+      expectFail(growBoth(addr a, addr b, addr r), r, 2, "growBoth: b: a typed array " &
+        "cannot hold this value; declare the variable As Variant")
+  var c = grid(@[@[stringCell("old")]])
+  doAssert growBoth(addr a, addr c, addr r) == 0
+  doAssert sameCells(cellsOf(a), @[@[numberCell(1), numberCell(1)]])
+  doAssert sameCells(cellsOf(c), @[@[stringCell("old")], @[stringCell("new")]])
+  clear(a)
+  clear(c)
+  clear(typed)

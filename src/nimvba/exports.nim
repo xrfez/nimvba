@@ -4,7 +4,8 @@
 ## against the closed list of `nimvba/types` (`ExportTypes`): every parameter and the result
 ## must resolve to `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`, `float`,
 ## `bool` or `string`, or the proc has no result. A parameter or the result may also be a
-## `Cell`, a list `seq[T]` or a table `seq[seq[T]]` of those types or of `Cell`. An alias or a `distinct`
+## `Cell`, a list `seq[T]` or a table `seq[seq[T]]` of those types or of `Cell`; such a
+## parameter may be `var`, and the call then replaces the caller's Variant with its new value. An alias or a `distinct`
 ## type of one of these resolves to its base. Anything else is a compile error at the proc's
 ## line that names the parameter (or "result"), its type and the supported list.
 
@@ -135,8 +136,10 @@ proc parseParam(procDef: NimNode; sym, defs: NimNode): Param =
   let c = crossing(t)
   if c.isNone:
     refuse(procDef, what, written, "")
-  if writeBack:
-    refuse(procDef, what, written, ": not supported yet")
+  if writeBack and c.get.shape notin {vsList, vsTable, vsCell}:
+    error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & written &
+      ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
+      "replaces the caller's Variant", procDef)
   if defs[^1].kind != nnkEmpty:
     error("{.vbaExport.} " & $procDef.name & ": " & what &
       " has a default value: not supported yet", procDef)
@@ -283,6 +286,8 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
     let name = newLit(sig.name)
     var formals = nnkFormalParams.newTree(bindSym"int32")
     var reads = newStmtList()
+    var writeBacks = newStmtList()
+    var commits = newStmtList()
     var call = newCall(procDef.name)
     for p in sig.params:
       let raw = genSym(nskParam, p.name)
@@ -290,15 +295,26 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
       formals.add newIdentDefs(raw, abiType(p))
       case p.shape
       of vsList, vsTable, vsCell:
-        let value = genSym(nskLet, p.name)
+        let value = genSym(if p.writeBack: nskVar else: nskLet, p.name)
         let base = baseNode(p.kind, p.shape)
-        let readCall = newCall(nnkBracketExpr.newTree(bindSym"read", base), raw)
-        reads.add quote do:
-          let `value` =
-            try: `readCall`
-            except CatchableError as e:
-              return fail(`output`, StatusBadArgument, `name`, `paramName` & ": " & e.msg)
-        call.add toProc(value, p)
+        let readCall = toProc(newCall(nnkBracketExpr.newTree(bindSym"read", base), raw), p)
+        let declare = if p.writeBack: nnkVarSection else: nnkLetSection
+        reads.add declare.newTree(newIdentDefs(value, newEmptyNode(), quote do:
+          try: `readCall`
+          except CatchableError as e:
+            return fail(`output`, StatusBadArgument, `name`, `paramName` & ": " & e.msg)))
+        call.add value
+        if p.writeBack:
+          # Every replacement is built and checked before the first is swapped in (D42).
+          let replacement = genSym(nskVar, p.name & "New")
+          let built = fromProc(value, p.typeNode, p.kind, p.shape, p.retype)
+          let prepare = newCall(nnkBracketExpr.newTree(bindSym"prepare", base), raw, built)
+          writeBacks.add quote do:
+            var `replacement` =
+              try: `prepare`
+              except CatchableError as e:
+                return fail(`output`, StatusRaised, `name`, `paramName` & ": " & e.msg)
+          commits.add newCall(bindSym"commit", replacement)
       of vsText:
         let text = genSym(nskVar, p.name)
         let read = bindSym"readText"
@@ -336,6 +352,8 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
       try:
         `reads`
         `run`
+        `writeBacks`
+        `commits`
         result = StatusOk
       except CatchableError as e:
         result = fail(`output`, StatusRaised, `name`, e.msg)
@@ -361,7 +379,11 @@ macro vbaExport*(procDef: typed): untyped =
   ## exports whose names differ only in case are refused: VBA could not tell them apart.
   ## Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a pointer to
   ## a BSTR's UTF-16 data (VBA's `StrPtr`). A list, table or `Cell` crosses as a pointer to the
-  ## caller's Variant, read through `nimvba/marshal`'s `read` and never changed. The stub
+  ## caller's Variant, read through `nimvba/marshal`'s `read` and never changed, unless the
+  ## parameter is `var`: after the proc returns, the new value of every `var` parameter is
+  ## built and checked (`prepare`) before the first is swapped in (`commit`), so a raise, a
+  ## Defect or a refused replacement (status 2, `<parameter>: <message>`) leaves every
+  ## caller variable as it was. The stub
   ## returns 0 with the value in `result`, 1 when an argument cannot be read (text that is not
   ## valid UTF-16; a cell, named `<parameter>: row R, column C`, that does not fit the element
   ## type), 2 when the proc raises a `CatchableError` or its result cannot be written (text
