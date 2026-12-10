@@ -15,7 +15,9 @@ You need 64-bit desktop Excel for Windows. The zip holds two DLL files,
    `C:\NimProbe`.
 3. In Excel, make a new workbook and save it into that folder as an "Excel
    Macro-Enabled Workbook (*.xlsm)". It has to be saved before the macro runs.
-4. Press Alt+F11, then File, Import File, and choose `Probe_Checks.bas`.
+4. Press Alt+F11. In the Project window on the left, click VBAProject (your .xlsm) first,
+   so the module goes into that workbook and not into PERSONAL.XLSB. Then File, Import File,
+   and choose `Probe_Checks.bas`.
 5. Do this next, before anything else in the editor: Debug, Compile VBAProject.
    If a Compile error box appears, send its text and the highlighted line, and stop.
 6. In the editor: Tools, Options, General, Break on Unhandled Errors. If Break

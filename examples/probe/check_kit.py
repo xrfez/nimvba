@@ -130,6 +130,8 @@ README_NEED = (
     "Break on Unhandled Errors",
     "200000",
     "96",
+    "In the Project window on the left, click VBAProject (your .xlsm) first",
+    "not into PERSONAL.XLSB",
 )
 README_FORBID = ("1 GB", "NimProbe32", "32-bit", "inside your OneDrive")
 
