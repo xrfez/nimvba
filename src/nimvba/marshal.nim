@@ -8,7 +8,7 @@
 ## Indexing starts at the first element, whatever the array's lower bound is.
 ## A one-dimensional array is one row.
 
-import winim/inc/[objbase, windef, winnls]
+import winim/inc/[objbase, windef, winerror, winnls]
 import nimvba/cell
 
 type
@@ -72,6 +72,8 @@ proc place(row, col: int): string =
 proc kindName(vt: VARTYPE): string =
   case vt
   of VT_EMPTY: "Empty"
+  of VT_NULL: "Null"
+  of VT_DECIMAL: "a Decimal"
   of VT_BSTR: "text"
   of VT_BOOL: "a Boolean"
   of VT_ERROR: "an error"
@@ -81,9 +83,8 @@ proc kindName(vt: VARTYPE): string =
     "a number"
   else: "an unsupported value"
 
-proc refuse(row, col: int; vt: VARTYPE; expected: string) =
-  raise newException(MarshalError, place(row, col) & " holds " & kindName(vt) & ", expected " &
-    expected)
+proc refuse(row, col: int; kind, expected: string) =
+  raise newException(MarshalError, place(row, col) & " holds " & kind & ", expected " & expected)
 
 proc refuseInteger(row, col: int; what: string) =
   raise newException(MarshalError, place(row, col) & " holds a number that is not " & what)
@@ -91,7 +92,7 @@ proc refuseInteger(row, col: int; what: string) =
 proc scalarSupported(vt: VARTYPE): bool =
   case vt
   of VT_EMPTY, VT_I1, VT_UI1, VT_I2, VT_UI2, VT_I4, VT_UI4, VT_I8, VT_INT, VT_UINT, VT_R4,
-      VT_R8, VT_CY, VT_DATE, VT_BSTR, VT_ERROR, VT_BOOL:
+      VT_R8, VT_CY, VT_DATE, VT_BSTR, VT_ERROR, VT_BOOL, VT_NULL, VT_DECIMAL:
     true
   else: false
 
@@ -127,15 +128,16 @@ proc resolveByRef(src: ptr VARIANT): Resolved =
     raise newException(MarshalError, "missing worksheet value")
   let vt = cur[].vt
   if isArrayTag(vt):
-    var sa: ptr SAFEARRAY
+    var sa: ptr SAFEARRAY = nil
     if hasByRef(vt):
-      if cur[].pparray == nil or cur[].pparray[] == nil:
+      if cur[].pparray == nil:
         raise newException(MarshalError, "missing worksheet array")
       sa = cur[].pparray[]
     else:
-      if cur[].parray == nil:
-        raise newException(MarshalError, "missing worksheet array")
       sa = cur[].parray
+    if sa == nil:
+      # A dynamic array that was never dimensioned has no descriptor.
+      return Resolved(form: fArray, vt: baseType(vt), sa: nil)
     var kind: VARTYPE
     if SafeArrayGetVartype(sa, addr kind) < 0:
       raise newException(MarshalError, "the worksheet array type does not match its contents")
@@ -168,13 +170,18 @@ proc product(rows, cols: int): int =
 
 proc lockArray(found: Resolved; dest: var Borrow) =
   let sa = found.sa
-  if sa == nil:
-    raise newException(MarshalError, "missing worksheet array")
   let vt = found.vt
   if vt == VT_DISPATCH or vt == VT_UNKNOWN:
     raise newException(MarshalError, "a worksheet value cannot be an object")
   if not arraySupported(vt):
     raise newException(MarshalError, "the worksheet value is not a supported type")
+  if sa == nil:
+    # Never dimensioned: no rows and nothing to lock.
+    dest.vt = vt
+    dest.rank = 2
+    dest.elemSize = elementSize(vt)
+    dest.variantElems = vt == VT_VARIANT
+    return
   let dims = int(SafeArrayGetDim(sa))
   if dims != 1 and dims != 2:
     raise newException(MarshalError, "the worksheet array has " & $dims & " dimensions")
@@ -208,6 +215,12 @@ proc acceptScalar(found: Resolved; dest: var Borrow) =
     raise newException(MarshalError, "a worksheet value cannot be an object")
   if not scalarSupported(found.vt):
     raise newException(MarshalError, "the worksheet value is not a supported type")
+  if found.vt == VT_ERROR:
+    let code =
+      if found.form == fRaw: cast[ptr int32](found.p)[]
+      else: cast[ptr VARIANT](found.p)[].scode
+    if code == DISP_E_PARAMNOTFOUND:
+      raise newException(MarshalError, "the argument is missing")
   dest.vt = found.vt
   dest.rows = 1
   dest.cols = 1
@@ -219,9 +232,10 @@ proc acceptScalar(found: Resolved; dest: var Borrow) =
 proc borrow*(src: ptr VARIANT): Borrow =
   ## Borrows the Variant VBA passed by reference.
   ## A scalar, a one-dimensional array or a two-dimensional array of Variants or
-  ## of a typed element is accepted, including any lower bound. An object, an
-  ## unknown type or more than two dimensions is an argument error. The view
-  ## unlocks the array when it is destroyed.
+  ## of a typed element is accepted, including any lower bound. A dynamic
+  ## array that was never dimensioned has no elements. An object, an unknown
+  ## type, more than two dimensions or a missing optional argument is an
+  ## argument error. The view unlocks the array when it is destroyed.
   result = Borrow(locked: false)
   if src == nil:
     raise newException(MarshalError, "missing worksheet value")
@@ -314,6 +328,12 @@ proc scodeOf(e: Elem): int32 =
   if e.raw: cast[ptr int32](e.p)[]
   else: cast[ptr VARIANT](e.p)[].scode
 
+proc isMissing(e: Elem): bool =
+  e.vt == VT_ERROR and scodeOf(e) == DISP_E_PARAMNOTFOUND
+
+proc kindName(e: Elem): string =
+  if isMissing(e): "a missing argument" else: kindName(e.vt)
+
 proc asNumber(e: Elem; row, col: int): Num =
   case e.vt
   of VT_I1:
@@ -349,32 +369,28 @@ proc asNumber(e: Elem; row, col: int): Num =
   of VT_R8, VT_DATE:
     result = Num(exact: false, f: f64Of(e))
   else:
-    raise newException(MarshalError, place(row, col) &
-      " holds an unsupported value, expected a number")
-
-proc openedNumber(view: var Borrow; row, col: int): Elem =
-  result = openElem(view, row, col)
-  if result.vt == VT_DISPATCH or result.vt == VT_UNKNOWN:
-    raise newException(MarshalError, place(row, col) & " holds an object, expected a number")
-  # Empty, text, Boolean and error cells are not numbers.
-  if result.vt == VT_EMPTY or result.vt == VT_BSTR or result.vt == VT_BOOL or result.vt == VT_ERROR:
-    refuse(row, col, result.vt, "a number")
+    refuse(row, col, kindName(e), "a number")
 
 proc numberAt*(view: var Borrow; row, col: int): float64 =
   ## Returns the cell as a float64. Dates and currency count as numbers.
-  ## Empty, text, a Boolean and an error fail, naming the cell with one-based
-  ## coordinates. An integer wider than the exact float64 range is rounded.
-  let e = openedNumber(view, row, col)
+  ## Empty, text, a Boolean, an error, Null, a Decimal and a missing argument
+  ## fail, naming the cell with one-based coordinates. An integer wider than
+  ## the exact float64 range is rounded.
+  let e = openElem(view, row, col)
   result = asNumber(e, row, col).f
 
 proc integerAt(view: var Borrow; row, col: int; lo, hi: int64; what: string): int64 =
-  let e = openedNumber(view, row, col)
+  let e = openElem(view, row, col)
   let n = asNumber(e, row, col)
   if n.exact:
     if n.i < lo or n.i > hi:
       refuseInteger(row, col, what)
     return n.i
   if n.f != n.f or n.f < -ExactIntLimit or n.f > ExactIntLimit:
+    # Beyond 2^53 a Double may already be rounded from the value it stood for.
+    if n.f >= lo.float64 and n.f < hi.float64:
+      raise newException(MarshalError, place(row, col) &
+        " holds a number too large to convert exactly")
     refuseInteger(row, col, what)
   let i = int64(n.f)
   if i.float64 != n.f or i < lo or i > hi:
@@ -406,7 +422,7 @@ proc textAt*(view: var Borrow; row, col: int): string =
   ## Embedded NUL bytes are kept. Invalid UTF-16 is an error. A null string is empty.
   let e = openElem(view, row, col)
   if e.vt != VT_BSTR:
-    refuse(row, col, e.vt, "text")
+    refuse(row, col, kindName(e), "text")
   result = readText(bstrOf(e), row, col)
 
 proc boolAt*(view: var Borrow; row, col: int): bool =
@@ -414,17 +430,21 @@ proc boolAt*(view: var Borrow; row, col: int): bool =
   ## Any non-zero Boolean is true.
   let e = openElem(view, row, col)
   if e.vt != VT_BOOL:
-    refuse(row, col, e.vt, "a Boolean")
+    refuse(row, col, kindName(e), "a Boolean")
   result = boolOf(e) != VARIANT_FALSE
 
 proc cellAt*(view: var Borrow; row, col: int): Cell =
   ## Returns the cell, keeping Empty and the error code exact.
   ## Dates and currency are numbers. Text keeps embedded NUL bytes.
+  ## Null, a Decimal and a missing argument fail, naming the cell.
   let e = openElem(view, row, col)
   case e.vt
   of VT_EMPTY: result = emptyCell()
   of VT_BOOL: result = booleanCell(boolOf(e) != VARIANT_FALSE)
-  of VT_ERROR: result = errorCell(scodeOf(e))
+  of VT_ERROR:
+    if isMissing(e):
+      raise newException(MarshalError, place(row, col) & " holds a missing argument")
+    result = errorCell(scodeOf(e))
   of VT_BSTR: result = stringCell(readText(bstrOf(e), row, col))
   of VT_DISPATCH, VT_UNKNOWN:
     raise newException(MarshalError, place(row, col) & " holds an object")
@@ -432,7 +452,7 @@ proc cellAt*(view: var Borrow; row, col: int): Cell =
       VT_CY:
     result = numberCell(asNumber(e, row, col).f)
   else:
-    raise newException(MarshalError, place(row, col) & " holds an unsupported value")
+    raise newException(MarshalError, place(row, col) & " holds " & kindName(e))
 
 proc load[E](view: var Borrow; row, col: int): E =
   when E is Cell: result = cellAt(view, row, col)
@@ -459,13 +479,20 @@ proc load[E](view: var Borrow; row, col: int): E =
   else:
     {.error: "unsupported worksheet element".}
 
+proc counted(n: int; noun: string): string =
+  $n & " " & noun & (if n == 1: "" else: "s")
+
+proc shapeName(view: Borrow): string =
+  counted(view.rows, "row") & " and " & counted(view.cols, "column")
+
 proc vectorLen(view: Borrow): int =
+  if view.rows == 0 or view.cols == 0:
+    return 0
   if view.rank == 0 or view.rows == 1:
     return view.cols
   if view.cols == 1:
     return view.rows
-  raise newException(MarshalError, "expected one row or one column, found " & $view.rows &
-    " rows and " & $view.cols & " columns")
+  raise newException(MarshalError, "expected one row or one column, found " & shapeName(view))
 
 proc vectorAt(view: Borrow; index: int): tuple[row, col: int] =
   if view.rows == 1: (0, index) else: (index, 0)
@@ -511,9 +538,9 @@ proc readTable[E](view: var Borrow): seq[seq[E]] =
     result[r] = line
 
 proc readScalar[E](view: var Borrow): E =
-  if view.rank != 0:
-    raise newException(MarshalError, "expected one value, found " & $view.rows & " rows and " &
-      $view.cols & " columns")
+  if view.rows != 1 or view.cols != 1:
+    let found = if view.rows == 0 or view.cols == 0: "none" else: shapeName(view)
+    raise newException(MarshalError, "expected one value, found " & found)
   result = load[E](view, 0, 0)
 
 template readAs(view: var Borrow; T: typedesc): untyped =
@@ -553,6 +580,8 @@ proc read*[T](view: var Borrow): T =
   ## Call it as `read[seq[float64]](view)`. A sequence takes a one-dimensional
   ## array, one row, one column or one value. A sequence of sequences takes a
   ## two-dimensional array, a one-dimensional array as one row, or one value.
-  ## A scalar takes one value only. Integer targets reject a non-integral or
-  ## out-of-range number and name the cell.
+  ## An array with no elements is an empty sequence; one never dimensioned is
+  ## a sequence of zero rows. A scalar takes one value or a 1 x 1 array.
+  ## Integer targets reject a non-integral or out-of-range number and name the
+  ## cell; `int64` also rejects a Double beyond 2^53, which may be rounded.
   result = readAs(view, T)

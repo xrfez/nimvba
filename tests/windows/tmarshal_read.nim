@@ -2,7 +2,7 @@
 ## resolution, leaving an array locked, or treating Empty as a number hides a
 ## broken reader.
 import std/[assertions, monotimes, times]
-import winim/inc/[objbase, windef]
+import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, marshal]
 
 type
@@ -160,11 +160,10 @@ block missingAndRejected:
     input.vt = VARTYPE(tag)
     keeps(input, "object"):
       doAssert caught(borrow(addr input)) == "a worksheet value cannot be an object"
-  for tag in [VT_NULL, VT_DECIMAL, VT_UI8]:
-    input.vt = VARTYPE(tag)
-    keeps(input, "unknown tag"):
-      doAssert caught(borrow(addr input)) == "the worksheet value is not a supported type"
-  input.vt = VT_ARRAY or VT_VARIANT
+  input.vt = VT_UI8
+  keeps(input, "unknown tag"):
+    doAssert caught(borrow(addr input)) == "the worksheet value is not a supported type"
+  input.vt = VT_BYREF or VT_ARRAY or VT_VARIANT
   keeps(input, "missing array"):
     doAssert caught(borrow(addr input)) == "missing worksheet array"
   input.vt = VT_BYREF or VT_R8
@@ -466,6 +465,26 @@ block integers:
   keeps(input, "integral float"):
     var view = borrow(addr input)
     doAssert read[int64](view) == 1
+  # Fails with "not a 64-bit integer" when the exactness refusal shares its
+  # message with the range refusal.
+  input.dblVal = 1152921504606846976.0
+  keeps(input, "beyond 2^53"):
+    var view = borrow(addr input)
+    let msg = caught(read[int64](view))
+    doAssert msg == "row 1, column 1 holds a number too large to convert exactly", msg
+    let small = caught(read[int16](view))
+    doAssert small == "row 1, column 1 holds a number that is not a 16-bit integer", small
+  input.dblVal = -9223372036854775808.0
+  keeps(input, "int64 low beyond 2^53"):
+    var view = borrow(addr input)
+    let msg = caught(read[int64](view))
+    doAssert msg == "row 1, column 1 holds a number too large to convert exactly", msg
+  for big in [9223372036854775808.0, Inf]:
+    input.dblVal = big
+    keeps(input, "beyond int64"):
+      var view = borrow(addr input)
+      let msg = caught(read[int64](view))
+      doAssert msg == "row 1, column 1 holds a number that is not a 64-bit integer", msg
   input.dblVal = 1e39
   keeps(input, "float32 overflow"):
     var view = borrow(addr input)
@@ -672,6 +691,121 @@ block readingOrder:
     let integers = caught(read[seq[seq[int32]]](view))
     doAssert integers == "row 1, column 2 holds Empty, expected a number", integers
   clear(grid)
+
+block namedKinds:
+  # Fails when Null and Decimal are refused as "not a supported type" or "an
+  # unsupported value", or a missing argument reads as an error cell (kindName,
+  # acceptScalar and cellAt without their cases).
+  var input: VARIANT
+  for (tag, kind) in [(VT_NULL, "Null"), (VT_DECIMAL, "a Decimal")]:
+    input.vt = VARTYPE(tag)
+    keeps(input, kind):
+      var view = borrow(addr input)
+      let number = caught(read[float64](view))
+      doAssert number == "row 1, column 1 holds " & kind & ", expected a number", number
+      let text = caught(textAt(view, 0, 0))
+      doAssert text == "row 1, column 1 holds " & kind & ", expected text", text
+      let cell = caught(read[Cell](view))
+      doAssert cell == "row 1, column 1 holds " & kind, cell
+  input.vt = VT_ERROR
+  input.scode = DISP_E_PARAMNOTFOUND
+  keeps(input, "missing argument"):
+    doAssert caught(borrow(addr input)) == "the argument is missing"
+  var code = DISP_E_PARAMNOTFOUND
+  var outer: VARIANT
+  outer.vt = VT_BYREF or VT_ERROR
+  outer.byref = addr code
+  keeps(outer, "missing argument by reference"):
+    doAssert caught(borrow(addr outer)) == "the argument is missing"
+  var grid = rectangle(2, 2, 1, 1)
+  putNumber(grid, 1, 1, 1)
+  at(grid, 1, 2)[].vt = VT_NULL
+  at(grid, 2, 1)[].vt = VT_ERROR
+  at(grid, 2, 1)[].scode = DISP_E_PARAMNOTFOUND
+  at(grid, 2, 2)[].vt = VT_DECIMAL
+  keeps(grid, "named cells"):
+    var view = borrow(addr grid)
+    let null = caught(read[seq[seq[float64]]](view))
+    doAssert null == "row 1, column 2 holds Null, expected a number", null
+    let missing = caught(numberAt(view, 1, 0))
+    doAssert missing == "row 2, column 1 holds a missing argument, expected a number", missing
+    let missingCell = caught(cellAt(view, 1, 0))
+    doAssert missingCell == "row 2, column 1 holds a missing argument", missingCell
+    let decimal = caught(numberAt(view, 1, 1))
+    doAssert decimal == "row 2, column 2 holds a Decimal, expected a number", decimal
+    let cell = caught(cellAt(view, 1, 1))
+    doAssert cell == "row 2, column 2 holds a Decimal", cell
+    let flag = caught(boolAt(view, 0, 1))
+    doAssert flag == "row 1, column 2 holds Null, expected a Boolean", flag
+  clear(grid)
+
+block oneByOne:
+  # Fails when readScalar refuses any array: "expected one value, found 1 rows
+  # and 1 columns".
+  var grid = rectangle(1, 1, 1, 1)
+  putNumber(grid, 1, 1, 2.5)
+  keeps(grid, "1 x 1 Variant"):
+    var view = borrow(addr grid)
+    doAssert read[float64](view) == 2.5
+    doAssert read[seq[seq[float64]]](view) == @[@[2.5]]
+    doAssert read[Cell](view).number == 2.5
+    doAssert read[seq[float64]](view) == @[2.5]
+  clear(grid)
+  var line = vector(1, 7, VT_R8)
+  var data: pointer
+  doAssert SafeArrayAccessData(line.parray, addr data) == 0
+  cast[ptr UncheckedArray[float64]](data)[0] = 4.0
+  doAssert SafeArrayUnaccessData(line.parray) == 0
+  keeps(line, "one typed element"):
+    var view = borrow(addr line)
+    doAssert read[float64](view) == 4.0
+    doAssert read[int16](view) == 4'i16
+  clear(line)
+  var row = rectangle(1, 3, 1, 1)
+  keeps(row, "one row is not one value"):
+    var view = borrow(addr row)
+    let msg = caught(read[float64](view))
+    doAssert msg == "expected one value, found 1 row and 3 columns", msg
+  clear(row)
+  var column = rectangle(2, 1, 1, 1)
+  keeps(column, "one column is not one value"):
+    var view = borrow(addr column)
+    let msg = caught(read[float64](view))
+    doAssert msg == "expected one value, found 2 rows and 1 column", msg
+  clear(column)
+  var empty = vector(0, 0, VT_R8)
+  keeps(empty, "no elements is not one value"):
+    var view = borrow(addr empty)
+    doAssert caught(read[float64](view)) == "expected one value, found none"
+  clear(empty)
+
+block unallocated:
+  # Fails when a never-dimensioned array (null descriptor) raises "missing
+  # worksheet array" instead of reading as no elements.
+  var none: ptr SAFEARRAY = nil
+  for tag in [VARTYPE(VT_R8), VARTYPE(VT_VARIANT)]:
+    var input: VARIANT
+    input.vt = VT_BYREF or VT_ARRAY or tag
+    input.pparray = addr none
+    keeps(input, "unallocated by reference"):
+      var view = borrow(addr input)
+      doAssert read[seq[float64]](view).len == 0
+      doAssert read[seq[seq[float64]]](view).len == 0, "a table of zero rows"
+      doAssert read[seq[Cell]](view).len == 0
+      doAssert read[seq[seq[string]]](view).len == 0
+      doAssert caught(read[float64](view)) == "expected one value, found none"
+      doAssert caught(numberAt(view, 0, 0)) == "row 1, column 1 is outside the worksheet value"
+    input.vt = VT_ARRAY or tag
+    input.parray = nil
+    keeps(input, "unallocated in a Variant"):
+      var view = borrow(addr input)
+      doAssert read[seq[int32]](view).len == 0
+      doAssert read[seq[seq[float64]]](view).len == 0
+  var objects: VARIANT
+  objects.vt = VT_BYREF or VT_ARRAY or VT_DISPATCH
+  objects.pparray = addr none
+  keeps(objects, "unallocated objects"):
+    doAssert caught(borrow(addr objects)) == "a worksheet value cannot be an object"
 
 block wideGrid:
   const rows = 200_000

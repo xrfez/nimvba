@@ -35,9 +35,13 @@ two-dimensional SAFEARRAY, and locks that array until the view is destroyed.
 It does not copy, clear or write the caller's value. An object, an unknown tag
 or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
-text, a Boolean and an error name the cell and fail. Dates and currency are
-numbers. `read[T]` builds a scalar, a `seq[T]` or a `seq[seq[T]]` from that
-view without copying the input beyond the result.
+text, a Boolean, an error, Null, a Decimal and a missing optional argument name
+the cell and fail. Dates and currency are numbers. `read[T]` builds a scalar, a
+`seq[T]` or a `seq[seq[T]]` from that view without copying the input beyond the
+result. A dynamic array that was never dimensioned reads as an empty `seq` or a
+table of zero rows, and a 1 x 1 array reads as one value. A missing optional
+argument passed whole fails with "the argument is missing". An `int64` target
+refuses a Double beyond 2^53 as too large to convert exactly.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
