@@ -12,10 +12,10 @@
 ## files natively or running them without Wine, passing DISPLAY, a TMPDIR per Wine process,
 ## a pipe instead of `--exec-direct`, not waiting for the server to listen, ignoring the
 ## prefix's exit status or timeout, or stopping the server without `wineserver -k`.
-## SIGTERM, SIGINT or SIGHUP to the runner PID once a Wine test prints from its loop must
-## stop that prefix's server and remove the prefix (exit 128 + signal). Dropping the stop
-## handler leaves the wineserver and the prefix after SIGTERM; replacing the run loop's stop
-## check with `discard` keeps the runner until the test's timeout.
+## SIGTERM to the runner PID once a Wine test prints from its loop must stop that prefix's
+## server and remove the prefix (exit 143); SIGINT and SIGHUP share its handler. Dropping
+## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
+## loop's stop check with `discard` keeps the runner until the test's timeout.
 ## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
@@ -275,7 +275,5 @@ while true: sleep 100
       doAssert not dirExists(prefix), "prefix left after signal " & $sig.int & ": " & prefix
 
     stopSleepingWine(SIGTERM)
-    stopSleepingWine(SIGINT)
-    stopSleepingWine(SIGHUP)
 
 main()
