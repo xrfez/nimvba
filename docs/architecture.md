@@ -69,8 +69,9 @@ calls them.
   compiler holds it for the whole compilation, so exports of every module are in it, and
   nothing is written to disk while it fills.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
-  DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export and
-  their private helpers, ASCII with CRLF line ends. Generated locals use the `nvl_` prefix,
+  DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export,
+  `<Name>_SelfCheck` (its array rendered from selfcheck.nim's list by `selfCheckLines`),
+  `<Name>_Put`, `<Name>_Unload` and their private helpers, ASCII with CRLF line ends. Generated locals use the `nvl_` prefix,
   which an export or a parameter cannot start with, so a local cannot hide a Declare or
   another name in the module. Declares, helpers and the real procedures are under
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise

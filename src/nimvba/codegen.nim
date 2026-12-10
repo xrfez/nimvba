@@ -1,7 +1,8 @@
 ## nimvba/codegen — the files generated from the compile-time list of `nimvba/registry`.
 ##
 ## `renderBas` gives the whole text of the VBA module of a DLL: private `Declare`s of the
-## stubs, one public `Function` or `Sub` per export, and the private helpers they share.
+## stubs, one public `Function` or `Sub` per export, `<Name>_SelfCheck`, `<Name>_Put`,
+## `<Name>_Unload` and the private helpers they share.
 ## Generated locals use the `nvl_` prefix, which an export or a parameter cannot start with.
 ## `renderManifest` gives the JSON manifest of the same list. Both are pure functions of the
 ## list, so they run at compile time and in tests.
@@ -11,7 +12,7 @@
 ## `out/MyLib.json`), rewritten whole as each export is seen.
 
 import std/[compilesettings, json, macros, os, sequtils, strutils, unicode]
-import nimvba/[registry, types, vbanames]
+import nimvba/[cell, registry, selfcheck, types, vbanames]
 
 const
   NimvbaVersion* = "0.2.0" ## the version the generated files name
@@ -493,6 +494,65 @@ func toolLines(module: string): seq[string] =
     "    Err.Raise 20001, " & m & ", \"" & dll & " is still loaded. Close Excel to free it.\"",
     "End Sub"]
 
+func vbaText(s: string): string =
+  ## `s` as an ASCII VBA expression: quoted runs, with `ChrW` for each UTF-16 unit that is
+  ## not printable ASCII.
+  var parts: seq[string]
+  var run = ""
+  for r in s.runes:
+    let cp = int(r)
+    if cp in 32 .. 126:
+      if cp == ord('"'):
+        run.add "\"\""
+      else:
+        run.add char(cp)
+    else:
+      if run.len > 0:
+        parts.add "\"" & run & "\""
+        run = ""
+      if cp < 0x10000:
+        parts.add "ChrW(" & $cp & ")"
+      else:
+        parts.add "ChrW(" & $(0xD800 + ((cp - 0x10000) shr 10)) & ")"
+        parts.add "ChrW(" & $(0xDC00 + ((cp - 0x10000) and 0x3FF)) & ")"
+  if run.len > 0 or parts.len == 0:
+    parts.add "\"" & run & "\""
+  parts.join(" & ")
+
+func vbaLiteral(v: ProbeValue): string =
+  ## The VBA expression whose Variant has the type and value of `v`.
+  case v.kind
+  of pkLong: "CLng(" & $int64(v.value.number) & ")"
+  of pkLongLong: "CLngLng(" & $int64(v.value.number) & "#)"
+  of pkDouble: $v.value.number
+  of pkBoolean: (if v.value.boolean: "True" else: "False")
+  of pkString: vbaText(v.value.text)
+  of pkEmpty: "Empty"
+  of pkError: "CVErr(" & $(v.value.errorCode and 0xFFFF) & ")"
+
+func selfCheckLines*(module: string; probe = SelfCheckProbe): seq[string]
+    {.raises: [ValueError].} =
+  ## `<module>_SelfCheck`: it builds the array `probe` describes and returns the text
+  ## `nimvba_selfcheck` answers. The comparing is the DLL's.
+  let name = module & "_SelfCheck"
+  result = @[
+    "' Passes fixed values to the DLL: ok and a version, or the first value that differs.",
+    "Public Function " & name & "() As String",
+    "    Dim nvl_table(1 To 2, 1 To 2) As Variant",
+    "    Dim nvl_nested As Variant, nvl_probe As Variant, nvl_r As Variant",
+    "    If Not ready Then Bind"]
+  for r, row in probe.table:
+    for c, v in row:
+      result.add "    nvl_table(" & $(r + 1) & ", " & $(c + 1) & ") = " & vbaLiteral(v)
+  result.add "    nvl_nested = nvl_table"
+  var items = probe.values.mapIt(vbaLiteral(it))
+  items.add "nvl_nested"
+  result.add statement("    nvl_probe = Array(", items, ")")
+  result.add [
+    "    If nvs_selfcheck(nvl_probe, nvl_r) <> 0 Then Fail \"" & name & "\", nvl_r",
+    "    " & name & " = nvl_r",
+    "End Function"]
+
 func stubParam(p: ExportParam): string =
   ## A 32-bit stub parameter: `Variant`, with `Optional` and the default kept.
   result = "ByRef " & p.name & " As Variant"
@@ -517,6 +577,7 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo]): seq[string]
       params.add stubParam(p)
     let kind = if e.form == efSub: "Sub" else: "Function"
     result.add publicStub(module, kind, e.name, params)
+  result.add publicStub(module, "Function", module & "_SelfCheck", [])
   result.add publicStub(module, "Sub", module & "_Put",
     ["ByRef anchor As Variant", "ByRef value As Variant"])
   result.add publicStub(module, "Sub", module & "_Unload", [])
@@ -546,6 +607,9 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     "Private Declare PtrSafe Function FreeLibrary Lib \"kernel32\" (ByVal dll As LongPtr) As Long"]
   for e in exports:
     lines.add declareLines(e, dll)
+  lines.add statement("Private Declare PtrSafe Function nvs_selfcheck Lib \"" & dll &
+    "\" Alias \"nimvba_selfcheck\" (", ["ByRef probe As Variant",
+    "ByRef " & freeName("result") & " As Variant"], ") As Long", breakFirst = true)
   lines.add [
     "Private ready As Boolean"]
   for e in exports:
@@ -555,6 +619,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   lines.add oneDriveLines(name)
   lines.add helperLines(name)
   lines.add toolLines(name)
+  lines.add selfCheckLines(name)
   lines.add "#Else"
   lines.add bitnessStubs(name, exports)
   lines.add "#End If"

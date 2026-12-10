@@ -87,7 +87,8 @@ func problem(name, module: string): string =
     "starts like a name the generated module declares"
   elif cmpIgnoreCase(name, module) == 0:
     "is the name of the module itself"
-  elif lower in [module.toLowerAscii & "_put", module.toLowerAscii & "_unload"]:
+  elif lower in [module.toLowerAscii & "_put", module.toLowerAscii & "_unload",
+      module.toLowerAscii & "_selfcheck"]:
     "is the name of a procedure the module generates"
   else:
     ""

@@ -684,9 +684,9 @@ block web_address_is_looked_up_in_the_onedrive_folders:
       "was found in two OneDrive folders"]:
     doAssert needle in text, needle
 
-block put_and_unload_stay_self_check_goes:
-  ## Saw fail first: a `_SelfCheck` procedure without its 32-bit stub fails with
-  ## `public names differ: 13 stubs, 14 procedures`.
+block put_and_unload_stay_the_vba_comparing_goes:
+  ## Saw fail first: no `<module>_selfcheck` in `vbanames.problem` fails on
+  ## `MyLib_SelfCheck is refused`.
   ## Declaring and assigning `nvl_file` again fails with `nvl_file`; reserving `chr` again
   ## fails on `Chr`.
   let text = renderBas("MyLib", goldenExports())
@@ -696,12 +696,13 @@ block put_and_unload_stay_self_check_goes:
       "Public Sub MyLib_Unload()", "If FreeLibrary(nvl_dll) = 0 Then Exit For",
       "    ready = False\r\n    For nvl_i = 1 To 1000"]:
     doAssert needle in text, needle
-  for gone in ["Public Sub MyLib_SelfCheck()", "SameTable", "EchoProblem",
-      "nimvba_about", "nimvba_echo", "nvs_about", "nvs_echo", "MsgBox", "nvl_file"]:
+  for gone in ["SameTable", "EchoProblem", "nimvba_about", "nimvba_echo", "nvs_about",
+      "nvs_echo", "MsgBox", "nvl_file"]:
     doAssert gone notin text, gone
-  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "MyLib_SelfCheck",
-      "Chr"]:
+  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "Chr"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
+  doAssert "the module generates" in
+    exportNameProblem(anExport("mylib_selfcheck", @[]), "MyLib"), "MyLib_SelfCheck is refused"
 
 block golden_manifest:
   checkGolden("MyLib.json", renderManifest("MyLib", goldenExports()))

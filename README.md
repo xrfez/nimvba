@@ -75,6 +75,12 @@ This also writes `MyLib.bas` and `MyLib.json` beside the DLL (see
 1. Open the VBA IDE (`Alt-F11`).
 2. `File → Import File…` → select `MyLib.bas`. To replace it, remove the module, then import again.
 3. Copy `MyLib.dll` into the **same folder** as your workbook.
+4. Save the workbook, then type `?MyLib_SelfCheck` in the Immediate window (`Ctrl-G`).
+
+`ok, nimvba <version>` means the module found and loaded the DLL, and fixed values of each
+kind arrived in it unchanged. Otherwise the answer is one line naming the first value that
+differs, for example `element 2: expected LongLong 5000000000, arrived Double 5000000000.0`.
+A VBA error instead means that the DLL could not be loaded or called.
 
 ### 4 — Call from VBA
 
@@ -502,7 +508,8 @@ fixed names and the stub shape above, for a self-check: `nimvba_about(result)` g
 `built <date> <time>, nimvba <version>, Nim <version>, <debug|release>`,
 `nimvba_echo(value, result)` returns an exact copy of any value a function can take, cell by
 cell, in its shape, and `nimvba_selfcheck(probe, result)` compares a fixed array of values
-with the same list in the DLL. They are not in the manifest. The build rules above are checked at your exported procs, so
+with the same list in the DLL. The module's `MyLib_SelfCheck` calls
+`nimvba_selfcheck`. They are not in the manifest. The build rules above are checked at your exported procs, so
 a library that exports no proc of its own is not checked.
 
 ### The generated files
@@ -519,6 +526,7 @@ and runs that DLL's code until the build succeeds.
 `MyLib.bas` is a VBA module named `MyLib`: private `Declare`s of the stubs and a public
 `Function` or `Sub` per export, carrying its doc comment. Those, and the helpers, are
 under `#If Win64`. The `#Else` repeats each public name, including `MyLib_Put` and
+`MyLib_SelfCheck` and
 `MyLib_Unload`, as a `Variant` stub that only raises 20001, so
 32-bit Excel compiles the module and every public call fails with the text below. On
 first use the 64-bit procedures load
@@ -533,7 +541,9 @@ It raises these VBA errors, with source `MyLib`:
 | 20003 | the proc failed, an argument was wrong, or a Range has more than one area |
 
 It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a table with
-`Value2`) and `MyLib_Unload` (frees the DLL so it can be rebuilt).
+`Value2`), `MyLib_Unload` (frees the DLL so it can be rebuilt) and `MyLib_SelfCheck()`, which
+passes fixed values to the DLL and returns its answer: `ok, nimvba <version>`, or the first
+value that did not arrive as sent.
 
 `MyLib.json` lists `dll`, `module`, the `nimvba` version and per export its name, symbol,
 form, doc comment, parameters (Nim and VBA type, write-back, default), result and the

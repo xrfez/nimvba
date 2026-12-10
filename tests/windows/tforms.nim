@@ -549,7 +549,9 @@ block built_in_exports:
   let stamp = text["built ".len ..< text.find(',')]
   doAssert stamp.len == "2026-12-10 12:00:00".len and stamp[4] == '-' and stamp[10] == ' ' and
     stamp[13] == ':', stamp
-  doAssert "nimvba_" notin formsModule, "a built-in export in the VBA module"
+  # Only `<Name>_SelfCheck`'s Declare names a built-in export.
+  doAssert formsModule.count("nimvba_") == 1 and
+    "Alias \"nimvba_selfcheck\"" in formsModule, "a built-in export in the VBA module"
   let debug = loadLib(debugDll)
   doAssert debug != nil
   let debugAbout = cast[NoArg](debug.symAddr("nimvba_about"))

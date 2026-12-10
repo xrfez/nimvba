@@ -2,9 +2,10 @@
 ##
 ## `nimvba_about`, `nimvba_echo` and `nimvba_selfcheck` have fixed names, not `<name>_<hash8>`, and the one stub
 ## shape `int32 __stdcall (<arguments>, VARIANT *result)`. They are compiled once, with this
-## module, however many modules of the DLL export, and they are not in the export list, the
-## manifest or the VBA module. The build rules above are checked at your exported procs, so
-## a library that exports no proc of its own is not checked.
+## module, however many modules of the DLL export, and they are not in the export list or the
+## manifest. The VBA module declares only `nimvba_selfcheck`, privately, for
+## `<Name>_SelfCheck`. The build rules above are checked at your exported procs, so a library
+## that exports no proc of its own is not checked.
 
 {.used.} # imported by `nimvba/exports` for the procs it compiles, not for a name
 
