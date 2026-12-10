@@ -85,7 +85,7 @@ Private Function RowNames() As String
     names = names & "F double-grid|F variant-grid|F int64|F nan|F inf|F neginf|"
     names = names & "F zero-row-resize|F zero-row-assign|"
     names = names & "G raise-20003|"
-    names = names & "H udf-range|H udf-raise|H udf-array|H udf-10000|"
+    names = names & "H udf-range|H udf-raise|H udf-array|H udf-int64|H udf-nan|H udf-10000|"
     names = names & "I byref-result|I local-assign|I range-value2|"
     names = names & "J about-to-unload|J after-unload|"
     names = names & "runner"
@@ -540,6 +540,7 @@ End Sub
 Private Sub PrepareScratch()
     On Error GoTo Boom
     report.Range("H20:J22").ClearContents
+    report.Columns("H:N").ColumnWidth = 28
     report.Range("H20").Value2 = 1.25
     report.Range("H21").Value2 = 10
     report.Range("I21").Value2 = 20
@@ -740,21 +741,17 @@ Boom:
         "; Err.Description=" & Err.Description
 End Sub
 
-Public Function ProbeRangeUdf(ByVal r As Range) As Variant
+Public Function ProbeRangeUdf(ByRef cells As Variant) As Variant
     Dim obj As String
+    Dim kind As String
     Dim readable As String
     Dim v As Variant
     Dim slot As Variant
     Dim status As Long
-    If r Is Nothing Then
-        obj = "nothing"
-    ElseIf IsObject(r) Then
-        obj = "yes"
-    Else
-        obj = "no"
-    End If
+    obj = IIf(IsObject(cells), "yes", "no")
+    kind = TypeName(cells)
     On Error Resume Next
-    v = r.Value2
+    If IsObject(cells) Then v = cells.Value2 Else v = cells
     If Err.Number <> 0 Then
         readable = "no " & CStr(Err.Number) & " " & Err.Description
         Err.Clear
@@ -763,8 +760,8 @@ Public Function ProbeRangeUdf(ByVal r As Range) As Variant
     End If
     On Error GoTo 0
     status = probeVariant(v, slot)
-    ProbeRangeUdf = "IsObject=" & obj & "; Value2=" & readable & "; dllStatus=" & _
-        CStr(status) & "; dll=" & CStr(slot)
+    ProbeRangeUdf = "TypeName=" & kind & "; IsObject=" & obj & "; Value2=" & readable & _
+        "; dllStatus=" & CStr(status) & "; dll=" & CStr(slot)
 End Function
 
 Public Function ProbeRaiseUdf(ByVal x As Double) As Variant
@@ -785,36 +782,104 @@ Public Function ProbeScaleUdf(ByVal x As Double) As Variant
     If status <> 0 Then Err.Raise 20001, "NimProbe", "probeScale status " & CStr(status)
 End Function
 
+Public Function ProbeInt64Udf() As Variant
+    Dim slot As Variant
+    Dim status As Long
+    status = probeInt64(slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    ProbeInt64Udf = slot
+End Function
+
+Public Function ProbeNanUdf() As Variant
+    Dim slot As Variant
+    Dim status As Long
+    status = probeSpecial(1, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    ProbeNanUdf = slot
+End Function
+
 Private Sub GroupH()
     On Error GoTo Boom
-    Dim i As Long
-    Dim start As Double
-    Dim elapsed As Double
-    Dim sample As String
+    Dim wrote As String
     report.Range("L2").Formula = "=ProbeRangeUdf(H20)"
     report.Range("L3").Formula = "=ProbeRaiseUdf(1)"
-    report.Range("L4").Formula = "=ProbeArrayUdf(H40:J41)"
-    report.Range("T1:T10000").ClearContents
-    For i = 1 To 10000
-        report.Cells(i, 20).Formula = "=ProbeScaleUdf(" & CStr(i) & ")"
-    Next i
-    start = Timer
-    Application.Calculate
-    elapsed = SecondsSince(start)
+    wrote = WriteArrayFormula(report.Range("L4"), "=ProbeArrayUdf(H40:J41)")
+    report.Range("L7").Formula = "=ProbeInt64Udf()"
+    report.Range("L8").Formula = "=ProbeNanUdf()"
     Note "H udf-range", "ok", "L2=" & CellText(report.Range("L2"))
     Note "H udf-raise", "ok", "L3.Text=" & CellText(report.Range("L3"))
     Note "H udf-array", "ok", "L4=" & CellText(report.Range("L4")) & _
         "; M4=" & CellText(report.Range("M4")) & "; L5=" & CellText(report.Range("L5")) & _
-        "; spill=" & SpillText(report.Range("L4"))
-    On Error Resume Next
-    sample = CStr(report.Cells(1, 20).Value2)
-    If Err.Number <> 0 Then sample = ErrorText()
-    On Error GoTo Boom
-    Note "H udf-10000", "ok", "seconds=" & Format$(elapsed, "0.000") & _
-        "; sampleT1=" & sample & "; full Calculate of 10000 ProbeScaleUdf formulas"
+        "; spill=" & SpillText(report.Range("L4")) & "; written with " & wrote
+    Note "H udf-int64", "ok", Shown(report.Range("L7"))
+    Note "H udf-nan", "ok", Shown(report.Range("L8"))
+    ' A formula left in the saved workbook could call the DLL after the unload.
+    report.Range("L2:N8").ClearContents
+    ProbeManyFormulas
     Exit Sub
 Boom:
     NotRun "H ", "group H raised: " & ErrorText()
+End Sub
+
+' Formula2 does not exist before dynamic arrays, so it is named late.
+Private Function WriteArrayFormula(ByVal cell As Range, ByVal text As String) As String
+    Dim reason As String
+    On Error GoTo NoFormula2
+    CallByName cell, "Formula2", VbLet, text
+    WriteArrayFormula = "Formula2; Formula2 reads " & CStr(CallByName(cell, "Formula2", VbGet)) & _
+        "; Formula reads " & cell.Formula
+    Exit Function
+NoFormula2:
+    reason = ErrorText()
+    Resume UseFormula
+UseFormula:
+    On Error GoTo 0
+    cell.Formula = text
+    WriteArrayFormula = "Formula, because Formula2 raised " & reason & _
+        "; Formula reads " & cell.Formula
+End Function
+
+Private Function Shown(ByVal r As Range) As String
+    On Error GoTo Boom
+    Shown = "text=" & r.Text & "; value2Type=" & TypeName(r.Value2) & _
+        "; value2=" & CStr(r.Value2)
+    Exit Function
+Boom:
+    Shown = ErrorText()
+End Function
+
+Private Sub ProbeManyFormulas()
+    Dim mode As Long
+    Dim changed As Boolean
+    Dim i As Long
+    Dim start As Double
+    Dim written As Double
+    Dim elapsed As Double
+    On Error GoTo Boom
+    mode = Application.Calculation
+    Application.Calculation = xlCalculationManual
+    changed = True
+    report.Range("T1:T10000").ClearContents
+    start = Timer
+    For i = 1 To 10000
+        report.Cells(i, 20).Formula = "=ProbeScaleUdf(" & CStr(i) & ")"
+    Next i
+    written = SecondsSince(start)
+    start = Timer
+    report.Range("T1:T10000").Calculate
+    elapsed = SecondsSince(start)
+    Note "H udf-10000", "ok", "calculateSeconds=" & Format$(elapsed, "0.000") & _
+        "; writeSeconds=" & Format$(written, "0.000") & _
+        "; T10000=" & CStr(report.Range("T10000").Value2) & _
+        "; manual mode, Range.Calculate of 10000 ProbeScaleUdf formulas"
+Restore:
+    On Error Resume Next
+    report.Range("T1:T10000").ClearContents
+    If changed Then Application.Calculation = mode
+    Exit Sub
+Boom:
+    Note "H udf-10000", ErrorText(), "timing 10000 formulas raised"
+    Resume Restore
 End Sub
 
 Private Function SpillText(ByVal r As Range) As String
