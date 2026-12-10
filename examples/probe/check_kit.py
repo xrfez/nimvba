@@ -290,7 +290,8 @@ def main():
         failed += problems(ZIP)
     else:
         failed.append(f"{ZIP} is missing; run `nim probeKit`")
-    for problem in failed:
+    # guard: one-line. The module in the source and in the zip gives the same line; print it once.
+    for problem in dict.fromkeys(failed):
         print("FAIL", problem)
     if failed:
         return 1
