@@ -221,6 +221,8 @@ LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then a `ByRef ... As Varian
 name for the result, and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
 DLL) and each `Public` wrapper with `vbaSignature` and `result`, and with the manifest's
 `cell`: a function a cell may not use begins with the refusal, no other procedure has one.
+Every export entry of a manifest must have the boolean `cell`; nimvbacheck treats a
+manifest without it as malformed, exactly as it treats a non-boolean.
 
 ## Build and test
 

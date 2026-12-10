@@ -2,8 +2,10 @@
 ## export, `name`, `symbol`, `form` (`function`, `sub` or `map`), `cell` (a Boolean:
 ## whether a worksheet cell may use it), `doc`, `params` (each
 ## `name`, `nim`, `vba`, `writeBack`, `default`), `result` (`{nim, vba}` or null) and
-## `vbaSignature`. `default` is VBA literal text (`""` for none). `name`, `symbol`, `form`
-## and each parameter's `name`, `nim` and `vba` are required; the others may be missing.
+## `vbaSignature`. `default` is VBA literal text (`""` for none). `name`, `symbol`, `form`,
+## `cell` and each parameter's `name`, `nim` and `vba` are required; the others may be
+## missing. Every export entry must have the boolean `cell`; a manifest without it is
+## malformed, exactly as one whose `cell` is not true or false.
 
 import std/[json, strutils]
 
@@ -31,8 +33,7 @@ type
                       ## signature, the parameters and the result.
     name*, symbol*, form*, doc*, vbaSignature*: string
     params*: seq[Param]
-    cellSeen*: bool   ## `cell` is present
-    cell*: bool       ## a worksheet cell may use it; meaningful when `cellSeen`
+    cell*: bool       ## a worksheet cell may use it; required, true or false
     resultSeen*: bool ## `result` is present: null, or `{nim, vba}`
     hasResult*: bool  ## `result` is `{nim, vba}`, not null
     resultNim*, resultVba*: string
@@ -152,11 +153,9 @@ proc readExport(n: JsonNode; path: string; index: int): Export =
   if result.form notin ["function", "sub", "map"]:
     fail(path, where, "form \"" & result.form & "\" is not function, sub or map")
   let cell = n.getOrDefault("cell")
-  if cell != nil and cell.kind != JNull:
-    if cell.kind != JBool:
-      fail(path, where, "field \"cell\" is not true or false")
-    result.cellSeen = true
-    result.cell = cell.getBool
+  if cell == nil or cell.kind != JBool:
+    fail(path, where, "field \"cell\" is not true or false")
+  result.cell = cell.getBool
   result.doc = text(n, "doc", path, where, required = false)
   result.vbaSignature = text(n, "vbaSignature", path, where, required = false)
   let params = n.getOrDefault("params")

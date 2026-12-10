@@ -10,7 +10,8 @@
 ## unless `--manifest` names another. The DLL is loaded and every manifest `symbol` looked
 ## up with `GetProcAddress`; each export is reported `ok` or `missing` (a forwarded symbol
 ## is `ok`: a VBA `Declare` follows it too), with the manifest's `cell` (whether a worksheet
-## cell may use it) when it has one.
+## cell may use it). Every export entry must have the boolean `cell`; a manifest without it
+## is malformed, exactly as one whose `cell` is not true or false.
 ##
 ## `--bas FILE` checks the generated VBA module: it is ASCII, has CRLF line ends and lines
 ## under 1,024 characters, its `Attribute VB_Name` is the DLL's base name, every `Alias`
@@ -23,9 +24,9 @@
 ## any name, and `As Long`. Text is `ByVal ... As LongPtr`; a Boolean is
 ## `As Long`; a Variant is `ByRef`.
 ## Each `Public` wrapper, continuations joined with single spaces, is checked against
-## `vbaSignature`, and its result type against `result` when that field is present. When the
-## export has `cell`, a function with `"cell": false` must first refuse a call from a
-## worksheet cell, and no other procedure may refuse one.
+## `vbaSignature`, and its result type against `result` when that field is present. A
+## function with `"cell": false` must first refuse a call from a worksheet cell, and no
+## other procedure may refuse one.
 ##
 ## `--usage FILE` (with `--bas`) checks a hand-written module that calls the generated one:
 ## every call to a procedure the generated module declares `Public` passes an argument count
@@ -259,9 +260,8 @@ proc checkExports(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
   var list = newJArray()
   for e in m.exports:
     let found = hasSymbol(dll, e.symbol)
-    var entry = %*{"name": e.name, "symbol": e.symbol, "status": if found: "ok" else: "missing"}
-    if e.cellSeen:
-      entry["cell"] = %e.cell
+    let entry = %*{"name": e.name, "symbol": e.symbol,
+      "status": if found: "ok" else: "missing", "cell": e.cell}
     list.add entry
     if not found:
       r.fail(c.dll, c.dll & " has no symbol " & e.symbol & " for export " & e.name &
@@ -416,8 +416,7 @@ proc checkRefusal(r: var Run; c: Command; e: Export; data: string; line: int) =
 
 proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
   ## Each export's `Public` wrapper matches `vbaSignature`, its result type matches
-  ## `result` and it refuses a worksheet cell as `cell` says, when those fields are
-  ## present.
+  ## `result` when that field is present, and it refuses a worksheet cell as `cell` says.
   let procs = publicProcs(data)
   for e in m.exports:
     var k = -1
@@ -438,8 +437,7 @@ proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
     elif got != expected:
       r.fail(c.bas, at & " wrapper is \"" & got & "\"; expected \"" & expected &
         "\" (vbaSignature)", e.name, procs[k].line)
-    if e.cellSeen:
-      checkRefusal(r, c, e, data, procs[k].line)
+    checkRefusal(r, c, e, data, procs[k].line)
     if e.resultSeen:
       let gotType = signatureResult(got)
       let expType = if e.hasResult: e.resultVba else: ""
