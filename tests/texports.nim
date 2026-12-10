@@ -222,6 +222,8 @@ block entries_of_every_form:
   createDir(dir)
   discard nimCheckEcho(dir, "entries", readFile(root / "tests" / "windows" / "mylib.nim") & """
 
+import nimvba/[registry, types]
+
 static:
   let list = vbaExports()
   doAssert list.len == 6

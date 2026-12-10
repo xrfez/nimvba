@@ -28,14 +28,11 @@
 ## End Sub
 ## ```
 
-import nimvba/types
-import nimvba/cell
-import nimvba/registry
-import nimvba/exports
-import nimvba/codegen
+from nimvba/cell import Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell,
+  stringCell, toNumber
+from nimvba/exports import vbaExport, vbaMap
 
-export types
-export cell
-export registry
-export exports
-export codegen
+# The rest of `nimvba/` is what the generated code and the generators use; a stub names it
+# through the macro, so an author's module does not see it.
+export Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell, stringCell, toNumber
+export vbaExport, vbaMap
