@@ -12,7 +12,6 @@ htmldocs/
 *.a
 *.pdb
 *.lib
-/examples/ranges/ranges
 /tests/out_codegen_test.bas
 /tests/tcodegen
 /tests/texports
