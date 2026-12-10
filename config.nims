@@ -135,7 +135,7 @@ task acceptanceKit, "Build the Excel acceptance kit and its zip into dist/ (or t
   exec python & " -B " & quoteShell(thisDir() / "examples/acceptance/zipkit.py") & " " &
     quoteShell(build) & " " & quoteShell(output) & " " & quoteShell(commit)
 
-task acceptanceRead, "Print the result table of a workbook saved after RunAcceptance (--work: also the Work sheet)":
+task acceptanceRead, "Print a returned workbook's result table (--work: the second sheet)":
   var cmd = (when defined(windows): "python" else: "python3") & " -B " &
     quoteShell(thisDir() / "examples/acceptance/results.py")
   for arg in taskArgs("acceptanceRead"):

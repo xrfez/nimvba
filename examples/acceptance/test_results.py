@@ -103,9 +103,10 @@ class ResultsTest(unittest.TestCase):
             lines = run.stdout.splitlines()
             self.assertEqual(lines[-1], "ok 1, FAIL 1, fact 1, NOT RUN 1, NO VERDICT 1, "
                                         "about to run 1")
-            self.assertEqual(lines[0], "Row  Result        Detail")
-            self.assertEqual(lines[6], "r-6  about to run  detail 6")
-            self.assertEqual(lines[2], "r-2  FAIL          detail 2")
+            self.assertEqual(lines[0], "sheets: Results")
+            self.assertEqual(lines[1], "Row  Result        Detail")
+            self.assertEqual(lines[7], "r-6  about to run  detail 6")
+            self.assertEqual(lines[3], "r-2  FAIL          detail 2")
 
     def test_only_ok_and_fact_pass(self):
         run = self.run_results([("Results", results_rows(["ok", "fact", "ok"]))])
@@ -122,38 +123,73 @@ class ResultsTest(unittest.TestCase):
                 ["n-4", "ok", 1e308]]
         run = self.run_results([("Results", rows)])
         lines = run.stdout.splitlines()
-        self.assertEqual(lines[1], "n-1  FAIL    0.10000000000000001")
-        self.assertEqual(lines[2], "3    ok      0.33333333333333331")
-        self.assertEqual(lines[3], "n-3  ok      -2.4999999999999999e-17")
+        self.assertEqual(lines[2], "n-1  FAIL    0.10000000000000001")
+        self.assertEqual(lines[3], "3    ok      0.33333333333333331")
+        self.assertEqual(lines[4], "n-3  ok      -2.4999999999999999e-17")
         # The double nearest 1e308 has zeros in digits 2 to 17.
-        self.assertEqual(lines[4], "n-4  ok      1e+308")
+        self.assertEqual(lines[5], "n-4  ok      1e+308")
 
     def test_text_escapes(self):
         run = self.run_results([("Results", [HEADER, ["t-1", "FAIL", "a\tb\\c"]])])
-        self.assertEqual(run.stdout.splitlines()[1], "t-1  FAIL    a\\tb\\\\c")
+        self.assertEqual(run.stdout.splitlines()[2], "t-1  FAIL    a\\tb\\\\c")
 
     def test_empty_results(self):
-        """Seen to fail with ``bool(statuses) and`` left out of the passing guard."""
+        """An empty first sheet has no Row, Result, Detail header."""
         run = self.run_results([("Results", []), ("Work", [])])
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sheet 'Results': A1:C1 holds '', '', ''", run.stderr)
+        self.assertEqual(run.stdout, "")
+
+    def test_header_only(self):
+        """Seen to fail with ``bool(statuses) and`` left out of the passing guard."""
+        run = self.run_results([("Results", [HEADER])])
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("The Results sheet is empty", run.stdout)
         self.assertEqual(run.stdout.splitlines()[-1], "ok 0, FAIL 0, fact 0, NOT RUN 0, "
                                                       "NO VERDICT 0, about to run 0")
 
-    def test_header_only(self):
-        run = self.run_results([("Results", [HEADER])])
-        self.assertEqual(run.returncode, 1, run.stdout)
-
     def test_wrong_header(self):
         run = self.run_results([("Results", [["Name", "Value"], ["ok", "ok"]])])
-        self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("does not start with Row, Result, Detail", run.stdout)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sheet 'Results': A1:C1 holds 'Name', 'Value', ''", run.stderr)
+        self.assertEqual(run.stdout, "")
 
     def test_no_results_sheet(self):
+        """A first sheet that is not the table is an error naming that sheet."""
         run = self.run_results([("Sheet1", [["x"]]), ("Sheet2", [])])
         self.assertEqual(run.returncode, 1)
-        self.assertIn("no sheet 'Results'; the sheets are Sheet1, Sheet2", run.stderr)
+        self.assertIn("sheet 'Sheet1': A1:C1 holds 'x', '', ''", run.stderr)
         self.assertEqual(run.stdout, "")
+
+    def test_first_sheet_by_position(self):
+        """The table is the first sheet whatever its name, and --work reads the second.
+        The first line names the sheets read. Seen to fail when the reader required a
+        sheet named Results: stderr was ``no sheet 'Results'; the sheets are Sheet1,
+        Sheet2`` and stdout was empty."""
+        sheets = [("Sheet1", results_rows(["ok", "fact"])),
+                  ("Sheet2", [["w", 1.25]])]
+        run = self.run_results(sheets, "--work")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(run.stdout.splitlines()[0], "sheets: Sheet1, Sheet2")
+        self.assertIn("r-1  ok ", run.stdout)
+        self.assertIn("Work sheet:\n", run.stdout)
+        self.assertIn("1.25", run.stdout)
+        plain = self.run_results(sheets)
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        self.assertEqual(plain.stdout.splitlines()[0], "sheets: Sheet1")
+        self.assertNotIn("Work sheet:", plain.stdout)
+
+    def test_results_sheet_not_first(self):
+        """A first sheet whose A1:C1 is not Row, Result, Detail is an error naming that
+        sheet and what A1:C1 holds, even when a later sheet is named Results.
+        Seen to fail when the reader took the sheet named Results and exited 0."""
+        run = self.run_results([
+            ("Cover", [["Title", "Date", "Note"], ["x", "y", "z"]]),
+            ("Results", results_rows(["ok"])),
+        ])
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sheet 'Cover'", run.stderr)
+        self.assertIn("A1:C1 holds 'Title', 'Date', 'Note'", run.stderr)
+        self.assertNotIn("r-1", run.stdout)
 
     def test_not_a_workbook(self):
         path = self.tmp / "plain.xlsm"
@@ -201,9 +237,10 @@ class ResultsTest(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         lines = run.stdout.splitlines()
-        self.assertEqual(lines[3], "r-3  FAIL    detail 3")
-        self.assertEqual(lines[4], "n-1  ok      0.10000000000000001")
-        self.assertEqual(lines[5], "ok 2, FAIL 1, fact 1, NOT RUN 0, NO VERDICT 0, "
+        self.assertEqual(lines[0], "sheets: Results, Work")
+        self.assertEqual(lines[4], "r-3  FAIL    detail 3")
+        self.assertEqual(lines[5], "n-1  ok      0.10000000000000001")
+        self.assertEqual(lines[6], "ok 2, FAIL 1, fact 1, NOT RUN 0, NO VERDICT 0, "
                                    "about to run 0")
         self.assertEqual(lines[-1], "w  1.5")
 
@@ -225,11 +262,11 @@ class ResultsTest(unittest.TestCase):
                                   os.path.relpath(path, ROOT / "dist"), "--work"],
                                  cwd=ROOT / "dist", capture_output=True, text=True)
             self.assertEqual(run.returncode, code, run.stdout + run.stderr)
-            self.assertTrue(run.stdout.startswith("Row  Result"), run.stdout)
+            self.assertTrue(run.stdout.startswith("sheets: Results"), run.stdout)
             self.assertIn("\nr-1  ok ", run.stdout)
-        # bad.xlsm has no Work sheet: the table comes first, then the error.
+        # bad.xlsm has no second sheet: the table comes first, then the error.
         self.assertTrue(run.stdout.endswith("about to run 0\nresults.py: " + str(bad) +
-                                            ": no sheet 'Work'; the sheets are Results\n"),
+                                            ": no second sheet; the sheets are Results\n"),
                         run.stdout)
         self.assertIn("Work sheet:\nw\n", subprocess.run(
             [nim, "--hints:off", "acceptanceRead", str(good), "--work"], cwd=ROOT,

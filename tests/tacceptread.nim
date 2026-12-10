@@ -2,16 +2,18 @@
 ## `nim acceptanceRead`): runs its unittest file, `test_results.py`, and expects every test to
 ## pass. The tests cover every result (`ok`, `FAIL`, `fact`, `NOT RUN`, `NO VERDICT`,
 ## `about to run`, unknown and empty), the aligned table and the summary line, numbers with 17
-## significant digits, an empty Results sheet, a wrong header, a workbook with no Results
-## sheet, `--work`, a workbook written by openpyxl (skipped with its reason when openpyxl does
-## not import), and `nim acceptanceRead` itself on workbooks inside the project folder.
-## Saw fail first: with every result passing, `test_every_status` failed; with an empty table
-## passing, `test_empty_results` failed; with the task passing a relative path on unchanged,
-## `test_nim_task` failed.
+## significant digits, a first sheet read by position (Sheet1/Sheet2, and an error when another
+## sheet is first), a wrong header naming the sheet and A1:C1, `--work` on the second sheet, a
+## workbook written by openpyxl (skipped with its reason when openpyxl does not import), and
+## `nim acceptanceRead` itself on workbooks inside the project folder.
+## Saw fail first: with every result passing, `test_every_status` failed; with an empty body
+## passing, `test_header_only` failed; with the task passing a relative path on unchanged,
+## `test_nim_task` failed; with the reader requiring a sheet named Results,
+## `test_first_sheet_by_position` failed.
 
 import std/[assertions, os, osproc, strtabs, strutils]
 
-const expectedTests = 13
+const expectedTests = 15
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir

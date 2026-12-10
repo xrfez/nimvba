@@ -553,11 +553,12 @@ workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `READM
 instead. It then reopens the zip and the workbook and fails on any file that differs from
 the build.
 
-`nim acceptanceRead <workbook>` prints the `Results` sheet of a workbook saved after
-`RunAcceptance` as a table (Row, Result, Detail; numbers with 17 significant digits) and one
-line counting each result, and exits with 0 only when every row reads `ok` or `fact`;
-`--work` also prints the `Work` sheet. Nim finds the task only for a workbook inside the
-project folder, such as `dist/`.
+`nim acceptanceRead <workbook>` prints the first sheet of a workbook saved after
+`RunAcceptance`, whatever that sheet is named, as a table (Row, Result, Detail; numbers
+with 17 significant digits) and one line counting each result. The first line names the
+sheets read. It exits with 0 only when every row reads `ok` or `fact`; `--work` also
+prints the second sheet. Nim finds the task only for a workbook inside the project
+folder, such as `dist/`.
 
 ---
 
