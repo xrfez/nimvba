@@ -1,3 +1,5 @@
+Only `basic` builds a DLL at present; its `.bas` files and the Excel demo in examples/basic/README.md predate the new export shape and do not work with it until the example is replaced.
+
 # Movable Basic example
 
 Use 64-bit desktop Excel for Windows and the x64 `NimBasic.dll`. If you need to

@@ -1,349 +1,265 @@
-## nimvba/exports -- the {.vbaExport.} pragma macro.
+## nimvba/exports — the `{.vbaExport.}` pragma macro.
 ##
-## Write normal Nim procs; the macro handles the DLL ABI and generates
-## the matching VBA Declare statements.
-##
-## Supported parameter and return types:
-##   Scalars (int32, float64, bool, ...)  ->  ByVal scalars, unchanged.
-##   seq[T]                               ->  ByRef As Variant (1-D SAFEARRAY).
-##   seq[seq[T]]                          ->  ByRef As Variant (2-D SAFEARRAY).
-##   VbaVariant / VARIANT                 ->  ByVal As Variant.
-##   ptr T                                ->  ByRef As LongPtr.
+## Write an ordinary Nim proc and mark it `{.vbaExport.}`. The macro checks its signature
+## against the closed list of `nimvba/types` (`ExportTypes`): every parameter and the result
+## must resolve to `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`, `float`,
+## `bool` or `string`, or the proc has no result. An alias or a `distinct` type of one of
+## these resolves to its base. Anything else is a compile error at the proc's line that names
+## the parameter (or "result"), its type and the supported list.
 
-import std/macros
-import nimvba/types
-import nimvba/registry
-
-# ---------------------------------------------------------------------------
-# Compile-time type-node introspection
-# ---------------------------------------------------------------------------
-
-proc extractTypeName(typeNode: NimNode): string {.compileTime.} =
-  case typeNode.kind
-  of nnkIdent, nnkSym:
-    typeNode.strVal
-  of nnkPtrTy:
-    "ptr"
-  of nnkBracketExpr:
-    if typeNode.len >= 1 and typeNode[0].kind in {nnkIdent, nnkSym}:
-      typeNode[0].strVal
-    else:
-      "ptr"
-  of nnkEmpty:
-    "void"
-  else:
-    typeNode.repr
-
-proc isSeq1D(n: NimNode): bool {.compileTime.} =
-  ## seq[T] where T is not seq.
-  if n.kind != nnkBracketExpr or n.len < 2:
-    return false
-  if n[0].kind notin {nnkIdent, nnkSym} or n[0].strVal != "seq":
-    return false
-  let inner = n[1]
-  not (
-    inner.kind == nnkBracketExpr and inner.len >= 1 and
-    inner[0].kind in {nnkIdent, nnkSym} and inner[0].strVal == "seq"
-  )
-
-proc isSeq2D(n: NimNode): bool {.compileTime.} =
-  ## seq[seq[T]].
-  if n.kind != nnkBracketExpr or n.len < 2:
-    return false
-  if n[0].kind notin {nnkIdent, nnkSym} or n[0].strVal != "seq":
-    return false
-  let inner = n[1]
-  inner.kind == nnkBracketExpr and inner.len >= 1 and inner[0].kind in {
-    nnkIdent, nnkSym
-  } and inner[0].strVal == "seq"
-
-proc isVariantType(n: NimNode): bool {.compileTime.} =
-  n.kind in {nnkIdent, nnkSym} and n.strVal in ["VbaVariant", "VARIANT", "variant"]
-
-proc seqElemType(n: NimNode): NimNode {.compileTime.} =
-  ## Inner T for seq[T] or seq[seq[T]].
-  if n.kind == nnkBracketExpr and n.len >= 2:
-    if isSeq2D(n):
-      return n[1][1]
-    else:
-      return n[1]
-  newEmptyNode()
-
-# ---------------------------------------------------------------------------
-# Parameter metadata
-# ---------------------------------------------------------------------------
+import std/[macros, options]
+import nimvba/[cell, registry, types]
+when defined(windows):
+  import winim/inc/objbase
+  import nimvba/abi
 
 type
-  ParamKind {.pure.} = enum
-    pkScalar
-    pkSeq1D
-    pkSeq2D
-    pkVariant
-    pkString ## VbaString / BSTR — VBA passes String ByRef as BSTR*
-
-  PMeta = object
+  Param = object
     name: string
-    kind: ParamKind
-    elemType: NimNode
-    origType: NimNode
-    vbaParam: VbaParam
+    typeNode: NimNode ## the type as written, resolved by the compiler
+    kind: ExportType
 
-proc isStringType(n: NimNode): bool {.compileTime.} =
-  ## VbaString and BSTR map to the pkString ABI path (ptr BSTR).
-  n.kind in {nnkIdent, nnkSym} and n.strVal in ["VbaString", "BSTR"]
+  Signature = object
+    name: string
+    params: seq[Param]
+    hasResult: bool
+    resultType: NimNode
+    resultKind: ExportType
 
-proc collectMeta(fp: NimNode): seq[PMeta] {.compileTime.} =
-  for i in 1 ..< fp.len:
-    let id = fp[i]
-    let tn = id[id.len - 2]
-    var m: PMeta
-    if isSeq2D(tn):
-      m.kind = pkSeq2D
-      m.elemType = seqElemType(tn)
-    elif isSeq1D(tn):
-      m.kind = pkSeq1D
-      m.elemType = seqElemType(tn)
-    elif isVariantType(tn):
-      m.kind = pkVariant
-    elif isStringType(tn):
-      m.kind = pkString
-    else:
-      m.kind = pkScalar
-    m.origType = tn
-    let vk =
-      case m.kind
-      of pkSeq1D, pkSeq2D, pkVariant:
-        vtkVariant
-      of pkString:
-        vtkString
-      else:
-        nimTypeToVbaKind(extractTypeName(tn))
-    let pb =
-      case m.kind
-      of pkVariant:
-        pbByVal
-      of pkSeq1D, pkSeq2D, pkString:
-        pbByRef
-      else:
-        defaultPassBy(vk)
-    for j in 0 ..< id.len - 2:
-      m.name = id[j].strVal
-      m.vbaParam = VbaParam(name: m.name, vbaType: vk, passBy: pb)
-      result.add m
+proc resolve(t: NimNode): Option[ExportType] =
+  ## The export type `t` stands for: an alias is already resolved by the compiler, and a
+  ## `distinct` type is followed to its base.
+  var n = t
+  while n.typeKind == ntyDistinct:
+    n = n.getTypeImpl[0]
+  exportTypeOf(n.typeKind)
 
-# ---------------------------------------------------------------------------
-# The macro
-# ---------------------------------------------------------------------------
+proc isLaterForm(t: NimNode): bool =
+  ## Lists, tables, cells and `var` parameters: built by a later step of the export macro.
+  t.typeKind in {ntyVar, ntySequence} or sameType(t, bindSym"Cell")
 
-macro vbaExport*(procDef: untyped): untyped =
-  ## Mark a proc (or func) for DLL export and VBA Declare registration.
-  ##
-  ## The macro transparently rewrites the proc signature when seq[T] or
-  ## seq[seq[T]] parameters/return types are present, mapping them to the
-  ## SAFEARRAY-inside-Variant ABI that VBA uses.
-  ##
-  ## ``{.raises: [].}`` is automatically added to every exported symbol so
-  ## the compiler enforces that no exception escapes the DLL boundary.
-  procDef.expectKind({nnkProcDef, nnkFuncDef})
+proc isTypedescOrStatic(t: NimNode): bool =
+  ## A parameter the compiler makes generic only because its type is `typedesc` or `static`.
+  let head =
+    if t.kind == nnkBracketExpr and t.len > 0: t[0]
+    else: t
+  head.kind == nnkSym and (head.strVal == "typedesc" or head.strVal == "static")
 
-  let nameNode = procDef[0]
-  let procName =
-    if nameNode.kind == nnkPostfix:
-      nameNode[1].strVal
-    else:
-      nameNode.strVal
+proc realGeneric(procDef: NimNode): bool =
+  ## A type parameter. A `typedesc` or `static` parameter is not one.
+  if procDef[2].kind == nnkEmpty:
+    return false
+  var openCount = 0
+  let formals = procDef.params
+  for i in 1 ..< formals.len:
+    if isTypedescOrStatic(formals[i][^2]):
+      inc openCount
+  procDef[2].len != openCount
 
-  let fp = procDef[3]
-  let retTn = fp[0]
-  let metas = collectMeta(fp)
+proc refuse(procDef: NimNode; what, typ, reason: string) =
+  error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & typ & reason &
+    "; supported: " & supportedTypes(), procDef)
 
-  let retIsSeq1D = isSeq1D(retTn)
-  let retIsSeq2D = isSeq2D(retTn)
-  let retIsVariant = isVariantType(retTn)
-  let retIsString = isStringType(retTn)
-  let retVbaKind =
-    if retIsSeq1D or retIsSeq2D or retIsVariant:
-      vtkVariant
-    elif retIsString:
-      vtkString
-    else:
-      nimTypeToVbaKind(extractTypeName(retTn))
+proc refuseUncaughtDefects(procDef: NimNode) =
+  ## In a DLL the stub turns a Defect into status 3. These three switches are global and
+  ## make a Defect end the process before it reaches the stub. `--panics:on` defines
+  ## `nimPanics`, so one test covers both.
+  if appType == "lib" and (defined(nimPanics) or compileOption("exceptions", "quirky")):
+    error("{.vbaExport.} " & $procDef.name & ": --panics:on, -d:nimPanics or " &
+      "--exceptions:quirky makes a Defect end the process (Excel) instead of reaching the " &
+      "stub, which reports it as status 3; build the DLL without it", procDef)
 
-  # Register VBA Declare
-  var vbaParams: seq[VbaParam]
-  for m in metas:
-    vbaParams.add m.vbaParam
-  let decl = buildVbaDecl(procName, vbaParams, retVbaKind, vbaModuleDllName)
-  appendVbaDecl(decl)
+const guardedChecks = ["overflowChecks", "boundChecks", "rangeChecks", "objChecks",
+  "fieldChecks", "assertions"] # the checks `-d:danger` removes
 
-  # Determine what transformation is needed
-  var needsParamWrap = false
-  for m in metas:
-    if m.kind in {pkSeq1D, pkSeq2D, pkString}:
-      needsParamWrap = true
-      break
-  let needsRetWrap = retIsSeq1D or retIsSeq2D or retIsString
+proc checksGuard(procDef: NimNode): NimNode =
+  ## In a DLL, a `when` emitted beside the stub: the first of `guardedChecks` that is off at
+  ## the exported proc is a compile error at its line. The compiler evaluates
+  ## `compileOption` there, so it sees the switches, the config files and every `{.push.}`
+  ## in effect at the proc; inside the macro it would see the global switches only. The
+  ## nodes made here carry the position of the proc's name, so the error is at its line.
+  if appType != "lib":
+    return newEmptyNode()
+  result = nnkWhenStmt.newTree()
+  for check in guardedChecks:
+    let message = "{.vbaExport.} " & $procDef.name & ": " & check & " is off at this proc, " &
+      "so a bug it would catch gives a wrong result or ends Excel instead of status 3; an " &
+      "exported proc of a DLL needs overflowChecks, boundChecks, rangeChecks, objChecks, " &
+      "fieldChecks and assertions on (-d:release keeps them; -d:danger, --checks:off or a " &
+      "{.push.} above the proc turns them off)"
+    result.add nnkElifBranch.newTree(
+      newCall(bindSym"not", newCall(bindSym"compileOption", newLit(check))),
+      nnkPragma.newTree(newColonExpr(ident"error", newLit(message))))
 
-  # -- Simple path: scalars/Variants only, no seq anywhere --
-  if not needsParamWrap and not needsRetWrap:
-    # Normalise to nnkProcDef — func semantics are irrelevant at DLL boundary.
-    var ex =
-      if procDef.kind == nnkProcDef:
-        procDef.copyNimTree()
-      else:
-        var p = newNimNode(nnkProcDef)
-        for i in 0 ..< procDef.len:
-          p.add procDef[i].copyNimTree()
-        p
-    if ex[4].kind == nnkEmpty:
-      ex[4] = newNimNode(nnkPragma)
-    ex[4].add ident"exportc"
-    ex[4].add ident"dynlib"
-    ex[4].add ident"stdcall"
-    ex[4].add newNimNode(nnkExprColonExpr).add(ident"raises", newNimNode(nnkBracket))
-    return ex
-
-  # -- Complex path: seq params or seq return --
-
-  # Build ABI formal-param list
-  var newFP = newNimNode(nnkFormalParams)
-  if needsRetWrap or retIsVariant:
-    if retIsString:
-      newFP.add ident"BSTR"
-    else:
-      newFP.add ident"VARIANT"
-  else:
-    newFP.add retTn.copyNimTree()
-
-  for m in metas:
-    var idef = newNimNode(nnkIdentDefs)
-    case m.kind
-    of pkSeq1D, pkSeq2D:
-      # seq params become ptr VARIANT at the ABI boundary.
-      # sink/lent are ownership hints irrelevant at the C ABI level; drop them.
-      idef.add ident(m.name & "_raw")
-      idef.add newNimNode(nnkPtrTy).add(ident"VARIANT")
-    of pkString:
-      # VbaString / BSTR params: VBA passes String ByRef as BSTR* (ptr BSTR).
-      idef.add ident(m.name & "_raw")
-      idef.add newNimNode(nnkPtrTy).add(ident"BSTR")
-    of pkVariant:
-      idef.add ident(m.name)
-      idef.add ident"VARIANT"
-    of pkScalar:
-      # Use the original type node.  If it is wrapped in nnkVarTy (sink T
-      # desugars to that in some Nim versions) strip the wrapper so the ABI
-      # signature is clean — sink is an ownership hint invisible at C level.
-      let abiType =
-        if m.origType.kind == nnkVarTy:
-          m.origType[0].copyNimTree()
+proc parseSignature(procDef: NimNode): Signature =
+  ## Reads and checks the exported proc's signature; a refusal stops the compile.
+  if procDef.kind notin {nnkProcDef, nnkFuncDef}:
+    error("{.vbaExport.} applies to a proc or a func", procDef)
+  refuseUncaughtDefects(procDef)
+  result = Signature(name: $procDef.name)
+  if realGeneric(procDef):
+    error("{.vbaExport.} " & result.name & ": a generic proc cannot be exported", procDef)
+  let formals = procDef.params
+  for i in 1 ..< formals.len:
+    let defs = formals[i]
+    for j in 0 ..< defs.len - 2:
+      let sym = defs[j]
+      let what = "parameter '" & $sym & "'"
+      if defs[^1].kind != nnkEmpty:
+        error("{.vbaExport.} " & result.name & ": " & what &
+          " has a default value: not supported yet", procDef)
+      let written = defs[^2]
+      let kind = resolve(sym)
+      if kind.isNone:
+        if isLaterForm(written):
+          refuse(procDef, what, written.repr, ": not supported yet")
         else:
-          m.origType.copyNimTree()
-      idef.add ident(m.name)
-      idef.add abiType
-    idef.add newEmptyNode()
-    newFP.add idef
+          refuse(procDef, what, written.repr, "")
+      result.params.add Param(name: $sym, typeNode: written, kind: kind.get)
+  let ret = formals[0]
+  if ret.kind != nnkEmpty and ret.typeKind != ntyVoid:
+    let kind = resolve(ret)
+    if kind.isNone:
+      let later = if isLaterForm(ret): ": not supported yet" else: ""
+      refuse(procDef, "result", ret.repr, later)
+    result.hasResult = true
+    result.resultType = ret
+    result.resultKind = kind.get
 
-  # Build unpack prefix for seq params
-  var bodyPrefix = newNimNode(nnkStmtList)
-  for m in metas:
-    case m.kind
-    of pkSeq1D:
-      bodyPrefix.add newLetStmt(
-        ident(m.name),
-        newCall(
-          newNimNode(nnkBracketExpr).add(ident"vbaUnpackSeq", m.elemType.copyNimTree()),
-          ident(m.name & "_raw"),
-        ),
-      )
-    of pkSeq2D:
-      bodyPrefix.add newLetStmt(
-        ident(m.name),
-        newCall(
-          newNimNode(nnkBracketExpr).add(ident"vbaUnpackGrid", m.elemType.copyNimTree()),
-          ident(m.name & "_raw"),
-        ),
-      )
-    of pkString:
-      # Unpack ptr BSTR → VbaString (wraps a plain Nim string).
-      bodyPrefix.add newLetStmt(
-        ident(m.name),
-        newCall(ident"VbaString", newCall(ident"vbaUnpackBstr", ident(m.name & "_raw"))),
-      )
+proc baseType(t: ExportType): NimNode =
+  case t
+  of etInt16: bindSym"int16"
+  of etInt32: bindSym"int32"
+  of etInt64: bindSym"int64"
+  of etInt: bindSym"int"
+  of etUInt8: bindSym"uint8"
+  of etFloat32: bindSym"float32"
+  of etFloat64: bindSym"float64"
+  of etBool: bindSym"bool"
+  of etString: bindSym"string"
+
+proc abiType(t: ExportType): NimNode =
+  ## The stub's C argument type: `bool` as `int32`, text as a pointer to UTF-16 units.
+  case t
+  of etBool: bindSym"int32"
+  of etString: nnkPtrTy.newTree(bindSym"uint16")
+  else: baseType(t)
+
+proc docComment(procDef: NimNode): string =
+  ## The proc's doc comment: the comment that opens its body, "" when there is none.
+  var n = procDef.body
+  while true:
+    case n.kind
+    of nnkCommentStmt:
+      return n.strVal
+    of nnkStmtList, nnkStmtListExpr:
+      if n.len == 0:
+        return ""
+      n = n[0]
+    of nnkAsgn:
+      n = n[1] # a typed body that is one expression is `result = <body>`
     else:
-      discard
+      return ""
 
-  let pragmas = newNimNode(nnkPragma)
-  pragmas.add ident"exportc"
-  pragmas.add ident"dynlib"
-  pragmas.add ident"stdcall"
-  # Enforce no-exception crossing the DLL boundary.
-  pragmas.add newNimNode(nnkExprColonExpr).add(ident"raises", newNimNode(nnkBracket))
+proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
+  result = ExportInfo(name: sig.name, doc: docComment(procDef), hasResult: sig.hasResult)
+  for p in sig.params:
+    result.params.add ExportParam(name: p.name, nimType: p.typeNode.repr, kind: p.kind)
+  if sig.hasResult:
+    result.resultNimType = sig.resultType.repr
+    result.resultKind = sig.resultKind
+  result.symbol = symbolFor(result)
 
-  # Case B: seq params, scalar/Variant return
-  if not needsRetWrap:
-    var body = newNimNode(nnkStmtList)
-    for s in bodyPrefix:
-      body.add s
-    for s in procDef[6]:
-      body.add s.copyNimTree()
-    var ex = newNimNode(nnkProcDef) # always nnkProcDef at DLL boundary
-    ex.add nameNode.copyNimTree()
-    ex.add newEmptyNode()
-    ex.add newEmptyNode()
-    ex.add newFP
-    ex.add pragmas
-    ex.add newEmptyNode()
-    ex.add body
-    return ex
+proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
+  ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
+  ## starts the runtime (status 3 with `--noMain` when the call comes from the thread that
+  ## is starting it; without `--noMain` that call runs normally),
+  ## reads the arguments (status 1 on failure), calls the proc and writes its result (status
+  ## 2 when it raises a `CatchableError`, 3 for a Defect).
+  when defined(windows):
+    let output = genSym(nskParam, "result")
+    let name = newLit(sig.name)
+    var formals = nnkFormalParams.newTree(bindSym"int32")
+    var reads = newStmtList()
+    var call = newCall(procDef.name)
+    for p in sig.params:
+      let raw = genSym(nskParam, p.name)
+      formals.add newIdentDefs(raw, abiType(p.kind))
+      case p.kind
+      of etBool:
+        call.add newCall(p.typeNode, infix(raw, "!=", newLit(0'i32)))
+      of etString:
+        let text = genSym(nskVar, p.name)
+        let read = bindSym"readText"
+        let paramName = newLit(p.name)
+        reads.add quote do:
+          var `text`: string
+          try:
+            `text` = `read`(`raw`, `paramName`)
+          except ValueError as e:
+            return fail(`output`, StatusBadArgument, `name`, e.msg)
+        call.add newCall(p.typeNode, text)
+      else:
+        call.add newCall(p.typeNode, raw)
+    formals.add newIdentDefs(output, nnkPtrTy.newTree(bindSym"VARIANT"))
+    let run =
+      if sig.hasResult: newCall(bindSym"putResult", output, newCall(baseType(sig.resultKind), call))
+      else: call
+    let body = quote do:
+      let started = startNim()
+      if `output` == nil:
+        return StatusBadArgument
+      if not started:
+        return fail(`output`, StatusDefect, `name`, "called while the library is starting")
+      `reads`
+      try:
+        `run`
+        result = StatusOk
+      except CatchableError as e:
+        result = fail(`output`, StatusRaised, `name`, e.msg)
+      except Exception as e:
+        result = fail(`output`, StatusDefect, `name`, e.msg)
+    result = newProc(genSym(nskProc, sig.name), body = body)
+    result.params = formals
+    result.addPragma newColonExpr(ident"exportc", newLit(info.symbol))
+    result.addPragma ident"dynlib"
+    result.addPragma ident"stdcall"
+    result.addPragma newColonExpr(ident"raises", nnkBracket.newTree())
+  else:
+    result = newEmptyNode()
 
-  # Case C: seq return -- generate _impl + exported wrapper
-  let implName = ident(procName & "_nimvba_impl")
-  # Always emit impl as nnkProcDef; func → proc has no semantic difference here.
-  var implProc =
-    if procDef.kind == nnkProcDef:
-      procDef.copyNimTree()
-    else:
-      var p = newNimNode(nnkProcDef)
-      for i in 0 ..< procDef.len:
-        p.add procDef[i].copyNimTree()
-      p
-  implProc[0] = implName
-  implProc[4] = newEmptyNode()
-
-  var callImpl = newCall(implName)
-  for m in metas:
-    callImpl.add ident(m.name)
-
-  let elemT = seqElemType(retTn)
-  let packCall =
-    if retIsSeq2D:
-      newCall(
-        newNimNode(nnkBracketExpr).add(ident"vbaPackGrid", elemT.copyNimTree()),
-        callImpl,
-      )
-    elif retIsString:
-      # VbaString return: convert distinct string → BSTR owned by VBA.
-      newCall(ident"vbaPackBstr", newCall(ident"string", callImpl))
-    else:
-      newCall(
-        newNimNode(nnkBracketExpr).add(ident"vbaPackSeq", elemT.copyNimTree()), callImpl
-      )
-
-  var wrapBody = newNimNode(nnkStmtList)
-  for s in bodyPrefix:
-    wrapBody.add s
-  wrapBody.add newNimNode(nnkReturnStmt).add(packCall)
-
-  var ex = newNimNode(nnkProcDef)
-  ex.add nameNode.copyNimTree()
-  ex.add newEmptyNode()
-  ex.add newEmptyNode()
-  ex.add newFP
-  ex.add pragmas
-  ex.add newEmptyNode()
-  ex.add wrapBody
-
-  result = newNimNode(nnkStmtList)
-  result.add implProc
-  result.add ex
+macro vbaExport*(procDef: typed): untyped =
+  ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim;
+  ## the macro adds a stub `<name>_<hash8>` with the C signature
+  ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and adds the export to the
+  ## compile-time list of `nimvba/registry` (`vbaExports`). Two exports whose names differ
+  ## only in case are refused: VBA could not tell them apart. Numbers cross by value, `bool`
+  ## as an `int32` (non-zero is true) and text as a pointer to a BSTR's UTF-16 data (VBA's
+  ## `StrPtr`). The stub returns 0 with the value in `result`, 1 when an argument cannot be
+  ## read (text that is not valid UTF-16), 2 when the proc raises a `CatchableError` (or
+  ## returns text that is not valid UTF-8) and 3 when it raises a Defect (an overflow, an
+  ## index out of bounds, a failed assert); on failure `result` holds the text
+  ## `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no start-up
+  ## call is needed. Built with `--noMain`, a call that the starting thread itself makes
+  ## while the library is starting (top-level code that calls back into the DLL) returns
+  ## status 3 with the text `<proc>: called while the library is starting`; a second thread
+  ## calling meanwhile waits for the start and then runs normally. Built without `--noMain`,
+  ## Windows starts the runtime when the DLL is loaded and such a call runs normally.
+  ##
+  ## The rule for a DLL (`--app:lib`): every exception that reaches the stub is reported,
+  ## and the build is a compile error at the exported proc when a Defect could not reach
+  ## the stub (`--panics:on`, `-d:nimPanics`, `--exceptions:quirky`), or when one of the six
+  ## checks `-d:danger` removes (`overflowChecks`, `boundChecks`, `rangeChecks`,
+  ## `objChecks`, `fieldChecks`, `assertions`) is off at that proc, however it was turned
+  ## off. `-d:release` keeps all six. What the proc calls, and a `{.push.}` inside its
+  ## body, are the author's: code compiled with a check off, and what Nim never checks (a
+  ## nil dereference, a stack overflow, `quit()`, a `float` out of range converted to an
+  ## integer), gives a wrong result or ends the process.
+  let sig = parseSignature(procDef)
+  let info = exportInfo(procDef, sig)
+  let same = findVbaExport(info.name)
+  if same >= 0:
+    error("{.vbaExport.} " & info.name & ": another export is already named " &
+      vbaExports()[same].name & " (VBA names ignore case)", procDef)
+  addVbaExport(info)
+  result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))

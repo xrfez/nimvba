@@ -9,15 +9,50 @@ needed to call them.
   and `toNumber`.
 - `src/nimvba/marshal.nim`: borrowed reads, fresh results, and write-back into a
   caller's Variant. Internal to the library, not an API for users. Not re-exported.
-- `src/nimvba/types.nim`: parameter kinds and registry types.
+- `src/nimvba/types.nim`: `ExportTypes`, the closed list of types an export takes and
+  returns; the `{.vbaExport.}` check and its error message both read it.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
-- `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
-- `src/nimvba/registry.nim`: compile-time VBA `Declare` lines and `setVbaDllName`.
+- `src/nimvba/exports.nim`: the `{.vbaExport.}` macro. It is a typed macro: the compiler
+  resolves each parameter and result type first, so an alias or a `distinct` type is followed
+  to its base before the check against `ExportTypes`. A refusal is a compile error at the
+  proc's line naming the parameter, its type and the supported list. The proc stays as
+  written; on Windows the macro adds a stub `<name>_<hash8>` with the one export shape
+  `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
+  text as a pointer to a BSTR's UTF-16 data. Status 0 leaves the value in `result`; 1 (an
+  argument could not be read), 2 (the proc raised a `CatchableError`) and 3 (a Defect)
+  leave `<proc>: <message>` there. Building a DLL (`--app:lib`) is a compile error at the
+  exported proc in two cases. A Defect could not reach the stub (`--panics:on`,
+  `-d:nimPanics`, `--exceptions:quirky`): the switches are global, so the macro tests
+  them itself. Or `overflowChecks`, `boundChecks`, `rangeChecks`, `objChecks`,
+  `fieldChecks` or `assertions` is off at that proc: the macro emits a
+  `when not compileOption(...)` with `{.error.}` beside the stub, so the compiler
+  evaluates it where the proc is and sees a switch, a config file and a `{.push.}` above
+  the proc alike. `-d:release` keeps all six. What the proc calls and a push inside its
+  body are not looked at; a nil dereference, a stack overflow and `quit()` have no check.
+- `src/nimvba/abi.nim`: the stubs' run-time side on Windows: starting the runtime on the
+  first call (static C data; an interlocked compare-and-swap so one caller runs NimMain
+  and a second thread's first call waits until it has returned; a thread-local flag set
+  around NimMain). Built with `--noMain`, a call that the starting thread itself makes while the library
+  is starting (top-level code that calls back into the DLL) returns status 3 with the text
+  `<proc>: called while the library is starting`; a second thread calling meanwhile waits
+  for the start and then runs normally. Built without `--noMain`, Windows starts the runtime
+  when the DLL is loaded and such a call runs normally. This module's own initialisation claims the started state if it is still
+  idle, so NimMain runs once whether a stub ran it or, in a build without `--noMain`,
+  the `DllMain` Nim emits. Calls come from the host's one thread (VBA); a call from
+  another thread is not supported beyond not corrupting the start. Also strict
+  UTF-16/UTF-8 text conversion and the raw VARIANT writes of results and messages.
+- `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
+  symbol `<name>_<hash8>` (FNV-1a of the resolved signature: name, parameter names and
+  types, result type), doc comment, parameters with their Nim and VBA types, result. The
+  compiler holds it for the whole compilation, so exports of every module are in it, and
+  nothing is written to disk while it fills. `readVbaDecls` renders each stub's `Declare`
+  from it for `generateVbaModule`; `setVbaDllName` names the DLL in those lines.
 - `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
-- `src/nimvba/init.nim`: `nimvbaSetup`, which emits the DLL's VBA lifecycle exports. Only the
-  first `nimvbaInit` runs `NimMain`, so a repeat call keeps the library's state. The movable
-  Basic demo calls `nimvbaDeinit` after every run and keeps using the DLL; that is safe
-  because the runtime stays up.
+- `src/nimvba/init.nim`: `nimvbaSetup`, which emits the older VBA lifecycle exports, which
+  `{.vbaExport.}` stubs do not need; a `nimvbaInit` after a stub started the runtime starts
+  it again. The movable Basic demo, which predates the new export shape and does not work with
+  it until the example is replaced, calls `nimvbaDeinit` after every run and keeps using the
+  DLL; that is safe because the runtime stays up.
 
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
@@ -112,8 +147,7 @@ Zig. The ASan task adds required Clang sanitizer flags after the caller's
 `--flags` in each test compilation. Each invocation has private
 binaries, compiler caches, and logs. Each compilation and execution gets a fresh
 temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
-through which Wine finds its server). This isolates the declaration
-registry during parallel compilation and files written during each retry. The
+through which Wine finds its server). This isolates files written during each retry. The
 runner removes these temporary directories at the end of the invocation and when
 it dies from an unhandled exception. On Linux, when the runner or its process
 group receives SIGTERM, SIGINT or SIGHUP, it also kills every running compile and
@@ -144,7 +178,8 @@ or `wineserver` on `PATH` the
 test is reported as skipped and the exit status does not change.
 
 The tests it discovers cover type mapping (`ttypes`), export declarations
-(`texports`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
+(`texports`), compile-time refusals of unsupported export types (`trefuse`), the stub ABI of an
+export DLL under Wine (`tabi` in `tests/windows/`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
 repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
 (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
