@@ -400,7 +400,8 @@ nimvba/
 │       ├── types.nim         # the closed list of export types
 │       ├── abi.nim           # run-time side of the stubs (Windows)
 │       ├── marshal.nim       # reading, writing and mapping worksheet values (Windows)
-│       ├── builtins.nim      # nimvba_about and nimvba_echo (Windows DLL)
+│       ├── builtins.nim      # nimvba_about, nimvba_echo, nimvba_selfcheck (Windows DLL)
+│       ├── selfcheck.nim     # the fixed values of the self-check
 │       ├── registry.nim      # compile-time list of exports
 │       ├── exports.nim       # {.vbaExport.} and {.vbaMap.} macros
 │       ├── codegen.nim       # the generated .bas and .json
@@ -496,11 +497,12 @@ written for the old signature no longer binds. An alias of the same base type do
 
 ### The built-in exports
 
-Every nimvba DLL also exports `nimvba_about` and `nimvba_echo`, with these fixed names and the
-stub shape above, for a self-check: `nimvba_about(result)` gives `built <date> <time>,
-nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` returns
-an exact copy of any value a function can take, cell by cell, in its shape. They are not in
-the VBA module or the manifest. The build rules above are checked at your exported procs, so
+Every nimvba DLL also exports `nimvba_about`, `nimvba_echo` and `nimvba_selfcheck`, with these
+fixed names and the stub shape above, for a self-check: `nimvba_about(result)` gives
+`built <date> <time>, nimvba <version>, Nim <version>, <debug|release>`,
+`nimvba_echo(value, result)` returns an exact copy of any value a function can take, cell by
+cell, in its shape, and `nimvba_selfcheck(probe, result)` compares a fixed array of values
+with the same list in the DLL. They are not in the manifest. The build rules above are checked at your exported procs, so
 a library that exports no proc of its own is not checked.
 
 ### The generated files
