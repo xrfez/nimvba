@@ -5,7 +5,7 @@
 nimvba is a Nim library that eliminates the boilerplate of building Windows DLLs
 callable from VBA/Excel.  A single pragma — `{.vbaExport.}` — checks an ordinary Nim
 proc's signature and adds a stub with one calling convention for every export, and
-`generateVbaModule` writes a ready-to-import `.bas` file with the declarations.
+building the DLL writes a ready-to-import VBA module (`.bas`) and a JSON manifest.
 
 ```
 Excel  ←────────────────────────────────────────────────────────→  Nim DLL
@@ -28,12 +28,12 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
   raises, or overflows or indexes out of bounds, VBA gets the status and the message
   text, and the next call works.
 - **No start-up call** — the first call into the DLL starts the Nim runtime.
-- **Stale declarations cannot bind** — each stub's symbol carries a hash of its resolved
-  signature, so a declaration written for an older signature names a symbol the DLL no
-  longer has.
-- **`.bas` file generated at compile time** — `generateVbaModule("MyLib.bas")`
-  runs during compilation.  No separate post-build step, no manual `Declare`
-  maintenance.
+- **Stale modules cannot bind** — each stub's symbol carries a hash of its resolved
+  signature, so a module generated for an older signature names a symbol the DLL no
+  longer has, and says which function.
+- **A module you import, not `Declare`s you write** — building the DLL writes `MyLib.bas`
+  with an ordinary VBA function per export: it loads the DLL beside the workbook and
+  raises every failure as a VBA error.
 - **`func` and `proc` both supported** — the macro accepts either keyword.
 
 ---
@@ -46,8 +46,6 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 # mylib.nim
 import nimvba
 
-setVbaDllName("MyLib.dll")   # name embedded in every Declare statement
-
 proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
   a + b
 
@@ -55,10 +53,9 @@ func nimSquare*(x: float64): float64 {.vbaExport.} =
   x * x
 
 proc greet*(name: string): string {.vbaExport.} =
+  ## Says hello.
   if name.len == 0: raise newException(ValueError, "name is empty")
   "hello, " & name
-
-generateVbaModule("MyLib.bas")   # written during compilation
 ```
 
 ### 2 — Compile
@@ -67,7 +64,8 @@ generateVbaModule("MyLib.bas")   # written during compilation
 nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
 ```
 
-`MyLib.bas` is written to disk alongside the DLL during this step.
+This also writes `MyLib.bas` and `MyLib.json` beside the DLL (see
+[The generated files](#the-generated-files)).
 
 ### 3 — Import into Excel
 
@@ -77,22 +75,15 @@ nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
 
 ### 4 — Call from VBA
 
-Each declaration calls the stub directly: the arguments, then a Variant that receives
-the result, and a status as the function's value (see [The stub](#the-stub)).
-
-No start-up call is needed: the first call into the DLL starts the Nim runtime.
-
 ```vba
 Sub Demo()
-    Dim r As Variant
-    If nimAdd(3, 4, r) <> 0 Then Err.Raise vbObjectError + 1, "MyLib", r
-    Debug.Print r                 ' → 7
-
-    Dim name As String: name = "Jörg"
-    If greet(StrPtr(name), r) <> 0 Then Err.Raise vbObjectError + 1, "MyLib", r
-    Debug.Print r                 ' → hello, Jörg
+    Debug.Print nimAdd(3, 4)      ' → 7
+    Debug.Print greet("Jörg")     ' → hello, Jörg
+    Debug.Print greet("")         ' run-time error 20003: greet: name is empty
 End Sub
 ```
+
+No start-up call is needed. The same functions can be used in a cell: `=nimAdd(A1,B1)`.
 
 ---
 
@@ -133,10 +124,10 @@ hand-written `exportc` proc, as `examples/worksheet/` does.
 
 VBA converts a `String` argument of a `Declare` to the ANSI code page before the
 call. A `string` parameter therefore arrives as a pointer to the VBA string's own UTF-16
-data: pass `StrPtr(s)`, which the declaration takes `ByVal ... As LongPtr`. Its length
-comes from the string's length prefix, so embedded NUL characters are kept; a
-null pointer (`StrPtr` of an unassigned string) is `""`. A text result comes back as a
-String inside the result Variant.
+data; the generated function passes `StrPtr(s)` for you. Its length comes from the
+string's length prefix, so embedded NUL characters are kept; a null pointer (`StrPtr` of
+an unassigned string) is `""`. A text result comes back as a String inside the result
+Variant.
 
 ### 2 · `bool` arguments are `Long`
 
@@ -185,11 +176,11 @@ main thread, which makes every VBA call
 into the DLL. A call from another thread is not supported beyond not corrupting that
 start. The older `nimvbaSetup`, `nimvbaInit` and `nimvbaDeinit` (src/nimvba/init.nim) still exist until the old surface is removed; an export needs none of them.
 
-`nimvbaSetup()` still injects the older `nimvbaInit` and `nimvbaDeinit` exports, and the
-module `generateVbaModule` writes still declares them. A DLL whose exports all use
-`{.vbaExport.}` does not need them. Do not call `nimvbaInit` after an export has already
-been called: its own flag does not know that the stub started the runtime, and it starts
-it a second time, which runs your module's top-level code again.
+`nimvbaSetup()` still injects the older `nimvbaInit` and `nimvbaDeinit` exports for
+hand-written `exportc` procs. A DLL whose exports all use `{.vbaExport.}` does not need
+them. Do not call `nimvbaInit` after an export has already been called: its own flag does
+not know that the stub started the runtime, and it starts it a second time, which runs
+your module's top-level code again.
 
 ---
 
@@ -333,8 +324,9 @@ reported as `exit 124`.
 The tests cover:
 
 - `ttypes`: Nim-to-VBA type mapping.
-- `texports`: the `{.vbaExport.}` macro and VBA declaration building.
-- `tcodegen`: VBA module generation.
+- `texports`: the `{.vbaExport.}` macro and its list of exports.
+- `tcodegen`: the generated VBA module and manifest against golden files, the name rules,
+  and the files a library build writes.
 - `tcell`: standalone worksheet cell values.
 - `tinit`: repeated `nimvbaInit` and `nimvbaDeinit` calls.
 - `tbasic_movable`: required lines in the movable Basic demo's VBA.
@@ -354,10 +346,6 @@ nim fmt   # Format the library, tests, and tools with nimpretty on Linux
 nim docs  # Build the API reference in htmldocs/
 ```
 
-On Windows, build the basic example with
-`nim c -d:dll -o:bin/NimBasic.dll examples/basic/basic.nim`. With Zig and Bash
-on Linux, `nim winRelease` cross-compiles the same Windows x64 DLL.
-
 ---
 
 ## Project Layout
@@ -374,14 +362,16 @@ nimvba/
 │       ├── variant.nim       # VbaVariant, seq pack/unpack helpers
 │       ├── registry.nim      # compile-time list of exports
 │       ├── exports.nim       # {.vbaExport.} macro
-│       ├── codegen.nim       # generateVbaModule template
+│       ├── codegen.nim       # the generated .bas and .json
+│       ├── vbanames.nim      # names the VBA module can hold
 │       └── init.nim          # nimvbaSetup template
 ├── tests/
 │   ├── config.nims           # shared --path switch
 │   ├── ttypes.nim            # type mapping
-│   ├── texports.nim          # export macro and declarations
+│   ├── texports.nim          # export macro and its list
 │   ├── trefuse.nim           # compile-time refusals of export types
-│   ├── tcodegen.nim          # VBA module generation
+│   ├── tcodegen.nim          # generated VBA module and manifest
+│   ├── golden/               # their expected text
 │   ├── tcell.nim             # worksheet cell values
 │   ├── tinit.nim             # repeated init and deinit
 │   ├── tbasic_movable.nim    # movable Basic demo's VBA
@@ -419,7 +409,8 @@ base. The macro then
    `nimvba/types`) and stops the compile at the proc's line on anything else;
 2. **keeps your proc unchanged**, so Nim code and tests call it as usual;
 3. **adds the stub** `<name>_<hash8>` (on Windows), described below;
-4. **registers** the stub's `Declare PtrSafe` line for `generateVbaModule`.
+4. **adds** the export to a compile-time list and, in a library build, writes the VBA
+   module and the manifest of the list.
 
 ### The stub
 
@@ -463,17 +454,38 @@ the DLL is loaded and such a call runs normally.
 types, result type) in eight hex digits, so changing a parameter's type changes the
 symbol and a declaration written for the old signature no longer binds.
 
-### `generateVbaModule`
+### The generated files
 
-```nim
-generateVbaModule("MyLib.bas", dllName = "MyLib.dll")
-```
+Building a library (`--app:lib`) writes, beside the output file and named after it
+(`-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`), the whole files for
+every `{.vbaExport.}` proc, with CRLF line ends and ASCII text. A non-ASCII character of
+a doc comment is `?` in the module and a `\uXXXX` escape in the manifest.
 
-Renders the `Declare` of every export in the compile-time list (`vbaExports` in
-`nimvba/registry`, which holds each export's name, symbol, doc comment, parameters with
-their Nim and VBA types, and result), wraps them in a VBA module header with
-`Option Explicit`, and writes the file via `static: writeFile(…)` **during
-compilation** — no separate post-build step.
+`MyLib.bas` is a VBA module named `MyLib`: private `Declare`s of the stubs and a public
+`Function` or `Sub` per export, carrying its doc comment. On first use it loads
+`MyLib.dll` from the workbook's folder; for a workbook opened from OneDrive or SharePoint
+(its folder is a web address) it looks under the local OneDrive folders at the same path.
+It raises these VBA errors, with source `MyLib`:
+
+| Number | When |
+|---|---|
+| 20001 | the DLL is missing or cannot be located, Excel is 32-bit, the file is not a 64-bit library, or a copy from another folder is already loaded |
+| 20002 | the module does not match the DLL; the message names the functions |
+| 20003 | the proc failed, or an argument was wrong |
+
+It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a table with
+`Value2`), `MyLib_Unload` (frees the DLL so it can be rebuilt) and `MyLib_SelfCheck`,
+which calls the exports `nimvba_about` and `nimvba_echo`. This version of the library
+does not export those two yet, so the self-check reports them as missing.
+
+`MyLib.json` lists `dll`, `module`, the `nimvba` version and per export its name, symbol,
+form, doc comment, parameters (Nim and VBA type, write-back, default), result and the
+VBA signature.
+
+A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
+of at most 31 characters, and an export or parameter that is a VBA keyword, a cell
+reference such as `A1` or `R1C1`, a name the module itself uses, or equal to another when
+case is ignored.
 
 ---
 

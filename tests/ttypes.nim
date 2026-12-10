@@ -39,20 +39,3 @@ block declare_types:
   doAssert ExportTypes[etBool].declareType == "Long"
   doAssert ExportTypes[etString].declareType == "LongPtr"
   doAssert ExportTypes[etInt].declareType == "LongLong"
-
-block vbaTypeName_roundtrip:
-  doAssert vbaTypeName(vtkLong) == "Long"
-  doAssert vbaTypeName(vtkLongLong) == "LongLong"
-  doAssert vbaTypeName(vtkInteger) == "Integer"
-  doAssert vbaTypeName(vtkByte) == "Byte"
-  doAssert vbaTypeName(vtkSingle) == "Single"
-  doAssert vbaTypeName(vtkDouble) == "Double"
-  doAssert vbaTypeName(vtkBoolean) == "Long" # mapped to Long for VBA safety
-  doAssert vbaTypeName(vtkString) == "String"
-  doAssert vbaTypeName(vtkLongPtr) == "LongPtr"
-  doAssert vbaTypeName(vtkVariant) == "Variant"
-  doAssert vbaTypeName(vtkVoid) == "" # void → Sub, no return type
-
-block pass_by_keywords:
-  doAssert vbaPassByStr(pbByVal) == "ByVal"
-  doAssert vbaPassByStr(pbByRef) == "ByRef"

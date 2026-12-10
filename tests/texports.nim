@@ -1,4 +1,4 @@
-## texports.nim — verify the vbaExport macro, its compile-time list and VBA declarations.
+## texports.nim — verify the vbaExport macro and its compile-time list.
 ## Saw fail first: with the temp-file channel, `vbaExports` did not exist, a compile saw the
 ## declarations of an earlier compile in the same temporary directory (`separateCompiles`),
 ## and a Windows-target check without TEMP failed to open `/tmp\nimvba_decls.tmp`
@@ -21,8 +21,6 @@ macro listedLater(): untyped =
 # Compile-time check: these procs must compile with correct pragmas.
 # If the macro is broken this file won't compile.
 # ---------------------------------------------------------------------------
-
-setVbaDllName("test.dll")
 
 proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
   ## Adds two whole numbers.
@@ -75,59 +73,10 @@ static:
   doAssert greeting.params[0].shape == vsText
   doAssert not add.params[0].writeBack and add.params[0].default == ""
   doAssert vbaType(greeting.params[0].kind) == "String"
-  doAssert readVbaDecls().len == list.len, "one declaration per export, nothing else"
-  doAssert ("Alias \"" & add.symbol & "\"") in readVbaDecls()[1]
-  var foundAdd = false
-  for d in readVbaDecls():
-    if "nimAdd" in d:
-      foundAdd = true
-  doAssert foundAdd, "nimAdd should be in registry"
-  # Text arrives as a pointer to the VBA string's UTF-16 data (StrPtr), never As String.
-  var foundGreeting = false
-  for d in readVbaDecls():
-    if "nimGreeting" in d and "LongPtr" in d:
-      foundGreeting = true
-  doAssert foundGreeting, "string param should generate LongPtr in Declare"
 
 # ---------------------------------------------------------------------------
-# Runtime tests — buildVbaDecl is a pure function, testable at runtime
+# Runtime tests
 # ---------------------------------------------------------------------------
-
-block void_return_produces_sub:
-  let params = @[VbaParam(name: "x", vbaType: vtkLong, passBy: pbByVal)]
-  let decl = buildVbaDecl("myProc", params, vtkVoid, "foo.dll")
-  doAssert decl.startsWith("Public Declare PtrSafe Sub")
-  doAssert "myProc" in decl
-  doAssert "foo.dll" in decl
-
-block non_void_return_produces_function:
-  let decl = buildVbaDecl("getVal", @[], vtkDouble, "foo.dll")
-  doAssert "Function" in decl
-  doAssert "Double" in decl
-
-block single_param_is_inline:
-  let params = @[VbaParam(name: "n", vbaType: vtkLong, passBy: pbByVal)]
-  let decl = buildVbaDecl("f", params, vtkVoid, "x.dll")
-  doAssert "(ByVal n As Long)" in decl
-  doAssert decl.count(" _\n") == 1 # only the Lib line-break, no extra param break
-
-block two_params_use_line_continuation:
-  let params = @[
-    VbaParam(name: "a", vbaType: vtkLong, passBy: pbByVal),
-    VbaParam(name: "b", vbaType: vtkDouble, passBy: pbByVal),
-  ]
-  doAssert " _\n" in buildVbaDecl("g", params, vtkVoid, "x.dll")
-
-block empty_param_list_produces_parens:
-  doAssert "()" in buildVbaDecl("init", @[], vtkVoid, "x.dll")
-
-block byref_for_pointer_types:
-  let params = @[VbaParam(name: "p", vbaType: vtkLongPtr, passBy: pbByRef)]
-  doAssert "ByRef" in buildVbaDecl("takePtr", params, vtkVoid, "x.dll")
-
-block byval_for_scalar_types:
-  let params = @[VbaParam(name: "v", vbaType: vtkDouble, passBy: pbByVal)]
-  doAssert "ByVal v As Double" in buildVbaDecl("takeDouble", params, vtkDouble, "x.dll")
 
 block symbol_follows_the_resolved_signature:
   let base = ExportInfo(name: "f", params: @[ExportParam(name: "a", kind: etInt32)],
@@ -164,12 +113,12 @@ block separateCompiles:
 import nimvba/[exports, registry]
 proc second(a: int32) {.vbaExport.} = discard
 static:
-  doAssert readVbaDecls().len == 1, $readVbaDecls()
+  doAssert vbaExports().len == 1, $vbaExports()
 """)
   let (o1, c1) = nimCheck(dir, "first")
   doAssert c1 == 0, o1
   let (o2, c2) = nimCheck(dir, "second")
-  doAssert c2 == 0, "the second compile saw the first's declarations:\n" & o2
+  doAssert c2 == 0, "the second compile saw the first's exports:\n" & o2
   removeDir(dir)
 
 block crossCheckWritesNothing:

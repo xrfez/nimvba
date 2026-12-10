@@ -5,34 +5,26 @@
 ## ```nim
 ## import nimvba
 ##
-## setVbaDllName("MyLib.dll")
-##
 ## proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
 ##   a + b
-##
-## generateVbaModule("MyLib.bas")
 ## ```
 ##
-## On Windows, build a Windows x64 DLL for 64-bit Excel. The build also generates
-## ``MyLib.bas`` with the VBA declarations for the DLL.
+## On Windows, build a Windows x64 DLL for 64-bit Excel. The build also writes
+## ``MyLib.bas`` (the VBA module) and ``MyLib.json`` (the manifest) beside the DLL, named
+## after it.
 ##
 ## ```
 ## nim c --app:lib --noMain --mm:orc -d:release -o:MyLib.dll mylib.nim
 ## ```
 ##
-## In the Excel VBA editor, import ``MyLib.bas`` using **File > Import File**.
-## Make ``MyLib.dll`` available on Windows' DLL search path and share it with
-## the workbook. Put the following VBA usage code in a separate standard
-## module. Run ``Demo`` once to print ``7`` in the Immediate window. The first
-## call into the DLL starts the Nim runtime; no start-up call is needed. Each export
-## takes its arguments, then a Variant that receives the result, and returns a
-## status: 0 on success, otherwise the Variant holds the error message.
+## In the Excel VBA editor, import ``MyLib.bas`` using **File > Import File** and keep
+## ``MyLib.dll`` beside the workbook. Put the following in a separate standard module and
+## run ``Demo`` once to print ``7`` in the Immediate window. The module finds and loads the
+## DLL, the first call starts the Nim runtime, and a failure is a VBA error.
 ##
 ## ```
 ## Sub Demo()
-##     Dim r As Variant
-##     If nimAdd(3, 4, r) <> 0 Then Err.Raise vbObjectError + 1, "MyLib", r
-##     Debug.Print r
+##     Debug.Print nimAdd(3, 4)
 ## End Sub
 ## ```
 

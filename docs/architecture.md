@@ -1,7 +1,7 @@
 # nimvba: architecture
 
-nimvba turns Nim procedures into Windows DLL exports and generates the VBA declarations
-needed to call them.
+nimvba turns Nim procedures into Windows DLL exports and generates the VBA module that
+calls them.
 
 ## Modules
 - `src/nimvba.nim`: re-exports the VBA interop modules.
@@ -45,13 +45,13 @@ needed to call them.
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: name, parameter names and
   types, result type), doc comment, parameters with their Nim and VBA types, result. The
   compiler holds it for the whole compilation, so exports of every module are in it, and
-  nothing is written to disk while it fills. `readVbaDecls` renders each stub's `Declare`
-  from it for `generateVbaModule`; `setVbaDllName` names the DLL in those lines.
+  nothing is written to disk while it fills.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
   DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export and
   their private helpers, ASCII with CRLF line ends; `renderManifest` gives the JSON manifest
-  of the same list. `generateVbaModule` writes the older
-  `Declare`-only module.
+  of the same list. In a library build the macro writes both beside the output file, named
+  after it, whole, once per export; the output folder is made with the host's shell, since
+  the compiler creates it only when it links.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}` refuses, at the proc's line, a DLL name that is not a VBA module name and
   an export or parameter that is a VBA keyword, a cell reference, a name the module
@@ -185,9 +185,9 @@ temporary directory when that is unset. Without `zig`, `wine`
 or `wineserver` on `PATH` the
 test is reported as skipped and the exit status does not change.
 
-The tests it discovers cover type mapping (`ttypes`), export declarations
+The tests it discovers cover type mapping (`ttypes`), the export list
 (`texports`), compile-time refusals of unsupported export types (`trefuse`), the stub ABI of an
-export DLL under Wine (`tabi` in `tests/windows/`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
+export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and manifest (`tcodegen`), worksheet cell values (`tcell`),
 repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
 (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the

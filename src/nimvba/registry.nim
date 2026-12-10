@@ -5,7 +5,7 @@
 ## compilation, so exports from every module of a DLL are in it. Generators read it with
 ## `vbaExports()`; nothing is written to disk while exports are collected.
 
-import std/[macros, strutils]
+import std/strutils
 import nimvba/types
 
 # ---------------------------------------------------------------------------
@@ -70,21 +70,11 @@ func symbolFor*(e: ExportInfo): string =
   ## an alias of the same base type does not.
   e.name & "_" & toHex(fnv1a32(signature(e)), 8).toLowerAscii
 
-func stubDeclare*(e: ExportInfo; dllName: string): string =
-  ## The VBA `Declare` of the stub: the arguments, then `result` ByRef As Variant, returning
-  ## the status As Long.
-  result = "Public Declare PtrSafe Function " & e.name & " _\n    Lib \"" & dllName &
-    "\" Alias \"" & e.symbol & "\" ( _\n"
-  for p in e.params:
-    result.add "        ByVal " & p.name & " As " & ExportTypes[p.kind].declareType & ", _\n"
-  result.add "        ByRef result As Variant) As Long"
-
 # ---------------------------------------------------------------------------
 # The list
 # ---------------------------------------------------------------------------
 
 var exportList {.compileTime.}: seq[ExportInfo]
-var handDeclares {.compileTime.}: seq[string]
 
 template vbaExports*(): seq[ExportInfo] =
   ## Every export seen so far in this compilation, in the order the compiler met them.
@@ -104,63 +94,3 @@ proc findVbaExport*(name: string): int {.compileTime.} =
 proc addVbaExport*(e: ExportInfo) {.compileTime.} =
   ## Adds `e` to the list. `{.vbaExport.}` calls this after refusing a duplicate name.
   exportList.add e
-
-# ---------------------------------------------------------------------------
-# DLL name and declarations for generateVbaModule
-# ---------------------------------------------------------------------------
-
-var vbaModuleDllName* {.compileTime.} = "mylib.dll"
-  ## The DLL name the `Declare` lines of `readVbaDecls` use; set by `setVbaDllName`.
-
-proc setVbaDllNameImpl(name: string) {.compileTime.} =
-  vbaModuleDllName = name
-
-macro setVbaDllName*(name: static[string]): untyped =
-  ## Sets the DLL filename the generated `Declare` lines name.
-  setVbaDllNameImpl(name)
-  result = newEmptyNode()
-
-proc appendVbaDecl*(decl: string) {.compileTime.} =
-  ## Adds a hand-written `Declare` line, for a proc exported without `{.vbaExport.}`.
-  handDeclares.add decl
-
-func declares(exports: seq[ExportInfo]; dllName: string; hand: seq[string]): seq[string] =
-  for e in exports:
-    result.add stubDeclare(e, dllName)
-  result.add hand
-
-template readVbaDecls*(): seq[string] =
-  ## The `Declare` line of every export's stub (with `vbaModuleDllName`), then the
-  ## hand-written ones. Use it at compile time; a template for the reason `vbaExports` is.
-  declares(exportList, vbaModuleDllName, handDeclares)
-
-# ---------------------------------------------------------------------------
-# Pure declaration builder (works at runtime and compileTime)
-# ---------------------------------------------------------------------------
-
-func buildVbaDeclParts(params: seq[VbaParam]): string =
-  if params.len == 0:
-    return "()"
-  var items: seq[string]
-  for p in params:
-    items.add vbaPassByStr(p.passBy) & " " & p.name & " As " & vbaTypeName(p.vbaType)
-  if items.len == 1:
-    "(" & items[0] & ")"
-  else:
-    "( _\n        " & items.join(", _\n        ") & ")"
-
-func buildVbaDecl*(
-    procName: string;
-    params: seq[VbaParam];
-    retKind: VbaTypeKind;
-    dllName: string
-): string =
-  ## Render a single VBA ``Declare PtrSafe`` line.
-  let paramList = buildVbaDeclParts(params)
-  if retKind == vtkVoid:
-    "Public Declare PtrSafe Sub " & procName &
-      " _\n    Lib \"" & dllName & "\" " & paramList
-  else:
-    "Public Declare PtrSafe Function " & procName &
-      " _\n    Lib \"" & dllName & "\" " & paramList &
-      " As " & vbaTypeName(retKind)

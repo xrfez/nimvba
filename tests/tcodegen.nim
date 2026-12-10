@@ -1,64 +1,17 @@
 ## `renderBas` against golden files in tests/golden, built from `ExportInfo` values by hand,
 ## compared byte for byte. To regenerate them after an intended change, run
 ## `NIMVBA_UPDATE_GOLDEN=1 nim test tcodegen` and read the diff.
-##
-## Checking runtime TMPDIR instead of basPath misses the generated .bas file when TMPDIR differs.
+## A build of a fixture library checks that the files appear beside `-o`: not creating the
+## output folder fails it, and so does writing for an executable.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
 ## export, changes the golden text; so does a changed or missing Bind message, OneDrive search, `_Put`, `_Unload` or `_SelfCheck`.
 ## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`. Skipping the keyword check lets
 ## `keyword.nim` compile.
 
-import std/[assertions, json, math, os, osproc, strutils]
+import std/[assertions, json, os, osproc, strutils]
 import nimvba/[registry, types]
-import nimvba/exports
 import nimvba/codegen
 import nimvba/vbanames
-
-# Set a fresh DLL name so these tests are independent of texports state.
-setVbaDllName("codegen_test.dll")
-
-proc nimPow*(base, exp: int32): int32 {.vbaExport.} =
-  var r = 1'i32
-  for _ in 1 .. exp:
-    r *= base
-  r
-
-proc nimSqrt*(x: float64): float64 {.vbaExport.} =
-  sqrt(x)
-
-# Compile and read the module in the temporary directory assigned to this test.
-const basPath = getTempDir() / "out_codegen_test.bas"
-generateVbaModule(basPath, dllName = "codegen_test.dll")
-
-# ---------------------------------------------------------------------------
-# Runtime tests — read back the written file and check its contents.
-# ---------------------------------------------------------------------------
-
-let basContent = readFile(basPath)
-
-block output_file_exists:
-  doAssert fileExists(basPath)
-
-block file_contains_option_explicit:
-  doAssert "Option Explicit" in basContent
-
-block nimvbaInit_sub_is_present:
-  doAssert "nimvbaInit" in basContent
-
-block nimvbaDeinit_sub_is_present:
-  doAssert "nimvbaDeinit" in basContent
-
-block nimPow_appears_as_function_returning_long:
-  doAssert "nimPow" in basContent
-  doAssert "Function" in basContent
-  doAssert "Long" in basContent
-
-block nimSqrt_appears_as_function_returning_double:
-  doAssert "nimSqrt" in basContent
-  doAssert "Double" in basContent
-
-block dll_name_is_embedded:
-  doAssert "codegen_test.dll" in basContent
 
 # ---------------------------------------------------------------------------
 # Golden files
@@ -230,11 +183,11 @@ block parameter_names:
     problemOf(@[param("x", etInt32, default = "1"), param("y", etInt32)])
   doAssert problemOf(@[param("left", etInt32), param("y", etInt32, default = "1")]) == ""
 
-proc nimCheck(dir, name, source, flags: string): (string, int) =
+proc nimCheck(dir, name, source, flags: string; command = "check"): (string, int) =
   let path = dir / name & ".nim"
   writeFile(path, "import nimvba/exports\n" & source)
   let root = currentSourcePath().parentDir.parentDir
-  execCmdEx(quoteShell(getCurrentCompilerExe()) & " check --hints:off --warnings:off " &
+  execCmdEx(quoteShell(getCurrentCompilerExe()) & " " & command & " --hints:off --warnings:off " &
     flags & " --path:" & quoteShell(root / "src") & " --path:" &
     quoteShell(root / "deps" / "winim") & " --nimcache:" & quoteShell(dir / name & "-cache") &
     " " & quoteShell(path))
@@ -279,3 +232,88 @@ block module_is_ascii_with_crlf_and_short_lines:
     doAssert line.len <= 1023, $line.len
     continued = if line.endsWith(" _"): continued + 1 else: 0
     doAssert continued <= 24, line
+
+# ---------------------------------------------------------------------------
+# The files beside the output
+# ---------------------------------------------------------------------------
+
+block build_writes_both_files_beside_the_output:
+  let root = currentSourcePath().parentDir.parentDir
+  let nim = quoteShell(getCurrentCompilerExe())
+  var cross = ""
+  when not defined(windows):
+    if findExe("zig").len > 0:
+      let (flags, code) = execCmdEx(nim & " --hints:off winFlags", workingDir = root)
+      doAssert code == 0, flags
+      for flag in flags.splitLines:
+        if flag.len > 0:
+          cross.add " " & quoteShell(flag)
+    else:
+      echo "SKIP cross-build of the fixture library: zig is not on PATH"
+  when defined(windows):
+    const run = true
+  else:
+    let run = cross.len > 0
+  if run:
+    let dir = getTempDir() / "nimvba-tcodegen-build-" & $getCurrentProcessId()
+    createDir(dir)
+    let source = dir / "mylib.nim"
+    const two = """
+import nimvba/exports
+
+proc addInts(a, b: int32): int32 {.vbaExport.} =
+  ## Adds two whole numbers.
+  a + b
+
+proc greet(name: string): string {.vbaExport.} =
+  "hello, " & name
+"""
+    proc build(output: string; flags = "--app:lib") =
+      let (log, code) = execCmdEx(nim & " c --hints:off --warnings:off " & flags & cross &
+        " --path:" & quoteShell(root / "src") & " --path:" &
+        quoteShell(root / "deps" / "winim") & " --nimcache:" & quoteShell(dir / "cache") &
+        " -o:" & quoteShell(output) & " " & quoteShell(source))
+      doAssert code == 0, log
+
+    writeFile(source, two)
+    let out1 = dir / "not yet here" / "deeper"
+    build(out1 / "MyLib.dll")
+    let bas = readFile(out1 / "MyLib.bas")
+    doAssert "' Generated by nimvba " & NimvbaVersion & " from mylib.nim for MyLib.dll" in bas
+    doAssert "Public Function addInts(" in bas and "Public Function greet(" in bas
+    let manifest = parseJson(readFile(out1 / "MyLib.json"))
+    doAssert manifest["exports"].len == 2
+    doAssert manifest["exports"][0]["doc"].getStr == "Adds two whole numbers."
+
+    # Rewritten whole: an export that is gone leaves both files.
+    writeFile(source, two.split("proc greet")[0])
+    build(out1 / "MyLib.dll")
+    doAssert "greet" notin readFile(out1 / "MyLib.bas")
+    doAssert parseJson(readFile(out1 / "MyLib.json"))["exports"].len == 1
+
+    # An executable gets no files.
+    writeFile(source, two)
+    build(dir / "exe" / "MyApp.exe", flags = "--app:console")
+    doAssert not fileExists(dir / "exe" / "MyApp.bas")
+    doAssert not fileExists(dir / "exe" / "MyApp.json")
+    removeDir(dir)
+
+block a_line_vba_cannot_hold_raises:
+  doAssertRaises ValueError:
+    discard renderBas("MyLib", [], source = repeat('a', 1100))
+
+block refusals_of_what_cannot_be_written:
+  let dir = getTempDir() / "nimvba-tcodegen-write-" & $getCurrentProcessId()
+  createDir(dir)
+  var params: seq[string]
+  for i in 1 .. 900:
+    params.add "parameterNumber" & $i & ": float64"
+  let (long, longCode) = nimCheck(dir, "long", "proc many(" & params.join("; ") &
+    ") {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll")
+  doAssert longCode != 0 and "{.vbaExport.} the VBA line starting" in long, long
+  doAssert "long.nim(2, " in long, long
+  writeFile(dir / "file", "")
+  let (blocked, blockedCode) = nimCheck(dir, "blocked", "proc f() {.vbaExport.} = discard\n",
+    "--app:lib -o:" & quoteShell(dir / "file" / "out" / "Kit.dll"), "c --compileOnly")
+  doAssert blockedCode != 0 and "could not create the output folder" in blocked, blocked
+  removeDir(dir)

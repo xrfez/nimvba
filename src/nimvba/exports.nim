@@ -238,7 +238,8 @@ macro vbaExport*(procDef: typed): untyped =
   ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim;
   ## the macro adds a stub `<name>_<hash8>` with the C signature
   ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and adds the export to the
-  ## compile-time list of `nimvba/registry` (`vbaExports`). Two exports whose names differ
+  ## compile-time list of `nimvba/registry` (`vbaExports`). A library build writes the VBA
+  ## module and the manifest of the list (`nimvba/codegen`). Two exports whose names differ
   ## only in case are refused: VBA could not tell them apart. Numbers cross by value, `bool`
   ## as an `int32` (non-zero is true) and text as a pointer to a BSTR's UTF-16 data (VBA's
   ## `StrPtr`). The stub returns 0 with the value in `result`, 1 when an argument cannot be
@@ -267,6 +268,6 @@ macro vbaExport*(procDef: typed): untyped =
   if same >= 0:
     error("{.vbaExport.} " & info.name & ": another export is already named " &
       vbaExports()[same].name & " (VBA names ignore case)", procDef)
-  checkVbaExport(procDef, info)
   addVbaExport(info)
+  writeVbaFiles(procDef)
   result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))
