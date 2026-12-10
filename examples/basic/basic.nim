@@ -13,8 +13,7 @@
 ##   nim c --app:lib --noMain --gc:orc -d:release ^
 ##         -o:examples/basic/NimBasic.dll examples/basic/basic.nim
 ##
-## Then import ``Basic.bas`` into the Excel VBA IDE (Alt-F11 -> File -> Import).
-## Copy ``NimBasic.dll`` to the same folder as your workbook.
+## Do not import ``Basic.bas`` into Excel: it declares the old export shape (see above).
 
 import nimvba
 
