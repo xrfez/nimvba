@@ -32,11 +32,17 @@
 ## without them it is reported as SKIP with the missing tool, counted as skipped in the
 ## summary, and does not change the exit status (`--compile-only` needs only `zig`). It is
 ## skipped under `nim asan`, whose sanitizer flags do not apply to a Windows cross-build.
-## All Wine runs of one invocation share a private prefix (WINEPREFIX) under its temporary
-## directory, one TMPDIR (Wine finds the prefix's server through it) and a wineserver the
-## runner starts for it, with WINEDEBUG=-all and no DISPLAY: Wine needs no display. The
-## timeout kills the test's process group; at the end the runner stops its wineserver with
-## `wineserver -k`, which ends every process in the prefix, and by PID if it is still up.
+## All Wine runs of one invocation share a private prefix (WINEPREFIX) named
+## `wineprefix-<pid>` (this process's id) under its temporary directory, one TMPDIR (Wine
+## finds the prefix's server through it) and a wineserver the runner starts for it, with
+## WINEDEBUG=-all and no DISPLAY: Wine needs no display. The timeout kills the test's
+## process group. At the end, on SIGTERM, SIGINT or SIGHUP, and when the runner dies from
+## an unhandled exception, it stops that server with `wineserver -k` for this prefix, then
+## by PID or process group for what remains (never by name), and removes the prefix. The
+## handler only stores the signal number; cleanup runs from the main loop, then the runner
+## exits with status 128 + the signal. A prefix left by SIGKILL stays until the next start,
+## which removes any `wineprefix-<pid>` under the cache whose pid is no longer alive. A
+## symlink of that name is unlinked, not followed.
 ## A failing file is retried once unless `--once` is set. The first failure is saved
 ## as `<name>.fail.log`, and the retry writes `<name>.log`. A successful retry is
 ## reported as FLAKY. The runner prints "N of M passed, K FAILED, F flaky" (with
@@ -44,7 +50,8 @@
 ## tests, or 2 for invalid or empty selections.
 ## Each invocation gets its own build and log directories. Every compile and run
 ## gets a fresh temporary directory through TMPDIR, TMP, and TEMP (Wine runs share
-## one TMPDIR, see below). The runner removes those directories at the end. Test
+## one TMPDIR, see below). The runner removes those directories at the end, and on the
+## stop signals and unhandled exceptions above. Test
 ## builds inherit the runner's build mode and C compiler (Zig for `## Under Wine`)
 ## before applying `--flags`. The `nim asan` task supplies required sanitizer flags
 ## that are applied after `--flags`.
@@ -56,6 +63,95 @@ when defined(windows):
   import std/streams
 else:
   import std/posix
+
+when not defined(windows):
+  # One store, read by the main loop. Cleanup is not async-signal-safe, so it does not
+  # run here. Waits already return from sleep within 50 ms, so a self-pipe is not needed
+  # to wake the loop; a volatile sig_atomic_t store is visible on the next poll.
+  var stopSig {.volatile.}: Sig_atomic = 0
+
+  # No frame, check, or allocation: this runs on the signal stack.
+  proc onStop(sig: cint) {.noconv, gcsafe, raises: [], stackTrace: off.} =
+    if stopSig == 0:
+      stopSig = sig
+
+  # quit saturates above 127, so a signal status (128 + n) cannot go through it.
+  proc exitNow(code: int) {.noreturn.} =
+    proc cExit(status: cint) {.importc: "exit", header: "<stdlib.h>", noreturn.}
+    cExit(cint(code))
+
+  proc installStopHandlers() =
+    var action: Sigaction
+    action.sa_handler = onStop
+    action.sa_flags = 0 # no SA_RESTART: sleep returns and the loop sees stopSig
+    discard sigemptyset(action.sa_mask)
+    for sig in [SIGTERM, SIGINT, SIGHUP]:
+      if sigaction(sig, action) != 0:
+        quit "tester: could not install a stop handler for signal " & $sig, 1
+
+  proc prefixPid(name: string): int =
+    const mark = "wineprefix-"
+    if name.startsWith(mark):
+      let rest = name[mark.len .. ^1]
+      if rest.len > 0 and rest.len <= 10 and rest.allCharsInSet(Digits):
+        try:
+          result = parseInt(rest)
+        except ValueError:
+          result = 0
+
+  proc ownerAlive(pid: int): bool =
+    ## True while a process with this pid exists. The stale-prefix sweep's guard.
+    if pid <= 0:
+      return true
+    errno = 0
+    result = posix.kill(pid.Pid, cint(0)) == 0 or errno != ESRCH
+
+  proc removeStalePrefix(path: string; kind: PathComponent) =
+    if kind == pcDir and not symlinkExists(path):
+      removeDir(path)
+    else:
+      removeFile(path)
+
+  proc sweepStalePrefixes(root: string) =
+    if not dirExists(root): return
+    var stack = @[root]
+    while stack.len > 0:
+      let dir = stack.pop()
+      for kind, path in walkDir(dir):
+        let owner = prefixPid(path.extractFilename)
+        if owner != 0:
+          if not ownerAlive(owner):
+            removeStalePrefix(path, kind)
+        elif kind == pcDir:
+          stack.add path
+
+  proc killRemainder(prefix: string) =
+    ## Stop whatever of this prefix is still up, by PID and by process group when that
+    ## pid leads one. Never by process name, and never another prefix.
+    when defined(linux):
+      let selfPid = getCurrentProcessId()
+      let marker = "\0WINEPREFIX=" & prefix & "\0"
+      for kind, path in walkDir("/proc"):
+        let name = path.extractFilename
+        if kind == pcDir and name.len > 0 and name.allCharsInSet(Digits):
+          let pid = parseInt(name)
+          if pid > 0 and pid != selfPid:
+            var matched = false
+            try:
+              matched = marker in "\0" & readFile(path / "environ") & "\0"
+            except IOError, OSError:
+              matched = false
+            if matched:
+              discard posix.kill(-pid.Pid, SIGKILL)
+              discard posix.kill(pid.Pid, SIGKILL)
+
+template stopped(): bool =
+  when defined(windows): false
+  else: stopSig != 0
+
+template signalStatus(): int =
+  when defined(windows): 0
+  else: 128 + int(stopSig)
 
 type
   Test = object
@@ -154,6 +250,8 @@ proc execMode() =
 proc main() =
   if paramCount() >= 3 and paramStr(1) in ["--exec", "--exec-direct"]:
     execMode()
+  when not defined(windows):
+    installStopHandlers()
   var
     jobs = max(1, countProcessors() div 2)
     flags = ""
@@ -183,6 +281,10 @@ proc main() =
     cacheRoot = absolutePath(getEnv("XDG_CACHE_HOME", getTempDir())) / "nim" / "nimvba-tests"
     nim = getCurrentCompilerExe()
     xvfb = when defined(windows): "" else: findExe("xvfb-run")
+  createDir(cacheRoot)
+  when not defined(windows):
+    sweepStalePrefixes(cacheRoot)
+    if stopped(): exitNow(signalStatus())
   var tests: seq[Test]
   var knownNames: seq[string]
   var files: seq[string]
@@ -246,7 +348,7 @@ proc main() =
   for t in tests.mitems:
     t.log = cache / t.name & ".log"
 
-  let winePrefix = tempRoot / "wineprefix"
+  let winePrefix = tempRoot / ("wineprefix-" & $getCurrentProcessId())
   let wineTemp = tempRoot / "wine"
 
   proc environment(wine: bool): StringTableRef =
@@ -318,6 +420,7 @@ proc main() =
     var queue = idxs
     var running: seq[Running]
     while queue.len > 0 or running.len > 0:
+      if stopped(): return result
       while queue.len > 0 and running.len < parallel:
         let i = queue[0]
         queue.delete(0)
@@ -371,14 +474,21 @@ proc main() =
     let started = epochTime()
     proc inTime(): bool = timeout <= 0 or epochTime() - started < timeout.float
     while wineServer.running and not wineServer.listening and inTime():
+      if stopped(): return
       sleep(20)
+    if stopped(): return
     if not wineServer.listening:
       wineError = "wineserver did not start for " & winePrefix
       return
     # Create the prefix once; the timeout bounds the server start and this together.
     let boot = wrapped("wineboot", wineLog, wineExe, @["wineboot", "--init"], wine = true)
     while boot.running and inTime():
+      if stopped(): break
       sleep(50)
+    if stopped():
+      if boot.running: boot.killTree
+      boot.close
+      return
     if boot.running:
       boot.killTree
       wineError = "creating the Wine prefix timed out after " & $timeout & "s"
@@ -387,25 +497,37 @@ proc main() =
     boot.close
 
   proc stopWine() =
-    if wineServer != nil:
+    let hadServer = wineServer != nil
+    if hadServer:
       # `wineserver -k` makes this prefix's server end every process it hosts, then exit.
-      # Ending the server by its PID alone leaves those processes running.
+      # Ending the server by its PID alone leaves those processes running. What remains
+      # is stopped by PID or process group, never by name.
       let k = startProcess(wineserverExe, args = ["-k"], env = environment(true),
         options = {poParentStreams})
+      let kDeadline = epochTime() + 10
+      while k.running and epochTime() < kDeadline:
+        sleep(50)
+      if k.running: k.kill
       discard k.waitForExit
       k.close
-      let deadline = epochTime() + 10
-      while wineServer.running and epochTime() < deadline:
+      let sDeadline = epochTime() + 10
+      while wineServer.running and epochTime() < sDeadline:
         sleep(50)
       if wineServer.running:
+        # By PID, not its process group: the server shares this process's group.
         wineServer.kill
       discard wineServer.waitForExit
       wineServer.close
+      wineServer = nil
+    when not defined(windows):
+      if hadServer or dirExists(winePrefix):
+        killRemainder(winePrefix)
 
   # Compile everything first (the timeout is for running, not compiling); a file that does
   # not compile fails with the compiler's output as its log.
   proc test(idxs: seq[int]; parallel: int): seq[Outcome] =
     result = runAll(idxs, parallel, compile, 0)
+    if stopped(): return
     var ok: seq[int]
     for i in idxs:
       if result[i].code == 0: ok.add i
@@ -414,8 +536,10 @@ proc main() =
       return
     var runnable: seq[int]
     for i in ok:
+      if stopped(): return
       if tests[i].wine and wineServer == nil:
         startWine()
+      if stopped(): return
       if tests[i].wine and wineError.len > 0:
         result[i] = Outcome(code: 1)
         let setup = if fileExists(wineLog): readFile(wineLog) else: ""
@@ -423,72 +547,93 @@ proc main() =
       else:
         runnable.add i
     let ran = runAll(runnable, parallel, run, timeout)
+    if stopped(): return
     for i in runnable: result[i] = ran[i]
 
+  var released = false
+  proc release() =
+    if not released:
+      released = true
+      stopWine()
+      removeDir(build)
+      removeDir(tempRoot)
+
+  proc finish(code: int) {.noreturn.} =
+    release()
+    when defined(windows):
+      quit(code)
+    else:
+      if code > 127: exitNow(code) else: quit(code)
+
   # Display tests share one desktop when there is no Xvfb: they run one at a time.
-  var normal, serial: seq[int]
-  for i, t in tests:
-    if t.skip.len > 0:
-      discard
-    elif t.alone or (t.display and xvfb.len == 0):
-      serial.add i
-    else:
-      normal.add i
-  let t0 = epochTime()
-  var outcomes = test(normal, jobs)
-  let serialOutcomes = test(serial, 1)
-  for i in serial: outcomes[i] = serialOutcomes[i]
+  try:
+    var normal, serial: seq[int]
+    for i, t in tests:
+      if t.skip.len > 0:
+        discard
+      elif t.alone or (t.display and xvfb.len == 0):
+        serial.add i
+      else:
+        normal.add i
+    let t0 = epochTime()
+    var outcomes = test(normal, jobs)
+    if stopped(): finish(signalStatus())
+    let serialOutcomes = test(serial, 1)
+    if stopped(): finish(signalStatus())
+    for i in serial: outcomes[i] = serialOutcomes[i]
 
-  var failed, flaky: seq[int]
-  for i, outcome in outcomes:
-    if outcome.code != 0: failed.add i
-  let firstOutcomes = outcomes
-  proc failLog(t: Test): string = cache / t.name & ".fail.log"
-  if failed.len > 0 and not once and not compileOnly:
-    for i in failed: moveFile(tests[i].log, tests[i].failLog)
-    let again = test(failed, 1)
-    var still: seq[int]
-    for i in failed:
-      outcomes[i] = again[i]
-      if again[i].code == 0: flaky.add i else: still.add i
-    failed = still
+    var failed, flaky: seq[int]
+    for i, outcome in outcomes:
+      if outcome.code != 0: failed.add i
+    let firstOutcomes = outcomes
+    proc failLog(t: Test): string = cache / t.name & ".fail.log"
+    if failed.len > 0 and not once and not compileOnly:
+      if stopped(): finish(signalStatus())
+      for i in failed: moveFile(tests[i].log, tests[i].failLog)
+      let again = test(failed, 1)
+      if stopped(): finish(signalStatus())
+      var still: seq[int]
+      for i in failed:
+        outcomes[i] = again[i]
+        if again[i].code == 0: flaky.add i else: still.add i
+      failed = still
 
-  proc why(outcome: Outcome): string =
-    if outcome.timedOut: "timed out after " & $timeout & "s" else: "exit " & $outcome.code
+    proc why(outcome: Outcome): string =
+      if outcome.timedOut: "timed out after " & $timeout & "s" else: "exit " & $outcome.code
 
-  proc tail(log: string) =
-    let lines = readFile(log).strip.splitLines
-    for line in lines[max(0, lines.len - 20) .. ^1]:
-      echo "       ", line
+    proc tail(log: string) =
+      let lines = readFile(log).strip.splitLines
+      for line in lines[max(0, lines.len - 20) .. ^1]:
+        echo "       ", line
 
-  var skipped = 0
-  for i, t in tests:
-    if t.skip.len > 0:
-      echo "SKIP   ", t.name, " (", t.skip, ")"
-      inc skipped
-    elif i in failed:
-      echo "FAIL   ", t.name, " (", why(outcomes[i]), ", log ", t.log, ")"
-      tail t.log
-      if fileExists(t.failLog):
-        echo "       first run: ", why(firstOutcomes[i]), ", log ", t.failLog
+    var skipped = 0
+    for i, t in tests:
+      if t.skip.len > 0:
+        echo "SKIP   ", t.name, " (", t.skip, ")"
+        inc skipped
+      elif i in failed:
+        echo "FAIL   ", t.name, " (", why(outcomes[i]), ", log ", t.log, ")"
+        tail t.log
+        if fileExists(t.failLog):
+          echo "       first run: ", why(firstOutcomes[i]), ", log ", t.failLog
+          tail t.failLog
+      elif i in flaky:
+        echo "FLAKY  ", t.name, " (first run ", why(firstOutcomes[i]), ", log ", t.failLog,
+          "; passed on retry, log ", t.log, ")"
         tail t.failLog
-    elif i in flaky:
-      echo "FLAKY  ", t.name, " (first run ", why(firstOutcomes[i]), ", log ", t.failLog,
-        "; passed on retry, log ", t.log, ")"
-      tail t.failLog
-    else:
-      echo (if compileOnly: "BUILT  " else: "PASS   "), t.name
-  stopWine()
-  removeDir(build)
-  removeDir(tempRoot)
-  let total = tests.len - skipped
-  let skipNote = if skipped > 0: ", " & $skipped & " skipped" else: ""
-  if compileOnly:
-    echo total - failed.len, " of ", total, " compiled, ", failed.len, " FAILED", skipNote,
-      " (", formatFloat(epochTime() - t0, ffDecimal, 1), "s; nothing was run)"
-    quit(if failed.len > 0: 1 else: 0)
-  echo total - failed.len - flaky.len, " of ", total, " passed, ", failed.len, " FAILED, ",
-    flaky.len, " flaky", skipNote, " (", formatFloat(epochTime() - t0, ffDecimal, 1), "s)"
-  quit(if failed.len + flaky.len > 0: 1 else: 0)
+      else:
+        echo (if compileOnly: "BUILT  " else: "PASS   "), t.name
+    if stopped(): finish(signalStatus())
+    let total = tests.len - skipped
+    let skipNote = if skipped > 0: ", " & $skipped & " skipped" else: ""
+    if compileOnly:
+      echo total - failed.len, " of ", total, " compiled, ", failed.len, " FAILED", skipNote,
+        " (", formatFloat(epochTime() - t0, ffDecimal, 1), "s; nothing was run)"
+      finish(if failed.len > 0: 1 else: 0)
+    echo total - failed.len - flaky.len, " of ", total, " passed, ", failed.len, " FAILED, ",
+      flaky.len, " flaky", skipNote, " (", formatFloat(epochTime() - t0, ffDecimal, 1), "s)"
+    finish(if failed.len + flaky.len > 0: 1 else: 0)
+  finally:
+    release()
 
 main()

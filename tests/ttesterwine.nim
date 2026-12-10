@@ -12,6 +12,11 @@
 ## files natively or running them without Wine, passing DISPLAY, a TMPDIR per Wine process,
 ## a pipe instead of `--exec-direct`, not waiting for the server to listen, ignoring the
 ## prefix's exit status or timeout, or stopping the server without `wineserver -k`.
+## SIGTERM, SIGINT or SIGHUP to the runner PID while a Wine test sleeps must stop that
+## prefix's server and remove the prefix (exit 128 + signal). A `wineprefix-<pid>` folder
+## under the cache is removed at start when that pid is dead, and kept when it is alive.
+## Dropping the stop handler leaves the wineserver and the prefix after SIGTERM. Dropping
+## the sweep's liveness check removes a live runner's prefix.
 ## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
@@ -34,6 +39,17 @@ proc alive(pid: int): bool =
     result = readFile("/proc/" & $pid & "/stat").rsplit(')', 1)[1].strip[0] != 'Z'
   except IOError, OSError:
     result = false
+
+proc prefixesNamed(root: string): seq[string] =
+  ## `wineprefix` and `wineprefix-<pid>` directories under root. Symlinks are not followed.
+  if not dirExists(root): return
+  for kind, path in walkDir(root):
+    if kind == pcDir:
+      let name = path.extractFilename
+      if name == "wineprefix" or name.startsWith("wineprefix-"):
+        result.add path
+      else:
+        result.add prefixesNamed(path)
 
 proc main() =
   let testDir = currentSourcePath().parentDir
@@ -73,12 +89,13 @@ while true: sleep 100
       @[tests / "tester.nim"]))
     doAssert code == 0, output
 
-  proc invoke(exe: string; args: seq[string]; path = getEnv("PATH"); hang = ""): (string, int) =
+  proc invoke(exe: string; args: seq[string]; path = getEnv("PATH"); hang = "";
+      cacheHome = ""): (string, int) =
     let env = newStringTable(modeCaseSensitive)
     for k, v in envPairs(): env[k] = v
     env["PATH"] = path
     env["FAKE_WINE_HANG"] = hang
-    env["XDG_CACHE_HOME"] = fx / "cache"
+    env["XDG_CACHE_HOME"] = if cacheHome.len > 0: cacheHome else: fx / "cache"
     let child = startProcess(exe, workingDir = fx, args = args, env = env,
       options = {poStdErrToStdOut})
     defer: child.close()
@@ -121,6 +138,51 @@ while true: sleep 100
     let required = buildRunner("required", @["-d:testerRequiredFlags=-d:required"])
     let (output, code) = invoke(required, @["twpass"])
     doAssert code == 0 and "SKIP   twpass (the required flags" in output, output
+
+  block stalePrefixSweep:
+    # A prefix left by a runner that died without cleanup (SIGKILL) is removed at the next
+    # start when its pid is dead. A live pid's folder stays. A symlink is unlinked, not followed.
+    let cacheHome = fx / "sweep-cache"
+    let root = cacheHome / "nim" / "nimvba-tests"
+    createDir(root)
+    let live = startProcess(findExe("sleep"), args = @["300"])
+    let dead = startProcess(findExe("sleep"), args = @["300"])
+    let deadPid = dead.processID
+    dead.kill()
+    discard dead.waitForExit()
+    dead.close()
+    let deadDir = root / ("wineprefix-" & $deadPid)
+    let liveDir = root / ("wineprefix-" & $live.processID)
+    createDir(deadDir)
+    createDir(liveDir)
+    writeFile(deadDir / "canary", "d")
+    writeFile(liveDir / "canary", "l")
+    let deadLink = startProcess(findExe("sleep"), args = @["300"])
+    let deadLinkPid = deadLink.processID
+    deadLink.kill()
+    discard deadLink.waitForExit()
+    deadLink.close()
+    let canary = fx / "sweep-canary"
+    createDir(canary)
+    writeFile(canary / "keep", "yes")
+    let link = root / ("wineprefix-" & $deadLinkPid)
+    createSymlink(canary, link)
+    defer:
+      if live.running:
+        live.kill()
+        discard live.waitForExit()
+      live.close()
+      if dirExists(liveDir): removeDir(liveDir)
+      if symlinkExists(link): removeFile(link)
+    writeFile(tests / "tsweep.nim", "echo \"SWEEP\"\n")
+    defer: removeFile(tests / "tsweep.nim")
+    let (output, code) = invoke(runner, @["tsweep", "--once"], cacheHome = cacheHome)
+    doAssert code == 0 and "PASS   tsweep" in output, output
+    doAssert not dirExists(deadDir), "dead runner prefix was left: " & deadDir
+    doAssert dirExists(liveDir) and readFile(liveDir / "canary") == "l",
+      "live prefix was removed: " & liveDir
+    doAssert not symlinkExists(link), "stale prefix symlink was left: " & link
+    doAssert fileExists(canary / "keep"), "prefix symlink was followed: " & canary
 
   if not haveWine:
     echo "ttesterwine: zig, wine or wineserver is missing; the Wine runs were not checked"
@@ -202,5 +264,61 @@ while true: sleep 100
           readFile(run / "twpass.log")
         found = true
     doAssert found, "no log of the passing Wine run"
+
+  block stoppedRunner:
+    # Signal the runner PID alone (not its group): the wineserver shares the group and would
+    # otherwise survive SIGTERM, and a group SIGINT is not this case.
+    proc stopSleepingWine(sig: cint) =
+      let cacheHome = fx / ("cache-sig" & $sig.int)
+      createDir(cacheHome)
+      let env = newStringTable(modeCaseSensitive)
+      for k, v in envPairs(): env[k] = v
+      env["XDG_CACHE_HOME"] = cacheHome
+      let child = startProcess(runner, workingDir = fx,
+        args = ["twloop", "--once", "--timeout:180"], env = env,
+        options = {poStdErrToStdOut})
+      var prefix = ""
+      defer:
+        if child.running:
+          discard posix.kill(child.processID.Pid, SIGKILL)
+          discard child.waitForExit()
+        child.close()
+        let root = cacheHome / "nim" / "nimvba-tests"
+        for pdir in prefixesNamed(root):
+          for p in wineProcesses(pdir):
+            discard posix.kill(p[0].Pid, SIGKILL)
+      var sawServer = false
+      for _ in 1 .. 1200:
+        if not child.running: break
+        let found = prefixesNamed(cacheHome / "nim" / "nimvba-tests")
+        if found.len > 0:
+          prefix = found[0]
+          for p in wineProcesses(prefix):
+            if "wineserver" in p[1] and "-k" notin p[1].splitWhitespace:
+              sawServer = true
+        if sawServer: break
+        sleep(100)
+      doAssert sawServer and child.running,
+        "runner did not start a wineserver before signal " & $sig.int
+      discard posix.kill(child.processID.Pid, sig)
+      for _ in 1 .. 300:
+        if not child.running: break
+        sleep(100)
+      doAssert not child.running, "runner did not exit after signal " & $sig.int
+      let code = child.waitForExit()
+      doAssert code == 128 + sig.int, "signal " & $sig.int & " exited " & $code
+      var left: seq[(int, string)]
+      for _ in 1 .. 50:
+        left.setLen(0)
+        for p in wineProcesses(prefix):
+          if alive(p[0]): left.add p
+        if left.len == 0: break
+        sleep(100)
+      doAssert left.len == 0, "Wine processes left after signal " & $sig.int & ": " & $left
+      doAssert not dirExists(prefix), "prefix left after signal " & $sig.int & ": " & prefix
+
+    stopSleepingWine(SIGTERM)
+    stopSleepingWine(SIGINT)
+    stopSleepingWine(SIGHUP)
 
 main()
