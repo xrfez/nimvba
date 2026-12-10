@@ -242,6 +242,28 @@ int main(int argc, char **argv) {
   VariantClear(&slot);
   VariantClear(&value);
 
+  /* A Currency between -1 and 0 keeps its sign; the smallest one does not
+     overflow. Seen to fail with the sign taken from the whole part. */
+  {
+    struct { long long raw; const char *text; } cases[] = {
+      { -5000, "scaled=-0.5000" },
+      { 123400, "scaled=12.3400" },
+      { -123400, "scaled=-12.3400" },
+      { -9223372036854775807LL - 1, "scaled=-922337203685477.5808" },
+    };
+    int i;
+    for (i = 0; i < 4; i++) {
+      VariantInit(&value);
+      VariantInit(&slot);
+      value.vt = VT_CY;
+      value.cyVal.int64 = cases[i].raw;
+      status = probeVariant(&value, &slot);
+      expect_status("probeVariant-cy", status, 0, &slot);
+      expect_text("probeVariant-cy", &slot, cases[i].text);
+      VariantClear(&slot);
+    }
+  }
+
   bounds[0].cElements = 2;
   bounds[0].lLbound = 1;
   bounds[1].cElements = 3;

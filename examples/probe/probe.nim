@@ -173,8 +173,11 @@ proc describeScalar(v: var VARIANT): string =
   of 5: "value=" & showFloat(v.dblVal)
   of 6:
     let raw = v.llVal
-    "currencyRaw=" & $raw & "; scaled=" & $(raw div 10000) & "." &
-      align($(abs(raw mod 10000)), 4, '0')
+    # The sign is written apart: -0.5 has a whole part of 0. Unsigned, so that
+    # the smallest int64 has a magnitude.
+    let size = if raw < 0: 0'u64 - cast[uint64](raw) else: uint64(raw)
+    "currencyRaw=" & $raw & "; scaled=" & (if raw < 0: "-" else: "") &
+      $(size div 10000) & "." & align($(size mod 10000), 4, '0')
   of 7: "oleDate=" & showFloat(v.dblVal)
   of 8:
     if cast[pointer](v.bstrVal) == nil:
