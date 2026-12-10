@@ -66,8 +66,9 @@ calls them.
   the compiler creates it only when it links.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}` refuses, at the proc's line, a DLL name that is not a VBA module name and
-  an export or parameter that is a VBA keyword, a cell reference, a name the module
-  generates or one VBA reads as equal to another.
+  an export or parameter that is a VBA keyword, a cell reference (`XFD1048576` is the last
+  cell; `XFE1` and `A1048577` are not), a name the module generates or one VBA reads as
+  equal to another. A parameter may still be `left`: that name is refused only as an export.
 - `src/nimvba/init.nim`: `nimvbaSetup`, which emits the older VBA lifecycle exports, which
   `{.vbaExport.}` stubs do not need; a `nimvbaInit` after a stub started the runtime starts
   it again. The movable Basic demo, which predates the new export shape and does not work with

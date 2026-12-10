@@ -551,8 +551,10 @@ block cell_references_keywords_and_module_names:
       "Environ",
       "caf\u00e9", "x" & repeat('y', 260)]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib").len > 0, name
-  for name in ["a", "XFE1", "A0", "A1048577", "AAAA1", "rc", "total1x", "name", "text", "c"]:
+  for name in ["a", "XFE1", "A0", "A1048577", "AAAA1", "X1Y", "XFD1048577", "rc", "total1x",
+      "name", "text", "c"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
+  doAssert exportNameProblem(anExport("ABC1", @[]), "MyLib").len > 0
   for module in ["", "1lib", "my-lib", "my.lib", "Double", repeat('m', 32)]:
     doAssert moduleNameProblem(module).len > 0, module
   doAssert moduleNameProblem("m" & repeat('y', 30)) == ""
@@ -562,10 +564,19 @@ block parameter_names:
     exportNameProblem(anExport("f", params), "MyLib")
   doAssert "'b1' is a cell reference" in problemOf(@[param("b1", etInt32)])
   doAssert "'Sub' is a VBA keyword" in problemOf(@[param("Sub", etInt32)])
+  for name in ["mid", "midb", "object", "error", "line", "property", "rnd", "spc", "tab",
+      "atn", "cos", "exp", "log", "sin", "sqr", "tan"]:
+    doAssert "'$#' is a VBA keyword" % name in problemOf(@[param(name, etInt32)]), name
+    doAssert "'$#' is a VBA keyword" % name in
+      exportNameProblem(anExport(name, @[]), "MyLib"), name
   doAssert "same name as the proc" in problemOf(@[param("F", etInt32)])
   doAssert "same name as parameter 'ab'" in
     problemOf(@[param("ab", etInt32), param("aB", etInt32)])
   doAssert "the generated module uses" in problemOf(@[param("strPtr", etInt32)])
+  doAssert problemOf(@[param("left", etInt32)]) == ""
+  for name in ["GetLongPathNameW", "SameFile"]:
+    doAssert "the generated module uses" in
+      exportNameProblem(anExport(name, @[]), "MyLib"), name
   doAssert "no default but follows 'x'" in
     problemOf(@[param("x", etInt32, default = "1"), param("y", etInt32)])
   doAssert problemOf(@[param("left", etInt32), param("y", etInt32, default = "1")]) == ""

@@ -10,23 +10,28 @@ const
   MaxModuleName = 31 ## VBA's limit for a module name
   MaxName = 250      ## VBA's limit is 255; `nvs_` and `nvc_` prefix an export's name
 
+  # Reserved as any identifier: statements, type names, operators, and the VBA functions
+  # that are statements too (`mid`) or that a public name hides in a way the module cannot
+  # compile (`rnd`, `spc`, `tab` and the rest of the math functions beside `abs`).
   Keywords = [
-    "abs", "addressof", "alias", "and", "any", "append", "array", "as", "attribute", "base",
-    "binary", "boolean", "byref", "byte", "byval", "call", "case", "cbool", "cbyte", "ccur",
-    "cdate", "cdbl", "cdec", "cdecl", "cint", "circle", "clng", "clnglng", "clngptr",
-    "close", "const", "csng", "cstr", "currency", "cvar", "cverr", "date", "debug",
+    "abs", "addressof", "alias", "and", "any", "append", "array", "as", "atn", "attribute",
+    "base", "binary", "boolean", "byref", "byte", "byval", "call", "case", "cbool", "cbyte",
+    "ccur", "cdate", "cdbl", "cdec", "cdecl", "cint", "circle", "clng", "clnglng", "clngptr",
+    "close", "const", "cos", "csng", "cstr", "currency", "cvar", "cverr", "date", "debug",
     "decimal", "declare", "defbool", "defbyte", "defcur", "defdate", "defdbl", "defdec",
     "defint", "deflng", "deflnglng", "deflngptr", "defobj", "defsng", "defstr", "defvar",
     "dim", "do", "doevents", "double", "each", "else", "elseif", "empty", "end", "endif",
-    "enum", "eqv", "erase", "event", "exit", "false", "fix", "for", "friend", "function",
-    "get", "global", "gosub", "goto", "if", "imp", "implements", "in", "input", "inputb",
-    "int", "integer", "is", "lbound", "len", "lenb", "let", "lib", "like", "lock", "long",
-    "longlong", "longptr", "loop", "lset", "me", "mod", "new", "next", "not", "nothing",
-    "null", "on", "open", "option", "optional", "or", "paramarray", "preserve", "print",
-    "private", "pset", "ptrsafe", "public", "put", "raiseevent", "redim", "rem", "resume",
-    "return", "rset", "scale", "seek", "select", "set", "sgn", "shared", "single", "static",
-    "step", "stop", "string", "sub", "then", "to", "true", "type", "typeof", "ubound",
-    "unlock", "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
+    "enum", "eqv", "erase", "error", "event", "exit", "exp", "false", "fix", "for", "friend",
+    "function", "get", "global", "gosub", "goto", "if", "imp", "implements", "in", "input",
+    "inputb", "int", "integer", "is", "lbound", "len", "lenb", "let", "lib", "like", "line",
+    "lock", "log", "long", "longlong", "longptr", "loop", "lset", "me", "mid", "midb", "mod",
+    "new", "next", "not", "nothing", "null", "object", "on", "open", "option", "optional",
+    "or", "paramarray", "preserve", "print", "private", "property", "pset", "ptrsafe",
+    "public", "put", "raiseevent", "redim", "rem", "resume", "return", "rnd", "rset",
+    "scale", "seek", "select", "set", "sgn", "shared", "sin", "single", "spc", "sqr",
+    "static", "step", "stop", "string", "sub", "tab", "tan", "then", "to", "true", "type",
+    "typeof", "ubound", "unlock", "until", "variant", "wend", "while", "with", "withevents",
+    "write", "xor"]
 
   # Used inside a wrapper, where a parameter of the same name would hide them.
   WrapperNames = ["bind", "err", "fail", "isobject", "needsvariable", "rangevalues",
@@ -35,26 +40,31 @@ const
   # The rest of the module's own procedures and the VBA and Excel names they use: an
   # export of the same name would hide them from the module.
   ModuleNames = ["application", "chr", "chrw", "cstr", "echoproblem", "environ",
-    "freelibrary", "getfileattributesw", "getmodulefilenamew", "getmodulehandlew",
-    "getprocaddress", "instr", "instrrev", "isarray", "islist", "join", "lcase", "left",
-    "loadlibraryw", "loadtext", "locationtext", "mid", "missingtext", "msgbox",
-    "onedrivedll", "othercopytext", "range", "right", "sametable", "split", "staletext",
-    "strcomp", "thisworkbook", "typename", "urldecode", "vartype", "vbbinarycompare",
-    "vbcrlf", "vbinformation", "vbnullchar", "vbstring", "vbtextcompare"]
+    "freelibrary", "getfileattributesw", "getlongpathnamew", "getmodulefilenamew",
+    "getmodulehandlew", "getprocaddress", "instr", "instrrev", "isarray", "islist", "join",
+    "lcase", "left", "loadlibraryw", "loadtext", "locationtext", "missingtext", "msgbox",
+    "onedrivedll", "othercopytext", "range", "right", "samefile", "sametable", "split",
+    "staletext", "strcomp", "thisworkbook", "typename", "urldecode", "vartype",
+    "vbbinarycompare", "vbcrlf", "vbinformation", "vbnullchar", "vbstring", "vbtextcompare"]
 
 func isIdentifier(s: string): bool =
   s.len > 0 and s[0] in Letters and s.allCharsInSet(IdentChars)
 
+func columnNumber(column: string): int =
+  ## Excel's 1-based column: `A` is 1, `Z` is 26, `XFD` is 16384.
+  for c in column:
+    result = result * 26 + (ord(c) - ord('A') + 1)
+
 func isCellReference(s: string): bool =
-  ## Whether Excel reads `s` as a cell: `A1` to `XFD1048576`, or `R1C1` notation.
+  ## Whether Excel reads `s` as a cell: column 1 to 16384 and row 1 to 1048576, or `R1C1`
+  ## notation. `XFD1048576` is the last cell. `XFE1` and `A1048577` are not cells; `ABC1` is.
   let u = s.toUpperAscii
   var i = 0
   while i < u.len and u[i] in {'A' .. 'Z'}:
     inc i
   let row = u.substr(i)
   if i in 1 .. 3 and row.len in 1 .. 9 and row.allCharsInSet(Digits):
-    let column = u.substr(0, i - 1)
-    if (i < 3 or column <= "XFD") and parseInt(row) in 1 .. 1_048_576:
+    if columnNumber(u.substr(0, i - 1)) in 1 .. 16_384 and parseInt(row) in 1 .. 1_048_576:
       return true
   if u.len > 2 and u[0] == 'R':
     let c = u.find('C')
