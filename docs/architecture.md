@@ -52,6 +52,10 @@ needed to call them.
   their private helpers, ASCII with CRLF line ends; `renderManifest` gives the JSON manifest
   of the same list. `generateVbaModule` writes the older
   `Declare`-only module.
+- `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
+  `{.vbaExport.}` refuses, at the proc's line, a DLL name that is not a VBA module name and
+  an export or parameter that is a VBA keyword, a cell reference, a name the module
+  generates or one VBA reads as equal to another.
 - `src/nimvba/init.nim`: `nimvbaSetup`, which emits the older VBA lifecycle exports, which
   `{.vbaExport.}` stubs do not need; a `nimvbaInit` after a stub started the runtime starts
   it again. The movable Basic demo, which predates the new export shape and does not work with

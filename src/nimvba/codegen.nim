@@ -8,8 +8,8 @@
 ##
 ##   generateVbaModule("MyLib.bas", dllName = "MyLib.dll")
 
-import std/[json, sequtils, strutils, unicode]
-import nimvba/[registry, types]
+import std/[compilesettings, json, macros, os, sequtils, strutils, unicode]
+import nimvba/[registry, types, vbanames]
 
 const
   NimvbaVersion* = "0.2.0" ## the version the generated files name
@@ -707,6 +707,22 @@ proc renderManifest*(name: string; exports: openArray[ExportInfo]): string =
     list.add manifestEntry(e)
   let root = %*{"dll": name & ".dll", "module": name, "nimvba": NimvbaVersion, "exports": list}
   asciiJson(root.pretty).replace("\n", "\r\n") & "\r\n"
+
+# ---------------------------------------------------------------------------
+# The compile-time hook of `{.vbaExport.}`
+# ---------------------------------------------------------------------------
+
+proc checkVbaExport*(procDef: NimNode; e: ExportInfo) {.compileTime.} =
+  ## Refuses, at `procDef`'s line, a name the VBA module of this DLL cannot hold. The
+  ## module is named after the output file; nothing is checked unless it is a library.
+  if appType != "lib":
+    return
+  let module = querySetting(SingleValueSetting.outFile).splitFile.name
+  var why = moduleNameProblem(module)
+  if why.len == 0:
+    why = exportNameProblem(e, module)
+  if why.len > 0:
+    error("{.vbaExport.} " & why, procDef)
 
 # ---------------------------------------------------------------------------
 # Compile-time wrapper — reads the file channel then writes the .bas file

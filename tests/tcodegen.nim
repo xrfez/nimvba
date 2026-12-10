@@ -5,12 +5,14 @@
 ## Checking runtime TMPDIR instead of basPath misses the generated .bas file when TMPDIR differs.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
 ## export, changes the golden text; so does a changed or missing Bind message, OneDrive search, `_Put`, `_Unload` or `_SelfCheck`.
-## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`.
+## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`. Skipping the keyword check lets
+## `keyword.nim` compile.
 
-import std/[assertions, json, math, os, strutils]
+import std/[assertions, json, math, os, osproc, strutils]
 import nimvba/[registry, types]
 import nimvba/exports
 import nimvba/codegen
+import nimvba/vbanames
 
 # Set a fresh DLL name so these tests are independent of texports state.
 setVbaDllName("codegen_test.dll")
@@ -199,3 +201,81 @@ block continuation_limit:
     params.add param("parameterNumber" & $i, etFloat64)
   doAssertRaises ValueError:
     discard renderBas("MyLib", [anExport("many", params)])
+
+# ---------------------------------------------------------------------------
+# Names VBA cannot hold
+# ---------------------------------------------------------------------------
+
+block cell_references_keywords_and_module_names:
+  for name in ["a1", "A1", "XFD1048576", "r1c1", "RC2", "R2C", "Double", "select", "Bind",
+      "ready", "MyLib", "mylib_put", "MyLib_Unload", "MyLib_SelfCheck", "nv_x", "Environ",
+      "caf\u00e9", "x" & repeat('y', 260)]:
+    doAssert exportNameProblem(anExport(name, @[]), "MyLib").len > 0, name
+  for name in ["a", "XFE1", "A0", "A1048577", "AAAA1", "rc", "total1x", "name", "text", "c"]:
+    doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
+  for module in ["", "1lib", "my-lib", "my.lib", "Double", repeat('m', 32)]:
+    doAssert moduleNameProblem(module).len > 0, module
+  doAssert moduleNameProblem("m" & repeat('y', 30)) == ""
+
+block parameter_names:
+  proc problemOf(params: seq[ExportParam]): string =
+    exportNameProblem(anExport("f", params), "MyLib")
+  doAssert "'b1' is a cell reference" in problemOf(@[param("b1", etInt32)])
+  doAssert "'Sub' is a VBA keyword" in problemOf(@[param("Sub", etInt32)])
+  doAssert "same name as the proc" in problemOf(@[param("F", etInt32)])
+  doAssert "same name as parameter 'ab'" in
+    problemOf(@[param("ab", etInt32), param("aB", etInt32)])
+  doAssert "the generated module uses" in problemOf(@[param("strPtr", etInt32)])
+  doAssert "no default but follows 'x'" in
+    problemOf(@[param("x", etInt32, default = "1"), param("y", etInt32)])
+  doAssert problemOf(@[param("left", etInt32), param("y", etInt32, default = "1")]) == ""
+
+proc nimCheck(dir, name, source, flags: string): (string, int) =
+  let path = dir / name & ".nim"
+  writeFile(path, "import nimvba/exports\n" & source)
+  let root = currentSourcePath().parentDir.parentDir
+  execCmdEx(quoteShell(getCurrentCompilerExe()) & " check --hints:off --warnings:off " &
+    flags & " --path:" & quoteShell(root / "src") & " --path:" &
+    quoteShell(root / "deps" / "winim") & " --nimcache:" & quoteShell(dir / name & "-cache") &
+    " " & quoteShell(path))
+
+block refusals_at_the_proc_line:
+  let dir = getTempDir() / "nimvba-tcodegen-" & $getCurrentProcessId()
+  createDir(dir)
+  const ok = "proc fine(a: int32) {.vbaExport.} = discard\n"
+  for (name, source, flags, needle, line) in [
+      ("keyword", ok & "proc `end`(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
+        "'end' is a VBA keyword", 3),
+      ("cell", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
+        "parameter 'b2' is a cell reference", 3),
+      ("helper", "proc Kit_Put() {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
+        "'Kit_Put' is the name of a procedure the module generates", 2),
+      ("module", ok & ok.replace("fine", "other"), "--app:lib -o:my-lib.dll",
+        "the DLL name 'my-lib' (from -o) is not a VBA module name", 2)]:
+    let (output, code) = nimCheck(dir, name, source, flags)
+    doAssert code != 0, name & " compiled:\n" & output
+    doAssert needle in output, name & ":\n" & output
+    doAssert name & ".nim(" & $line & ", " in output, name & ":\n" & output
+  # Outside a library no module is written, so no name is refused.
+  let (output, code) = nimCheck(dir, "exe", "proc total(b2: int32) {.vbaExport.} = discard\n", "")
+  doAssert code == 0, output
+  removeDir(dir)
+
+block module_is_ascii_with_crlf_and_short_lines:
+  let long = "J\u00F6rg \u{1F600} " & repeat("word ", 400) & repeat('z', 2000)
+  var params: seq[ExportParam]
+  for i in 1 .. 600:
+    params.add param("parameterNumber" & $i, etFloat64)
+  let text = renderBas("MyLib", [anExport("f", @[], doc = long), anExport("g", @[], doc = "a _"),
+    anExport("many", params)], "caf\u00E9.nim")
+  for c in text:
+    doAssert c in {'\r', '\n', ' ' .. '~'}, $c.ord
+  doAssert text.count('\n') == text.count("\r\n")
+  doAssert "' J?rg ? word" in text
+  doAssert " from caf?.nim for" in text
+  doAssert "' a _.\r\n" in text
+  var continued = 0
+  for line in text.split("\r\n"):
+    doAssert line.len <= 1023, $line.len
+    continued = if line.endsWith(" _"): continued + 1 else: 0
+    doAssert continued <= 24, line

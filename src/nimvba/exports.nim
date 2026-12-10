@@ -8,7 +8,7 @@
 ## the parameter (or "result"), its type and the supported list.
 
 import std/[macros, options]
-import nimvba/[cell, registry, types]
+import nimvba/[cell, codegen, registry, types]
 when defined(windows):
   import winim/inc/objbase
   import nimvba/abi
@@ -267,5 +267,6 @@ macro vbaExport*(procDef: typed): untyped =
   if same >= 0:
     error("{.vbaExport.} " & info.name & ": another export is already named " &
       vbaExports()[same].name & " (VBA names ignore case)", procDef)
+  checkVbaExport(procDef, info)
   addVbaExport(info)
   result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))
