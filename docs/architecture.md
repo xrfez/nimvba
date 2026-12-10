@@ -61,8 +61,15 @@ backslashes in Windows paths. Before retrying a failure, the runner saves its
 output in `<name>.fail.log` and reports it alongside the retry result.
 Timeouts are recorded when the runner terminates a process. Programs that
 return status 124 are reported with that exit code.
-The runner returns status 1 for failures and flaky tests. The native tests exercise
-type mapping, export declarations, and VBA module generation on Linux and Windows.
+The runner returns status 1 for failures and flaky tests.
+
+The tests it discovers cover type mapping (`ttypes`), export declarations
+(`texports`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
+repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
+VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
+(`tformat`), the test runner (`ttester`) and the `nim test` and `nim asan` tasks
+(`trunnercli`). Outside that discovery, `tests/native/` checks the worksheet DLL's
+ABI from C and `tests/windows/` holds the Windows worksheet adapter checks.
 
 `nim docs` builds the VBA interop API reference from the source comments.
 `nim doc src/nimvba/cell.nim` builds the standalone `Cell` reference. See the

@@ -1,4 +1,4 @@
-## test_exports.nim — verify the vbaExport macro and VBA declaration building.
+## texports.nim — verify the vbaExport macro and VBA declaration building.
 
 import std/strutils
 import nimvba/types

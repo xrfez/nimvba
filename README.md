@@ -489,10 +489,10 @@ extension to run it individually.
 
 ```sh
 nim test
-nim test test_codegen
-nim -d:release test test_codegen
+nim test tcodegen
+nim -d:release test tcodegen
 nim test -- --compile-only
-nim asan test_types
+nim asan ttypes
 ```
 
 Put compiler options such as `-d:release` and `--cc:clang` before `test`. Nim
@@ -507,14 +507,28 @@ temporary directory that the runner removes at the end.
 Use `--compile-only` to build the selected tests without running them. Omit the
 names to build every test eligible on the platform and under the requested filters.
 Use quotes inside `--flags` to keep spaces in a compiler argument. For example,
-`nim test test_codegen --flags:'--path:"dir with space"'` passes one path argument.
+`nim test tcodegen --flags:'--path:"dir with space"'` passes one path argument.
 When the runner retries a failed test, it saves the first failure as
 `<name>.fail.log` and writes the retry to `<name>.log`. It exits with status 1 for
 failures, including tests that pass on retry. A test stopped by the runner's
 `--timeout` is reported as timed out. A program that returns status 124 is
 reported as `exit 124`.
 
-The tests cover type mapping, exported declarations, and VBA module generation.
+The tests cover:
+
+- `ttypes`: Nim-to-VBA type mapping.
+- `texports`: the `{.vbaExport.}` macro and VBA declaration building.
+- `tcodegen`: VBA module generation.
+- `tcell`: standalone worksheet cell values.
+- `tinit`: repeated `nimvbaInit` and `nimvbaDeinit` calls.
+- `tbasic_movable`: required lines in the movable Basic demo's VBA.
+- `tdeps`: the dependency checker.
+- `tformat`: the formatting of Nim files.
+- `ttester`: the test runner.
+- `trunnercli`: the `nim test` and `nim asan` tasks.
+- `tests/native/`: a C caller that checks the worksheet DLL's ABI.
+- `tests/windows/`: the Windows worksheet value adapter and its failure paths.
+
 Testing the DLL from Excel requires Windows.
 
 ```sh
@@ -545,11 +559,19 @@ nimvba/
 │       └── init.nim          # nimvbaSetup template
 ├── tests/
 │   ├── config.nims           # shared --path switch
-│   ├── test_types.nim
-│   ├── test_exports.nim
-│   ├── test_codegen.nim
-│   ├── tester.nim
-│   └── tformat.nim
+│   ├── ttypes.nim            # type mapping
+│   ├── texports.nim          # export macro and declarations
+│   ├── tcodegen.nim          # VBA module generation
+│   ├── tcell.nim             # worksheet cell values
+│   ├── tinit.nim             # repeated init and deinit
+│   ├── tbasic_movable.nim    # movable Basic demo's VBA
+│   ├── tdeps.nim             # dependency checker
+│   ├── tformat.nim           # Nim file formatting
+│   ├── ttester.nim           # tests of the runner
+│   ├── trunnercli.nim        # test and asan tasks
+│   ├── tester.nim            # test runner
+│   ├── native/               # C check of the worksheet DLL ABI
+│   └── windows/              # Windows worksheet adapter checks
 ├── examples/
 │   ├── basic/
 │   ├── arrays/
