@@ -1,0 +1,784 @@
+Attribute VB_Name = "ProbeChecks"
+Option Explicit
+
+' Set False to skip the 200000 x 96 timing rows.
+Public Const RunLargeTiming As Boolean = True
+
+Private Const ProbeDll As String = "NimProbe.dll"
+Private Const MissingDll As String = "NimProbeMissing.dll"
+Private Const ProbeStatusFail As Long = 2
+
+Private report As Worksheet
+Private nextRow As Long
+
+Private Declare PtrSafe Function LoadLibraryW Lib "kernel32" (ByVal lpLibFileName As LongPtr) As LongPtr
+Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
+Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal hLibModule As LongPtr) As Long
+Private Declare PtrSafe Function probePing Lib "NimProbe.dll" (ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeText Lib "NimProbe.dll" (ByVal text As LongPtr, ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeTextOut Lib "NimProbe.dll" (ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeVariant Lib "NimProbe.dll" (ByRef value As Variant, ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeScale Lib "NimProbe.dll" (ByVal x As Double, ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeDoubleGrid Lib "NimProbe.dll" (ByVal rows As Long, ByVal cols As Long, ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeVariantGrid Lib "NimProbe.dll" (ByVal rows As Long, ByVal cols As Long, ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeInt64 Lib "NimProbe.dll" (ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeSpecial Lib "NimProbe.dll" (ByVal kind As Long, ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeEchoDoubles Lib "NimProbe.dll" (ByRef input As Variant, ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeFail Lib "NimProbe.dll" (ByRef result As Variant) As Long
+Private Declare PtrSafe Function probeMissingExport Lib "NimProbe.dll" (ByRef result As Variant) As Long
+Private Declare PtrSafe Function probePingMissing Lib "NimProbeMissing.dll" (ByRef result As Variant) As Long
+
+Public Sub RunProbes()
+    Dim updating As Boolean
+    On Error GoTo Boom
+    Set report = ActiveSheet
+    updating = Application.ScreenUpdating
+    Application.ScreenUpdating = False
+    report.Range("A1:C400").ClearContents
+    nextRow = 1
+    Note "Probe", "Result", "Detail"
+    GroupA
+    GroupB
+    GroupC
+    GroupD
+    PrepareScratch
+    GroupE
+    GroupF
+    GroupG
+    GroupH
+    GroupI
+    Application.ScreenUpdating = updating
+    GroupJ
+    Exit Sub
+Boom:
+    Note "runner", "ERROR " & Err.Number & " " & Err.Description, "unhandled in RunProbes"
+    Application.ScreenUpdating = True
+End Sub
+
+Private Sub Note(ByVal probe As String, ByVal result As String, ByVal detail As String)
+    On Error Resume Next
+    report.Cells(nextRow, 1).NumberFormat = "@"
+    report.Cells(nextRow, 2).NumberFormat = "@"
+    report.Cells(nextRow, 3).NumberFormat = "@"
+    report.Cells(nextRow, 1).Value = probe
+    report.Cells(nextRow, 2).Value = result
+    report.Cells(nextRow, 3).Value = detail
+    nextRow = nextRow + 1
+End Sub
+
+Private Function ErrorText() As String
+    ErrorText = "ERROR " & Err.Number & " " & Err.Description
+End Function
+
+Private Function SecondsSince(ByVal start As Double) As Double
+    SecondsSince = Timer - start
+    If SecondsSince < 0 Then SecondsSince = SecondsSince + 86400
+End Function
+
+Private Function LastSegment(ByVal path As String) As String
+    Dim norm As String
+    Dim i As Long
+    norm = Replace(path, "/", "\")
+    If Len(norm) > 0 Then
+        If Right$(norm, 1) = "\" Then norm = Left$(norm, Len(norm) - 1)
+    End If
+    i = InStrRev(norm, "\")
+    If i = 0 Then
+        LastSegment = norm
+    Else
+        LastSegment = Mid$(norm, i + 1)
+    End If
+End Function
+
+Private Function FileExists(ByVal path As String) As Boolean
+    On Error GoTo Boom
+    If Len(path) = 0 Then
+        FileExists = False
+        Exit Function
+    End If
+    FileExists = (Len(Dir(path, vbNormal)) > 0)
+    Exit Function
+Boom:
+    FileExists = False
+End Function
+
+Private Function JoinRoot(ByVal root As String, ByVal tail As String) As String
+    Dim joined As String
+    If Len(root) = 0 Then
+        JoinRoot = ""
+        Exit Function
+    End If
+    joined = root
+    If Right$(joined, 1) <> "\" Then joined = joined & "\"
+    If Len(tail) > 0 Then joined = joined & tail & "\"
+    JoinRoot = joined & ProbeDll
+End Function
+
+Private Sub GroupA()
+    On Error GoTo Boom
+    Dim bits As String
+    Dim tail As String
+    Dim root As String
+    Dim joined As String
+    #If Win64 Then
+        bits = "64-bit"
+    #Else
+        bits = "32-bit"
+    #End If
+    Note "A excel-version", "ok", "Version=" & CStr(Application.Version) & _
+        "; Build=" & CStr(Application.Build) & "; OS=" & Application.OperatingSystem
+    Note "A excel-bitness", bits, "VBA Win64 constant says " & bits
+    Note "A workbook-path", "ok", "ThisWorkbook.Path=" & ThisWorkbook.Path
+    Note "A workbook-fullname", "ok", "ThisWorkbook.FullName=" & ThisWorkbook.FullName
+    tail = LastSegment(ThisWorkbook.Path)
+    Note "A onedrive", Environ("OneDrive"), "Environ(OneDrive); tail=" & tail
+    Note "A onedrive-commercial", Environ("OneDriveCommercial"), "Environ(OneDriveCommercial)"
+    Note "A onedrive-consumer", Environ("OneDriveConsumer"), "Environ(OneDriveConsumer)"
+    Note "A dll-at-path", ExistsText(ThisWorkbook.Path & "\" & ProbeDll), _
+        "direct join of ThisWorkbook.Path and NimProbe.dll"
+    root = Environ("OneDrive")
+    joined = JoinRoot(root, tail)
+    Note "A dll-at-onedrive", ExistsText(joined), "OneDrive\tail\NimProbe.dll=" & joined
+    root = Environ("OneDriveCommercial")
+    joined = JoinRoot(root, tail)
+    Note "A dll-at-onedrive-commercial", ExistsText(joined), _
+        "OneDriveCommercial\tail\NimProbe.dll=" & joined
+    root = Environ("OneDriveConsumer")
+    joined = JoinRoot(root, tail)
+    Note "A dll-at-onedrive-consumer", ExistsText(joined), _
+        "OneDriveConsumer\tail\NimProbe.dll=" & joined
+    Exit Sub
+Boom:
+    Note "A environment", ErrorText(), "group A raised"
+End Sub
+
+Private Function ExistsText(ByVal path As String) As String
+    If Len(path) = 0 Then
+        ExistsText = "no-path"
+    ElseIf FileExists(path) Then
+        ExistsText = "exists"
+    Else
+        ExistsText = "missing"
+    End If
+End Function
+
+Private Function ResolveDll() As String
+    Dim direct As String
+    Dim joined As String
+    Dim roots(1 To 3) As String
+    Dim i As Long
+    direct = ThisWorkbook.Path & "\" & ProbeDll
+    If FileExists(direct) Then
+        ResolveDll = direct
+        Exit Function
+    End If
+    roots(1) = Environ("OneDrive")
+    roots(2) = Environ("OneDriveCommercial")
+    roots(3) = Environ("OneDriveConsumer")
+    For i = 1 To 3
+        joined = JoinRoot(roots(i), LastSegment(ThisWorkbook.Path))
+        If FileExists(joined) Then
+            ResolveDll = joined
+            Exit Function
+        End If
+    Next i
+    ResolveDll = direct
+End Function
+
+Private Sub GroupB()
+    ProbeLoad
+    ProbeBare
+    ProbeMissingDll
+    ProbeMissingExport
+End Sub
+
+Private Sub ProbeLoad()
+    On Error GoTo Boom
+    Dim path As String
+    Dim handle As LongPtr
+    Dim before As LongPtr
+    Dim dllErr As Long
+    path = ResolveDll()
+    before = GetModuleHandleW(StrPtr(ProbeDll))
+    handle = LoadLibraryW(StrPtr(path))
+    dllErr = Err.LastDllError
+    Note "B load-absolute", IIf(handle <> 0, "ok", "missing"), _
+        "path=" & path & "; LoadLibraryW=" & CStr(handle) & _
+        "; GetModuleHandleW before=" & CStr(before) & "; LastDllError=" & CStr(dllErr)
+    Exit Sub
+Boom:
+    Note "B load-absolute", ErrorText(), "LoadLibraryW raised"
+End Sub
+
+Private Sub ProbeBare()
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    Dim before As LongPtr
+    Dim after As LongPtr
+    before = GetModuleHandleW(StrPtr(ProbeDll))
+    status = probePing(slot)
+    after = GetModuleHandleW(StrPtr(ProbeDll))
+    Note "B bare-declare", IIf(status = 0, "ok", "bad"), _
+        "status=" & CStr(status) & "; result=" & CStr(slot) & _
+        "; handleBefore=" & CStr(before) & "; handleAfter=" & CStr(after) & _
+        "; same=" & IIf(before <> 0 And before = after, "yes", "no")
+    Exit Sub
+Boom:
+    Note "B bare-declare", ErrorText(), "bare Declare Lib NimProbe.dll raised"
+End Sub
+
+Private Sub ProbeMissingDll()
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    status = probePingMissing(slot)
+    Note "B missing-dll", "called", "unexpected success status=" & CStr(status)
+    Exit Sub
+Boom:
+    Note "B missing-dll", ErrorText(), _
+        "Declare Lib NimProbeMissing.dll number=" & CStr(Err.Number) & _
+        "; source=" & Err.Source & "; text=" & Err.Description
+End Sub
+
+Private Sub ProbeMissingExport()
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    status = probeMissingExport(slot)
+    Note "B missing-export", "called", "unexpected success status=" & CStr(status)
+    Exit Sub
+Boom:
+    Note "B missing-export", ErrorText(), _
+        "Declare probeMissingExport in NimProbe.dll number=" & CStr(Err.Number) & _
+        "; source=" & Err.Source & "; text=" & Err.Description
+End Sub
+
+Private Function ScaleOwnResult(ByVal x As Double) As Variant
+    Dim status As Long
+    status = probeScale(x, ScaleOwnResult)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", "probeScale status " & CStr(status)
+End Function
+
+Private Function ScaleLocal(ByVal x As Double) As Variant
+    Dim status As Long
+    Dim local As Variant
+    status = probeScale(x, local)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", "probeScale status " & CStr(status)
+    ScaleLocal = local
+End Function
+
+Private Sub GroupC()
+    ProbeOwnResult
+    ProbeLocalResult
+End Sub
+
+Private Sub ProbeOwnResult()
+    On Error GoTo Boom
+    Dim value As Variant
+    value = ScaleOwnResult(21.25)
+    Note "C result-byref", CStr(value), _
+        "Function passed its own result ByRef to probeScale(21.25); typename=" & TypeName(value)
+    Exit Sub
+Boom:
+    Note "C result-byref", ErrorText(), "own-result ByRef call raised"
+End Sub
+
+Private Sub ProbeLocalResult()
+    On Error GoTo Boom
+    Dim value As Variant
+    value = ScaleLocal(21.25)
+    Note "C local-variant", CStr(value), _
+        "local Variant passed ByRef to probeScale(21.25); typename=" & TypeName(value)
+    Exit Sub
+Boom:
+    Note "C local-variant", ErrorText(), "local Variant call raised"
+End Sub
+
+Private Sub GroupD()
+    Dim s As String
+    s = "hello world"
+    ProbeTextRow "D text-hello", s, False
+    s = "J" & ChrW(246) & "rg"
+    ProbeTextRow "D text-jorg", s, False
+    s = ChrW(&HD83D) & ChrW(&HDE80)
+    ProbeTextRow "D text-surrogate", s, False
+    s = "ab" & Chr(0) & "c"
+    ProbeTextRow "D text-nul", s, False
+    s = ""
+    ProbeTextRow "D text-empty", s, False
+    ProbeTextRow "D text-null", s, True
+    ProbeTextOutRow
+End Sub
+
+Private Sub ProbeTextRow(ByVal probe As String, ByRef s As String, ByVal useNull As Boolean)
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    Dim p As LongPtr
+    If useNull Then
+        p = StrPtr(vbNullString)
+    Else
+        p = StrPtr(s)
+    End If
+    status = probeText(p, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    Note probe, "ok", "vbaLen=" & CStr(Len(s)) & "; strPtr=" & CStr(p) & "; " & CStr(slot)
+    Exit Sub
+Boom:
+    Note probe, ErrorText(), "probeText raised"
+End Sub
+
+Private Sub ProbeTextOutRow()
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    Dim asText As String
+    Dim fromVariant As Variant
+    Dim fromCell As Variant
+    Dim cellProbe As Variant
+    status = probeTextOut(slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    asText = slot
+    status = probeText(StrPtr(asText), fromVariant)
+    report.Range("H2").Value = slot
+    fromCell = report.Range("H2").Value
+    status = probeText(StrPtr(CStr(fromCell)), cellProbe)
+    Note "D text-out", "ok", "variant=" & CStr(fromVariant) & _
+        "; cellText=" & report.Range("H2").Text & "; cellProbe=" & CStr(cellProbe)
+    Exit Sub
+Boom:
+    Note "D text-out", ErrorText(), "probeTextOut raised"
+End Sub
+
+Private Sub PrepareScratch()
+    On Error GoTo Boom
+    report.Range("H20:J22").ClearContents
+    report.Range("H20").Value2 = 1.25
+    report.Range("H21").Value2 = 10
+    report.Range("I21").Value2 = 20
+    report.Range("J21").Value2 = 30
+    report.Range("H22").Value2 = 11
+    report.Range("I22").Value2 = 21
+    report.Range("J22").Value2 = 31
+    report.Range("H30").NumberFormat = "yyyy-mm-dd"
+    report.Range("H30").Value = DateSerial(2020, 1, 15)
+    report.Range("H31").NumberFormat = "$#,##0.00"
+    report.Range("H31").Value = CCur(12.34)
+    report.Range("H32").Value = CVErr(xlErrNA)
+    Exit Sub
+Boom:
+    Note "E scratch", ErrorText(), "scratch setup raised"
+End Sub
+
+Private Sub GroupE()
+    Dim a() As Double
+    Dim b() As Double
+    Dim hold As Variant
+    Dim packed As Variant
+    Dim emptyV As Variant
+    Dim obj As Variant
+    Dim v As Variant
+    ReDim a(1 To 3)
+    a(1) = 1.5
+    a(2) = 2.5
+    a(3) = 3.5
+    ReDim b(1 To 2, 1 To 3)
+    b(1, 1) = 9
+    hold = b
+    packed = Array(1, 2, 3)
+    Set obj = report.Range("H20")
+    v = report.Range("H20").Value2
+    ProbeVarRow "E value2-cell", v
+    v = report.Range("H21:J21").Value2
+    ProbeVarRow "E value2-row", v
+    v = report.Range("H20:H22").Value2
+    ProbeVarRow "E value2-column", v
+    v = report.Range("H20:J22").Value2
+    ProbeVarRow "E value2-rect", v
+    ProbeVarRow "E double-1d", a
+    ProbeVarRow "E double-2d", b
+    ProbeVarRow "E variant-holds-double", hold
+    ProbeVarRow "E array-function", packed
+    ProbeVarRow "E empty", emptyV
+    ProbeVarRow "E range-object", obj
+    v = report.Range("H32").Value
+    ProbeVarRow "E error-value", v
+    v = report.Range("H32").Value2
+    ProbeVarRow "E error-value2", v
+    v = report.Range("H30").Value
+    ProbeVarRow "E date-value", v
+    v = report.Range("H30").Value2
+    ProbeVarRow "E date-value2", v
+    v = report.Range("H31").Value
+    ProbeVarRow "E currency-value", v
+    v = report.Range("H31").Value2
+    ProbeVarRow "E currency-value2", v
+End Sub
+
+Private Sub ProbeVarRow(ByVal probe As String, ByRef v As Variant)
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    status = probeVariant(v, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    Note probe, "ok", CStr(slot)
+    Exit Sub
+Boom:
+    Note probe, ErrorText(), "probeVariant raised"
+End Sub
+
+Private Sub GroupF()
+    ProbeGrid
+    ProbeVarGrid
+    ProbeInt64Cell
+    ProbeSpecialCell 1, "F nan", "H48"
+    ProbeSpecialCell 2, "F inf", "H49"
+    ProbeSpecialCell 3, "F neginf", "H50"
+    ProbeZeroRow
+End Sub
+
+Private Sub ProbeGrid()
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    Dim dest As Range
+    status = probeDoubleGrid(2, 3, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    Set dest = report.Range("H40").Resize(2, 3)
+    dest.Value2 = slot
+    Note "F double-grid", "ok", "H40=" & CStr(report.Range("H40").Value2) & _
+        "; I41=" & CStr(report.Range("I41").Value2) & _
+        "; J41=" & CStr(report.Range("J41").Value2)
+    Exit Sub
+Boom:
+    Note "F double-grid", ErrorText(), "assigning VT_R8 grid to Range.Value2 raised"
+End Sub
+
+Private Sub ProbeVarGrid()
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    status = probeVariantGrid(2, 2, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    report.Range("H44").Resize(2, 2).Value2 = slot
+    Note "F variant-grid", "ok", "H44=" & CStr(report.Range("H44").Value2) & _
+        "; I44=" & CStr(report.Range("I44").Value2) & _
+        "; H45=" & CellText(report.Range("H45")) & _
+        "; I45=" & CStr(report.Range("I45").Value2)
+    Exit Sub
+Boom:
+    Note "F variant-grid", ErrorText(), "assigning variant grid to Range.Value2 raised"
+End Sub
+
+Private Function CellText(ByVal r As Range) As String
+    On Error GoTo Boom
+    CellText = r.Text
+    Exit Function
+Boom:
+    CellText = ErrorText()
+End Function
+
+Private Sub ProbeInt64Cell()
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    Dim described As Variant
+    status = probeInt64(slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    status = probeVariant(slot, described)
+    report.Range("H47").Value2 = slot
+    Note "F int64", "ok", "before=" & CStr(described) & _
+        "; cellType=" & TypeName(report.Range("H47").Value2) & _
+        "; cell=" & CStr(report.Range("H47").Value2)
+    Exit Sub
+Boom:
+    Note "F int64", ErrorText(), "VT_I8 cell assignment raised"
+End Sub
+
+Private Sub ProbeSpecialCell(ByVal kind As Long, ByVal probe As String, ByVal addr As String)
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    Dim dest As Range
+    status = probeSpecial(kind, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    Set dest = report.Range(addr)
+    dest.Value2 = slot
+    Note probe, "ok", "cellText=" & CellText(dest) & "; value2Type=" & TypeName(dest.Value2)
+    Exit Sub
+Boom:
+    Note probe, ErrorText(), "special value assignment raised"
+End Sub
+
+Private Sub ProbeZeroRow()
+    On Error GoTo ResizeBoom
+    Dim slot As Variant
+    Dim status As Long
+    Dim dest As Range
+    status = probeSpecial(4, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    Set dest = report.Range("H51").Resize(0, 2)
+    Note "F zero-row-resize", "ok", "Resize(0,2).Address=" & dest.Address & _
+        "; rows=" & CStr(dest.Rows.Count) & "; cols=" & CStr(dest.Columns.Count)
+    On Error GoTo AssignBoom
+    dest.Value2 = slot
+    Note "F zero-row-assign", "ok", "assignment of 0-by-2 VT_R8 array was accepted"
+    Exit Sub
+ResizeBoom:
+    Note "F zero-row-resize", ErrorText(), "Range.Resize(0, 2) raised"
+    On Error GoTo AssignBoom
+    report.Range("H51").Value2 = slot
+    Note "F zero-row-assign", "ok", "direct Value2 assignment of 0-by-2 array was accepted"
+    Exit Sub
+AssignBoom:
+    Note "F zero-row-assign", ErrorText(), "assigning the 0-by-2 array raised"
+End Sub
+
+Private Sub GroupG()
+    On Error GoTo Boom
+    Dim slot As Variant
+    Dim status As Long
+    status = probeFail(slot)
+    If status = ProbeStatusFail Then Err.Raise 20003, "NimProbe", CStr(slot)
+    Note "G raise-20003", "no-raise", "status=" & CStr(status) & "; result=" & CStr(slot)
+    Exit Sub
+Boom:
+    Note "G raise-20003", ErrorText(), _
+        "Err.Number=" & CStr(Err.Number) & "; Err.Source=" & Err.Source & _
+        "; Err.Description=" & Err.Description
+End Sub
+
+Public Function ProbeRangeUdf(ByVal r As Range) As Variant
+    Dim obj As String
+    Dim readable As String
+    Dim v As Variant
+    Dim slot As Variant
+    Dim status As Long
+    If r Is Nothing Then
+        obj = "nothing"
+    ElseIf IsObject(r) Then
+        obj = "yes"
+    Else
+        obj = "no"
+    End If
+    On Error Resume Next
+    v = r.Value2
+    If Err.Number <> 0 Then
+        readable = "no " & CStr(Err.Number) & " " & Err.Description
+        Err.Clear
+    Else
+        readable = "yes type=" & TypeName(v)
+    End If
+    On Error GoTo 0
+    status = probeVariant(v, slot)
+    ProbeRangeUdf = "IsObject=" & obj & "; Value2=" & readable & "; dllStatus=" & _
+        CStr(status) & "; dll=" & CStr(slot)
+End Function
+
+Public Function ProbeRaiseUdf(ByVal x As Double) As Variant
+    Err.Raise 20003, "NimProbe", "raised in udf"
+End Function
+
+Public Function ProbeArrayUdf(ByVal r As Range) As Variant
+    Dim slot As Variant
+    Dim status As Long
+    status = probeDoubleGrid(r.Rows.Count, r.Columns.Count, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    ProbeArrayUdf = slot
+End Function
+
+Public Function ProbeScaleUdf(ByVal x As Double) As Variant
+    Dim status As Long
+    status = probeScale(x, ProbeScaleUdf)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", "probeScale status " & CStr(status)
+End Function
+
+Private Sub GroupH()
+    On Error GoTo Boom
+    Dim i As Long
+    Dim start As Double
+    Dim elapsed As Double
+    Dim sample As String
+    report.Range("L2").Formula = "=ProbeRangeUdf(H20)"
+    report.Range("L3").Formula = "=ProbeRaiseUdf(1)"
+    report.Range("L4").Formula = "=ProbeArrayUdf(H40:J41)"
+    report.Range("T1:T10000").ClearContents
+    For i = 1 To 10000
+        report.Cells(i, 20).Formula = "=ProbeScaleUdf(" & CStr(i) & ")"
+    Next i
+    start = Timer
+    Application.Calculate
+    elapsed = SecondsSince(start)
+    Note "H udf-range", "ok", "L2=" & CellText(report.Range("L2"))
+    Note "H udf-raise", "ok", "L3.Text=" & CellText(report.Range("L3"))
+    Note "H udf-array", "ok", "L4=" & CellText(report.Range("L4")) & _
+        "; M4=" & CellText(report.Range("M4")) & "; L5=" & CellText(report.Range("L5")) & _
+        "; spill=" & SpillText(report.Range("L4"))
+    On Error Resume Next
+    sample = CStr(report.Cells(1, 20).Value2)
+    If Err.Number <> 0 Then sample = ErrorText()
+    On Error GoTo Boom
+    Note "H udf-10000", "ok", "seconds=" & Format$(elapsed, "0.000") & _
+        "; sampleT1=" & sample & "; full Calculate of 10000 ProbeScaleUdf formulas"
+    Exit Sub
+Boom:
+    Note "H formulas", ErrorText(), "group H raised"
+End Sub
+
+Private Function SpillText(ByVal r As Range) As String
+    On Error GoTo Boom
+    Dim spilled As Variant
+    spilled = CallByName(r, "HasSpill", VbGet)
+    SpillText = "HasSpill=" & CStr(spilled)
+    Exit Function
+Boom:
+    SpillText = "HasSpill unavailable " & CStr(Err.Number) & " " & Err.Description
+End Function
+
+Private Function SaveWorkbook() As Boolean
+    On Error GoTo Boom
+    ThisWorkbook.Save
+    SaveWorkbook = True
+    Exit Function
+Boom:
+    SaveWorkbook = False
+End Function
+
+Private Sub GroupI()
+    On Error GoTo Boom
+    If Not RunLargeTiming Then
+        Note "I timing", "skipped", "Set RunLargeTiming = True to time 200000 x 96 three ways"
+        Exit Sub
+    End If
+    If Not SaveWorkbook() Then
+        Note "I timing", "save-failed", "ThisWorkbook.Save failed; 200000 x 96 timing skipped"
+        Exit Sub
+    End If
+    TimeByRef
+    TimeLocal
+    TimeRange
+    Exit Sub
+Boom:
+    Note "I timing", ErrorText(), "group I raised"
+End Sub
+
+Private Sub TimeByRef()
+    On Error GoTo Boom
+    Dim data() As Double
+    Dim start As Double
+    Dim value As Variant
+    ReDim data(1 To 200000, 1 To 96)
+    data(1, 1) = 1.25
+    data(200000, 96) = 2.5
+    start = Timer
+    value = EchoOwn(data)
+    Note "I byref-result", "ok", "seconds=" & Format$(SecondsSince(start), "0.000") & _
+        "; corner=" & CStr(value(200000, 96))
+    Exit Sub
+Boom:
+    Note "I byref-result", ErrorText(), "ByRef result timing raised"
+End Sub
+
+Private Sub TimeLocal()
+    On Error GoTo Boom
+    Dim data() As Double
+    Dim start As Double
+    Dim value As Variant
+    ReDim data(1 To 200000, 1 To 96)
+    data(1, 1) = 1.25
+    data(200000, 96) = 2.5
+    start = Timer
+    value = EchoLocal(data)
+    Note "I local-assign", "ok", "seconds=" & Format$(SecondsSince(start), "0.000") & _
+        "; corner=" & CStr(value(200000, 96))
+    Exit Sub
+Boom:
+    Note "I local-assign", ErrorText(), "local-then-assign timing raised"
+End Sub
+
+Private Sub TimeRange()
+    On Error GoTo Boom
+    Dim data() As Double
+    Dim slot As Variant
+    Dim status As Long
+    Dim start As Double
+    Dim sheet As Worksheet
+    Dim alerts As Boolean
+    ReDim data(1 To 200000, 1 To 96)
+    data(1, 1) = 1.25
+    status = probeEchoDoubles(data, slot)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(slot)
+    Set sheet = ThisWorkbook.Worksheets.Add
+    start = Timer
+    sheet.Range("A1").Resize(200000, 96).Value2 = slot
+    Note "I range-value2", "ok", "seconds=" & Format$(SecondsSince(start), "0.000") & _
+        "; A1=" & CStr(sheet.Range("A1").Value2)
+    alerts = Application.DisplayAlerts
+    Application.DisplayAlerts = False
+    sheet.Delete
+    Application.DisplayAlerts = alerts
+    Exit Sub
+Boom:
+    Note "I range-value2", ErrorText(), "Range.Value2 assignment of 200000 x 96 raised"
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    If Not sheet Is Nothing Then sheet.Delete
+    Application.DisplayAlerts = True
+End Sub
+
+Private Function EchoOwn(ByRef data As Variant) As Variant
+    Dim status As Long
+    status = probeEchoDoubles(data, EchoOwn)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(EchoOwn)
+End Function
+
+Private Function EchoLocal(ByRef data As Variant) As Variant
+    Dim status As Long
+    Dim local As Variant
+    status = probeEchoDoubles(data, local)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(local)
+    EchoLocal = local
+End Function
+
+Private Sub GroupJ()
+    On Error GoTo Boom
+    Dim saved As Boolean
+    Note "J about-to-unload", "about to unload", _
+        "table so far is written; saving, then FreeLibrary until GetModuleHandleW is 0"
+    saved = SaveWorkbook()
+    If Not saved Then
+        Note "J after-unload", "save-failed", "ThisWorkbook.Save failed; unload not attempted"
+        Exit Sub
+    End If
+    UnloadAndCall
+    Exit Sub
+Boom:
+    Note "J about-to-unload", ErrorText(), "group J raised before unload"
+End Sub
+
+Private Sub UnloadAndCall()
+    On Error GoTo Boom
+    Dim handle As LongPtr
+    Dim i As Long
+    Dim freed As Long
+    Dim slot As Variant
+    Dim status As Long
+    For i = 1 To 32
+        handle = GetModuleHandleW(StrPtr(ProbeDll))
+        If handle = 0 Then Exit For
+        If FreeLibrary(handle) = 0 Then Exit For
+        freed = freed + 1
+    Next i
+    handle = GetModuleHandleW(StrPtr(ProbeDll))
+    status = probePing(slot)
+    Note "J after-unload", "ok", "freed=" & CStr(freed) & "; handleAfter=" & CStr(handle) & _
+        "; status=" & CStr(status) & "; result=" & CStr(slot)
+    On Error Resume Next
+    ThisWorkbook.Save
+    Exit Sub
+Boom:
+    Note "J after-unload", ErrorText(), "call after FreeLibrary raised"
+    On Error Resume Next
+    ThisWorkbook.Save
+End Sub
