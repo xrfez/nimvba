@@ -352,6 +352,12 @@ proc hostileExports(): seq[seq[ExportInfo]] =
     result.add one
   result.add goldenExports()
 
+block readme_does_not_tell_you_to_build_the_removed_examples:
+  let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
+  doAssert "nimble example_basic" notin readme
+  doAssert "replaced in a later task" in readme
+  doAssert "examples/worksheet" in readme and "do not build" in readme
+
 block local_names_do_not_hide:
   for batch in hostileExports():
     assertClean(batch[0].name, renderBas("MyLib", batch))

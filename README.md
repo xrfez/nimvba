@@ -113,8 +113,9 @@ with a nonraising `Cell -> Cell` callback. A scalar yields a scalar. A rectangul
 array yields a one-based array with the same rows and columns. The input stays borrowed,
 and the caller owns the result and releases it with `VariantClear`. An unsupported value,
 including an object anywhere in the input, yields one scalar Excel `#VALUE!` error.
-`Cell` is not yet a `{.vbaExport.}` parameter type: export such a function with a
-hand-written `exportc` proc, as `examples/worksheet/` does.
+`Cell` is not yet a `{.vbaExport.}` parameter type. `examples/worksheet/` used a
+hand-written `exportc` proc for that, but that example does not build with this
+version. It is replaced in a later task.
 
 ---
 
@@ -197,11 +198,8 @@ nim c ^
   mylib.nim
 ```
 
-Or use a nimble task:
-
-```sh
-nimble example_basic
-```
+That command is what builds a library today. The examples under `examples/` do not
+build with this version, so there is no example task to run.
 
 ### config.nims shortcut
 
@@ -239,6 +237,14 @@ The range example's `WriteResult` clears the anchor cell for scalar `Empty`.
 A rank-two result with known bounds and zero rows raises Excel's native
 `Resize` error before changing any cell. See the
 [worksheet writer example](examples/ranges/README.md) for the Excel checks.
+
+`examples/arrays`, `examples/ranges` and `examples/worksheet` are replaced in a later task.
+The nimble tasks that compile them do not work; do not run those tasks.
+`examples/worksheet` calls `generateVbaModule`, which this version no longer has, so it
+does not build and does not produce `NimWorksheet.dll`. `tests/native` checks a worksheet
+DLL you pass on the command line; this tree does not build that DLL. A library build
+writes the `.bas` and `.json` beside the DLL. Check this tree with `nim test` (for example
+`nim test tcodegen`).
 
 ---
 
@@ -383,7 +389,7 @@ nimvba/
 │   ├── tester.nim            # test runner
 │   ├── native/               # C check of the worksheet DLL ABI
 │   └── windows/              # Under Wine: worksheet adapter, stub ABI (tabi)
-├── examples/
+├── examples/                 # do not build; replaced in a later task
 │   ├── basic/
 │   ├── arrays/
 │   └── ranges/
