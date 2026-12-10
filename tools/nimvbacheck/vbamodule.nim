@@ -32,8 +32,9 @@ type
     tkSymbol ## one character, or `:=`
 
   Token* = object
+    ## One token of a logical line, as `tokens` cuts it.
     kind*: TokenKind
-    text*: string
+    text*: string ## as written; a string literal's content for `tkText`
     spaced*: bool ## white space comes before it
 
   Formal* = object
@@ -70,8 +71,9 @@ type
     argNames*: seq[string] ## one per argument; "" when it is positional
 
   Problem* = object
-    line*: int
-    message*: string
+    ## A broken file rule (`formatProblems`).
+    line*: int       ## the physical line, from 1: for line ends, the first one that breaks
+    message*: string ## a whole sentence naming the file
 
 const maxLine = 1023 ## the longest line the VBA editor imports
 

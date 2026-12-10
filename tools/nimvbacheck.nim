@@ -1,13 +1,15 @@
 ## nimvbacheck: checks a nimvba DLL without Excel. A 64-bit Windows console program; on
 ## Linux it runs under Wine.
 ##
-##   nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]]
-##   nimvbacheck <dll> [--manifest FILE] call <export> ['<JSON array>'|@<file>]
+##   nimvbacheck <dll> [--manifest FILE] [--timeout SECONDS] [--bas FILE [--usage FILE]]
+##   nimvbacheck <dll> [--manifest FILE] [--timeout SECONDS] call <export>
+##     ['<JSON array>'|@<file>]
 ##
 ## `<dll>` must be a 64-bit (x64, PE32+) DLL: the headers are read before any load, so a
 ## 32-bit or non-PE file is a failure in words. The manifest is `<Name>.json` beside the DLL
 ## unless `--manifest` names another. The DLL is loaded and every manifest `symbol` looked
-## up with `GetProcAddress`; each export is reported `ok` or `missing`.
+## up with `GetProcAddress`; each export is reported `ok` or `missing` (a forwarded symbol
+## is `ok`: a VBA `Declare` follows it too).
 ##
 ## `--bas FILE` checks the generated VBA module: it is ASCII, has CRLF line ends and lines
 ## under 1,024 characters, its `Attribute VB_Name` is the DLL's base name, every `Alias`
@@ -38,13 +40,14 @@
 ## `nimvbacheck/variantjson`). A missing trailing argument takes the parameter's `default`,
 ## the VBA literal the generator writes (`""` for none, `2`, `0.5`, `True`/`False`,
 ## `"text"` with doubled quotes). `""` is required and is refused before the DLL is loaded.
-## `@<file>` reads that array from a UTF-8 file (Wine mangles non-ASCII
-## arguments unless the locale is UTF-8, and a long array may not fit on the command line).
-## Loading a DLL runs its start code: check only a DLL you trust.
-## calls the stub through `DispCallFunc` with a `VARIANT *result` and prints
-## `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each write-back
-## parameter) or `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count
-## or kind is refused before the DLL is loaded. A status-0 result whose Variant type is
+## `@<file>` reads that array from a UTF-8 file (Wine mangles non-ASCII arguments unless
+## the locale is UTF-8, and a long array may not fit on the command line). A lone surrogate
+## escape (`"\ud800"`) is refused as not JSON. Loading a DLL runs its start code: check only
+## a DLL you trust. `call` calls the stub through `DispCallFunc` with a `VARIANT *result`
+## and prints `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each
+## write-back parameter, always a Variant: the manifest is refused otherwise) or
+## `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count or kind is
+## refused before the DLL is loaded. A status-0 result whose Variant type is
 ## not the one the manifest's `result` names (Empty for `null`, any for a Variant) is an
 ## error with both types, exit 1. A Nim exception in the tool, including a defect, is one
 ## JSON object and exit 2. Every Variant and string the tool made is freed

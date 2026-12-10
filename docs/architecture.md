@@ -171,14 +171,17 @@ argument is the parameter's VBA literal `default`; integers stored sign-extended
 bytes `DispCallFunc` copies, `bool` as an `int32`
 0 or -1, text as a BSTR, a `Variant` parameter as `VT_BYREF | VT_VARIANT` to a Variant the
 tool owns), `DispCallFunc` calls the stub with `CC_STDCALL` and a `VT_I4` status, and the
-result Variant is read back to JSON in place (`SafeArrayPtrOfIndex`, no copies). A first
-vectored exception handler (not the unhandled filter: mingw turns that into SIGSEGV first)
-reports a crash in the DLL as `{"status":"crash",...}` and exits; the DLL's `exit` import
-is patched for the call so `quit` is the same object. Every
-Variant the tool made, and whatever the stub left in them, is cleared before it exits.
-A symbol whose export is a forwarder, or whose address is outside the loaded image, is
-`forwarded`, not `ok` (`GetProcAddress` would follow it). A lone `\u` surrogate in call
-arguments is refused before JSON parse: text must be valid UTF-16. `call` takes
+result Variant is read back to JSON in place (`SafeArrayPtrOfIndex`, no copies) and its
+Variant type compared with the manifest's `result`. Every Variant the tool made, and
+whatever the stub left in them, is cleared before it exits. Every command runs in a child
+process (`tools/nimvbacheck/child.nim`): the tool starts itself again as `--child
+<handle>` with its own command line, and the child writes its JSON object to that
+inherited delete-on-close temporary file while its standard output and error go to a
+second one. The parent never loads the DLL; it prints the child's object (with what the
+child printed as `output`), or one `{"status":"crash",...}` object when the child ended
+without one or ran past `--timeout` (then `TerminateProcess`). There is no exception
+handler or hook in the tool: whatever ends the child, the parent still reports.
+`SetErrorMode(SEM_NOGPFAULTERRORBOX)` is inherited so Windows shows no dialog. `call` takes
 `@<file>` (a UTF-8 JSON array) when the command line would mangle non-ASCII or is too
 short. Loading the DLL runs its start code: check only a DLL you trust.
 `tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
@@ -189,8 +192,9 @@ their argument counts and parameter names, and the calls a hand-written module m
 them (`--usage`, including `name:=` and a call in `Dim`/`ReDim` bounds; what that scan
 cannot see is listed in the module's doc comment). `--bas` compares each
 this-DLL `Declare` with the stub shape derived from the manifest (text as `ByVal
-LongPtr`, a Boolean as `Long`, `writeBack` as `ByRef`, then `ByRef result As Variant`
-and `As Long`) and each `Public` wrapper with `vbaSignature` and `result`.
+LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then `ByRef result As Variant`
+and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
+DLL) and each `Public` wrapper with `vbaSignature` and `result`.
 
 ## Build and test
 

@@ -286,15 +286,24 @@ against its manifest `<Name>.json`. Build it on Windows with
 (Zig) and run it with Wine.
 
 ```sh
-nimvbacheck MyLib.dll [--manifest FILE]
+nimvbacheck MyLib.dll [--manifest FILE] [--timeout SECONDS]
 nimvbacheck MyLib.dll [--manifest FILE] call greet '["Jörg"]'
 nimvbacheck MyLib.dll [--manifest FILE] call greet @args.json
 nimvbacheck MyLib.dll [--manifest FILE] --bas MyLib.bas [--usage Mine.bas]
 ```
 
-Every command prints one JSON object on standard output and exits with 0 when all is
-good, 1 when a check failed or a call returned a status, and 2 for a usage error or a
-file that cannot be read.
+Every command runs in a child process of the tool, so the process that reports never
+loads the DLL. It prints exactly one JSON object on standard output, whatever the DLL
+does, and exits with 0 when all is good, 1 when a check failed, a call returned a status
+or the DLL crashed or was stopped, and 2 for a usage error or a file that cannot be read.
+A child that ends without its object (a crash anywhere, `quit`, `TerminateProcess`)
+prints `{"status":"crash","error":"the DLL ended the process before a result: exit code
+1"}` (an exception code in hex, such as `0xC0000005 (access violation)`); one that ends
+with a code above 2 after its object adds that object as `finished`. A command that takes
+longer than `--timeout SECONDS` (default 60) is stopped: `{"status":"crash","error":"no
+result within 60 s: the command was stopped"}`. Text the DLL printed (an `echo`, Nim's
+`SIGSEGV` message) never reaches standard output: the object holds its first 2,000 bytes
+as `output`. Windows is asked not to show an error dialog for a crashing child.
 Each entry of `errors` has a `message` that names the file and what was expected, the
 `file`, and the `export` and `line` when they apply.
 
@@ -302,8 +311,8 @@ Each entry of `errors` has a `message` that names the file and what was expected
 file is reported in words, before any load. Loading the DLL runs its start code, so
 check only a DLL you trust. It then reads `MyLib.json` beside the DLL
 (or the `--manifest` file), loads the DLL and reports each export `ok`, or `missing`
-when its `symbol` does not resolve, or `forwarded` when the export is a forwarder or
-an address outside the loaded DLL (not a nimvba export).
+when `GetProcAddress` does not find its `symbol`. A forwarded symbol is `ok`: a VBA
+`Declare` follows it the same way.
 
 `call <export> '<JSON array>'` (or `call <export> @<file>`, a UTF-8 file holding that
 array) calls the export's stub in the DLL through
@@ -321,24 +330,25 @@ missing trailing argument takes the parameter's `default`: the VBA literal the g
 writes (`""` for none, `2`, `0.5`, `True` or `False`, `"text"` with doubled quotes),
 converted by that parameter's type. `""` means the argument is required and is refused
 before the DLL is loaded. A `default` that is not that text, or a wrong argument count
-or kind, is refused before the DLL is loaded. A lone surrogate escape (`\ud800`) is
-refused: text must be valid UTF-16. A stub that crashes, or calls `quit`, prints
-`{"status":"crash","error":"..."}` (the error names the exception code) and exits 1,
-instead of a signal on standard error. A Nim exception in the tool is one JSON object
-and exit 2. The result Variant becomes JSON: numbers,
+or kind, is refused before the DLL is loaded. A lone surrogate escape (`"\ud800"`) is
+refused as not JSON; the escaped text `"\\ud800"` is six ordinary characters. A Nim exception in the tool is one JSON
+object and exit 2. The result Variant becomes JSON: numbers,
 text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, an error value as
 `{"error":2015}`; a write-back parameter's new value is printed under `writeBack`.
-Every Variant and string the tool made is freed.
+A status-0 result whose Variant type is not the one the manifest's `result` names
+(Empty for `"result": null`, any type for a Variant) is an error naming both types,
+exit 1. Every Variant and string the tool made is freed.
 
 `--bas MyLib.bas` also checks the generated VBA module: it is ASCII, has CRLF line
 ends and lines under 1,024 characters, its `Attribute VB_Name` is the DLL's base name,
 every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
 stale alias is reported with its line and export), and every manifest export has a
-`Declare`. Each such `Declare` is checked against the manifest: parameter count, order,
+`Declare`. An alias starting `nimvba_` is the library's own support symbol: it must be
+in the DLL, need not be in the manifest, and its `Declare` is not checked further. Each
+other `Declare` is checked against the manifest: parameter count, order,
 `ByVal`/`ByRef` and type, the trailing `ByRef result As Variant` (`nv_result` when a
 parameter is already named `result`) and `As Long`. Text is passed as `ByVal ... As
-LongPtr`, a Boolean as `As Long`, a Variant by `ByRef`, and `writeBack` makes a non-text
-parameter `ByRef`. Each `Public` wrapper, line continuations joined with single spaces,
+LongPtr`, a Boolean as `As Long` and a Variant by `ByRef`. Each `Public` wrapper, line continuations joined with single spaces,
 is compared with `vbaSignature`, and its result type with `result` when that field is
 present.
 
@@ -359,7 +369,8 @@ name, or which `#If` branch applies.
 The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
 `form` (`function`, `sub` or `map`), `doc`, `params` (each `name`, `nim`, `vba`,
 `writeBack`, `default`), `result` and `vbaSignature`. `name`, `symbol`, `form` and each
-parameter's `name`, `nim` and `vba` are required.
+parameter's `name`, `nim` and `vba` are required. `writeBack: true` is for a Variant
+parameter only; on any other type the manifest is refused.
 
 ---
 
