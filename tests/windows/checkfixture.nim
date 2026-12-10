@@ -128,6 +128,17 @@ proc prints(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   res[].vt = VT_I4
   0
 
+proc badUtf8(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Writes invalid UTF-8 to standard output, then returns 2.
+  discard startNim()
+  var bytes = "ok\xff\xfe\x80 mid\xed\xa0\x80 end"
+  var wrote: DWORD
+  discard WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), addr bytes[0], DWORD(bytes.len),
+    addr wrote, nil)
+  res[].lVal = 2
+  res[].vt = VT_I4
+  0
+
 proc spawns(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Starts a suspended cmd.exe that inherits every inheritable handle of this process and
   ## leaves it running, as Wine's debugger does after a crash; returns its process id.

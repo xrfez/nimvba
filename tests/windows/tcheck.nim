@@ -37,7 +37,8 @@
 ## standard output on, that process holds the test's pipe open and the test hangs.
 ## Without the job (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigned before the child
 ## runs), killing the parent of `call hang --timeout 40` leaves the child and its
-## `nvc*` files.
+## `nvc*` files. Without the `validateUtf8` replacement, a stub that writes
+## `ok\xff\xfe\x80 mid\xed\xa0\x80 end` does not report `ok??? mid\xed\xa0\x80 end`.
 import std/[assertions, compilesettings, json, os, osproc, strutils, widestrs]
 from winim/inc/windef import DWORD, FALSE, PROCESS_TERMINATE
 from winim/inc/winbase import CloseHandle, OpenProcess, TerminateProcess
@@ -626,6 +627,10 @@ proc main() =
     doAssert p.code == 0 and p.json["status"].getInt == 0 and p.json["result"].getInt == 42,
       $p.json
     doAssert p.json["output"].getStr.strip == "noise from stub", $p.json
+    let bad = stub("badUtf8")
+    doAssert bad.code == 0 and bad.json["status"].getInt == 0 and bad.json["result"].getInt == 2,
+      $bad.json
+    doAssert bad.json["output"].getStr == "ok??? mid\xed\xa0\x80 end", $bad.json
     stub("hang", "--timeout", "3").crashed("no result within 3 s: the command was stopped")
     # A process the DLL leaves running (Wine starts its debugger so after a crash) must not
     # keep the temporary files or the tool's output open.
