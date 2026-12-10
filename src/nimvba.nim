@@ -2,32 +2,54 @@
 ##
 ## `import nimvba` gives an author `{.vbaExport.}`, `{.vbaMap.}` and `Cell`, one worksheet
 ## value, with its kinds, constructors and `toNumber`. A complete library and the VBA that
-## calls it are in `examples/mylib/`. In short, save this Nim code as ``mylib.nim``.
+## calls it are in `examples/mylib/`. An export is an ordinary proc:
 ##
 ## ```nim
 ## import nimvba
 ##
-## proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
+## proc addInts*(a, b: int32): int32 {.vbaExport.} =
 ##   a + b
 ## ```
 ##
-## On Windows, build a Windows x64 DLL for 64-bit Excel. The build also writes
-## ``MyLib.bas`` (the VBA module) and ``MyLib.json`` (the manifest) beside the DLL, named
-## after it.
+## On Windows, build the example as a Windows x64 DLL for 64-bit Excel, from the repository
+## root. The build also writes ``MyLib.bas`` (the VBA module) and ``MyLib.json`` (the
+## manifest) beside the DLL, named after it.
 ##
 ## ```
-## nim c --app:lib -d:release -o:MyLib.dll mylib.nim
+## nim c --app:lib -d:release -o:MyLib.dll examples/mylib/mylib.nim
 ## ```
 ##
-## In the Excel VBA editor, import ``MyLib.bas`` using **File > Import File** and keep
-## ``MyLib.dll`` beside the workbook. Put the following in a separate standard module and
-## run ``Demo`` once to print ``7`` in the Immediate window. The module finds and loads the
-## DLL, which starts the Nim runtime, and a failure is a VBA error.
+## In the Excel VBA editor, import ``MyLib.bas`` and ``examples/mylib/MyLib_Usage.bas``
+## using **File > Import File** and keep ``MyLib.dll`` beside the workbook. The module finds
+## and loads the DLL, which starts the Nim runtime, and a failure is a VBA error. Run
+## ``Demo`` on an empty sheet: it works on the active sheet and overwrites ``A1:D10``,
+## ``F1:I10`` and ``K1:L2``.
 ##
 ## ```
 ## Sub Demo()
-##     Debug.Print nimAdd(3, 4)
+##     ' Works on the active sheet and overwrites A1:D10, F1:I10 and K1:L2.
+##     Dim v As Variant
+##     Range("A1:D10").Formula = "=ROW()+COLUMN()"
+##     Debug.Print addInts(3, 4)
+##     Range("F1:I10").Value2 = scaleBy(Range("A1:D10").Value2, 3)
+##     MyLib_Put Range("K1"), summarize(Range("A1:D10").Value2)
+##     Debug.Print greet("J" & ChrW(246) & "rg")
+##     v = Range("A1:D10").Value2: normalizeRows v: Range("A1:D10").Value2 = v
+##     On Error Resume Next
+##     Debug.Print greet("")
+##     Debug.Print "Error " & Err.Number & ": " & Err.Description
+##     On Error GoTo 0
 ## End Sub
+## ```
+##
+## In the sheet, ``A1:D10`` holds sample numbers rewritten so that each row sums to 1,
+## ``F1:I10`` the sample numbers times 3, and ``K1:L2`` the counts of numbers (40) and of
+## rows (10). The Immediate window (Ctrl+G) shows, line by line:
+##
+## ```
+## 7
+## hello, Jörg
+## Error 20003: greet: name is empty
 ## ```
 
 from nimvba/cell import Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell,
