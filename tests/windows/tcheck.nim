@@ -111,6 +111,8 @@ proc run(args: varargs[string]): Outcome =
     except OSError as e:
       if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
         raise
+      stderr.writeLine "tcheck: start of the tool retried after error 1359 (attempt " &
+        $attempt & ")"
       sleep(startRetryPauseMs)
   let j =
     try:
@@ -722,6 +724,8 @@ proc main() =
       except OSError as e:
         if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
           raise
+        stderr.writeLine "tcheck: start of the tool retried after error 1359 (attempt " &
+          $attempt & ")"
         sleep(startRetryPauseMs)
     defer:
       putEnv("TMP", oldTemp[0])
