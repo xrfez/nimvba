@@ -289,7 +289,7 @@ The tool needs Windows 8 or later (or Wine) and must be allowed to put its child
 where it cannot, every command answers with one JSON object saying so,
 `{"ok":false,"errors":[{"message":"nimvbacheck could not start its child process: error 5,
 Access is denied."}]}` (with the number and text Windows gives), and exit 2.
-Error 1359 is tried again, three times with 400 ms between tries (800 ms in all), because
+Error 1359 is tried at most three times in all, with 400 ms between tries (800 ms in all), because
 Wine's CreateProcessW returns that while the previous tool process's job is still being
 torn down; any other error is reported at once, in that same object.
 
