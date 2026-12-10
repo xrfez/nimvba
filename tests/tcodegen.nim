@@ -15,7 +15,7 @@
 ## (`the_example_builds_a_module_and_a_manifest`).
 
 import std/[assertions, json, os, osproc, strutils]
-import nimvba/[registry, types]
+import nimvba/[cell, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
 
@@ -703,6 +703,36 @@ block put_and_unload_stay_the_vba_comparing_goes:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
   doAssert "the module generates" in
     exportNameProblem(anExport("mylib_selfcheck", @[]), "MyLib"), "MyLib_SelfCheck is refused"
+
+block self_check_renders_the_one_list:
+  ## Saw fail first: with the first value written as a literal in `selfCheckLines`, this
+  ## fails on `the changed value is not rendered`.
+  const function = [
+    "' Passes fixed values to the DLL: ok and a version, or the first value that differs.",
+    "Public Function MyLib_SelfCheck() As String",
+    "    Dim nvl_table(1 To 2, 1 To 2) As Variant",
+    "    Dim nvl_nested As Variant, nvl_probe As Variant, nvl_r As Variant",
+    "    If Not ready Then Bind",
+    "    nvl_table(1, 1) = 1.5",
+    "    nvl_table(1, 2) = \"a\"",
+    "    nvl_table(2, 1) = False",
+    "    nvl_table(2, 2) = CLng(7)",
+    "    nvl_nested = nvl_table",
+    "    nvl_probe = Array(CLng(123456), CLngLng(5000000000#), 2.5, True, _",
+    "        \"J\" & ChrW(246) & \"rg \"\"quoted\"\"\", \"\", Empty, CVErr(2042), nvl_nested)",
+    "    If nvs_selfcheck(nvl_probe, nvl_r) <> 0 Then Fail \"MyLib_SelfCheck\", nvl_r",
+    "    MyLib_SelfCheck = nvl_r",
+    "End Function"]
+  let text = renderBas("MyLib", goldenExports())
+  doAssert function.join("\r\n") in text
+  doAssert "Alias \"nimvba_selfcheck\"" in text
+  var changed = SelfCheckProbe
+  changed.values[0].value = numberCell(654321)
+  changed.table[1][1].value = numberCell(8)
+  let other = selfCheckLines("MyLib", changed).join("\r\n")
+  doAssert "Array(CLng(654321), " in other and "nvl_table(2, 2) = CLng(8)" in other,
+    "the changed value is not rendered"
+  doAssert "123456" notin other
 
 block golden_manifest:
   checkGolden("MyLib.json", renderManifest("MyLib", goldenExports()))
