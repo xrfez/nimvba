@@ -251,9 +251,14 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "#If Not Win64 Then",
     "    Err.Raise 20001, " & m & ", \"" & dll & " is a 64-bit library and needs 64-bit Excel for Windows.\"",
     "#End If",
-    "    path = ThisWorkbook.Path & \"\\" & dll & "\"",
-    "    If Not (path Like \"[A-Za-z]:\\*\" Or path Like \"\\\\*\") Then Err.Raise 20001, " & m &
-      ", LocationText(path)",
+    "    path = ThisWorkbook.Path",
+    "    If LCase$(path) Like \"http://*\" Or LCase$(path) Like \"https://*\" Then",
+    "        path = OneDriveDll(path)",
+    "    Else",
+    "        path = path & \"\\" & dll & "\"",
+    "        If Not (path Like \"[A-Za-z]:\\*\" Or path Like \"\\\\*\") Then Err.Raise 20001, " &
+      m & ", LocationText(path)",
+    "    End If",
     "    If GetFileAttributesW(StrPtr(path)) = -1 Then Err.Raise 20001, " & m &
     ", MissingText(path)",
     "    ' what a bare Lib name is already bound to, if anything",
@@ -305,6 +310,104 @@ func messageLines(module: string): seq[string] =
     "        \" missing). Import the " & module & ".bas built with this DLL.\"",
     "End Function"]
 
+func oneDriveLines(module: string): seq[string] =
+  ## D34: for a workbook whose location is a web address, the DLL is looked for under each
+  ## local OneDrive folder Windows names, at the longest tail of the address that exists.
+  let dll = module & ".dll"
+  let m = "\"" & module & "\""
+  @[
+    "Private Function OneDriveDll(ByVal address As String) As String",
+    "    Dim parts() As String, folders() As String, count As Long, i As Long, tail As Long",
+    "    Dim variable As Variant, root As String, seen As String, candidate As String",
+    "    Dim found As String, other As String, longest As Long",
+    "    parts = Split(Mid$(address, InStr(address, \"://\") + 3), \"/\")",
+    "    ReDim folders(0 To UBound(parts) + 1)",
+    "    For i = 1 To UBound(parts)",
+    "        If Len(parts(i)) > 0 Then",
+    "            count = count + 1",
+    "            folders(count) = UrlDecode(parts(i))",
+    "        End If",
+    "    Next i",
+    "    longest = -1",
+    "    For Each variable In Array(\"OneDrive\", \"OneDriveCommercial\", \"OneDriveConsumer\")",
+    "        root = Environ$(CStr(variable))",
+    "        If Right$(root, 1) = \"\\\" Then root = Left$(root, Len(root) - 1)",
+    "        If Len(root) > 0 And InStr(1, seen, \"|\" & root & \"|\", vbTextCompare) = 0 Then",
+    "            seen = seen & \"|\" & root & \"|\"",
+    "            For tail = count To 0 Step -1",
+    "                candidate = root",
+    "                For i = count - tail + 1 To count",
+    "                    candidate = candidate & \"\\\" & folders(i)",
+    "                Next i",
+    "                candidate = candidate & \"\\" & dll & "\"",
+    "                If GetFileAttributesW(StrPtr(candidate)) <> -1 Then",
+    "                    If tail > longest Then",
+    "                        found = candidate",
+    "                        other = \"\"",
+    "                        longest = tail",
+    "                    ElseIf tail = longest And StrComp(found, candidate, vbTextCompare) <> 0 Then",
+    "                        other = candidate",
+    "                    End If",
+    "                    Exit For",
+    "                End If",
+    "            Next tail",
+    "        End If",
+    "    Next variable",
+    "    If Len(other) > 0 Then",
+    "        Err.Raise 20001, " & m & ", \"" & dll &
+    " was found in two OneDrive folders (\" & found & _",
+    "            \" and \" & other & \") for this workbook (\" & address & _",
+    "            \"). Move the workbook and " & dll & " to a folder outside OneDrive.\"",
+    "    End If",
+    "    If longest < 0 Then",
+    "        Err.Raise 20001, " & m & ", \"" & dll &
+    " could not be found for a workbook opened from \" & _",
+    "            \"OneDrive or SharePoint (\" & address & \"). Move the workbook and " & dll &
+    " \" & _",
+    "            \"to a folder outside OneDrive.\"",
+    "    End If",
+    "    OneDriveDll = found",
+    "End Function",
+    "' %XX escapes of a web address are UTF-8 bytes.",
+    "Private Function UrlDecode(ByVal text As String) As String",
+    "    Dim i As Long, value As Long, code As Long, more As Long",
+    "    i = 1",
+    "    Do While i <= Len(text)",
+    "        If Mid$(text, i, 1) = \"%\" And Mid$(text, i + 1, 2) Like \"[0-9A-Fa-f][0-9A-Fa-f]\" Then",
+    "            value = CLng(\"&H\" & Mid$(text, i + 1, 2))",
+    "            i = i + 3",
+    "            If value >= &HF0 Then",
+    "                code = value And &H7",
+    "                more = 3",
+    "            ElseIf value >= &HE0 Then",
+    "                code = value And &HF",
+    "                more = 2",
+    "            ElseIf value >= &HC0 Then",
+    "                code = value And &H1F",
+    "                more = 1",
+    "            ElseIf value >= &H80 Then",
+    "                code = code * 64 + (value And &H3F)",
+    "                more = more - 1",
+    "            Else",
+    "                code = value",
+    "                more = 0",
+    "            End If",
+    "            If more = 0 Then",
+    "                If code < &H10000 Then",
+    "                    UrlDecode = UrlDecode & ChrW$(code)",
+    "                Else",
+    "                    code = code - &H10000",
+    "                    UrlDecode = UrlDecode & ChrW$(&HD800& + code \\ &H400&) & _",
+    "                        ChrW$(&HDC00& + (code And &H3FF&))",
+    "                End If",
+    "            End If",
+    "        Else",
+    "            UrlDecode = UrlDecode & Mid$(text, i, 1)",
+    "            i = i + 1",
+    "        End If",
+    "    Loop",
+    "End Function"]
+
 func helperLines(module: string): seq[string] =
   let m = "\"" & module & "\""
   @[
@@ -354,6 +457,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     lines.add wrapperLines(e, passResult)
   lines.add bindLines(name, exports)
   lines.add messageLines(name)
+  lines.add oneDriveLines(name)
   lines.add helperLines(name)
   for line in lines:
     if line.len > MaxLineLen:

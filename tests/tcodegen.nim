@@ -4,7 +4,7 @@
 ##
 ## Checking runtime TMPDIR instead of basPath misses the generated .bas file when TMPDIR differs.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
-## export, changes the golden text; so does a changed or missing Bind message.
+## export, changes the golden text; so does a changed or missing Bind message or OneDrive search.
 
 import std/[assertions, math, os, strutils]
 import nimvba/[registry, types]
@@ -143,6 +143,17 @@ block bind_messages_are_the_failure_table:
       "\"MyLib.bas does not match MyLib.dll (\" & names & \" changed or \"",
       "Import the MyLib.bas built with this DLL.",
       "Err.Raise 20002, \"MyLib\", StaleText(", "#If Not Win64 Then"]:
+    doAssert needle in text, needle
+
+block web_address_is_looked_up_in_the_onedrive_folders:
+  let text = renderBas("MyLib", goldenExports())
+  for needle in [
+      "path = OneDriveDll(path)",
+      "Array(\"OneDrive\", \"OneDriveCommercial\", \"OneDriveConsumer\")",
+      "For tail = count To 0 Step -1",
+      "folders(count) = UrlDecode(parts(i))",
+      "could not be found for a workbook opened from",
+      "was found in two OneDrive folders"]:
     doAssert needle in text, needle
 
 block every_export_has_declare_wrapper_and_bind_line:
