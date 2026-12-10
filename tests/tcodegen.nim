@@ -834,6 +834,14 @@ block a_function_no_cell_may_use_refuses_one_first:
     doAssert firstStatement(text, name) != refusal, name
   doAssert text.count(refusal) == 1, $text.count(refusal)
 
+block a_sub_has_no_refusal:
+  ## Saw fail first: with `refusalLines` testing `not e.cell` alone, the Sub begins with the
+  ## refusal. The Sub is the same text whether or not `cell` is set.
+  let acts = @[param("values", etFloat64, vsTable, writeBack = true)]
+  let plain = renderBas("MyLib", [anExport("acts", acts, form = efSub)])
+  doAssert "Application.Caller" notin plain
+  doAssert plain == renderBas("MyLib", [anExport("acts", acts, form = efSub, cell = true)])
+
 block continuation_limit:
   var params: seq[ExportParam]
   for i in 1 .. 900:
