@@ -1,0 +1,36 @@
+## The reader of a returned acceptance workbook (`examples/acceptance/results.py` and
+## `nim acceptanceRead`): runs its unittest file, `test_results.py`, and expects every test to
+## pass. The tests cover every result (`ok`, `FAIL`, `fact`, `NOT RUN`, `NO VERDICT`,
+## `about to run`, unknown and empty), the aligned table and the summary line, numbers with 17
+## significant digits, an empty Results sheet, a wrong header, a workbook with no Results
+## sheet, `--work`, a workbook written by openpyxl (skipped with its reason when openpyxl does
+## not import), and `nim acceptanceRead` itself on workbooks inside the project folder.
+## Saw fail first: with every result passing, `test_every_status` failed; with an empty table
+## passing, `test_empty_results` failed; with the task passing a relative path on unchanged,
+## `test_nim_task` failed.
+
+import std/[assertions, os, osproc, strtabs, strutils]
+
+const expectedTests = 13
+
+proc main() =
+  let root = currentSourcePath().parentDir.parentDir
+  let python = when defined(windows): "python" else: "python3"
+  let script = root / "examples" / "acceptance" / "test_results.py"
+  let env = newStringTable(modeCaseSensitive)
+  for key, value in envPairs():
+    env[key] = value
+  # The tests run `nim acceptanceRead` with the compiler that runs this file.
+  env["NIMVBA_NIM"] = getCurrentCompilerExe()
+  # -B: no __pycache__ beside the scripts.
+  let (output, code) = execCmdEx(quoteShellCommand([python, "-B", script]), env = env)
+  doAssert code == 0, "test_results.py failed:\n" & output
+  doAssert ("Ran " & $expectedTests & " tests") in output,
+    "test_results.py did not run " & $expectedTests & " tests:\n" & output
+  doAssert "\nOK" in output, output
+  for line in output.splitLines:
+    if "skipped" in line:
+      echo line
+
+when isMainModule:
+  main()

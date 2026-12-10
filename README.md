@@ -556,9 +556,11 @@ nimvba/
 │   ├── trunnercli.nim        # test and asan tasks
 │   ├── tworkbook.nim         # workbook writer and reader (runs their Python tests)
 │   ├── tkitcheck.nim         # the acceptance kit's check (runs its Python tests)
+│   ├── tacceptread.nim       # nim acceptanceRead (runs its Python tests)
 │   ├── tester.nim            # test runner
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
-│                             # example (tmylib), marshalling, nimvbacheck (tcheck)
+│                             # example (tmylib), marshalling, nimvbacheck (tcheck),
+│                             # the acceptance kit (taccept, tacceptkit)
 ├── examples/
 │   ├── acceptance/           # the Excel acceptance kit (nim acceptanceKit)
 │   ├── acceptance/book/      # writes an .xlsm with VBA modules; reads values back
