@@ -310,8 +310,11 @@ parameters' VBA types in the manifest: numbers (whole numbers in range for `Inte
 (`null` passes VBA's `vbNullString`). A `Variant` parameter takes `null` (Empty), a
 number, text, `true`/`false`, `{"error":2015}`, a JSON array as a 1-D Variant array
 starting at 0, or an array of equally long arrays as a 2-D one starting at (1, 1). A
-missing trailing argument takes the parameter's `default`. A wrong argument count or
-kind is refused before the DLL is loaded. The result Variant becomes JSON: numbers,
+missing trailing argument takes the parameter's `default`: the VBA literal the generator
+writes (`""` for none, `2`, `0.5`, `True` or `False`, `"text"` with doubled quotes),
+converted by that parameter's type. `""` means the argument is required and is refused
+before the DLL is loaded. A `default` that is not that text, or a wrong argument count
+or kind, is refused before the DLL is loaded. The result Variant becomes JSON: numbers,
 text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, an error value as
 `{"error":2015}`; a write-back parameter's new value is printed under `writeBack`.
 Every Variant and string the tool made is freed.

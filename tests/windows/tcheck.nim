@@ -6,7 +6,8 @@
 ## accepts the 32-bit header; dropping the IMAGE_FILE_DLL check accepts the tool's own .exe;
 ## reporting every symbol `ok` misses the stale manifest's addInts. Before `call` existed
 ## every call was "unexpected argument call"; dropping one of its refusals (count, range,
-## kind, ragged or three-level table, error object, UTF-8) lets that call reach the stub.
+## kind, ragged or three-level table, error object, UTF-8, a `default` literal) lets that
+## call reach the stub. `default: ""` is required; a JSON number in `default` is refused.
 ## Before `--bas` existed it was an unknown option; dropping one module check (ASCII, line
 ## length, LF, CR, VB_Name, alias, missing Declare, the `Lib` filter, a Declare's parameters,
 ## its `As Long`, a wrapper against `vbaSignature`, the wrapper's result type) misses its
@@ -181,7 +182,7 @@ proc main() =
     call("greet", """["Jörg 😀"]""").expectResult("\"héllo, Jörg 😀\"")
     call("addInts", "[2, 3]").expectResult("5")
     call("mix", "[-2, 200, 1.5, 9000000000, 0.25]").expectResult("9000000199.75")
-    call("mix", "[1, 2, 0.5, 3]").expectResult("7.0") # e takes the manifest's default
+    call("mix", "[1, 2, 0.5, 3]").expectResult("7.0") # e takes the literal 0.5
     call("isOn", "[true]").expectResult("true")
     call("isOn", "[false]").expectResult("false")
     call("touch").expectResult("null")
@@ -238,10 +239,28 @@ proc main() =
     # Text from the command line is UTF-16 made UTF-8; a manifest's bytes are not checked.
     let badDefault = work / "BadDefault.json"
     writeFile(badDefault, manifestText.replace(
-      "\"vba\": \"String\", \"writeBack\": false, \"default\": null",
-      "\"vba\": \"String\", \"writeBack\": false, \"default\": \"a\xffb\""))
+      "\"vba\": \"String\", \"writeBack\": false, \"default\": \"\"",
+      "\"vba\": \"String\", \"writeBack\": false, \"default\": \"\\\"a\xffb\\\"\""))
     run(dll, "--manifest", badDefault, "call", "greet").expectError(1, "greet argument 1 " &
       "(name): expected valid UTF-8 text")
+    # "" is no default: refused before the DLL is loaded.
+    run(work / "Missing.dll", "--manifest", dir / "CheckLib.json", "call", "greet", "[]"
+      ).expectError(1, "greet takes 1 argument (name), got 0")
+    let numbered = work / "NumberDefault.json"
+    writeFile(numbered, manifestText.replace("\"default\": \"0.5\"", "\"default\": 0.5"))
+    run(dll, "--manifest", numbered, "call", "mix", "[1, 2, 0, 0]").expectError(2,
+      "field \"default\" is not the VBA literal text")
+    let flagOff = work / "FlagOff.json"
+    writeFile(flagOff, manifestText.replace(
+      "\"vba\": \"Boolean\", \"writeBack\": false, \"default\": \"\"",
+      "\"vba\": \"Boolean\", \"writeBack\": false, \"default\": \"False\""))
+    let o = run(dll, "--manifest", flagOff, "call", "isOn", "[]")
+    doAssert o.code == 0 and o.json["result"].getBool == false, $o.json
+    let quoted = work / "Quoted.json"
+    writeFile(quoted, manifestText.replace(
+      "\"vba\": \"String\", \"writeBack\": false, \"default\": \"\"",
+      "\"vba\": \"String\", \"writeBack\": false, \"default\": \"\\\"say \\\"\\\"hi\\\"\\\"\\\"\""))
+    run(dll, "--manifest", quoted, "call", "greet", "[]").expectResult("\"héllo, say \\\"hi\\\"\"")
     call("nope", "[]").expectError(1, "has no export nope")
     call("greet", "not json").expectError(2, "the arguments are not JSON")
     call("greet", """{"name": 1}""").expectError(2, "the arguments are not a JSON array")

@@ -1,8 +1,8 @@
 ## The manifest `<Name>.json` beside a DLL: a JSON object whose `exports` array holds, per
 ## export, `name`, `symbol`, `form` (`function`, `sub` or `map`), `doc`, `params` (each
 ## `name`, `nim`, `vba`, `writeBack`, `default`), `result` (`{nim, vba}` or null) and
-## `vbaSignature`. `name`, `symbol`, `form` and each parameter's `name`, `nim` and `vba` are
-## required; the others may be missing.
+## `vbaSignature`. `default` is VBA literal text (`""` for none). `name`, `symbol`, `form`
+## and each parameter's `name`, `nim` and `vba` are required; the others may be missing.
 
 import std/[json, strutils]
 
@@ -22,8 +22,8 @@ type
   Param* = object
     name*, nim*: string
     kind*: ArgKind
-    writeBack*: bool   ## the stub may replace the argument's Variant
-    default*: JsonNode ## the value an omitted argument takes; nil when it is required
+    writeBack*: bool ## the stub may replace the argument's Variant
+    default*: string ## VBA literal text an omitted argument takes; "" when it is required
 
   Export* = object
     name*, symbol*, form*, doc*, vbaSignature*: string
@@ -48,7 +48,7 @@ func requiredParams*(e: Export): int =
   ## How many leading arguments a call must give: the ones before the first default.
   result = e.params.len
   for i, p in e.params:
-    if p.default != nil:
+    if p.default.len > 0:
       return i
 
 func find*(m: Manifest; name: string): int =
@@ -117,8 +117,13 @@ proc readParam(n: JsonNode; path, where: string): Param =
   let wb = n.getOrDefault("writeBack")
   result.writeBack = wb != nil and wb.kind == JBool and wb.getBool
   let d = n.getOrDefault("default")
-  if d != nil and d.kind != JNull:
-    result.default = d
+  if d == nil or d.kind == JNull:
+    result.default = ""
+  elif d.kind == JString:
+    result.default = d.getStr
+  else:
+    fail(path, where & " parameter " & result.name, "field \"default\" is not the VBA " &
+      "literal text (\"\" for none, \"2\", \"0.5\", \"True\", \"\\\"text\\\"\")")
 
 proc readResult(n: JsonNode; path, where: string; e: var Export) =
   let r = n.getOrDefault("result")

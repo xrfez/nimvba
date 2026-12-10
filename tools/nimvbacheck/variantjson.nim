@@ -8,11 +8,13 @@
 ## `Array`), or an array of equally long arrays as a 2-D one starting at (1, 1) (like
 ## `Range.Value2`), rows first.
 ##
+## A parameter's `default` is VBA literal text, not JSON: `vbaLiteral` reads it.
+##
 ## Out: Empty as `null`, numbers, text as UTF-8, Booleans, an error value as
 ## `{"error": 2015}`, 1-D arrays as JSON arrays and 2-D arrays as arrays of rows, nested
 ## Variants recursively. A Variant type with no JSON form is shown as `{"vartype": N}`.
 
-import std/[json, math, unicode]
+import std/[json, math, parseutils, strutils, unicode]
 import winim/inc/[objbase, windef, winerror]
 import ./manifest
 
@@ -156,6 +158,66 @@ proc toVariant*(j: JsonNode; v: var VARIANT; where: string) =
   ## The Variant a stub's `VARIANT *` parameter receives for `j`; `v` must be Empty. Raises
   ## `ArgumentError`, naming `where`, for a value it cannot take.
   if j.kind == JArray: arrayVariant(j, v, where) else: scalarVariant(j, v, where)
+
+func vbaNumber(text: string): bool =
+  ## `text` is a VBA number: optional sign, digits, optional fraction, optional exponent.
+  var i = 0
+  if text.len > 0 and text[0] in {'+', '-'}:
+    i = 1
+  var digit = false
+  var dot = false
+  var exp = false
+  while i < text.len:
+    let c = text[i]
+    if c in {'0'..'9'}:
+      digit = true
+    elif c == '.' and not dot and not exp:
+      dot = true
+    elif c in {'e', 'E'} and not exp and digit:
+      exp = true
+      digit = false
+      if i + 1 < text.len and text[i + 1] in {'+', '-'}:
+        inc i
+    else:
+      return false
+    inc i
+  digit
+
+func vbaLiteral*(text, where: string): JsonNode =
+  ## The JSON value of a VBA literal: a number, `True`/`False`, or a `"..."` string
+  ## (`""` inside the quotes is one quote). Raises `ArgumentError` when `text` is not one.
+  if cmpIgnoreCase(text, "True") == 0:
+    return %true
+  if cmpIgnoreCase(text, "False") == 0:
+    return %false
+  if text.len >= 2 and text[0] == '"':
+    if text[^1] != '"':
+      raise newException(ArgumentError, where & ": default " & text &
+        " is not a VBA literal (a number, True, False, or a \"quoted\" string)")
+    var s = ""
+    var i = 1
+    while i < text.len - 1:
+      if text[i] == '"':
+        if i + 1 < text.len - 1 and text[i + 1] == '"':
+          s.add '"'
+          i += 2
+        else:
+          raise newException(ArgumentError, where & ": default " & text &
+            " has a quote that is not doubled")
+      else:
+        s.add text[i]
+        inc i
+    return %s
+  if vbaNumber(text):
+    if '.' notin text and 'e' notin text and 'E' notin text:
+      var whole: BiggestInt
+      if parseBiggestInt(text, whole) == text.len:
+        return %whole
+    var frac: float
+    if parseFloat(text, frac) == text.len:
+      return %frac
+  raise newException(ArgumentError, where & ": default \"" & text &
+    "\" is not a VBA literal (a number, True, False, or a \"quoted\" string)")
 
 proc toArg*(j: JsonNode; kind: ArgKind; v: var VARIANT; where: string): VARTYPE =
   ## Fills `v` with the by-value argument of a scalar parameter and returns the type

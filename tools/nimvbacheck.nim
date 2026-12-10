@@ -30,7 +30,9 @@
 ## (see `nimvbacheck/vbamodule` for the full list).
 ##
 ## `call` converts the arguments by the manifest's parameter types (see
-## `nimvbacheck/variantjson`; a missing trailing argument takes the parameter's `default`),
+## `nimvbacheck/variantjson`). A missing trailing argument takes the parameter's `default`,
+## the VBA literal the generator writes (`""` for none, `2`, `0.5`, `True`/`False`,
+## `"text"` with doubled quotes). `""` is required and is refused before the DLL is loaded.
 ## calls the stub through `DispCallFunc` with a `VARIANT *result` and prints
 ## `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each write-back
 ## parameter) or `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count
@@ -361,8 +363,8 @@ proc prepare(f: var Frame; e: Export; args: JsonNode) =
   f.args = newSeq[VARIANT](n + 1)
   f.values = newSeq[VARIANT](n)
   for i, p in e.params:
-    let j = if i < args.len: args[i] else: p.default
     let where = e.name & " argument " & $(i + 1) & " (" & p.name & ")"
+    let j = if i < args.len: args[i] else: vbaLiteral(p.default, where)
     if p.kind == akVariant:
       toVariant(j, f.values[i], where)
       f.types[i] = VT_BYREF or VT_VARIANT
