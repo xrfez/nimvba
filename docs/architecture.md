@@ -51,7 +51,8 @@ follow Nim's convention of ignoring case and underscores in task names. Use
 compiler. The ASan task adds required Clang sanitizer flags after the caller's
 `--flags` in each test compilation. Each invocation has private
 binaries, compiler caches, and logs. Each compilation and execution gets a fresh
-temporary directory through `TMPDIR`, `TMP`, and `TEMP`. This isolates the declaration
+temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
+through which Wine finds its server). This isolates the declaration
 registry during parallel compilation and files written during each retry. The
 runner removes these temporary directories at the end of the invocation.
 With `--compile-only`, the runner builds the same selection it would normally
@@ -63,13 +64,21 @@ Timeouts are recorded when the runner terminates a process. Programs that
 return status 124 are reported with that exit code.
 The runner returns status 1 for failures and flaky tests.
 
+The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. A file marked
+`## Under Wine` is Windows-only: on Windows it is compiled and run natively; on
+Linux it is cross-compiled for x64 Windows with the Zig flags of `nim winRelease`
+(printed by `nim winFlags`) and run with Wine, headless, in a private prefix that
+each invocation creates once. Without `zig`, `wine` or `wineserver` on `PATH` the
+test is reported as skipped and the exit status does not change.
+
 The tests it discovers cover type mapping (`ttypes`), export declarations
 (`texports`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
 repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
-(`tformat`), the test runner (`ttester`) and the `nim test` and `nim asan` tasks
-(`trunnercli`). Outside that discovery, `tests/native/` checks the worksheet DLL's
-ABI from C and `tests/windows/` holds the Windows worksheet adapter checks.
+(`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
+`nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the Windows
+worksheet adapter (`tworksheet` in `tests/windows/`). Outside that discovery,
+`tests/native/` checks the worksheet DLL's ABI from C.
 
 `nim docs` builds the VBA interop API reference from the source comments.
 `nim doc src/nimvba/cell.nim` builds the standalone `Cell` reference. See the
