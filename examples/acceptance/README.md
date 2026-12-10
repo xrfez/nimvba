@@ -25,7 +25,7 @@ the rows after it read "NOT RUN".
 
 @risky-limits@
 
-A second run needs a fresh copy of the folder: the last row replaces Accept.dll.
+A second run needs a fresh copy of the folder: row z-swap-first replaces Accept.dll.
 
 If Excel will not open the workbook or shows no modules
 -------------------------------------------------------
