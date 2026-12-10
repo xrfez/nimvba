@@ -2,7 +2,7 @@
 ## skipping by-reference resolution, hides a broken borrow.
 import std/assertions
 import winim/inc/[objbase, windef]
-import nimvba/marshal
+import nimvba/[cell, marshal]
 
 template caught(body: untyped): string =
   var message = ""
@@ -70,3 +70,53 @@ block byRefArray:
     doAssert owned.parray.cLocks == 1, "locked while borrowed"
   doAssert owned.parray.cLocks == 0
   clear(owned)
+
+block readers:
+  var number = 3.5
+  var byref: VARIANT
+  byref.vt = VT_BYREF or VT_R8
+  byref.byref = addr number
+  block:
+    var view = borrow(addr byref)
+    doAssert numberAt(view, 0, 0) == 3.5, "typed Double by reference"
+  var input: VARIANT
+  input.vt = VT_EMPTY
+  block:
+    var view = borrow(addr input)
+    let msg = caught(numberAt(view, 0, 0))
+    doAssert msg == "row 1, column 1 holds Empty, expected a number", msg
+  var units = [0x03bb'u16, 0'u16, 0xD83D'u16, 0xDE00'u16]
+  input.vt = VT_BSTR
+  input.bstrVal = SysAllocStringLen(addr units[0], UINT(units.len))
+  doAssert cast[pointer](input.bstrVal) != nil, "text setup"
+  block:
+    var view = borrow(addr input)
+    doAssert textAt(view, 0, 0) == "λ\0😀"
+    let msg = caught(numberAt(view, 0, 0))
+    doAssert msg == "row 1, column 1 holds text, expected a number"
+  clear(input)
+  input.vt = VT_BOOL
+  input.boolVal = VARIANT_TRUE
+  block:
+    var view = borrow(addr input)
+    doAssert boolAt(view, 0, 0) == true
+    let msg = caught(numberAt(view, 0, 0))
+    doAssert msg == "row 1, column 1 holds a Boolean, expected a number"
+  input.vt = VT_ERROR
+  input.scode = 2042
+  block:
+    var view = borrow(addr input)
+    let cell = cellAt(view, 0, 0)
+    doAssert cell.kind == ckError and cell.errorCode == 2042
+  var money: CY
+  money.Lo = 25000
+  input.vt = VT_CY
+  input.cyVal = money
+  block:
+    var view = borrow(addr input)
+    doAssert numberAt(view, 0, 0) == 2.5
+  input.vt = VT_DATE
+  input.date = 1.5
+  block:
+    var view = borrow(addr input)
+    doAssert numberAt(view, 0, 0) == 1.5

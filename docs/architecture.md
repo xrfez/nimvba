@@ -26,7 +26,10 @@ worksheet error code. Strings retain their bytes, and errors retain their codes.
 by-reference Variant, scalar or array, accepts a scalar or a one- or
 two-dimensional SAFEARRAY, and locks that array until the view is destroyed.
 It does not copy, clear or write the caller's value. An object, an unknown tag
-or more than two dimensions raises `MarshalError`.
+or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
+`textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
+text, a Boolean and an error name the cell and fail. Dates and currency are
+numbers.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
