@@ -4,12 +4,15 @@
 ## Saw fail first: with the name-matching macro, uint32 compiled and the alias was refused.
 ## Removing the refusal in the macro (src/nimvba/exports.nim) makes every refused fixture
 ## compile; matching the written type name instead of the resolved one refuses `aliases.nim`.
-## Removing the -d:danger or the --panics:on check lets `danger.nim` or `panics.nim` compile;
-## removing the duplicate-name check lets `duplicate.nim` compile.
-## Saw fail first: without the checks-off refusal, `checksOff.nim`, `overflowOff.nim`,
-## `boundOff.nim`, `rangeOff.nim` and `releaseChecks.nim` compiled under those switches.
+## Removing the duplicate-name check lets `duplicate.nim` compile.
 ## Saw fail first: before the macro emitted its `when` beside the stub, `objOff.nim`
-## compiled: only the global overflow, bound and range switches were seen.
+## compiled: only the global overflow, bound and range switches were seen. Not emitting
+## the `when` lets `danger.nim` compile; emitting it outside a DLL refuses `dangerExe.nim`;
+## taking one name out of the six lets that check's fixture compile (`boundOff.nim`,
+## `rangeOff.nim`, `objOff.nim`, `fieldOff.nim`, `assertionsOff.nim`), and without
+## `overflowChecks` the message of `danger.nim` names another check. Dropping the
+## `nimPanics` test lets `panics.nim` and `nimPanics.nim` compile, dropping the quirky
+## test lets `quirky.nim` compile.
 ## A seq or Cell result omitted "not supported yet". `typedesc` and `static[int]` were
 ## refused as a generic proc, without the supported list.
 
@@ -48,6 +51,12 @@ proc checkOff(name, check, flags: string; line = 3; source = okProc; top = ""): 
   ## A DLL fixture whose exported proc `ok` is compiled with `check` off.
   Case(name: name, source: source, top: top, line: line, flags: "--app:lib " & flags,
     needle: "{.vbaExport.} ok: " & check & " is off at this proc")
+
+proc endsProcess(name, flag: string): Case =
+  ## A DLL fixture built with a switch that keeps a Defect from reaching the stub.
+  Case(name: name, source: okProc, line: 3, flags: "--app:lib " & flag,
+    needle: "{.vbaExport.} ok: --panics:on, -d:nimPanics or --exceptions:quirky makes a " &
+      "Defect end the process (Excel)")
 
 proc nimCheck(nim, cache, path: string; flags = ""): (string, int) =
   execCmdEx(nim & " check --hints:off --warnings:off " & flags & " --nimcache:" &
@@ -125,27 +134,17 @@ proc main() =
       source: "proc addInts(a: int32) {.vbaExport.} = discard\n" &
         "proc AddInts(a: int64) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case)"),
-    Case(name: "danger", line: 3, flags: "--app:lib -d:danger",
-      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-      needle: "{.vbaExport.} ok: -d:danger turns off the overflow and index checks"),
-    Case(name: "panics", line: 3, flags: "--app:lib --panics:on",
-      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-      needle: "{.vbaExport.} ok: --panics:on makes a Defect end the process (Excel)"),
-    Case(name: "checksOff", line: 3, flags: "--app:lib --checks:off",
-      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-      needle: "{.vbaExport.} ok: --overflowChecks:off, --boundChecks:off, --rangeChecks:off"),
-    Case(name: "overflowOff", line: 3, flags: "--app:lib --overflowChecks:off",
-      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-      needle: "{.vbaExport.} ok: --overflowChecks:off turns off the checks"),
-    Case(name: "boundOff", line: 3, flags: "--app:lib --boundChecks:off",
-      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-      needle: "{.vbaExport.} ok: --boundChecks:off turns off the checks"),
-    Case(name: "rangeOff", line: 3, flags: "--app:lib --rangeChecks:off",
-      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-      needle: "{.vbaExport.} ok: --rangeChecks:off turns off the checks"),
-    Case(name: "releaseChecks", line: 3, flags: "--app:lib -d:release --checks:off",
-      source: "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-      needle: "{.vbaExport.} ok: --overflowChecks:off, --boundChecks:off, --rangeChecks:off"),
+    # A Defect that could not reach the stub: one message for the three switches.
+    endsProcess("panics", "--panics:on"),
+    endsProcess("nimPanics", "-d:nimPanics"),
+    endsProcess("quirky", "--exceptions:quirky"),
+    # One of the six checks off at the exported proc: the message names the first found.
+    checkOff("danger", "overflowChecks", "-d:danger"),
+    checkOff("checksOff", "overflowChecks", "--checks:off"),
+    checkOff("releaseChecks", "overflowChecks", "-d:release --checks:off"),
+    checkOff("overflowOff", "overflowChecks", "--overflowChecks:off"),
+    checkOff("boundOff", "boundChecks", "--boundChecks:off"),
+    checkOff("rangeOff", "rangeChecks", "--rangeChecks:off"),
     checkOff("objOff", "objChecks", "--objChecks:off"),
     checkOff("fieldOff", "fieldChecks", "--fieldChecks:off"),
     checkOff("assertionsOff", "assertions", "--assertions:off"),
@@ -165,8 +164,7 @@ proc main() =
     expectRefused(nim, cache, dir, c)
 
   # Outside a DLL there is no stub whose catch the switches would take away.
-  expectAccepted(nim, cache, dir, "dangerExe", "proc ok(a: int32): int32 {.vbaExport.} = a\n",
-    "-d:danger")
+  expectAccepted(nim, cache, dir, "dangerExe", okProc, "-d:danger")
   # -d:release and a debug build keep the six checks. What is off only inside the proc's
   # body, or was popped before the proc, is not off at the proc.
   expectAccepted(nim, cache, dir, "releaseLib", okProc, "--app:lib -d:release")
