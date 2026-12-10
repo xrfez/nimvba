@@ -46,6 +46,9 @@
 ## for its child. Saw fail first: a loop's fourth `nim test tcheck` raised `Internal error`
 ## from `execCmdEx` on `call badUtf8`. With `validateUtf8` in `utf16`, `call echoCell` on
 ## the lone low surrogate `["\udc00"]` exits 0 with `"�"`; the strict walk refuses it, exit 1.
+## Comparing the result slot's name refuses `nvl_result`; skipping its `ByRef` or type check
+## accepts `ByVal x As Variant` or `ByRef x As Long` there; skipping every name accepts a
+## renamed parameter.
 import std/[assertions, json, os, osproc, strutils, widestrs]
 import ../../tools/nimvbacheck/retry
 import checkhelp
