@@ -24,6 +24,7 @@ type
     ekSpecial        ## row 3, column 2 is `#NUM!`
     ekPrefix         ## one text cell starting with `text`; the detail is that text
     ekFirstCall      ## the value or error of the swap's first call; never a FAIL
+    ekSeconds        ## the marked seconds of `TimedCalls` calls; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
     bfPlain       ## `bigValue(r, c)`
@@ -55,6 +56,7 @@ type
 const
   BigRows* = 200_000              ## Rows of the large table the timing rows use.
   BigColumns* = 96                ## Columns of the large table the timing rows use.
+  TimedCalls = 100_000            ## Calls the timing rows of one function make.
   valueErrorCode = 0x800A07DF'i32 # #VALUE!
   numErrorCode = 0x800A07F4'i32   # #NUM!
 
@@ -75,6 +77,12 @@ func vbaError(number: int; source, text: string): Expect =
 
 func excelError(number: int): Expect =
   Expect(kind: ekExcelError, number: number)
+
+func timedCalls(id, function: string): Row =
+  ## A row that times `TimedCalls` VBA calls of `function`, which takes two Long arguments.
+  Row(id: id, vba: @["mark = Timer", "For k = 1 To " & $TimedCalls,
+    "v = " & function & "(k, 1)", "Next", "mark = Timer - mark", "got = v"],
+    expect: Expect(kind: ekSeconds))
 
 func digestOf(form: BigForm; limit = 0.0): Expect =
   Expect(kind: ekDigest, form: form, timed: true, limit: limit)
@@ -213,6 +221,10 @@ const
       "Stale.bas does not match Stale.dll (ping changed or is missing). " &
       "Import the Stale.bas built with this DLL.")),
     Row(id: "i-still", vba: @["got = MyLib.addInts(1, 2)"], expect: values(@[n(3)])),
+    # After every judged safe row, so they cannot disturb one, and before the first risky
+    # row, whose save writes their results to disk.
+    timedCalls("j-time-vba", "Accept.addLongs"),
+    timedCalls("j-time-formula", "MyLib.addInts"),
     Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
       "MyLib_Put work.Range(\"W1\"), Accept.specials()",
       "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -487,6 +499,12 @@ func firstCallVerdict(got: seq[seq[Cell]]): Verdict =
         cellText(got[0][2])
   Verdict(status: "fact", detail: "first call: " & outcome)
 
+func secondsVerdict(got: seq[seq[Cell]]; markSeconds: float64): Verdict =
+  let caught = errorText(got)
+  Verdict(status: "fact", detail:
+    if caught.len > 0: caught
+    else: formatFloat(seconds(markSeconds), ffDecimal, 3) & " s for " & $TimedCalls & " calls")
+
 func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
   let want = "text starting with \"" & prefix & "\""
   if got.len == 1 and got[0].len == 1 and got[0][0].kind == ckString and
@@ -546,6 +564,8 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
     result = prefixVerdict(got, e.text)
   of ekFirstCall:
     result = firstCallVerdict(got)
+  of ekSeconds:
+    result = secondsVerdict(got, markSeconds)
   if e.timed:
     let s = seconds(markSeconds)
     if e.limit > 0 and s > e.limit and result.status == "ok":

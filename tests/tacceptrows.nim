@@ -74,6 +74,7 @@ let
     "value; declare the variable As Variant"
   specialCells = @[@[err(numCode), err(numCode), err(numCode)],
     @[err(numCode), err(numCode), err(numCode)]]
+  failed = @[@[t"ERROR 13 VBAProject: Type mismatch"]]
   raised = @[@[n(453), t"VBAProject", t"Can't find DLL entry point", e()]]
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
@@ -160,6 +161,10 @@ let
       bad: @[@[t"ERROR 20003 Stale: ping: 1"]], says: "got \"ERROR 20003 Stale: ping: 1\""),
     Plant(id: "i-still", good: @[@[n(3)]], bad: @[@[t(missing.replace("Gone", "MyLib"))]],
       says: "ERROR 20001 MyLib: MyLib.dll was not found"),
+    Plant(id: "j-time-vba", fact: true, good: @[@[n(100001)]], bad: failed, mark: 2.5,
+      says: "ERROR 13 VBAProject: Type mismatch"),
+    Plant(id: "j-time-formula", fact: true, good: @[@[n(100001)]], bad: failed,
+      says: "ERROR 13 VBAProject: Type mismatch"),
     Plant(id: "z-special", good: specialCells,
       bad: specialCells.changed(1, 1, n(0)), says: "row 1, column 1: got 0, want #NUM!"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
@@ -222,6 +227,24 @@ block details:
     @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
   doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
     "ok, nimvba 0.2.0"
+
+block timing_rows:
+  # Each times 100,000 calls and reports the seconds with three decimals, never failing the
+  # run, also across midnight. With `ekSeconds` judged `ok` (rows.nim), this block fails.
+  for (id, call) in {"j-time-vba": "v = Accept.addLongs(k, 1)",
+      "j-time-formula": "v = MyLib.addInts(k, 1)"}:
+    let v = verdict(id, @[@[n(100001)]], folder, 9, 1.2345678)
+    doAssert v.status == "fact" and v.detail == "1.235 s for 100000 calls", v.status & " " &
+      v.detail
+    doAssert verdict(id, @[@[n(100001)]], folder, 9, -86_398).detail ==
+      "2.000 s for 100000 calls"
+    for row in kitRows:
+      if row.id == id:
+        doAssert row.vba == @["mark = Timer", "For k = 1 To 100000", call, "Next",
+          "mark = Timer - mark", "got = v"], row.vba.join("; ")
+  # The VBA-only function and the formula one differ only in the pragma.
+  let accept = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/accept.nim")
+  doAssert "proc addLongs*(a, b: int32): int32 {.vbaExport.} =" in accept
 
 block used_folder:
   # A second run in a folder used before loads the `next` build (the unload
@@ -346,7 +369,7 @@ block order_and_budgets:
   doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
     "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 47 and kitRows[37].id == "z-special" and kitRows[38].id == "z-make"
+  doAssert kitRows.len == 49 and kitRows[39].id == "z-special" and kitRows[40].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -360,7 +383,7 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[37]
+  let row = kitRows[39]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -399,8 +422,8 @@ const
   libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
   builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
-    "FileCopy", "To", "Err"]
-  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark"]
+    "FileCopy", "To", "Err", "For", "Next"]
+  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark", "k"]
   forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
 
 func stripStrings(line: string): string =
@@ -433,6 +456,8 @@ func formOf(line: string): string =
   if s == "Accept_Unload": return "unload"
   if s.startsWith("FileCopy "): return "filecopy"
   if s.startsWith("ReDim "): return "redim"
+  if s.startsWith("For ") and " = " in s and " To " in s: return "for"
+  if s == "Next": return "next"
   if s.startsWith("MyLib_Put "): return "put"
   if s == "bigBook.Close False": return "close"
   if s.startsWith("Set ") and " = " in s: return "set"

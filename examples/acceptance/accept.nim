@@ -69,6 +69,11 @@ proc rc*(x: float64): float64 {.vbaFormula.} =
   ## `x + 3`: a worksheet function named like a reference.
   x + 3
 
+proc addLongs*(a, b: int32): int32 {.vbaExport.} =
+  ## Adds two whole numbers: `MyLib`'s `addInts` as a VBA-only function, which the kit
+  ## times against it.
+  a + b
+
 const
   fromAddress = 0x4'u32       # GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
   unchangedRefCount = 0x2'u32 # GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
