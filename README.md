@@ -72,10 +72,88 @@ folder's `nim.cfg`. After either, `import nimvba` works with no extra build opti
 
 ## Quick Start
 
-[`examples/mylib/`](examples/mylib/) is a complete library with the VBA that calls it. These
-steps build it and run it.
+From an empty folder to a function called in Excel, after [Install](#install).
 
-### 1 — The DLL source
+### 1 — Your Nim file
+
+Save this as `mytool.nim`:
+
+```nim
+import std/[math, strutils]
+import nimvba
+
+proc hypotenuse*(a, b: float64): float64 {.vbaFormula.} =
+  ## The long side of a right triangle.
+  sqrt(a * a + b * b)
+
+proc wordCount*(text: string): int32 {.vbaExport.} =
+  ## The number of words, for VBA code.
+  int32(text.splitWhitespace.len)
+```
+
+`{.vbaFormula.}` marks a function for VBA and worksheet cells, `{.vbaExport.}` one for VBA
+only.
+
+### 2 — Build the DLL
+
+On Windows:
+
+```bat
+nim c --app:lib -d:release -o:MyTool.dll mytool.nim
+```
+
+On Linux the same DLL is cross-built with Zig. Nim takes a C compiler as one program name and
+Zig's is the two words `zig cc`, so write a two-line script once:
+
+```sh
+printf '#!/bin/sh\nexec zig cc "$@"\n' > zigcc
+chmod +x zigcc
+```
+
+Then build:
+
+```sh
+nim c --app:lib -d:release --os:windows --cpu:amd64 \
+  --cc:clang --clang.exe:"$PWD/zigcc" --clang.linkerexe:"$PWD/zigcc" \
+  --passC:"-target x86_64-windows-gnu" --passL:"-target x86_64-windows-gnu" \
+  -o:MyTool.dll mytool.nim
+```
+
+Either build leaves `MyTool.dll`, the VBA module `MyTool.bas` and the manifest `MyTool.json`
+in the folder (a build with Zig also leaves files that Excel does not need). The name after
+`-o:` names the DLL and the VBA module.
+
+### 3 — Import into Excel
+
+1. Save the workbook as `.xlsm` and put `MyTool.dll` in the same folder.
+2. Open the VBA IDE (`Alt-F11`), `File → Import File…` and select `MyTool.bas`.
+3. Type `?MyTool_SelfCheck` in the Immediate window (`Ctrl-G`). `ok, nimvba <version>` means
+   the DLL was loaded and test values arrived in it unchanged.
+
+### 4 — Call it
+
+From VBA, add a module (`Insert → Module`) with this and run `Demo` (`Alt-F8`):
+
+```vba
+Sub Demo()
+    Debug.Print hypotenuse(3, 4)
+    Debug.Print wordCount("from nim to excel")
+End Sub
+```
+
+The Immediate window shows `5` and `4`.
+
+From a cell, type `=hypotenuse(A1,B1)`. `wordCount` is marked `{.vbaExport.}`, so
+`=wordCount(A1)` shows `#VALUE!`.
+
+---
+
+## The example, from a clone
+
+[`examples/mylib/`](examples/mylib/) is a larger library, with the VBA that calls it, in this
+repository. These steps build it and run it.
+
+### The DLL source
 
 [`examples/mylib/mylib.nim`](examples/mylib/mylib.nim) holds ordinary Nim procs, each marked
 `{.vbaFormula.}`, `{.vbaExport.}` or `{.vbaMap.}`. Two of them:
@@ -93,7 +171,7 @@ proc greet*(name: string): string {.vbaExport.} =
   "hello, " & name
 ```
 
-### 2 — Compile
+### Compile
 
 From the repository root. In a fresh clone, run `nim depsSync` once first (it needs Git and fetches winim into `deps/`).
 The `nim c` line is for building on Windows:
@@ -112,7 +190,7 @@ nim winRelease
 Either command writes a Windows DLL to `bin/MyLib.dll`, and `bin/MyLib.bas` and
 `bin/MyLib.json` beside it (see [The generated files](#the-generated-files)).
 
-### 3 — Import into Excel
+### Import the example
 
 1. Open the VBA IDE (`Alt-F11`).
 2. `File → Import File…` → select `bin/MyLib.bas` and `examples/mylib/MyLib_Usage.bas`. To
@@ -120,12 +198,11 @@ Either command writes a Windows DLL to `bin/MyLib.dll`, and `bin/MyLib.bas` and
 3. Copy `bin/MyLib.dll` into the **same folder** as your workbook.
 4. Save the workbook, then type `?MyLib_SelfCheck` in the Immediate window (`Ctrl-G`).
 
-`ok, nimvba <version>` means the module found and loaded the DLL, and fixed values of each
-kind arrived in it unchanged. Otherwise the answer is one line naming the first value that
+`ok, nimvba <version>` is the good answer, as above. Otherwise the answer is one line naming the first value that
 differs, for example `element 2: expected LongLong 5000000000, arrived Double 5000000000.0`.
 A VBA error instead means that the DLL could not be loaded or called.
 
-### 4 — Call from VBA
+### Run the demo
 
 Run `Demo` (`Alt-F8`) on an empty sheet. It works on the active sheet and overwrites
 `A1:D10`, `F1:I10` and `K1:L2`; it writes its own sample numbers first.
@@ -163,8 +240,7 @@ hello, Jörg
 Error 20003: greet: name is empty
 ```
 
-No start-up call is needed. A `{.vbaFormula.}` function can also be used in a cell:
-`=addInts(A1,B1)`. `greet` is marked `{.vbaExport.}`, so only VBA may call it.
+No start-up call is needed. In a cell, `=addInts(A1,B1)` works; `greet` is for VBA only.
 
 ---
 
