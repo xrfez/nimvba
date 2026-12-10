@@ -549,9 +549,10 @@ Windows x64 DLL.
 `nim acceptanceKit` builds the Excel acceptance kit with the same flags: the DLLs, one
 workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `README.txt` and
 `KIT.txt` (the commit and each file's SHA-256), in `dist/NimAccept/` and
-`dist/NimAccept-Excel.zip`; `nim acceptanceKit <folder>` writes them into that folder
-instead. It then reopens the zip and the workbook and fails on any file that differs from
-the build.
+`dist/NimAccept-Excel.zip`; `NIMVBA_KIT_OUT=<folder> nim acceptanceKit` writes them into that
+folder instead (an absolute path, or one relative to the project folder). The folder is not a
+command argument: nim would read it as the project and never run the task. It then reopens the
+zip and the workbook and fails on any file that differs from the build.
 
 `nim acceptanceRead <workbook>` prints the first sheet of a workbook saved after
 `RunAcceptance`, whatever that sheet is named, as a table (Row, Result, Detail; numbers

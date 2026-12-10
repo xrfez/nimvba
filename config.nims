@@ -96,12 +96,16 @@ proc buildKitDll(dir, name, source: string; flags = "") =
     quoteShell(dir / "cache" / name) & " -o:" & quoteShell(dir / name & ".dll") & " " &
     quoteShell(thisDir() / source)
 
-task acceptanceKit, "Build the Excel acceptance kit and its zip into dist/ (or the folder given) and check both":
+task acceptanceKit, "Build the Excel acceptance kit into dist/ (or NIMVBA_KIT_OUT) and check it":
+  # No folder argument: nim reads a trailing path as the project and never runs this task.
   let args = taskArgs("acceptanceKit")
-  if args.len > 1 or (args.len == 1 and args[0].startsWith("-")):
-    quit "nim acceptanceKit: give at most one output folder, not " & args.join(" "), 2
-  let dir = if args.len == 0: thisDir() / "dist" else: args[0]
-  let output = if isAbsolute(dir): dir else: getCurrentDir() / dir
+  if args.len > 0:
+    quit "nim acceptanceKit: give no argument; set NIMVBA_KIT_OUT to the output folder, not " &
+      args.join(" "), 2
+  let kitOut = getEnv("NIMVBA_KIT_OUT", "dist")
+  if kitOut.len == 0:
+    quit "nim acceptanceKit: NIMVBA_KIT_OUT is empty", 2
+  let output = if isAbsolute(kitOut): kitOut else: thisDir() / kitOut
   let build = output / "build"
   let temp = build / "tmp"
   mkDir(temp)
