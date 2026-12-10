@@ -11,6 +11,8 @@
 ##   a + b
 ## ```
 ##
+## In a fresh clone, run ``nim depsSync`` once first (it needs Git and fetches winim into
+## ``deps/``).
 ## The ``nim c`` line is for building on Windows, from the repository root, as a Windows x64
 ## DLL for 64-bit Excel. On Linux or macOS the same DLL is cross-built with ``nim winRelease``
 ## (Zig and Bash). Either way the build writes ``bin/MyLib.dll``, ``bin/MyLib.bas`` and

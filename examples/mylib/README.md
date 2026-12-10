@@ -5,7 +5,8 @@ Six Nim procs ([mylib.nim](mylib.nim)) called from Excel: the whole file of a li
 
 ## Build
 
-From the repository root, on Windows:
+From the repository root. In a fresh clone, run `nim depsSync` once first (it needs Git and fetches winim into `deps/`).
+On Windows:
 
 ```
 nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
@@ -68,7 +69,7 @@ Error 20003: greet: name is empty
 
 | Line in `Demo` | What it shows |
 |---|---|
-| `...Value2 = Evaluate("ROW(1:10)+COLUMN(A:D)")` | the sample numbers, which `normalizeRows` later turns into values |
+| `...Value2 = Evaluate("ROW(1:10)+COLUMN(A:D)")` | the sample numbers: row plus column, 2 in `A1` to 14 in `D10` |
 | `addInts(3, 4)` | numbers in, a number out: prints `7` |
 | `scaleBy(..., 3)` | a table in, a table out |
 | `MyLib_Put ..., summarize(...)` | a result with its own shape: a 2 x 2 table, the count of numbers and of rows |

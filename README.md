@@ -63,7 +63,8 @@ proc greet*(name: string): string {.vbaExport.} =
 
 ### 2 — Compile
 
-From the repository root. The `nim c` line is for building on Windows:
+From the repository root. In a fresh clone, run `nim depsSync` once first (it needs Git and fetches winim into `deps/`).
+The `nim c` line is for building on Windows:
 
 ```bat
 nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
