@@ -15,7 +15,7 @@
 ## (`the_example_builds_a_module_and_a_manifest`).
 
 import std/[assertions, json, os, osproc, strutils]
-import nimvba/[registry, types]
+import nimvba/[cell, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
 
@@ -684,9 +684,9 @@ block web_address_is_looked_up_in_the_onedrive_folders:
       "was found in two OneDrive folders"]:
     doAssert needle in text, needle
 
-block put_and_unload_stay_self_check_goes:
-  ## Saw fail first: a `_SelfCheck` procedure without its 32-bit stub fails with
-  ## `public names differ: 13 stubs, 14 procedures`.
+block put_and_unload_stay_the_vba_comparing_goes:
+  ## Saw fail first: no `<module>_selfcheck` in `vbanames.problem` fails on
+  ## `MyLib_SelfCheck is refused`.
   ## Declaring and assigning `nvl_file` again fails with `nvl_file`; reserving `chr` again
   ## fails on `Chr`.
   let text = renderBas("MyLib", goldenExports())
@@ -696,12 +696,43 @@ block put_and_unload_stay_self_check_goes:
       "Public Sub MyLib_Unload()", "If FreeLibrary(nvl_dll) = 0 Then Exit For",
       "    ready = False\r\n    For nvl_i = 1 To 1000"]:
     doAssert needle in text, needle
-  for gone in ["Public Sub MyLib_SelfCheck()", "SameTable", "EchoProblem",
-      "nimvba_about", "nimvba_echo", "nvs_about", "nvs_echo", "MsgBox", "nvl_file"]:
+  for gone in ["SameTable", "EchoProblem", "nimvba_about", "nimvba_echo", "nvs_about",
+      "nvs_echo", "MsgBox", "nvl_file"]:
     doAssert gone notin text, gone
-  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "MyLib_SelfCheck",
-      "Chr"]:
+  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "Chr"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
+  doAssert "the module generates" in
+    exportNameProblem(anExport("mylib_selfcheck", @[]), "MyLib"), "MyLib_SelfCheck is refused"
+
+block self_check_renders_the_one_list:
+  ## Saw fail first: with the first value written as a literal in `selfCheckLines`, this
+  ## fails on `the changed value is not rendered`.
+  const function = [
+    "' Passes fixed values to the DLL: ok and a version, or the first value that differs.",
+    "Public Function MyLib_SelfCheck() As String",
+    "    Dim nvl_table(1 To 2, 1 To 2) As Variant",
+    "    Dim nvl_nested As Variant, nvl_probe As Variant, nvl_r As Variant",
+    "    If Not ready Then Bind",
+    "    nvl_table(1, 1) = 1.5",
+    "    nvl_table(1, 2) = \"a\"",
+    "    nvl_table(2, 1) = False",
+    "    nvl_table(2, 2) = CLng(7)",
+    "    nvl_nested = nvl_table",
+    "    nvl_probe = Array(CLng(123456), CLngLng(5000000000#), 2.5, True, _",
+    "        \"J\" & ChrW(246) & \"rg \"\"quoted\"\"\", \"\", Empty, CVErr(2042), nvl_nested)",
+    "    If nvs_selfcheck(nvl_probe, nvl_r) <> 0 Then Fail \"MyLib_SelfCheck\", nvl_r",
+    "    MyLib_SelfCheck = nvl_r",
+    "End Function"]
+  let text = renderBas("MyLib", goldenExports())
+  doAssert function.join("\r\n") in text
+  doAssert "Alias \"nimvba_selfcheck\"" in text
+  var changed = SelfCheckProbe
+  changed.values[0].value = numberCell(654321)
+  changed.table[1][1].value = numberCell(8)
+  let other = selfCheckLines("MyLib", changed).join("\r\n")
+  doAssert "Array(CLng(654321), " in other and "nvl_table(2, 2) = CLng(8)" in other,
+    "the changed value is not rendered"
+  doAssert "123456" notin other
 
 block golden_manifest:
   checkGolden("MyLib.json", renderManifest("MyLib", goldenExports()))

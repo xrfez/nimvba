@@ -33,6 +33,14 @@ task winRelease, "Cross-compile the mylib example as a Windows x64 DLL with Zig"
   for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
   selfExec cmd & " --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim"
 
+task winCheck, "Cross-compile the DLL checker as bin/nimvbacheck.exe with Zig":
+  let temp = getTempDir()
+  putEnv("TEMP", temp)
+  putEnv("TMP", temp)
+  var cmd = "c"
+  for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
+  selfExec cmd & " -d:release -o:bin/nimvbacheck.exe tools/nimvbacheck.nim"
+
 task winFlags, "Print the Windows x64 cross-compile flags, one per line":
   for flag in winX64Flags(): echo flag
 

@@ -51,12 +51,17 @@ calls them.
   VARIANT writes of scalar results and messages; text goes through marshal.nim's
   `decodeUtf16` and `toBstr`, the library's one UTF-16/UTF-8 conversion (strict, the same
   on every platform; `toBstr` is lenient only for a failure message).
-- `src/nimvba/builtins.nim`: the two exports every DLL carries for its self-check, with
+- `src/nimvba/selfcheck.nim`: the fixed values of the self-check, each with its VBA type,
+  listed only here.
+- `src/nimvba/builtins.nim`: the three exports every DLL carries for its self-check, with
   fixed names and the one stub shape: `nimvba_about(result)` gives `built <date> <time>,
   nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` an
   exact copy of `value` in its shape (marshal.nim's `mapCells` with a proc returning its
-  cell). They are compiled with this module, so once per DLL however many modules export,
-  and are not in the export list, the manifest or the VBA module.
+  cell), and `nimvba_selfcheck(probe, result)` compares each element of the array `probe`
+  with selfcheck.nim's list, type and value, reading it with marshal.nim's `read`, and gives
+  `ok, nimvba <version>` or one line naming the first difference. They are compiled with
+  this module, so once per DLL however many modules export, and are not in the export list
+  or the manifest.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
   name, resolved type, shape, write-back and default, and the result's type and shape),
@@ -64,8 +69,9 @@ calls them.
   compiler holds it for the whole compilation, so exports of every module are in it, and
   nothing is written to disk while it fills.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
-  DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export and
-  their private helpers, ASCII with CRLF line ends. Generated locals use the `nvl_` prefix,
+  DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export,
+  `<Name>_SelfCheck` (its array rendered from selfcheck.nim's list by `selfCheckLines`),
+  `<Name>_Put`, `<Name>_Unload` and their private helpers, ASCII with CRLF line ends. Generated locals use the `nvl_` prefix,
   which an export or a parameter cannot start with, so a local cannot hide a Declare or
   another name in the module. Declares, helpers and the real procedures are under
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise
@@ -158,6 +164,57 @@ changing nothing) followed by `commit` (free the old value, move the new one in)
 A stub with several write-back parameters prepares each before the first commit,
 so a refusal of any leaves every caller variable as it was (D42). When the same VBA
 variable is passed for two write-back parameters, the last one written wins.
+
+## The checker
+`tools/nimvbacheck.nim` checks a built DLL without Excel; it is a 64-bit Windows program and
+uses only winim's raw `inc` API. `tools/nimvbacheck/pe.nim` reads the PE headers (MZ, PE
+signature, machine 0x8664, PE32+ magic, IMAGE_FILE_DLL) before any load;
+`tools/nimvbacheck/manifest.nim` reads `<Name>.json` and maps each parameter's VBA type to
+the kind of argument the stub takes. The DLL is loaded with `LoadLibraryExW` and each
+manifest symbol looked up with `GetProcAddress`. `call` reaches a stub from its address
+alone: `tools/nimvbacheck/variantjson.nim` turns the JSON arguments into VARIANTs (an omitted
+argument is the parameter's VBA literal `default`; integers stored sign-extended in the 8
+bytes `DispCallFunc` copies, `bool` as an `int32`
+0 or -1, text as a BSTR, a `Variant` parameter as `VT_BYREF | VT_VARIANT` to a Variant the
+tool owns), `DispCallFunc` calls the stub with `CC_STDCALL` and a `VT_I4` status, and the
+result Variant is read back to JSON in place (`SafeArrayPtrOfIndex`, no copies) and its
+Variant type compared with the manifest's `result`. Every Variant the tool made, and
+whatever the stub left in them, is cleared before it exits. Every command runs in a child
+process (`tools/nimvbacheck/child.nim`): the tool starts itself again as `--child
+<handle>` with its own command line, suspended, assigns it to a job with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, then resumes it. A start that fails with error
+1359 is tried at most three times in all, with 400 ms between tries
+(`tools/nimvbacheck/retry.nim`),
+because Wine's CreateProcessW returns that while the previous tool process's job is
+still being torn down; no other error is retried. The parent's death, by any
+means, closes that job and ends the child, which frees the temporary files. The child
+writes its JSON object to that inherited delete-on-close temporary file while its
+standard output and error go to a second one. The parent never loads the DLL; it prints
+the child's object (with what the child printed as `output`), or one
+`{"status":"crash",...}` object when the child ended
+without one or ran past `--timeout` (then `TerminateProcess`). The tool's only handler
+is `onUnhandledException`, in the parent and in the child, for its own defects (one JSON
+object, exit 2); it is not a catcher for the DLL. Whatever ends the child, the parent
+still reports. The job
+also holds every process the DLL starts (Wine starts its debugger after an unhandled
+exception, whatever the error mode): each one started during a command ends when the tool
+exits, and so cannot keep the temporary files or the tool's output open.
+`SetErrorMode(SEM_NOGPFAULTERRORBOX)` is inherited so Windows shows no dialog. `call` takes
+`@<file>` (a JSON array) when the command line would mangle non-ASCII or is too short.
+The file and the command-line text are refused, before any call, when a byte is not valid
+UTF-8 (RFC 3629); the message names that byte's offset. Loading the DLL runs its start
+code: check only a DLL you trust.
+`tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
+(` _` continuations joined, comments dropped), tokens (a string literal is one token), the
+`Declare` statements (each parameter and the return type), `Attribute VB_Name` and the
+file rules (ASCII, CRLF, lines of at most 1,023 characters), the public procedures with
+their argument counts and parameter names, and the calls a hand-written module makes to
+them (`--usage`, including `name:=` and a call in `Dim`/`ReDim` bounds; what that scan
+cannot see is listed in the module's doc comment). `--bas` compares each
+this-DLL `Declare` with the stub shape derived from the manifest (text as `ByVal
+LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then `ByRef result As Variant`
+and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
+DLL) and each `Public` wrapper with `vbaSignature` and `result`.
 
 ## Build and test
 
