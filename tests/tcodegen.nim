@@ -683,6 +683,8 @@ block web_address_is_looked_up_in_the_onedrive_folders:
 block put_and_unload_stay_self_check_goes:
   ## Saw fail first: a `_SelfCheck` procedure without its 32-bit stub fails with
   ## `public names differ: 13 stubs, 14 procedures`.
+  ## Declaring and assigning `nvl_file` again fails with `nvl_file`; reserving `chr` again
+  ## fails on `Chr`.
   let text = renderBas("MyLib", goldenExports())
   for needle in [
       "Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)",
@@ -691,9 +693,10 @@ block put_and_unload_stay_self_check_goes:
       "    ready = False\r\n    For nvl_i = 1 To 1000"]:
     doAssert needle in text, needle
   for gone in ["Public Sub MyLib_SelfCheck()", "SameTable", "EchoProblem",
-      "nimvba_about", "nimvba_echo", "nvs_about", "nvs_echo", "MsgBox"]:
+      "nimvba_about", "nimvba_echo", "nvs_about", "nvs_echo", "MsgBox", "nvl_file"]:
     doAssert gone notin text, gone
-  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "MyLib_SelfCheck"]:
+  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "MyLib_SelfCheck",
+      "Chr"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
 
 block golden_manifest:

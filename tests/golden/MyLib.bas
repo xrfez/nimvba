@@ -37,7 +37,6 @@ Private Declare PtrSafe Function nv_longNames Lib "MyLib.dll" Alias "longNames_0
     ByVal theThirdParameterWithAVeryLongName As Double, _
     ByVal theFourthParameterWithAVeryLongName As Double, ByRef nvl_result As Variant) As Long
 Private ready As Boolean
-Private nvl_file As String
 ' Adds two whole numbers.
 Public Function addInts(ByVal a As Long, ByVal b As Long) As Long
     Dim nvl_r As Variant
@@ -167,7 +166,6 @@ Private Sub Bind()
         nvl_path = nvl_path & "\MyLib.dll"
         If Not (nvl_path Like "[A-Za-z]:\*" Or nvl_path Like "\\*") Then Err.Raise 20001, "MyLib", LocationText(nvl_path)
     End If
-    nvl_file = nvl_path
     If Len(nvl_path) >= 260 Then Err.Raise 20001, "MyLib", TooLongText(nvl_path)
     If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, "MyLib", MissingText(nvl_path)
     ' the file a bare Lib name is already bound to, if anything

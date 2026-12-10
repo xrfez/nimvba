@@ -260,7 +260,6 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "        If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") Then " &
       "Err.Raise 20001, " & m & ", LocationText(nvl_path)",
     "    End If",
-    "    nvl_file = nvl_path",
     "    If Len(nvl_path) >= 260 Then Err.Raise 20001, " & m & ", TooLongText(nvl_path)",
     "    If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, " & m &
     ", MissingText(nvl_path)",
@@ -548,8 +547,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   for e in exports:
     lines.add declareLines(e, dll)
   lines.add [
-    "Private ready As Boolean",
-    "Private nvl_file As String"]
+    "Private ready As Boolean"]
   for e in exports:
     lines.add wrapperLines(e, passResult)
   lines.add bindLines(name, exports)

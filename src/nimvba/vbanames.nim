@@ -39,7 +39,7 @@ const
 
   # The rest of the module's own procedures and the VBA and Excel names they use: an
   # export of the same name would hide them from the module.
-  ModuleNames = ["chr", "chrw", "cstr", "environ", "freelibrary", "getfileattributesw",
+  ModuleNames = ["chrw", "environ", "freelibrary", "getfileattributesw",
     "getmodulefilenamew", "getmodulehandlew", "getprocaddress", "instr", "instrrev",
     "isarray", "islist", "lcase", "left", "loadlibraryw", "loadtext", "locationtext",
     "missingtext", "onedrivedll", "othercopytext", "range", "right", "split", "staletext",
