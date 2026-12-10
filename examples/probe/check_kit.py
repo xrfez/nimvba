@@ -38,6 +38,8 @@ def problems(archive):
             # guard: ascii. The VBA editor reads the module in the local code page.
             if any(byte > 127 for byte in data):
                 found.append(f"{name} is not ASCII")
+            if name == "README.txt":
+                found.extend(readme_problems(data.decode("ascii", "replace")))
         first = Path(folder) / "NimProbe.dll"
         second = Path(folder) / "NimProbeNext.dll"
         if first.is_file() and second.is_file():
@@ -121,6 +123,31 @@ def pe_with_ping(rva):
     return bytes(blob)
 
 
+README_NEED = (
+    "Debug, Compile VBAProject",
+    "send its text and the highlighted line, and stop",
+    "File, Options, Trust Center, Macro Settings",
+    "Break on Unhandled Errors",
+    "200000",
+    "96",
+)
+README_FORBID = ("1 GB", "NimProbe32", "32-bit", "inside your OneDrive")
+
+
+def readme_problems(text):
+    """The instructions the owner follows. A wrong step costs the one sitting."""
+    found = []
+    for phrase in README_NEED:
+        # guard: readme-need. The named step has to be in the text the owner reads.
+        if phrase not in text:
+            found.append(f"README is missing {phrase}")
+    for phrase in README_FORBID:
+        # guard: readme-old. The cut removed the 32-bit, 1 GB and OneDrive steps.
+        if phrase in text:
+            found.append(f"README still has {phrase}")
+    return found
+
+
 def planted(**changes):
     """A good archive with entries replaced, or left out when None."""
     entries = {name: b"a\r\n" for name in FILES}
@@ -173,12 +200,21 @@ def main():
             failed.append(f"self-test: did not report '{want}', got {got}")
     if status_problem(1, "FAIL boom\n", "vbacheck.py") is None:
         failed.append("self-test: did not report a failed vbacheck.py")
+    good_readme = "\n".join(README_NEED) + "\n"
+    if not any("missing Debug, Compile VBAProject" in problem
+               for problem in readme_problems(good_readme.replace(
+                   "Debug, Compile VBAProject", "Debug"))):
+        failed.append("self-test: did not report a README missing Compile VBAProject")
+    if not any("still has 1 GB" in problem
+               for problem in readme_problems(good_readme + "1 GB")):
+        failed.append("self-test: did not report a README that still has 1 GB")
     here = Path(__file__).resolve().parent
     built = address_problem((here / "NimProbe.dll").read_bytes(),
                             (here / "NimProbeNext.dll").read_bytes())
     if built:
         failed.append(built)
     failed += checker_problems()
+    failed += readme_problems((here / "README.md").read_text(encoding="ascii"))
     if ZIP.is_file():
         failed += problems(ZIP)
     else:

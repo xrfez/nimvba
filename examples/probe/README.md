@@ -16,7 +16,15 @@ You need 64-bit desktop Excel for Windows. The zip holds two DLL files,
 3. In Excel, make a new workbook and save it into that folder as an "Excel
    Macro-Enabled Workbook (*.xlsm)". It has to be saved before the macro runs.
 4. Press Alt+F11, then File, Import File, and choose `Probe_Checks.bas`.
-5. Return to Excel, press Alt+F8, select `RunProbes` and press Run. If Excel
+5. Do this next, before anything else in the editor: Debug, Compile VBAProject.
+   If a Compile error box appears, send its text and the highlighted line, and stop.
+6. In the editor: Tools, Options, General, Break on Unhandled Errors. If Break
+   on All Errors is selected, the debugger stops at the first deliberate error
+   and the table is never finished.
+7. If Excel does not offer to enable macros, open File, Options, Trust Center, Macro Settings
+   (the button is Trust Center Settings, then Macro Settings). Enable macros, or
+   notifications, then return and run again.
+8. Return to Excel, press Alt+F8, select `RunProbes` and press Run. If Excel
    shows a bar about macros, choose Enable Content and run it again.
 
 ## While it runs
@@ -25,13 +33,17 @@ The macro makes its own sheet, `ProbeResults`, in your workbook and writes
 three columns: Probe, Result and Detail. Many rows show an error on purpose.
 Leave the workbook alone until it finishes.
 
-- The timing rows use about 1 GB of memory and **can take several minutes**.
-  Excel may say "Not Responding" and look hung. Wait. To leave out the largest
-  timing, change `RunLargeTiming As Boolean = True` to `False` near the top of
-  the module before you run it.
-- **The last rows may close Excel.** That is itself a result. The workbook is
-  saved just before them. If Excel closes, open your `.xlsm` again and copy the
-  table from `ProbeResults`. Rows that read `NOT RUN` were not reached.
+- The two timing rows (`I byref-result` and `I local-assign`) each build a
+  200000 by 96 array of doubles, about 150 MB, and may hold two or three copies
+  of it. They can take a minute or more. Excel may say "Not Responding" and
+  look hung. Wait. To leave them out, change `RunLargeTiming As Boolean = True`
+  to `False` near the top of the module before you run it.
+- The last rows may close Excel. Before either call, the workbook is saved with
+  `J call-fresh` and `J call-cached` reading "about to call; if this is still
+  here, the call ended Excel". If Excel closes, open the `.xlsm` again and copy
+  the table. A row that still says that is the call that ended Excel. If both
+  still say it, the first of those calls ended Excel. Rows that read `NOT RUN`
+  were not reached.
 
 ## Send the table
 
@@ -47,7 +59,3 @@ Change that part before sending if you prefer.
 Quit Excel completely first: the DLL stays loaded until Excel closes. The last
 rows also replace `NimProbe.dll` with another file, so delete the folder and
 unpack the zip again.
-
-Optional: after the first run, do the same again in a folder inside your
-OneDrive. It shows whether the DLL can be found when Excel reports the workbook
-as a web address. Send that table too.
