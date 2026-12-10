@@ -1,12 +1,68 @@
-## nimvba/types — Nim-to-VBA type mapping tables and helpers.
+## nimvba/types — the closed list of Nim types an export takes and returns.
 ##
-## This module provides the authoritative mapping between Nim types and their
-## VBA equivalents, used both at compile time (macro code generation) and
-## optionally at runtime for documentation / tooling purposes.
+## `ExportTypes` is the one table both the `{.vbaExport.}` check and its error message read:
+## a type crosses when it resolves to one of these kinds. An alias or a `distinct` type of a
+## supported type resolves to its base, so `type Num = int32` crosses as `int32`.
+##
+## The older `Declare` description types (`VbaTypeKind`, `VbaParam`) stay for hand-written
+## declarations next to generated ones.
+
+import std/[macros, options, strutils]
+
+type
+  ExportType* = enum
+    ## A Nim base type that crosses the DLL boundary, as parameter or as result.
+    etInt16 = "int16"
+    etInt32 = "int32"
+    etInt64 = "int64"
+    etInt = "int"
+    etUInt8 = "uint8"
+    etFloat32 = "float32"
+    etFloat64 = "float64"
+    etFloat = "float"
+    etBool = "bool"
+    etString = "string"
+
+  ExportTypeInfo* = object
+    ## How one `ExportType` is recognised and how VBA sees it.
+    nimKind*: NimTypeKind ## the kind a resolved type has in a macro (`typeKind`)
+    vbaType*: string      ## the VBA type the caller works with
+    declareType*: string  ## the VBA type of the stub's argument in a `Declare`
+
+const ExportTypes*: array[ExportType, ExportTypeInfo] = [
+  etInt16: ExportTypeInfo(nimKind: ntyInt16, vbaType: "Integer", declareType: "Integer"),
+  etInt32: ExportTypeInfo(nimKind: ntyInt32, vbaType: "Long", declareType: "Long"),
+  etInt64: ExportTypeInfo(nimKind: ntyInt64, vbaType: "LongLong", declareType: "LongLong"),
+  etInt: ExportTypeInfo(nimKind: ntyInt, vbaType: "LongLong", declareType: "LongLong"),
+  etUInt8: ExportTypeInfo(nimKind: ntyUInt8, vbaType: "Byte", declareType: "Byte"),
+  etFloat32: ExportTypeInfo(nimKind: ntyFloat32, vbaType: "Single", declareType: "Single"),
+  etFloat64: ExportTypeInfo(nimKind: ntyFloat64, vbaType: "Double", declareType: "Double"),
+  etFloat: ExportTypeInfo(nimKind: ntyFloat, vbaType: "Double", declareType: "Double"),
+  etBool: ExportTypeInfo(nimKind: ntyBool, vbaType: "Boolean", declareType: "Long"),
+  etString: ExportTypeInfo(nimKind: ntyString, vbaType: "String", declareType: "LongPtr"),
+]
+
+func vbaType*(t: ExportType): string =
+  ## The VBA type the caller passes or receives for `t`.
+  ExportTypes[t].vbaType
+
+func supportedTypes*(): string =
+  ## Every supported type name, comma-separated, in the order of `ExportType`.
+  var names: seq[string]
+  for t in ExportType:
+    names.add $t
+  names.join(", ")
+
+func exportTypeOf*(kind: NimTypeKind): Option[ExportType] =
+  ## The export type whose resolved kind is `kind`, or none.
+  for t in ExportType:
+    if ExportTypes[t].nimKind == kind:
+      return some(t)
+  none(ExportType)
 
 type
   VbaTypeKind* = enum
-    ## The VBA type that corresponds to a Nim type in a DLL signature.
+    ## The VBA type of a parameter in a hand-written `Declare`.
     vtkLong     ## 32-bit signed integer  →  VBA ``Long``
     vtkLongLong ## 64-bit signed integer  →  VBA ``LongLong`` (64-bit Office)
     vtkInteger  ## 16-bit signed integer  →  VBA ``Integer``
@@ -14,76 +70,32 @@ type
     vtkSingle   ## 32-bit float          →  VBA ``Single``
     vtkDouble   ## 64-bit float          →  VBA ``Double``
     vtkBoolean  ## bool (mapped as Long)  →  VBA ``Long``  (0 / non-zero)
-    vtkString   ## BSTR / WideCString     →  VBA ``String``
+    vtkString   ## BSTR                  →  VBA ``String``
     vtkLongPtr  ## pointer / handle       →  VBA ``LongPtr``
-    vtkVariant  ## COM Variant / seq[T]   →  VBA ``Variant`` (SAFEARRAY or raw)
+    vtkVariant  ## COM Variant           →  VBA ``Variant``
     vtkVoid     ## no return value        →  Sub (not Function)
-    vtkUnknown  ## unrecognised type; falls back to LongPtr
 
   VbaPassBy* = enum
     ## Whether VBA should pass the argument ByVal or ByRef.
     pbByVal
     pbByRef
 
-  VbaParam* = object ## A fully resolved VBA parameter description.
+  VbaParam* = object ## A parameter of a hand-written `Declare`.
     name*: string
     vbaType*: VbaTypeKind
     passBy*: VbaPassBy
 
 const VbaTypeNames*: array[VbaTypeKind, string] = [
   "Long", "LongLong", "Integer", "Byte", "Single", "Double", "Long", "String",
-  "LongPtr", "Variant", "", "LongPtr",
+  "LongPtr", "Variant", "",
 ]
 
 func vbaTypeName*(k: VbaTypeKind): string =
   ## Return the VBA keyword for *k*.
   VbaTypeNames[k]
 
-func nimTypeToVbaKind*(nimType: string): VbaTypeKind =
-  ## Map a Nim type name (as it appears in source) to a `VbaTypeKind`.
-  ## Unknown types default to ``vtkUnknown`` / ``LongPtr``.
-  case nimType
-  of "int32", "cint":
-    vtkLong
-  of "int64", "clonglong", "int":
-    vtkLongLong
-  of "int16", "cshort":
-    vtkInteger
-  of "uint8", "cuchar", "byte":
-    vtkByte
-  of "float32", "cfloat":
-    vtkSingle
-  of "float64", "cdouble", "float":
-    vtkDouble
-  of "bool":
-    vtkBoolean
-  of "BSTR", "WideCString", "VbaString":
-    vtkString
-  of "cstring", "string":
-    # cstring / string are ANSI pointers; VBA passes String as BSTR* (UTF-16).
-    # Use VbaString in {.vbaExport.} signatures for correct wide-string ABI.
-    # cstring here maps to LongPtr so the VBA Declare is explicit (ByRef As LongPtr).
-    vtkLongPtr
-  of "void", "":
-    vtkVoid
-  of "ptr", "pointer":
-    vtkLongPtr
-  of "VbaVariant", "VARIANT", "variant", "seq":
-    vtkVariant
-  else:
-    vtkUnknown
-
-func defaultPassBy*(k: VbaTypeKind): VbaPassBy =
-  ## Scalars are cheapest passed ByVal; everything else ByRef.
-  case k
-  of vtkLong, vtkLongLong, vtkInteger, vtkByte, vtkSingle, vtkDouble, vtkBoolean:
-    pbByVal
-  of vtkVariant:
-    pbByVal # VBA passes Variant ByVal to DLL Declare
-  else:
-    pbByRef
-
 func vbaPassByStr*(pb: VbaPassBy): string =
+  ## The VBA keyword for *pb*: ``ByVal`` or ``ByRef``.
   case pb
   of pbByVal: "ByVal"
   of pbByRef: "ByRef"

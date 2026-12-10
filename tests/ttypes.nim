@@ -1,56 +1,41 @@
-## ttypes.nim — unit tests for the Nim-to-VBA type mapping.
+## ttypes.nim — the closed list of export types and the hand-written Declare names.
+## Saw fail first: giving `etFloat` the kind ntyFloat64 fails `every_kind_maps_back`.
 
+import std/[macros, options, strutils]
 import nimvba/types
 
-block int32_to_vtkLong:
-  doAssert nimTypeToVbaKind("int32") == vtkLong
-  doAssert nimTypeToVbaKind("cint") == vtkLong
+block every_kind_maps_back:
+  for t in ExportType:
+    doAssert exportTypeOf(ExportTypes[t].nimKind) == some(t), $t
 
-block int64_to_vtkLongLong:
-  doAssert nimTypeToVbaKind("int64") == vtkLongLong
-  doAssert nimTypeToVbaKind("clonglong") == vtkLongLong
+block unsupported_kinds_have_no_export_type:
+  for k in [ntyUInt32, ntyUInt, ntyInt8, ntyChar, ntyCString, ntyPointer, ntyPtr, ntyObject,
+      ntyTuple, ntyEnum, ntyArray, ntyOpenArray, ntySequence, ntyRange, ntyDistinct]:
+    doAssert exportTypeOf(k).isNone, $k
 
-block int16_to_vtkInteger:
-  doAssert nimTypeToVbaKind("int16") == vtkInteger
-  doAssert nimTypeToVbaKind("cshort") == vtkInteger
+block supported_list_names_every_type:
+  doAssert supportedTypes() ==
+    "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
+  for t in ExportType:
+    doAssert $t in supportedTypes().split(", ")
 
-block uint8_byte_to_vtkByte:
-  doAssert nimTypeToVbaKind("uint8") == vtkByte
-  doAssert nimTypeToVbaKind("byte") == vtkByte
+block vba_types:
+  doAssert vbaType(etInt16) == "Integer"
+  doAssert vbaType(etInt32) == "Long"
+  doAssert vbaType(etInt64) == "LongLong"
+  doAssert vbaType(etInt) == "LongLong"
+  doAssert vbaType(etUInt8) == "Byte"
+  doAssert vbaType(etFloat32) == "Single"
+  doAssert vbaType(etFloat64) == "Double"
+  doAssert vbaType(etFloat) == "Double"
+  doAssert vbaType(etBool) == "Boolean"
+  doAssert vbaType(etString) == "String"
 
-block float32_to_vtkSingle:
-  doAssert nimTypeToVbaKind("float32") == vtkSingle
-  doAssert nimTypeToVbaKind("cfloat") == vtkSingle
-
-block float64_to_vtkDouble:
-  doAssert nimTypeToVbaKind("float64") == vtkDouble
-  doAssert nimTypeToVbaKind("cdouble") == vtkDouble
-  doAssert nimTypeToVbaKind("float") == vtkDouble
-
-block bool_to_vtkBoolean:
-  doAssert nimTypeToVbaKind("bool") == vtkBoolean
-
-block string_variants_to_vtkString:
-  doAssert nimTypeToVbaKind("BSTR") == vtkString
-  doAssert nimTypeToVbaKind("WideCString") == vtkString
-  doAssert nimTypeToVbaKind("VbaString") == vtkString
-
-block cstring_string_map_to_vtkLongPtr:
-  # cstring and string are ANSI pointers; VBA String ABI is BSTR* (UTF-16).
-  # They map to LongPtr so the Declare is unambiguous.  Use VbaString instead.
-  doAssert nimTypeToVbaKind("cstring") == vtkLongPtr
-  doAssert nimTypeToVbaKind("string") == vtkLongPtr
-
-block void_to_vtkVoid:
-  doAssert nimTypeToVbaKind("void") == vtkVoid
-  doAssert nimTypeToVbaKind("") == vtkVoid
-
-block ptr_pointer_to_vtkLongPtr:
-  doAssert nimTypeToVbaKind("ptr") == vtkLongPtr
-  doAssert nimTypeToVbaKind("pointer") == vtkLongPtr
-
-block unknown_type_to_vtkUnknown:
-  doAssert nimTypeToVbaKind("SomeStruct") == vtkUnknown
+block declare_types:
+  # bool crosses as a 32-bit integer and text as a pointer to its UTF-16 data.
+  doAssert ExportTypes[etBool].declareType == "Long"
+  doAssert ExportTypes[etString].declareType == "LongPtr"
+  doAssert ExportTypes[etInt].declareType == "LongLong"
 
 block vbaTypeName_roundtrip:
   doAssert vbaTypeName(vtkLong) == "Long"
@@ -62,12 +47,9 @@ block vbaTypeName_roundtrip:
   doAssert vbaTypeName(vtkBoolean) == "Long" # mapped to Long for VBA safety
   doAssert vbaTypeName(vtkString) == "String"
   doAssert vbaTypeName(vtkLongPtr) == "LongPtr"
+  doAssert vbaTypeName(vtkVariant) == "Variant"
   doAssert vbaTypeName(vtkVoid) == "" # void → Sub, no return type
 
-block scalar_types_are_ByVal:
-  for k in [vtkLong, vtkLongLong, vtkInteger, vtkByte, vtkSingle, vtkDouble, vtkBoolean]:
-    doAssert defaultPassBy(k) == pbByVal
-
-block non_scalar_types_are_ByRef:
-  for k in [vtkString, vtkLongPtr, vtkUnknown]:
-    doAssert defaultPassBy(k) == pbByRef
+block pass_by_keywords:
+  doAssert vbaPassByStr(pbByVal) == "ByVal"
+  doAssert vbaPassByStr(pbByRef) == "ByRef"

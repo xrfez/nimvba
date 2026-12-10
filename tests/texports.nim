@@ -18,8 +18,8 @@ proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
 proc nimScale*(v: float64, f: float64): float64 {.vbaExport.} =
   v * f
 
-proc nimGreeting*(buf: cstring): void {.vbaExport.} =
-  discard buf
+proc nimGreeting*(name: string): void {.vbaExport.} =
+  discard name
 
 # func keyword must also be accepted by the macro
 func nimSquare*(x: int32): int32 {.vbaExport.} =
@@ -36,12 +36,12 @@ static:
     if "nimAdd" in d:
       foundAdd = true
   doAssert foundAdd, "nimAdd should be in registry"
-  # cstring now maps to LongPtr (not String) — ANSI/UTF-16 ABI safety fix
+  # Text arrives as a pointer to the VBA string's UTF-16 data (StrPtr), never As String.
   var foundGreeting = false
   for d in readVbaDecls():
     if "nimGreeting" in d and "LongPtr" in d:
       foundGreeting = true
-  doAssert foundGreeting, "cstring param should generate LongPtr in Declare"
+  doAssert foundGreeting, "string param should generate LongPtr in Declare"
 
 # ---------------------------------------------------------------------------
 # Runtime tests — buildVbaDecl is a pure function, testable at runtime

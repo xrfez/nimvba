@@ -334,44 +334,25 @@ code.
 
 ## Type Mapping Reference
 
-| Nim type | VBA type | Passing |
-|---|---|---|
-| `int32` / `cint` | `Long` | `ByVal` |
-| `int64` / `clonglong` | `LongLong` | `ByVal` |
-| `int16` / `cshort` | `Integer` | `ByVal` |
-| `uint8` / `byte` | `Byte` | `ByVal` |
-| `float32` / `cfloat` | `Single` | `ByVal` |
-| `float64` / `cdouble` | `Double` | `ByVal` |
-| `bool` | `Long` (0/≠0) | `ByVal` |
-| `string` / `cstring` | `String` | `ByRef` |
-| `seq[T]` | `Variant` (1-D SAFEARRAY) | `ByRef` |
-| `seq[seq[T]]` | `Variant` (2-D SAFEARRAY) | `ByRef` |
-| `VbaVariant` | `Variant` | `ByVal` |
-| `ptr SomeStruct` | `LongPtr` | `ByRef` (UDT) |
+A `{.vbaExport.}` proc takes and returns only these types (or returns nothing). An alias or a
+`distinct` type of one of them crosses as its base: `type Num = int32` is a `Long`.
 
-### Passing structs (UDTs)
+| Nim type | VBA type |
+|---|---|
+| `int16` | `Integer` |
+| `int32` (`cint`) | `Long` |
+| `int64`, `int` | `LongLong` |
+| `uint8` (`byte`) | `Byte` |
+| `float32` (`cfloat`) | `Single` |
+| `float64`, `float` | `Double` |
+| `bool` | `Boolean` |
+| `string` | `String` |
 
-Define a matching `Type` in VBA for every Nim `object`:
-
-```nim
-type Point {.bycopy.} = object
-  x*, y*: int32
-
-proc nimDistance*(a, b: ptr Point): float64 {.vbaExport.} =
-  let dx = float64(b[].x - a[].x)
-  let dy = float64(b[].y - a[].y)
-  sqrt(dx*dx + dy*dy)
-```
-
-```vba
-Public Type TPoint
-    X As Long
-    Y As Long
-End Type
-
-Declare PtrSafe Function nimDistance _
-    Lib "MyLib.dll" (ByRef A As TPoint, ByRef B As TPoint) As Double
-```
+Any other type is a compile error at the proc's line that names the parameter (or
+"result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
+`ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
+`Natural`, `sink` parameters and generic procs. Lists and tables (`seq`), `Cell`, `var`
+parameters and default values are refused as "not supported yet".
 
 ---
 

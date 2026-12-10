@@ -9,9 +9,13 @@ needed to call them.
   and `toNumber`.
 - `src/nimvba/marshal.nim`: borrowed reads, fresh results, and write-back into a
   caller's Variant. Internal to the library, not an API for users. Not re-exported.
-- `src/nimvba/types.nim`: parameter kinds and registry types.
+- `src/nimvba/types.nim`: `ExportTypes`, the closed list of types an export takes and
+  returns; the `{.vbaExport.}` check and its error message both read it.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
-- `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
+- `src/nimvba/exports.nim`: the `{.vbaExport.}` macro. It is a typed macro: the compiler
+  resolves each parameter and result type first, so an alias or a `distinct` type is followed
+  to its base before the check against `ExportTypes`. A refusal is a compile error at the
+  proc's line naming the parameter, its type and the supported list.
 - `src/nimvba/registry.nim`: compile-time VBA `Declare` lines and `setVbaDllName`.
 - `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
 - `src/nimvba/init.nim`: `nimvbaSetup`, which emits the DLL's VBA lifecycle exports. Only the
@@ -141,7 +145,7 @@ or `wineserver` on `PATH` the
 test is reported as skipped and the exit status does not change.
 
 The tests it discovers cover type mapping (`ttypes`), export declarations
-(`texports`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
+(`texports`), compile-time refusals of unsupported export types (`trefuse`), VBA module generation (`tcodegen`), worksheet cell values (`tcell`),
 repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
 VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
 (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
