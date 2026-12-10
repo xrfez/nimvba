@@ -244,7 +244,8 @@ func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [Value
 func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
   ## `Bind`: finds the DLL beside the workbook, loads it, refuses another copy already
   ## bound to the bare DLL name and checks that every export resolves. The copy check
-  ## compares file paths, not the handles `LoadLibraryW` returns.
+  ## compares module handles: the handle of the bare name before `LoadLibraryW`, and the
+  ## handle that call returned.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   result = @[
@@ -265,14 +266,9 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "    ' the file a bare Lib name is already bound to, if anything",
     "    nvl_bare = \"" & dll & "\"",
     "    nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))",
-    "    If nvl_bound <> 0 Then",
-    "        If Not SameFile(nvl_bound, nvl_path) Then Err.Raise 20001, " & m &
-    ", OtherCopyText(nvl_bound)",
-    "    End If",
     "    nvl_dll = LoadLibraryW(StrPtr(nvl_path))",
     "    If nvl_dll = 0 Then Err.Raise 20001, " & m & ", LoadText(nvl_path, Err.LastDllError)",
-    "    nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))",
-    "    If nvl_bound = 0 Or Not SameFile(nvl_bound, nvl_path) Then Err.Raise 20001, " & m &
+    "    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, " & m &
     ", OtherCopyText(nvl_bound)"]
   for e in exports:
     result.add "    If GetProcAddress(nvl_dll, \"" & e.symbol &
@@ -283,27 +279,9 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "End Sub"]
 
 func messageLines(module: string): seq[string] =
-  ## The texts of `Bind`'s errors, and the path comparison that detects another copy.
+  ## The texts of `Bind`'s errors. `OtherCopyText` names the folder of the loaded copy.
   let dll = module & ".dll"
   @[
-    "Private Function SameFile(ByVal handle As LongPtr, ByVal path As String) As Boolean",
-    "    Dim nvl_buffer As String, nvl_loaded As String, nvl_wanted As String, nvl_len As Long",
-    "    nvl_buffer = String$(32767, vbNullChar)",
-    "    nvl_len = GetModuleFileNameW(handle, StrPtr(nvl_buffer), 32767)",
-    "    If nvl_len = 0 Then Exit Function",
-    "    nvl_loaded = Left$(nvl_buffer, nvl_len)",
-    "    nvl_buffer = String$(32767, vbNullChar)",
-    "    nvl_len = GetLongPathNameW(StrPtr(nvl_loaded), StrPtr(nvl_buffer), 32767)",
-    "    If nvl_len > 0 And nvl_len < 32767 Then nvl_loaded = Left$(nvl_buffer, nvl_len)",
-    "    nvl_buffer = String$(32767, vbNullChar)",
-    "    nvl_len = GetLongPathNameW(StrPtr(path), StrPtr(nvl_buffer), 32767)",
-    "    If nvl_len > 0 And nvl_len < 32767 Then",
-    "        nvl_wanted = Left$(nvl_buffer, nvl_len)",
-    "    Else",
-    "        nvl_wanted = path",
-    "    End If",
-    "    SameFile = StrComp(nvl_loaded, nvl_wanted, vbTextCompare) = 0",
-    "End Function",
     "Private Function LocationText(ByVal path As String) As String",
     "    LocationText = \"" & dll & " cannot be located: save this workbook beside it in a local folder (\" & _",
     "        path & \").\"",
@@ -695,8 +673,6 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     "Private Declare PtrSafe Function GetFileAttributesW Lib \"kernel32\" (ByVal path As LongPtr) As Long",
     "Private Declare PtrSafe Function GetModuleFileNameW Lib \"kernel32\" (ByVal dll As LongPtr, " &
       "ByVal name As LongPtr, ByVal size As Long) As Long",
-    "Private Declare PtrSafe Function GetLongPathNameW Lib \"kernel32\" ( _",
-    "    ByVal shortPath As LongPtr, ByVal longPath As LongPtr, ByVal size As Long) As Long",
     "Private Declare PtrSafe Function FreeLibrary Lib \"kernel32\" (ByVal dll As LongPtr) As Long"]
   for e in exports:
     lines.add declareLines(e, dll)

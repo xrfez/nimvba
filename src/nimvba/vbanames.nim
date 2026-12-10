@@ -40,10 +40,10 @@ const
   # The rest of the module's own procedures and the VBA and Excel names they use: an
   # export of the same name would hide them from the module.
   ModuleNames = ["application", "chr", "chrw", "cstr", "echoproblem", "environ",
-    "freelibrary", "getfileattributesw", "getlongpathnamew", "getmodulefilenamew",
+    "freelibrary", "getfileattributesw", "getmodulefilenamew",
     "getmodulehandlew", "getprocaddress", "instr", "instrrev", "isarray", "islist", "join",
     "lcase", "left", "loadlibraryw", "loadtext", "locationtext", "missingtext", "msgbox",
-    "onedrivedll", "othercopytext", "range", "right", "samefile", "sametable", "split",
+    "onedrivedll", "othercopytext", "range", "right", "sametable", "split",
     "staletext", "strcomp", "thisworkbook", "typename", "urldecode", "vartype",
     "vbbinarycompare", "vbcrlf", "vbinformation", "vbnullchar", "vbstring", "vbtextcompare"]
 

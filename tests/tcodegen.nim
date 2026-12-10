@@ -465,19 +465,20 @@ block passing_the_result_variable:
   checkGolden("MyLibDirect.bas", direct)
 
 block another_copy_is_the_bound_file:
+  ## Saw fail first: comparing paths with SameFile, this fails with
+  ## `handle comparison is missing`.
   let text = renderBas("MyLib", goldenExports())
-  doAssert "nvl_bound <> nvl_dll" notin text
-  doAssert "StrPtr(\"MyLib.dll\")" notin text
-  let before = text.find("If Not SameFile(nvl_bound, nvl_path)")
+  let bound = text.find("nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))")
   let load = text.find("nvl_dll = LoadLibraryW(StrPtr(nvl_path))")
-  let after = text.find("If nvl_bound = 0 Or Not SameFile(nvl_bound, nvl_path)")
-  doAssert before >= 0 and load > before and after > load
-  for needle in [
-      "Private Declare PtrSafe Function GetLongPathNameW Lib \"kernel32\"",
-      "GetLongPathNameW(StrPtr(nvl_loaded), StrPtr(nvl_buffer), 32767)",
-      "StrComp(nvl_loaded, nvl_wanted, vbTextCompare) = 0",
-      "nvl_bare = \"MyLib.dll\"", "GetModuleHandleW(StrPtr(nvl_bare))"]:
-    doAssert needle in text, needle
+  let compare = text.find(
+    "If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001,")
+  doAssert bound >= 0 and load > bound, "the bare-name lookup is not before LoadLibraryW"
+  doAssert compare > load, "handle comparison is missing"
+  doAssert text.find("nvl_bound = GetModuleHandleW", bound + 1) < 0, "second lookup"
+  doAssert "SameFile" notin text
+  doAssert "GetLongPathNameW" notin text
+  doAssert "Another MyLib.dll is already loaded from " in text
+  doAssert "GetModuleFileNameW" in text
 
 block bind_messages_are_the_failure_table:
   let text = renderBas("MyLib", goldenExports())
@@ -581,8 +582,9 @@ block parameter_names:
   doAssert "the generated module uses" in problemOf(@[param("strPtr", etInt32)])
   doAssert problemOf(@[param("left", etInt32)]) == ""
   for name in ["GetLongPathNameW", "SameFile"]:
-    doAssert "the generated module uses" in
-      exportNameProblem(anExport(name, @[]), "MyLib"), name
+    doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
+  doAssert "the generated module uses" in
+    exportNameProblem(anExport("GetModuleFileNameW", @[]), "MyLib")
   doAssert "no default but follows 'x'" in
     problemOf(@[param("x", etInt32, default = "1"), param("y", etInt32)])
   doAssert problemOf(@[param("left", etInt32), param("y", etInt32, default = "1")]) == ""

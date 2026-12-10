@@ -53,10 +53,9 @@ calls them.
   which an export or a parameter cannot start with, so a local cannot hide a Declare or
   another name in the module. Declares, helpers and the real procedures are under
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise
-  20001, so 32-bit Excel compiles. `Bind` asks Windows which file the bare DLL name is
-  bound to, before and after `LoadLibraryW`, and raises 20001 when that file is not the
-  workbook's DLL. The two paths are compared case-insensitively after `GetLongPathNameW`;
-  a path Windows cannot expand is compared as returned. Module handles are not compared.
+  20001, so 32-bit Excel compiles. `Bind` records the module handle of the bare DLL
+  name, loads the workbook's DLL, and raises 20001 when that handle was already a
+  different module. Handles are compared; paths are not.
   Each `On Error Resume Next` clears `Err` before the probed statement and reads only that
   result. The caller's `Err` number, description, source, help file and help context are
   saved first and written back after the last `On Error`, with no `Exit` after the write.

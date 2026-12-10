@@ -7,8 +7,6 @@ Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal name As 
 Private Declare PtrSafe Function GetProcAddress Lib "kernel32" (ByVal dll As LongPtr, ByVal name As String) As LongPtr
 Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal path As LongPtr) As Long
 Private Declare PtrSafe Function GetModuleFileNameW Lib "kernel32" (ByVal dll As LongPtr, ByVal name As LongPtr, ByVal size As Long) As Long
-Private Declare PtrSafe Function GetLongPathNameW Lib "kernel32" ( _
-    ByVal shortPath As LongPtr, ByVal longPath As LongPtr, ByVal size As Long) As Long
 Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal dll As LongPtr) As Long
 Private Declare PtrSafe Function nv_addInts Lib "MyLib.dll" Alias "addInts_0123abcd" ( _
     ByVal a As Long, ByVal b As Long, ByRef nvl_result As Variant) As Long
@@ -178,13 +176,9 @@ Private Sub Bind()
     ' the file a bare Lib name is already bound to, if anything
     nvl_bare = "MyLib.dll"
     nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))
-    If nvl_bound <> 0 Then
-        If Not SameFile(nvl_bound, nvl_path) Then Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
-    End If
     nvl_dll = LoadLibraryW(StrPtr(nvl_path))
     If nvl_dll = 0 Then Err.Raise 20001, "MyLib", LoadText(nvl_path, Err.LastDllError)
-    nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))
-    If nvl_bound = 0 Or Not SameFile(nvl_bound, nvl_path) Then Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
+    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
     If GetProcAddress(nvl_dll, "addInts_0123abcd") = 0 Then nvl_stale = nvl_stale & ", addInts"
     If GetProcAddress(nvl_dll, "scaleBy_0123abcd") = 0 Then nvl_stale = nvl_stale & ", scaleBy"
     If GetProcAddress(nvl_dll, "summarize_0123abcd") = 0 Then nvl_stale = nvl_stale & ", summarize"
@@ -199,24 +193,6 @@ Private Sub Bind()
     If Len(nvl_stale) > 0 Then Err.Raise 20002, "MyLib", StaleText(Mid$(nvl_stale, 3))
     ready = True
 End Sub
-Private Function SameFile(ByVal handle As LongPtr, ByVal path As String) As Boolean
-    Dim nvl_buffer As String, nvl_loaded As String, nvl_wanted As String, nvl_len As Long
-    nvl_buffer = String$(32767, vbNullChar)
-    nvl_len = GetModuleFileNameW(handle, StrPtr(nvl_buffer), 32767)
-    If nvl_len = 0 Then Exit Function
-    nvl_loaded = Left$(nvl_buffer, nvl_len)
-    nvl_buffer = String$(32767, vbNullChar)
-    nvl_len = GetLongPathNameW(StrPtr(nvl_loaded), StrPtr(nvl_buffer), 32767)
-    If nvl_len > 0 And nvl_len < 32767 Then nvl_loaded = Left$(nvl_buffer, nvl_len)
-    nvl_buffer = String$(32767, vbNullChar)
-    nvl_len = GetLongPathNameW(StrPtr(path), StrPtr(nvl_buffer), 32767)
-    If nvl_len > 0 And nvl_len < 32767 Then
-        nvl_wanted = Left$(nvl_buffer, nvl_len)
-    Else
-        nvl_wanted = path
-    End If
-    SameFile = StrComp(nvl_loaded, nvl_wanted, vbTextCompare) = 0
-End Function
 Private Function LocationText(ByVal path As String) As String
     LocationText = "MyLib.dll cannot be located: save this workbook beside it in a local folder (" & _
         path & ")."
