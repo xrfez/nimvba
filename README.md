@@ -541,10 +541,12 @@ nimvba/
 │   ├── ttester.nim           # tests of the runner
 │   ├── ttesterwine.nim       # runner tests under Wine
 │   ├── trunnercli.nim        # test and asan tasks
+│   ├── tworkbook.nim         # workbook writer and reader (runs their Python tests)
 │   ├── tester.nim            # test runner
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
 │                             # example (tmylib), marshalling, nimvbacheck (tcheck)
 ├── examples/
+│   ├── acceptance/book/      # writes an .xlsm with VBA modules; reads values back
 │   ├── mylib/                # the example
 │   └── probe/                # probe DLLs and checks for desktop Excel
 ├── tools/                    # dependency checker and cross-compiler wrapper
