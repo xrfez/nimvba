@@ -72,13 +72,17 @@ when defined(reentry):
 
   var reentered = -1'i32
   var reenteredText = ""
+  var reenteredValue = -1'i32
 
   block:
     var v: VARIANT
     reentered = callOwnStub(addr v)
     if v.vt == VT_BSTR:
       reenteredText = $cast[WideCString](v.bstrVal)
+    elif v.vt == VT_I4:
+      reenteredValue = v.lVal
     discard VariantClear(addr v)
 
   proc reentryStatus(): int32 {.vbaExport.} = reentered
   proc reentryText(): string {.vbaExport.} = reenteredText
+  proc reentryValue(): int32 {.vbaExport.} = reenteredValue

@@ -16,7 +16,9 @@
 ## status 3, got 0`. An assert without its message fails `assert message`; a proc whose
 ## doAssert does not fail fails `a doAssert is status 3`.
 ## Built without `--skipParentCfg` the debug fixture is a release DLL (`the debug fixture
-## is a debug build`).
+## is a debug build`). Expecting status 3 from a `--noMain:off` fixture whose top-level
+## code calls its own stub fails `a call while a DllMain-started DLL starts is status 3,
+## got 0` (the call returns status 0 and the value 1).
 import std/[assertions, compilesettings, dynlib, os, strutils, unicode]
 import winim/inc/[objbase, windef]
 import nimvba/[registry, types]
@@ -59,6 +61,7 @@ const
   raceDll = buildFixture("abirace", "--noMain -d:raceStart")
   dllMainDll = buildFixture("abidllmain", "--noMain:off")
   reentryDll = buildFixture("abireentry", "--noMain -d:reentry")
+  dllCallDll = buildFixture("abidllcall", "--noMain:off -d:reentry")
   debugDll = buildFixture("abidebug", "--skipParentCfg --noMain")
 
 type
@@ -417,6 +420,24 @@ proc main() =
     doAssert initCount(addr r) == 0, "the call after the start works"
     doAssert r.lVal == 1, "the runtime started once, got " & $r.lVal
     unloadLib(again)
+
+  block dllMainCall:
+    # Built without --noMain, Windows starts the runtime when the DLL is loaded. The
+    # fixture's top-level code calls its own stub during that start: status 0 and the
+    # value, not status 3.
+    let during = loadLib(dllCallDll)
+    doAssert during != nil, "load " & dllCallDll
+    let reentryStatus = load[proc(r: Out): Status {.stdcall.}](during,
+        symbol("reentryStatus", [], [etInt32]))
+    doAssert reentryStatus(addr r) == 0, "reading the call made while the DLL loaded works"
+    doAssert r.vt == VT_I4 and r.lVal == 0,
+      "a call while a DllMain-started DLL starts is status 0, got " & $r.lVal
+    let reentryValue = load[proc(r: Out): Status {.stdcall.}](during,
+        symbol("reentryValue", [], [etInt32]))
+    doAssert reentryValue(addr r) == 0
+    doAssert r.vt == VT_I4 and r.lVal == 1,
+      "that call returned the value, got " & $r.lVal
+    unloadLib(during)
 
   block raceStart:
     # Two C threads (CreateThread) race the first call of a fresh DLL load. A copy per

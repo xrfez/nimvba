@@ -10,10 +10,11 @@
 ## The stub starts the Nim runtime itself on the first call into the DLL (`startNim`), so a
 ## DLL built with `--noMain` needs no start-up call from VBA. Two calls that both arrive
 ## before that start has finished do not both run it: one runs `NimMain`, the other waits.
-## A call the starting thread itself makes while `NimMain` runs (a module's top-level code
-## calling back into the DLL) returns `StatusDefect` with the text
-## `<proc>: called while the library is starting`. Calls come from the host's one thread
-## (VBA). A call from another thread is not supported beyond not corrupting the start.
+## Built with `--noMain`, a call made while the library is starting returns `StatusDefect`
+## with the text `<proc>: called while the library is starting`; built without it, Windows
+## starts the runtime when the DLL is loaded and such a call runs normally. Calls come
+## from the host's one thread (VBA). A call from another thread is not supported beyond
+## not corrupting the start.
 ## The stub catches every exception, Defects included:
 ## after an overflow or an index error the next call works. Nim has no check for a nil
 ## dereference or a stack overflow in the proc: they give a wrong result or end the process.
@@ -25,8 +26,9 @@ when defined(windows):
     StatusOk* = 0'i32          ## `result` holds the value (Empty for a proc with no result)
     StatusBadArgument* = 1'i32 ## an argument could not be read; `result` holds the message
     StatusRaised* = 2'i32      ## the proc raised a `CatchableError`; `result` holds the message
-    StatusDefect* = 3'i32      ## the proc raised a Defect, or the call came while the
-                               ## library was starting; `result` holds the message
+    StatusDefect* = 3'i32      ## the proc raised a Defect, or, built with `--noMain`,
+                               ## the call came while the library was starting;
+                               ## `result` holds the message
 
   proc NimMain() {.importc, cdecl, codegenDecl: "N_LIB_EXPORT N_CDECL($1, $2)$3".}
     # Declared exactly as the compiler defines it in a DLL's main module, so the C compiler
@@ -60,8 +62,10 @@ when defined(windows):
     ## Starts the Nim runtime on the first call into the DLL; true when it has started.
     ## If two threads both arrive before that start has finished, one runs `NimMain` and
     ## the other waits until it has returned. False when the caller is the thread that is
-    ## running `NimMain` (top-level code that calls back into the DLL): the start has not
-    ## finished, and waiting for it would never end. Calls come from the host's one thread
+    ## running `NimMain` from its own stub (a `--noMain` build; top-level code that calls
+    ## back into the DLL): the start has not finished, and waiting for it would never end.
+    ## Built without `--noMain`, Windows starts the runtime when the DLL is loaded, this
+    ## returns true, and such a call runs normally. Calls come from the host's one thread
     ## (VBA). A call from another thread is not supported beyond not corrupting the start.
     result = true
     var expected: int32 = 0

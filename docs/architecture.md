@@ -32,13 +32,14 @@ needed to call them.
 - `src/nimvba/abi.nim`: the stubs' run-time side on Windows: starting the runtime on the
   first call (static C data; an interlocked compare-and-swap so one caller runs NimMain
   and a second thread's first call waits until it has returned; a thread-local flag set
-  around NimMain, so a call the starting thread itself makes from top-level code is
-  refused with status 3 instead of waiting for itself; this module's own initialisation
-  claims the started state if it is still idle, so NimMain runs once whether a stub ran
-  it or, in a build without `--noMain`, the `DllMain` Nim emits). Calls come from the
-  host's one thread (VBA); a call from another thread is not supported beyond not
-  corrupting the start. Also strict UTF-16/UTF-8 text conversion and the raw VARIANT
-  writes of results and messages.
+  around NimMain). Built with `--noMain`, a call made while the library is starting
+  returns status 3 with the text `<proc>: called while the library is starting`; built
+  without it, Windows starts the runtime when the DLL is loaded and such a call runs
+  normally. This module's own initialisation claims the started state if it is still
+  idle, so NimMain runs once whether a stub ran it or, in a build without `--noMain`,
+  the `DllMain` Nim emits. Calls come from the host's one thread (VBA); a call from
+  another thread is not supported beyond not corrupting the start. Also strict
+  UTF-16/UTF-8 text conversion and the raw VARIANT writes of results and messages.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: name, parameter names and
   types, result type), doc comment, parameters with their Nim and VBA types, result. The

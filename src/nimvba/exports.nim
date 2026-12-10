@@ -172,7 +172,8 @@ proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
 
 proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
-  ## starts the runtime (status 3 when the call comes from the thread that is starting it),
+  ## starts the runtime (status 3 with `--noMain` when the call comes from the thread that
+  ## is starting it; without `--noMain` that call runs normally),
   ## reads the arguments (status 1 on failure), calls the proc and writes its result (status
   ## 2 when it raises a `CatchableError`, 3 for a Defect).
   when defined(windows):
@@ -239,7 +240,10 @@ macro vbaExport*(procDef: typed): untyped =
   ## returns text that is not valid UTF-8) and 3 when it raises a Defect (an overflow, an
   ## index out of bounds, a failed assert); on failure `result` holds the text
   ## `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no start-up
-  ## call is needed; a call the starting thread makes while the runtime starts returns 3.
+  ## call is needed. Built with `--noMain`, a call made while the library is starting
+  ## returns status 3 with the text `<proc>: called while the library is starting`;
+  ## built without it, Windows starts the runtime when the DLL is loaded and such a
+  ## call runs normally.
   ##
   ## The rule for a DLL (`--app:lib`): every exception that reaches the stub is reported,
   ## and the build is a compile error at the exported proc when a Defect could not reach
