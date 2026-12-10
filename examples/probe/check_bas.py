@@ -293,7 +293,8 @@ def reset_problems(text):
     """Group J clears the result before each call and writes ok only for a pong-next result.
 
     A stale jump returns with the slot the last call left, so a call that is not preceded by
-    `slot = Empty` can read as a success.
+    `slot = Empty` can read as a success. Each ok needs its own `If ReturnedPongNext`: an
+    earlier If that an `End If` has already closed does not count.
     """
     problems = []
     body = re.search(r"^Private Sub ReloadAndCall\b.*?^End Sub", text, re.S | re.M)
@@ -315,6 +316,11 @@ def reset_problems(text):
             # guard: ok-conditional. ok is written only inside the pong-next test.
             if not prior or prior[-1] != "if returnedpongnext(status, slot) then":
                 problems.append(f"{row} ok is not conditional on ReturnedPongNext")
+            else:
+                opened = max(j for j, line in enumerate(lower[:i]) if line.startswith("if "))
+                # guard: ok-enclosed. An End If between that If and the Note closed it.
+                if any(line == "end if" for line in lower[opened + 1:i]):
+                    problems.append(f"{row} ok is not conditional on ReturnedPongNext")
     helper = re.search(r"^Private Function ReturnedPongNext\b.*?^End Function", text,
                        re.S | re.M)
     if helper is None:
@@ -455,6 +461,30 @@ PLANTED = [
         '    Else\n        Note "J call-fresh", "stale or wrong", PingDetail(status, slot)\n    End If',
         '    Note "J call-fresh", "ok", "pong-next"'),
      "J call-fresh ok is not conditional"),
+    # Broke: cached ok is unconditional; the fresh call's If ReturnedPongNext remains and has ended.
+    (reset_problems, J_SUB.replace(
+        '    If ReturnedPongNext(status, slot) Then\n'
+        '        Note "J call-cached", "ok", "pong-next"\n'
+        '    Else\n'
+        '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
+        '    End If\n'
+        '    Exit Sub\n'
+        'CallCached:',
+        '    Note "J call-cached", "ok", "pong-next"\n'
+        '    Exit Sub\n'
+        'CallCached:'),
+     "J call-cached ok is not conditional"),
+    # Broke: CallCached ok is unconditional; the main-path If ReturnedPongNext remains and has ended.
+    (reset_problems, J_SUB.replace(
+        '    If ReturnedPongNext(status, slot) Then\n'
+        '        Note "J call-cached", "ok", "pong-next"\n'
+        '    Else\n'
+        '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
+        '    End If\n'
+        'CachedBoom:',
+        '    Note "J call-cached", "ok", "pong-next"\n'
+        'CachedBoom:'),
+     "J call-cached ok is not conditional"),
     (reset_problems, J_SUB.replace("    If status <> 0 Then Exit Function\n", ""),
      "ReturnedPongNext does not test status <> 0"),
     (reset_problems, J_SUB.replace("Private Function ReturnedPongNext", "Private Function Other"),
