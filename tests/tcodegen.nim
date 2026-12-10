@@ -8,16 +8,19 @@
 ## `every_module_closes_its_blocks`; so does a changed or missing Bind message, OneDrive search, `_Put` or `_Unload`.
 ## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`. Skipping the keyword check lets
 ## `keyword.nim` compile.
+## A type-suffix token between a Declare name and Lib, or a Declare that ends at the Lib
+## string, was not collected: `no_declared_name_is_reserved` passed those spellings.
 ## Prefixing a local with `nv_` (`freeName`) hides Declare `nv_r` inside Function r:
 ## `local_names_do_not_hide` fails with `r: local 'nv_r' hides 'nv_r'`.
 ## A module variable `nv_path` duplicates Declare `nv_path` when the export is `path`.
 ## Recording a `Cell` element as `float64` gives `summarize` the symbol of a number table
 ## (`the_example_builds_a_module_and_a_manifest`).
 
-import std/[assertions, json, os, osproc, sequtils, strutils]
+import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
+import vbakeywords
 from ../tools/nimvbacheck/vbamodule import Call, Signature, Token, TokenKind, calls, publicProcs,
   tokens
 
@@ -233,6 +236,9 @@ func nameProblem(text: string): string =
   ## "" when module-level names are unique, each procedure's names are unique, no local
   ## equals a module-level name or any parameter, and every `nv_<x>(` call is a Declare
   ## not hidden by a parameter or local of that procedure.
+  let reserved = keywordNames(text)
+  if reserved.len > 0:
+    return "'" & reserved[0] & "' is a VBA keyword"
   var moduleNames, declares, parameters: seq[string]
   var procs: seq[VbaProc]
   var inProc = false
@@ -364,6 +370,54 @@ block readme_names_only_the_examples_there_are:
       "nimble example_basic"]:
     doAssert gone notin readme, gone
   doAssert "examples/mylib" in readme
+
+block no_declared_name_is_reserved:
+  # The three forms the keyword list is proven for: a variable or constant, a parameter, a
+  # procedure or Declare. Every other declaring form (labels, Type and Enum names and
+  # members, the module name, events, conditional constants) is left to Excel's compile.
+  # Saw fail first: without the keyword check of `nameProblem`; with `Dim v` of
+  # MyLib_Usage.bas renamed `Dim local`; with the type suffix left on the name, every case
+  # written with `$`, `%`, `!`, `#` or `@`; with a `.bas` file declaring `Dim local` put
+  # under tests/, which no hand-kept list named; with the walk matching no file; with a
+  # type-suffix token between a Declare name and Lib (`foo&` and its parameter, `local&`,
+  # `local^`, and a spaced `$%&!#@^`); with `Declare Sub local Lib "a"` ending at the Lib
+  # string. `Declare Sub local Lib "a" Alias "x"` was already collected (a token follows
+  # the Lib string) and is planted so that stays true.
+  const planted = [
+    "Private Declare PtrSafe Function Local Lib \"a\" () As Long",
+    "Private Declare PtrSafe Sub f Lib \"a\" (ByRef local As Long)",
+    "Private local As Long",
+    "Public Sub S(ByVal LOCAL As Long)\nEnd Sub",
+    "Public Sub S()\n    Dim a As Long, local As Long\nEnd Sub",
+    "Public Function local() As Long\nEnd Function",
+    "Private Declare PtrSafe Function local$ Lib \"a\" ()",
+    "Public Sub S(ByVal local%)\nEnd Sub",
+    "Private Const local# = 1",
+    "Public Function local!()\nEnd Function",
+    "Declare Function foo& Lib \"a\" (ByVal local As Long)",
+    "Declare Function local& Lib \"a\" ()",
+    "Declare Function local^ Lib \"a\" ()",
+    "Declare Sub local Lib \"a\"",
+    "Declare Sub local Lib \"a\" Alias \"x\""]
+  for text in planted:
+    doAssert nameProblem(text) == "'local' is a VBA keyword", text
+  for suffix in "$%&!#@^":
+    let text = "Public Sub S()\n    Dim local" & suffix & "\nEnd Sub"
+    doAssert nameProblem(text) == "'local' is a VBA keyword", text
+  for suffix in "$%&!#@^":
+    let text = "Declare Function local " & suffix & " Lib \"a\" ()"
+    doAssert nameProblem(text) == "'local' is a VBA keyword", text
+  let root = currentSourcePath().parentDir.parentDir
+  var files: seq[string]
+  for folder in ["examples", "tests"]:
+    for file in walkDirRec(root / folder):
+      if file.endsWith(".bas"): files.add file
+  files.sort()
+  doAssert root / "examples" / "mylib" / "MyLib_Usage.bas" in files
+  doAssert root / "tests" / "golden" / "MyLib.bas" in files
+  for file in files:
+    let reserved = keywordNames(readFile(file))
+    doAssert reserved.len == 0, relativePath(file, root) & ": " & reserved.join(", ")
 
 block local_names_do_not_hide:
   for batch in hostileExports():
@@ -891,6 +945,24 @@ block refusals_at_the_proc_line:
   # Outside a library no module is written, so no name is refused.
   let (output, code) = nimCheck(dir, "exe", "proc total(b2: int32) {.vbaExport.} = discard\n", "")
   doAssert code == 0, output
+  removeDir(dir)
+
+block base_names_a_proc_and_a_parameter:
+  # `base` is a keyword only in `Option Base`. Saw fail first: with `base` in
+  # `vbanames.Keywords`, both fixtures were refused as a VBA keyword.
+  let dir = getTempDir() / "nimvba-tcodegen-base-" & $getCurrentProcessId()
+  createDir(dir)
+  for (name, source, declaration) in [
+      ("baseProc", "proc base(a: int32) {.vbaExport.} = discard\n",
+        "Public Sub base(ByVal a As Long)"),
+      ("baseParam", "proc total(base: int32) {.vbaExport.} = discard\n",
+        "Public Sub total(ByVal base As Long)")]:
+    # A compile, not a check, which writes no module.
+    let (output, code) = nimCheck(dir, name, source,
+      "--app:lib -o:" & quoteShell(dir / "Kit.dll"), command = "c --compileOnly")
+    doAssert code == 0, name & " refused:\n" & output
+    let bas = readFile(dir / "Kit.bas")
+    doAssert declaration in bas, name & ":\n" & bas
   removeDir(dir)
 
 block module_is_ascii_with_crlf_and_short_lines:

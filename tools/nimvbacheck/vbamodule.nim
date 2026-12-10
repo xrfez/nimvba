@@ -76,6 +76,8 @@ type
     message*: string ## a whole sentence naming the file
 
 const maxLine = 1023 ## the longest line the VBA editor imports
+const typeSuffixes = {'$', '%', '!', '#', '@'} # in a word's token; `&` and `^` are symbols
+const typeSuffixTokens = {'$', '%', '&', '!', '#', '@', '^'} # a token between a Declare name and Lib
 
 func isContinued(code: string): bool =
   ## Ends with a line-continuation ` _`.
@@ -140,7 +142,7 @@ func tokens*(code: string): seq[Token] =
       var j = i
       while j < code.len and code[j] in wordChars:
         inc j
-      if j < code.len and code[j] in {'$', '%', '!', '#', '@'} and
+      if j < code.len and code[j] in typeSuffixes and
           (j + 1 >= code.len or code[j + 1] notin wordChars):
         inc j
       result.add Token(kind: tkWord, text: code[i ..< j], spaced: spaced)
@@ -428,6 +430,65 @@ func declaredNames(s: seq[Token]): seq[string] =
         inc k
       if k < last and s[k].kind == tkWord:
         result.add s[k].text.toLowerAscii
+
+func bare(name: string): string =
+  ## `name` in lower case, without the type suffix its word token carries (`local$`).
+  result = name.toLowerAscii
+  if result.len > 0 and result[^1] in typeSuffixes:
+    result.setLen result.len - 1
+
+func namesFromDeclare(data: string): seq[string] =
+  ## Names a `Declare` introduces for the keyword check, looser than `declares`. A
+  ## type-suffix token between the name and `Lib` is skipped, and the statement may end at
+  ## the Lib string, with or without `Alias`.
+  for l in logicalLines(data):
+    for s in statements(l.code):
+      var i = 0
+      if i < s.len and (s[i].isWord("Public") or s[i].isWord("Private")):
+        inc i
+      if i < s.len and s[i].isWord("Declare"):
+        inc i
+        if i < s.len and s[i].isWord("PtrSafe"):
+          inc i
+        if i + 1 < s.len and (s[i].isWord("Function") or s[i].isWord("Sub")):
+          var j = i + 2
+          if j < s.len and s[j].kind == tkSymbol and s[j].text.len == 1 and
+              s[j].text[0] in typeSuffixTokens:
+            inc j
+          if j + 1 < s.len and s[j].isWord("Lib") and s[j + 1].kind == tkText:
+            result.add bare(s[i + 1].text)
+            j += 2
+            if j + 1 < s.len and s[j].isWord("Alias") and s[j + 1].kind == tkText:
+              j += 2
+            while j < s.len and s[j].text != "(":
+              inc j
+            if j < s.len:
+              let close = closing(s, j)
+              for (first, last) in groups(s, j + 1, close):
+                result.add bare(formalAt(s, first, last).name)
+
+func declaredNames*(data: string): seq[string] =
+  ## The names the module `data` declares in three forms, in lower case and without a type
+  ## suffix (`Dim local$` gives `local`): a variable or constant, a parameter, and a
+  ## procedure or `Declare`. A type-suffix token between a `Declare` name and `Lib`
+  ## (`&`, `^`, or `$%&!#@^` as its own token) is skipped, and a `Declare` that ends at
+  ## the Lib string, with or without `Alias`, is collected. Every other declaring form
+  ## (a line label, a `Type` or `Enum` name or member, the module's own name, an `Event`,
+  ## a `#Const`) is not collected: it is left to Excel's compile.
+  result.add namesFromDeclare(data)
+  for l in logicalLines(data):
+    for s in statements(l.code):
+      if isDeclaration(s):
+        for name in declaredNames(s):
+          result.add bare(name)
+        if isHeader(s):
+          var i = 0
+          while not (s[i].isWord("Sub") or s[i].isWord("Function") or s[i].isWord("Property")):
+            inc i
+          if s[i].isWord("Property"):
+            inc i # Get, Let or Set
+          if i + 1 < s.len:
+            result.add bare(s[i + 1].text)
 
 func calls*(data, module: string; watched: openArray[string]): seq[Call] =
   ## The calls in `data` to a name in `watched`, to a name that starts with `<module>_`, or

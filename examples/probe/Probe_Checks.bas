@@ -285,10 +285,10 @@ End Function
 
 Private Function ScaleLocal(ByVal x As Double) As Variant
     Dim status As Long
-    Dim local As Variant
-    status = probeScale(x, local)
+    Dim localResult As Variant
+    status = probeScale(x, localResult)
     If status <> 0 Then Err.Raise 20001, "NimProbe", "probeScale status " & CStr(status)
-    ScaleLocal = local
+    ScaleLocal = localResult
 End Function
 
 Private Sub GroupC()
@@ -714,10 +714,10 @@ End Function
 
 Private Function EchoLocal(ByRef data As Variant) As Variant
     Dim status As Long
-    Dim local As Variant
-    status = probeEchoDoubles(data, local)
-    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(local)
-    EchoLocal = local
+    Dim localResult As Variant
+    status = probeEchoDoubles(data, localResult)
+    If status <> 0 Then Err.Raise 20001, "NimProbe", CStr(localResult)
+    EchoLocal = localResult
 End Function
 
 ' The folder of a file, with its last separator.
@@ -727,7 +727,7 @@ End Function
 
 Private Sub GroupJ()
     On Error GoTo BeforeBoom
-    Dim base As LongPtr
+    Dim baseBefore As LongPtr
     Note "J about-to-unload", "about to unload", _
         "table so far is written; saving, then unload, then swap, then reload"
     If Not SaveWorkbook() Then
@@ -735,9 +735,9 @@ Private Sub GroupJ()
         Exit Sub
     End If
     If Not KeepBackup() Then Exit Sub
-    If Not UnloadProbe(base) Then Exit Sub
+    If Not UnloadProbe(baseBefore) Then Exit Sub
     If Not SwapProbe() Then Exit Sub
-    ReloadAndCall base
+    ReloadAndCall baseBefore
     Exit Sub
 BeforeBoom:
     NotRun "J ", "group J raised before the unload: " & ErrorText()
@@ -759,7 +759,7 @@ Boom:
 End Function
 
 ' Record the base, then FreeLibrary until the module is gone. No call.
-Private Function UnloadProbe(ByRef base As LongPtr) As Boolean
+Private Function UnloadProbe(ByRef baseBefore As LongPtr) As Boolean
     Dim after As LongPtr
     Dim freed As Long
     Dim handle As LongPtr
@@ -767,7 +767,7 @@ Private Function UnloadProbe(ByRef base As LongPtr) As Boolean
     Dim dllName As String
     On Error GoTo Boom
     dllName = ProbeDll
-    base = GetModuleHandleW(StrPtr(dllName))
+    baseBefore = GetModuleHandleW(StrPtr(dllName))
     For i = 1 To 32
         handle = GetModuleHandleW(StrPtr(dllName))
         If handle = 0 Then Exit For
@@ -775,7 +775,7 @@ Private Function UnloadProbe(ByRef base As LongPtr) As Boolean
         freed = freed + 1
     Next i
     after = GetModuleHandleW(StrPtr(dllName))
-    Note "J unload", "ok", "base=" & CStr(base) & "; freed=" & CStr(freed) & _
+    Note "J unload", "ok", "base=" & CStr(baseBefore) & "; freed=" & CStr(freed) & _
         "; handleAfter=" & CStr(after)
     UnloadProbe = True
     Exit Function
@@ -817,7 +817,7 @@ Private Function PingDetail(ByVal status As Long, ByVal slot As Variant) As Stri
 End Function
 
 ' Load by absolute path, save the two about-to-call rows, then call.
-Private Sub ReloadAndCall(ByVal base As LongPtr)
+Private Sub ReloadAndCall(ByVal baseBefore As LongPtr)
     Dim handle As LongPtr
     Dim after As LongPtr
     Dim changed As String
@@ -829,8 +829,8 @@ Private Sub ReloadAndCall(ByVal base As LongPtr)
     dllName = ProbeDll
     handle = LoadLibraryW(StrPtr(dllPath))
     after = GetModuleHandleW(StrPtr(dllName))
-    If after <> base Then changed = "yes" Else changed = "no"
-    Note "J reload", "ok", "LoadLibraryW=" & CStr(handle) & "; baseBefore=" & CStr(base) & _
+    If after <> baseBefore Then changed = "yes" Else changed = "no"
+    Note "J reload", "ok", "LoadLibraryW=" & CStr(handle) & "; baseBefore=" & CStr(baseBefore) & _
         "; baseAfter=" & CStr(after) & "; changed=" & changed
     If handle = 0 Then
         NotRun "J call-", "LoadLibraryW returned 0, so neither ping was called"

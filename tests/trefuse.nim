@@ -24,6 +24,8 @@
 ## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
 ## Saw fail first: while the macro skipped the whole of `writeVbaFiles` for an empty output
 ## name, `keywordName.nim` and `cellName.nim` compiled.
+## Saw fail first: with `local` not in `vbanames.Keywords`, `localName.nim` and
+## `localParam.nim` compiled.
 ## Saw fail first: with a checks guard on the built-in exports (src/nimvba/builtins.nim),
 ## the checks-off fixture `mapChecks.nim` got that module's error first. `nim check` goes
 ## on after an error, so the fixture's own line was in the output too and the case passed;
@@ -216,6 +218,13 @@ proc main() =
     Case(name: "keywordName", line: 3, flags: "--app:lib",
       source: "proc `end`(a: int32) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} 'end' is a VBA keyword; rename the proc"),
+    # `Local` is reserved by the VBA editor; the language specification does not list it.
+    Case(name: "localName", line: 3, flags: "--app:lib",
+      source: "proc LoCal(a: int32) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} 'LoCal' is a VBA keyword; rename the proc"),
+    Case(name: "localParam", line: 3, flags: "--app:lib",
+      source: "proc total(LOCAL: int32) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} parameter 'LOCAL' is a VBA keyword; rename it"),
     Case(name: "cellName", line: 3, flags: "--app:lib",
       source: "proc total(b2: int32) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} parameter 'b2' is a cell reference in Excel; rename it"),
