@@ -45,7 +45,7 @@ proc buildProbe(dll, cpu, target: string; defines = "") =
     "--passL:'-target " & target & "' --nimcache:" & quoteShell(cache) &
     " -o:examples/probe/" & dll & " examples/probe/probe.nim"
 
-task probeDll, "Cross-compile the three Excel probe DLLs into examples/probe/":
+proc buildProbes() =
   let temp = thisDir() / ".scratch" / "tmp"
   exec "mkdir -p " & quoteShell(temp)
   putEnv("TMPDIR", temp)
@@ -56,6 +56,13 @@ task probeDll, "Cross-compile the three Excel probe DLLs into examples/probe/":
   buildProbe("NimProbe.dll", "amd64", "x86_64-windows-gnu")
   buildProbe("NimProbeNext.dll", "amd64", "x86_64-windows-gnu", "-d:probeNext")
   buildProbe("NimProbe32.dll", "i386", "x86-windows-gnu")
+
+task probeDll, "Cross-compile the three Excel probe DLLs into examples/probe/":
+  buildProbes()
+
+task probeKit, "Build the probe DLLs and zip the Excel kit into dist/":
+  buildProbes()
+  exec "python3 examples/probe/make_kit.py"
 
 proc runTests(taskName: string; extraCompilerArgs = "") =
   ## Build the runner with private artifacts and forward the task arguments.

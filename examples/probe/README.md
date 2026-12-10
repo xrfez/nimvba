@@ -1,48 +1,53 @@
 # Excel probe
 
-`NimProbe.dll` is a 64-bit Windows DLL. `Probe_Checks.bas` is a hand-written
-VBA module with one entry point, `RunProbes`. This repository has no workbook
-builder, so there is no `.xlsm` to open. Build the DLL, save a new
-macro-enabled workbook beside it, and import the module.
+This kit answers questions about how your Excel treats a DLL. You run one macro
+once, and it writes one table. Copy that table and send it back as text.
+Nothing has to be installed or built.
 
-## Build
+You need 64-bit desktop Excel for Windows. The zip holds three DLL files,
+`Probe_Checks.bas` (the macro) and this text.
 
-From the repository root, with Nim 2.4.2 and the locked winim dependency:
+## Run it
 
-```sh
-nim probeDll
-```
+1. Before unpacking, right-click `NimProbe-Excel.zip`, choose Properties, tick
+   Unblock (if the box is there) and press OK.
+2. Unpack all of it into a new local folder outside OneDrive, for example
+   `C:\NimProbe`.
+3. In Excel, make a new workbook and save it into that folder as an "Excel
+   Macro-Enabled Workbook (*.xlsm)". It has to be saved before the macro runs.
+4. Press Alt+F11, then File, Import File, and choose `Probe_Checks.bas`.
+5. Return to Excel, press Alt+F8, select `RunProbes` and press Run. If Excel
+   shows a bar about macros, choose Enable Content and run it again.
 
-That cross-compiles `examples/probe/probe.nim` with the repository Zig recipe
-and writes `examples/probe/NimProbe.dll`. It sets `TMPDIR` to a writable
-folder before the compile. On Linux, `examples/probe/check_probe.sh` builds
-the DLL and calls every export under Wine. `python3 examples/probe/check_bas.py`
-checks that `Probe_Checks.bas` declares those exports with matching arguments.
-Build the DLL before the `.bas` check.
+## While it runs
 
-## Steps in 64-bit desktop Excel for Windows
+The macro makes its own sheet, `ProbeResults`, in your workbook and writes
+three columns: Probe, Result and Detail. Many rows show an error on purpose.
+Leave the workbook alone until it finishes.
 
-1. Copy `NimProbe.dll` to the folder where the workbook will live.
-2. Create a new workbook and save it as a macro-enabled workbook (`.xlsm`) in
-   that same folder, next to the DLL. Save before running. If Excel shows the
-   workbook path as a web address, also keep the DLL in the local OneDrive
-   folder whose last folder name matches that path; the macro checks
-   `OneDrive`, `OneDriveCommercial`, and `OneDriveConsumer`.
-3. Enable macros. Import `examples/probe/Probe_Checks.bas` (Alt+F11, File,
-   Import File). The module name is `ProbeChecks`.
-4. Leave `RunLargeTiming` as `True` unless the machine cannot spare several
-   hundred megabytes. Set it to `False` to skip the 200000 by 96 timing rows.
-5. Select the sheet that should receive the table. Run `RunProbes`.
-6. The macro writes columns Probe, Result, and Detail from A1 down. It also
-   uses columns H, L, and T on that sheet, and may add a temporary sheet for
-   the large `Value2` write. Do not edit those cells while it runs.
-7. Before it unloads the DLL it writes `about to unload`, saves the workbook,
-   then frees the DLL and calls it again. That last call can end Excel. The
-   rows above it are already saved.
-8. If Excel is still open, copy A1 through the last used row of column C.
-   If Excel closed, reopen the saved workbook and copy that same range.
-9. Paste the table back as text. Every Detail cell is meant to stand alone,
-   so paste all three columns, including the header.
+- The timing rows use about 1 GB of memory and **can take several minutes**.
+  Excel may say "Not Responding" and look hung. Wait. To leave out the largest
+  timing, change `RunLargeTiming As Boolean = True` to `False` near the top of
+  the module before you run it.
+- **The last rows may close Excel.** That is itself a result. The workbook is
+  saved just before them. If Excel closes, open your `.xlsm` again and copy the
+  table from `ProbeResults`. Rows that read `NOT RUN` were not reached.
 
-A row whose probe raised has Result `ERROR <number> <text>`. The run keeps
-the rows already written and continues.
+## Send the table
+
+1. On the `ProbeResults` sheet click cell A1 and press Ctrl+A. This selects the
+   table, columns A to C.
+2. Press Ctrl+C and paste it into your message as plain text.
+
+The table contains folder paths, which usually include your Windows user name.
+Change that part before sending if you prefer.
+
+## A second run
+
+Quit Excel completely first: the DLL stays loaded until Excel closes. The last
+rows also replace `NimProbe.dll` with another file, so delete the folder and
+unpack the zip again.
+
+Optional: after the first run, do the same again in a folder inside your
+OneDrive. It shows whether the DLL can be found when Excel reports the workbook
+as a web address. Send that table too.
