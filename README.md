@@ -115,7 +115,7 @@ and the caller owns the result and releases it with `VariantClear`. An unsupport
 including an object anywhere in the input, yields one scalar Excel `#VALUE!` error.
 `Cell` is not yet a `{.vbaExport.}` parameter type. `examples/worksheet/` used a
 hand-written `exportc` proc for that, but that example does not build with this
-version. It is replaced in a later task.
+version. It is replaced before 1.0.
 
 ---
 
@@ -239,7 +239,7 @@ A rank-two result with known bounds and zero rows raises Excel's native
 `Resize` error before changing any cell. See the
 [worksheet writer example](examples/ranges/README.md) for the Excel checks.
 
-`examples/arrays`, `examples/ranges` and `examples/worksheet` are replaced in a later task.
+`examples/arrays`, `examples/ranges` and `examples/worksheet` are replaced before 1.0.
 The nimble tasks that compile them do not work; do not run those tasks.
 `examples/worksheet` calls `generateVbaModule`, which this version no longer has, so it
 does not build and does not produce `NimWorksheet.dll`. `tests/native` checks a worksheet
@@ -394,7 +394,7 @@ nimvba/
 │   ├── tester.nim            # test runner
 │   ├── native/               # C check of the worksheet DLL ABI
 │   └── windows/              # Under Wine: worksheet adapter, stub ABI (tabi)
-├── examples/                 # only basic builds; others are replaced in a later task
+├── examples/                 # only basic builds; others are replaced before 1.0
 │   ├── basic/
 │   ├── arrays/
 │   └── ranges/
