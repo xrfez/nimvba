@@ -555,7 +555,7 @@ The tests cover:
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.
 - `ttesterwine`: the runner's `## Under Wine` tests.
-- `trunnercli`: the `nim test` and `nim asan` tasks.
+- `trunnercli`: the `nim test`, `nim asan` and `nimble test` tasks.
 - `tests/native/`: a C caller that checks the worksheet DLL's ABI.
 - `tworksheet` (`tests/windows/`): the Windows worksheet value adapter and its
   failure paths, run under Wine on Linux.

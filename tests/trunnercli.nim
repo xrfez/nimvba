@@ -8,6 +8,9 @@
 ## refusal of names after `all` runs one file instead of all; dropping the refusal of a
 ## leading option lets `nim test -- <option>` run (and wait for input); dropping the
 ## reserved-name check lets a test file called all or tall be run or ignored silently.
+## Dropping the argument check of the Nimble task, or matching only lowercase `test`
+## there, runs the suite and ignores what follows; running fewer than all tests there
+## changes its summary.
 ## Task children get an input that stays open and is never written, so a spelling that
 ## reads it reaches the deadline and fails.
 ## Restoring the standalone `asan` build shares the runner executable and cache and
@@ -171,6 +174,28 @@ when defined(expectClang):
       if code != 2 or "`all` is a reserved word of this task; rename " & file notin output:
         errors.add "nim test did not stop for " & file & ": " & output
       removeFile(root / file)
+    # The package's own Nimble task, without the requirement the probes do not use.
+    createDir(root / "src")
+    writeFile(root / "nimvba.nimble", readFile(testDir.parentDir / "nimvba.nimble")
+      .splitLines.filterIt(not it.startsWith("requires \"winim")).join("\n"))
+    # Without a package list Nimble downloads one, `--offline` or not.
+    createDir(root / "nimble")
+    writeFile(root / "nimble" / "packages_official.json", "[]")
+    let nimble = @[findExe("nimble"), "--nimbleDir:" & root / "nimble", "--offline",
+      "--nim:" & getCurrentCompilerExe()]
+    block wholeSuite:
+      let (output, code) = run(nimble & "test", root)
+      if code != 0 or "2 of 2 passed, 0 FAILED, 0 flaky" notin output:
+        errors.add "nimble test did not run the whole suite: " & output
+
+    const refusal =
+      "nimble test takes no arguments: give test names and options to `nim test`"
+    for words in [@["test", "extra"], @["test", "--compile-only"], @["Test", "extra"],
+        @["test", "test"], @["test", "all"]]:
+      let (output, code) = run(nimble & words, root)
+      if code == 0 or refusal notin output.splitLines or "passed" in output:
+        errors.add "nimble " & words.join(" ") & " was not refused: " & output
+    removeFile(root / "nimvba.nimble")
     removeFile(taskTests / "tShownProbe.nim")
 
     if clang:

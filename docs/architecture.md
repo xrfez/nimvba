@@ -104,7 +104,8 @@ compiler cache. They forward compiler options that precede the task name and
 follow Nim's convention of ignoring case and underscores in task names. Use
 `nim test all` or `nim asan all` to pass runner options without naming a test.
 `all` is reserved: the tasks stop when `tests/all.nim`, `tests/tall.nim` or either
-name under `tests/windows` exists.
+name under `tests/windows` exists. `nimble test` runs the whole suite through
+`nim test` and refuses any argument.
 `tests/tester.nim` builds each test separately using the runner's build mode and C
 compiler, except a file marked `## Under Wine`, which is always cross-compiled with
 Zig. The ASan task adds required Clang sanitizer flags after the caller's
