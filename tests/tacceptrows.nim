@@ -1,0 +1,250 @@
+## The rows of the Excel acceptance kit (`examples/acceptance/rows.nim`): every row's
+## expectation says `ok` to a planted good `got` and `FAIL` with the first difference to a
+## planted bad one; ids, order and budgets keep a crash from losing rows; the digest of the
+## 200,000 x 96 rows counts wrong cells.
+## Saw fail first: with the value compare in `same` reduced to the kinds, every planted bad
+## `got` that differs only in a value was judged `ok`; with z-make moved before i-still,
+## `risky_last` failed.
+import std/[assertions, strutils]
+import nimvba
+import ../examples/acceptance/rows
+
+const folder = "C:\\Book"
+
+func n(x: float64): Cell = numberCell(x)
+func t(s: string): Cell = stringCell(s)
+func e(): Cell = emptyCell()
+func err(code: int32): Cell = errorCell(code)
+
+const
+  valueCode = 0x800A07DF'i32
+  nameCode = 0x800A07ED'i32
+
+func table(rows, cols: int; value: proc (r, c: int): float64 {.noSideEffect, nimcall.}):
+    seq[seq[Cell]] =
+  ## A table whose cell (r, c), both from 1, holds `value(r, c)`.
+  for r in 1 .. rows:
+    var line: seq[Cell]
+    for c in 1 .. cols:
+      line.add n(value(r, c))
+    result.add line
+
+func changed(cells: seq[seq[Cell]]; r, c: int; x: Cell): seq[seq[Cell]] =
+  result = cells
+  result[r - 1][c - 1] = x
+
+func digest(id, wrong, first: string): seq[seq[Cell]] =
+  @[@[t"digest", t(id), t(wrong), t(first)]]
+
+type Plant = object
+  id: string
+  good: seq[seq[Cell]] ## judged `ok`
+  bad: seq[seq[Cell]]  ## judged `FAIL`
+  says: string         ## the start of the detail `bad` gets
+  mark: float64        ## the marked seconds `bad` is judged with
+
+let
+  times2 = table(10, 4, proc (r, c: int): float64 = float64(2 * (10 * r + c)))
+  times3 = table(10, 4, proc (r, c: int): float64 = float64(3 * (10 * r + c)))
+  shares = table(10, 4, proc (r, c: int): float64 = (10 * r + c) / (40 * r + 10))
+  summary = @[@[t"numbers", n(40)], @[t"rows", n(10)]]
+  putRow = @[@[n(1), n(2), n(3)], @[e(), e(), e()]]
+  missing = "ERROR 20001 Gone: Gone.dll was not found beside this workbook " &
+    "(C:\\Book\\Gone.dll). Copy it into that folder."
+  excel1004 = "ERROR 1004 Microsoft Excel: Application-defined or object-defined error"
+  typedText = "ERROR 20003 MyLib: normalizeRows: values: a typed array cannot hold this " &
+    "value; declare the variable As Variant"
+  plants = @[
+    Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
+      t("c:\\book\\ACCEPT.dll"), t"commit abc"]], bad: @[@[t"16.0", t"Windows (64-bit) NT 10.00",
+      t(folder), t("C:\\Other\\Accept.dll"), t"commit abc"]],
+      says: "Accept.dll was loaded from C:\\Other\\Accept.dll, want C:\\Book\\Accept.dll"),
+    Plant(id: "b-add", good: @[@[n(7)]], bad: @[@[t"7"]],
+      says: "row 1, column 1: got \"7\", want 7"),
+    Plant(id: "b-overflow", good: @[@[t"ERROR 20003 MyLib: addInts: over- or underflow"]],
+      bad: @[@[n(-2147483648.0)]], says: "got -2147483648, want \"ERROR 20003 MyLib: addInts"),
+    Plant(id: "b-scale", good: times3, bad: times3.changed(2, 3, n(7)),
+      says: "row 2, column 3: got 7, want 69"),
+    Plant(id: "b-summarize", good: summary, bad: summary.changed(2, 2, n(4)),
+      says: "row 2, column 2: got 4, want 10"),
+    Plant(id: "b-greet", good: @[@[t"hello, Jörg 😀"]], bad: @[@[t"hello, Jörg ??"]],
+      says: "row 1, column 1: got \"hello, Jörg ??\", want \"hello, Jörg 😀\""),
+    Plant(id: "b-greet-empty", good: @[@[t"ERROR 20003 MyLib: greet: name is empty"]],
+      bad: @[@[e()]], says: "got Empty, want \"ERROR 20003 MyLib: greet: name is empty\""),
+    Plant(id: "b-twice", good: times2, bad: times2.changed(10, 4, err(valueCode)),
+      says: "row 10, column 4: got #VALUE!, want 208"),
+    Plant(id: "b-normalize", good: shares, bad: table(10, 4, proc (r, c: int): float64 =
+    float64(10 * r + c)), says: "row 1, column 1: got 11, want 0.22"),
+    Plant(id: "b-areas", good: @[@[t("ERROR 20003 MyLib: summarize: cells: a Range with more " &
+      "than one area")]], bad: summary, says: "got a table of 2 x 2, want \"ERROR 20003"),
+    Plant(id: "c-add", good: @[@[n(23)]], bad: @[@[err(nameCode)]],
+      says: "row 1, column 1: got #NAME?, want 23"),
+    Plant(id: "c-scale", good: times3, bad: times3[0 .. 8], says: "shape: got 9 x 4, want 10 x 4"),
+    Plant(id: "c-summarize", good: summary, bad: summary[0 .. 0],
+      says: "shape: got 1 x 2, want 2 x 2"),
+    Plant(id: "c-greet", good: @[@[t"hello, Jörg"]], bad: @[@[t"hello, J"]],
+      says: "row 1, column 1: got \"hello, J\", want \"hello, Jörg\""),
+    Plant(id: "c-greet-empty", good: @[@[err(valueCode)]], bad: @[@[t"hello, "]],
+      says: "row 1, column 1: got \"hello, \", want #VALUE!"),
+    Plant(id: "c-twice", good: times2, bad: @[@[e()]], says: "shape: got 1 x 1, want 10 x 4"),
+    Plant(id: "c-r", good: @[@[n(2)]], bad: @[@[err(nameCode)]],
+      says: "row 1, column 1: got #NAME?, want 2"),
+    Plant(id: "c-c", good: @[@[n(3)]], bad: @[@[n(2)]], says: "row 1, column 1: got 2, want 3"),
+    Plant(id: "c-rc", good: @[@[n(4)]], bad: @[@[t"ERROR 438 VBAProject: no such method"]],
+      says: "ERROR 438 VBAProject: no such method"),
+    Plant(id: "d-list", good: @[@[t"Double()", n(0.25), n(0.75)]],
+      bad: @[@[t"Variant()", n(0.25), n(0.75)]],
+      says: "row 1, column 1: got \"Variant()\", want \"Double()\""),
+    Plant(id: "d-cell", good: @[@[n(1)]], bad: @[@[n(4)]], says: "row 1, column 1: got 4, want 1"),
+    Plant(id: "d-double", good: @[@[t"Double()", n(0.25), n(0.75), n(0.5), n(0.5)]],
+      bad: @[@[t"Double()", n(0.25), n(0.5), n(0.5), n(0.5)]],
+      says: "row 1, column 3: got 0.5, want 0.75"),
+    Plant(id: "d-long", good: @[@[t(typedText)]], bad: @[@[t(typedText[0 .. ^20])]],
+      says: "got \"ERROR 20003 MyLib: normalizeRows: values: a typed"),
+    Plant(id: "d-long-kept", good: @[@[t"Long()", n(1), n(3)]],
+      bad: @[@[t"Long()", n(0.25), n(0.75)]], says: "row 1, column 2: got 0.25, want 1"),
+    Plant(id: "d-same", good: @[@[n(110), n(120)], @[n(210), n(220)]],
+      bad: @[@[n(12), n(13)], @[n(22), n(23)]], says: "row 1, column 1: got 12, want 110"),
+    Plant(id: "e-list", good: putRow, bad: @[@[n(1), n(2), n(3)], @[n(1), n(2), n(3)]],
+      says: "row 2, column 1: got 1, want Empty"),
+    Plant(id: "e-one-row", good: putRow, bad: putRow.changed(1, 3, n(0)),
+      says: "row 1, column 3: got 0, want 3"),
+    Plant(id: "e-empty-list", good: @[@[t(excel1004)]], bad: @[@[e()]],
+      says: "got Empty, want Excel's error 1004"),
+    Plant(id: "e-zero-rows", good: @[@[t(excel1004)]],
+      bad: @[@[t"ERROR 13 VBAProject: Type mismatch"]],
+      says: "got \"ERROR 13 VBAProject: Type mismatch\", want Excel's error 1004"),
+    Plant(id: "e-untouched", good: @[@[e(), e(), e()], @[e(), e(), e()], @[e(), e(), e()]],
+      bad: @[@[e(), e(), e()], @[e(), n(0), e()], @[e(), e(), e()]],
+      says: "row 2, column 2: got 0, want Empty"),
+    Plant(id: "i-missing", good: @[@[t(missing)]],
+      bad: @[@[t(missing.replace("C:\\Book", "C:\\Other"))]],
+      says: "got \"ERROR 20001 Gone: Gone.dll was not found beside this workbook (C:\\Other"),
+    Plant(id: "i-missing-again", good: @[@[t(missing)]], bad: @[@[n(1)]],
+      says: "got 1, want \"" & missing & "\""),
+    Plant(id: "i-32bit", good: @[@[t("ERROR 20001 Bits: C:\\Book\\Bits.dll is not a 64-bit " &
+      "Windows library (Windows error 193).")]],
+      bad: @[@[t("ERROR 20001 Bits: Bits.dll was not found beside this workbook " &
+      "(C:\\Book\\Bits.dll). Copy it into that folder.")]],
+      says: "got \"ERROR 20001 Bits: Bits.dll was not found"),
+    Plant(id: "i-stale", good: @[@[t("ERROR 20002 Stale: Stale.bas does not match Stale.dll " &
+      "(ping changed or is missing). Import the Stale.bas built with this DLL.")]],
+      bad: @[@[t"ERROR 20003 Stale: ping: 1"]], says: "got \"ERROR 20003 Stale: ping: 1\""),
+    Plant(id: "i-still", good: @[@[n(3)]], bad: @[@[t(missing.replace("Gone", "MyLib"))]],
+      says: "ERROR 20001 MyLib: MyLib.dll was not found"),
+    Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
+      says: "row 1, column 1: got 199999, want 200000"),
+    Plant(id: "z-put", good: @[@[n(101), n(20_000_096), e()]],
+      bad: @[@[n(101), n(20_000_096), n(101)]], says: "row 1, column 3: got 101, want Empty"),
+    Plant(id: "z-read", good: digest("z-read", "0", ""),
+      bad: digest("z-read", "3", "row 5, column 2: got 1, want 502"),
+      says: "3 wrong cells; first: row 5, column 2: got 1, want 502"),
+    Plant(id: "z-return", good: digest("z-return", "0", ""), bad: digest("z-read", "0", ""),
+      says: "got a digest for z-read, want z-return"),
+    Plant(id: "z-twice", good: digest("z-twice", "0", ""), bad: digest("z-twice", "0", ""),
+      mark: 10.5, says: "slow: 10.50 s, limit 10.00 s"),
+    Plant(id: "z-writeback", good: digest("z-writeback", "0", ""), bad: @[@[err(valueCode)]],
+      says: "got #VALUE!, want a digest"),
+    Plant(id: "z-close", good: @[@[t"closed"]], bad: @[@[e()]],
+      says: "row 1, column 1: got Empty, want \"closed\""),
+    Plant(id: "z-swap", good: @[@[t"next"]], bad: @[@[t"first"]],
+      says: "the old DLL is still bound")]
+
+block planted_good_and_bad:
+  # Check 1: one good and one bad `got` for every row, and no plant without its row.
+  var ids: seq[string]
+  for p in plants:
+    ids.add p.id
+    let good = verdict(p.id, p.good, folder, 1.0, 1.0)
+    doAssert good.status == "ok", p.id & " good: " & good.status & " " & good.detail
+    let bad = verdict(p.id, p.bad, folder, 1.0, p.mark)
+    doAssert bad.status == "FAIL", p.id & " bad: " & bad.status & " " & bad.detail
+    doAssert bad.detail.startsWith(p.says), p.id & " bad says: " & bad.detail
+  for row in kitRows:
+    doAssert row.id in ids, "no planted got for " & row.id
+  doAssert ids.len == kitRows.len, "a plant for a row that does not exist"
+
+block details:
+  # What a passing row reports.
+  doAssert verdict("a-place", plants[0].good, folder, 0, 0).detail ==
+    "local; Excel 16.0 on Windows (64-bit) NT 10.00; kit commit abc"
+  doAssert verdict("e-empty-list", @[@[t(excel1004)]], folder, 0, 0).detail == excel1004
+  let put = verdict("z-put", @[@[n(101), n(20_000_096), e()]], folder, 7.5, 3.25)
+  doAssert put.detail == "Excel took 3.25 s (a fact, not judged); row 7.50 s", put.detail
+  let twice = verdict("z-twice", digest("z-twice", "0", ""), folder, 2, 1.5)
+  doAssert twice.detail == "0 wrong cells; 1.50 s (limit 10.00 s); row 2.00 s", twice.detail
+  doAssert verdict("b-add", @[@[n(7)]], folder, 0, 0).detail == ""
+
+block refusals_are_facts:
+  # A formula Excel refuses (`=r(1)` read as a reference) is a fact, not a FAIL.
+  let v = verdict("c-r", @[@[t(excel1004)]], folder, 0, 0)
+  doAssert v.status == "fact" and v.detail == "Excel refused the formula: " & excel1004, v.detail
+  doAssert verdict("c-rc", @[@[t"ERROR 13 VBAProject: Type mismatch"]], folder, 0, 0).status ==
+    "FAIL"
+
+block midnight:
+  # Timer restarts at midnight: 23:59:55 to 00:00:10 reads -86385 seconds, which is 15.
+  let v = verdict("z-return", digest("z-return", "0", ""), folder, -86_380, -86_385)
+  doAssert v.status == "FAIL" and v.detail == "slow: 15.00 s, limit 10.00 s; row 20.00 s",
+    v.detail
+
+block one_drive:
+  # D34: a workbook whose folder is a web address finds the DLL under a OneDrive folder.
+  let web = "https://d.docs.live.net/0123/Docs"
+  let got = @[@[t"16.0", t"Windows", t(web), t("C:\\Users\\me\\OneDrive\\Docs\\Accept.dll"),
+    t"commit abc"]]
+  let found = verdict("a-place", got, web, 0, 0, ["C:\\Users\\me\\OneDrive\\"])
+  doAssert found.status == "ok" and found.detail.startsWith("OneDrive: found C:\\Users"),
+    found.detail
+  let near = verdict("a-place", got, web, 0, 0, ["C:\\Users\\me\\One"])
+  doAssert near.status == "FAIL" and near.detail.startsWith("OneDrive: C:\\Users\\me\\OneDrive" &
+    "\\Docs\\Accept.dll is in no OneDrive folder"), near.detail
+  doAssert verdict("a-place", got, web, 0, 0).status == "FAIL"
+
+block unknown_row:
+  let v = verdict("b-nothing", @[@[n(1)]], folder, 0, 0)
+  doAssert v.status == "FAIL" and v.detail == "no row named b-nothing"
+
+block big_digest:
+  # The 200,000 x 96 table: corners as literals, then one planted wrong cell.
+  doAssert bigValue(1, 1) == 101 and bigValue(200_000, 96) == 20_000_096
+  var big = newSeq[seq[float64]](BigRows)
+  for r in 0 ..< BigRows:
+    big[r] = newSeq[float64](BigColumns)
+    var sum = 0.0
+    for c in 0 ..< BigColumns:
+      big[r][c] = float64((r + 1) * 100 + c + 1)
+      sum += big[r][c]
+    for c in 0 ..< BigColumns:
+      big[r][c] = big[r][c] / sum
+  doAssert big[0][0] == 101 / 14256
+  doAssert digestOf("z-writeback", big) == @["digest", "z-writeback", "0", ""]
+  big[4][1] = 1
+  doAssert digestOf("z-writeback", big) == @["digest", "z-writeback", "1",
+    "row 5, column 2: got 1, want " & $(502 / 52656)]
+  doAssert digestOf("z-read", big)[2] == $(BigRows * BigColumns)
+  big.setLen(3)
+  doAssert digestOf("z-read", big) == @["digest", "z-read", "-1",
+    "shape: got 3 x 96, want 200000 x 96"]
+  doAssert digestOf("b-add", big)[3] == "no digest row named b-add"
+
+block order_and_budgets:
+  # Check 2: unique plain ids; the risky rows last, each with a budget; z-swap the very last.
+  var seen: seq[string]
+  var risky = false
+  for row in kitRows:
+    doAssert row.id notin seen, "two rows named " & row.id
+    seen.add row.id
+    doAssert row.id.len > 0 and row.id.allCharsInSet({'a'..'z', '0'..'9', '-'}), row.id
+    if row.kind == rkRisky:
+      risky = true
+      doAssert row.budget > 0, row.id & " has no budget"
+    else:
+      doAssert not risky, row.id & " comes after a risky row"
+      doAssert row.budget == 0, row.id & " is not risky but has a budget"
+    doAssert row.vba.len > 0, row.id & " has no body"
+    for line in row.vba:
+      doAssert line.allCharsInSet({' '..'~'}), row.id & ": not printable ASCII: " & line
+  doAssert risky, "no risky row"
+  doAssert kitRows[^1].id == "z-swap", "z-swap is not last"
+  doAssert kitRows[0].kind == rkCheck
