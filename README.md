@@ -183,7 +183,7 @@ the start and then runs normally. Built without `--noMain`, Windows starts the r
 the DLL is loaded and such a call runs normally. Calls come from Excel's
 main thread, which makes every VBA call
 into the DLL. A call from another thread is not supported beyond not corrupting that
-start.
+start. The older `nimvbaSetup`, `nimvbaInit` and `nimvbaDeinit` (src/nimvba/init.nim) still exist until the old surface is removed; an export needs none of them.
 
 `nimvbaSetup()` still injects the older `nimvbaInit` and `nimvbaDeinit` exports, and the
 module `generateVbaModule` writes still declares them. A DLL whose exports all use
@@ -236,10 +236,10 @@ Then: `nim c -d:dll -o:MyLib.dll mylib.nim`
 
 Each folder contains:
 - `*.nim` — the Nim DLL source
-- A generated `.bas` declaration module to import into Excel
-- `*_Usage.bas` — hand-written VBA demo Subs you can run immediately
+- A generated `.bas` declaration module to import into Excel (not in `basic`, see below)
+- `*_Usage.bas` — hand-written VBA demo Subs (not in `basic`, see below)
 
-Only `basic` builds at present. Arrays and ranges still use the `seq`,
+Only `basic` builds a DLL at present; its `.bas` files and the Excel demo in examples/basic/README.md predate the new export shape and do not work with it until the example is replaced. Arrays and ranges still use the `seq`,
 `VbaVariant` and `VbaString` exports that `{.vbaExport.}` no longer accepts, and
 do not build. `examples/worksheet/` is not one of those examples: it exports
 through a hand-written `exportc` proc and builds.

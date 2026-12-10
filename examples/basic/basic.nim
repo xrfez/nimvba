@@ -4,6 +4,10 @@
 ##
 ## Scalar procs only (`int32`, `float64`, `func`), until this example is replaced.
 ##
+## Only `basic` builds a DLL at present; its `.bas` files and the Excel demo in
+## examples/basic/README.md predate the new export shape and do not work with it
+## until the example is replaced.
+##
 ## Build (Windows, from project root):
 ##
 ##   nim c --app:lib --noMain --gc:orc -d:release ^

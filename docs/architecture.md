@@ -50,7 +50,8 @@ needed to call them.
 - `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
 - `src/nimvba/init.nim`: `nimvbaSetup`, which emits the older VBA lifecycle exports, which
   `{.vbaExport.}` stubs do not need; a `nimvbaInit` after a stub started the runtime starts
-  it again. The movable Basic demo calls `nimvbaDeinit` after every run and keeps using the
+  it again. The movable Basic demo, which predates the new export shape and does not work with
+  it until the example is replaced, calls `nimvbaDeinit` after every run and keeps using the
   DLL; that is safe because the runtime stays up.
 
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
