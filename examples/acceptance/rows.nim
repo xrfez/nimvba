@@ -8,11 +8,11 @@ import std/strutils
 import nimvba
 
 type
-  RowKind* = enum
+  RowKind* = enum ## Whether a row may end Excel.
     rkCheck ## safe: the rows before the risky block run in under 30 s together
     rkRisky ## may hang or end Excel: the workbook is saved before it runs
 
-  ExpectKind* = enum
+  ExpectKind* = enum ## How a row's result is judged.
     ekValues     ## `got` equals `cells` exactly
     ekError      ## `got` is VBA error `number` from `source` with exactly `text`
     ekExcelError ## `got` is Excel's error `number`; its text is localised and not compared
@@ -27,7 +27,7 @@ type
     bfTripled     ## three times that
     bfShares      ## that divided by the sum of its row
 
-  Expect* = object
+  Expect* = object ## What a row expects of its result.
     kind*: ExpectKind
     cells*: seq[seq[Cell]] ## ekValues, ekRefusable, ekVersion
     number*: int           ## the VBA error number
@@ -37,14 +37,14 @@ type
     timed*: bool           ## the detail reports the seconds the row marked
     limit*: float64        ## when above 0, more marked seconds than this are a FAIL
 
-  Row* = object
+  Row* = object ## One row of the acceptance run.
     id*: string
     kind*: RowKind
     vba*: seq[string] ## the body: statements that set `got`
     expect*: Expect
     budget*: int      ## risky rows: seconds before the owner may end Excel
 
-  Verdict* = object
+  Verdict* = object ## The judgment of one row.
     status*: string ## `ok`, `FAIL` or `fact`
     detail*: string
 
@@ -102,7 +102,7 @@ const
   typedArrayText = "normalizeRows: values: a typed array cannot hold this value; " &
     "declare the variable As Variant"
 
-  kitRows*: seq[Row] = @[ ## Every row of the acceptance run, in the order it runs.
+  kitRows*: seq[Row] = @[
     Row(id: "a-place", vba: @["got = Array(Application.Version, Application.OperatingSystem, " &
       "ThisWorkbook.Path, Accept.where(), Accept.kit())"], expect: Expect(kind: ekPlace)),
     Row(id: "b-add", vba: @["got = MyLib.addInts(3, 4)"], expect: values(@[n(7)])),
@@ -210,6 +210,7 @@ const
     Row(id: "z-swap", kind: rkRisky, budget: 30, vba: @["Accept_Unload",
       "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
       "got = Accept.version()"], expect: Expect(kind: ekVersion, cells: @[@[t"next"]]))]
+    ## Every row of the acceptance run, in the order it runs.
 
 # ---------------------------------------------------------------------------
 # Showing and comparing cells
