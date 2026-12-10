@@ -14,6 +14,8 @@
 ## under 1,024 characters, its `Attribute VB_Name` is the DLL's base name, every `Alias`
 ## of a `Declare` from this DLL is a symbol of the DLL and of the manifest (a stale alias is
 ## reported with its export's name and line), and every manifest export has a `Declare`.
+## An alias starting `nimvba_` is the library's own support symbol: it must be in the DLL,
+## need not be in the manifest, and its `Declare` is not checked further.
 ## Each such `Declare`'s parameters are checked against the manifest: count, order,
 ## `ByVal`/`ByRef` and type, then `ByRef result As Variant` (`nv_result` when a parameter
 ## is already named `result`) and `As Long`. Text is `ByVal ... As LongPtr`; a Boolean is
@@ -73,8 +75,9 @@ import winim/inc/[objbase, windef, winbase, winerror]
 import nimvbacheck/[child, manifest, pe, variantjson, vbamodule]
 
 const
-  defaultSeconds = 60  ## the `--timeout` default
-  maxSeconds = 1000000 ## the largest `--timeout`
+  defaultSeconds = 60       ## the `--timeout` default
+  maxSeconds = 1000000      ## the largest `--timeout`
+  supportPrefix = "nimvba_" ## the library's own symbols: in the DLL, not in the manifest
   usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]] " &
     "[--timeout SECONDS] [call <export> ['<JSON array>'|@<file>]]. Non-ASCII on the " &
     "command line needs a UTF-8 locale under Wine, or pass the arguments as @<file>. " &
@@ -500,9 +503,15 @@ proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
       declared.add symbol
       let state = symbolState(dll, symbol)
       let inDll = state == symOk
-      let symbolIndex = m.findSymbol(symbol)
+      let support = symbol.startsWith(supportPrefix)
+      let symbolIndex = if support: -1 else: m.findSymbol(symbol)
       let inManifest = symbolIndex >= 0
-      if state == symForwarded:
+      if support:
+        if not inDll:
+          r.fail(c.bas, c.bas & " line " & $d.line & ": Alias \"" & symbol &
+            "\" is a support symbol of the nimvba library and is not in " & dllName,
+            line = d.line)
+      elif state == symForwarded:
         r.fail(c.bas, c.bas & " line " & $d.line & ": Alias \"" & symbol &
           "\" is forwarded, not a nimvba export", exportOf(symbol), d.line)
       elif not (inDll and inManifest):

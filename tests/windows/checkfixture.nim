@@ -105,6 +105,13 @@ proc stop(): int32 {.exportc, dynlib, stdcall.} =
   ## Calls `quit`: the checker must report that as a crash, not let the process vanish.
   quit(7)
 
+proc about(res: ptr VARIANT): int32 {.exportc: "nimvba_about", dynlib, stdcall.} =
+  ## A support symbol of the library: the generated module declares it, the manifest does
+  ## not list it.
+  startNim()
+  setText(res, "CheckLib")
+  0
+
 proc negate(values, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Write-back: replaces a number with its negation.
   startNim()

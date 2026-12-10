@@ -8,6 +8,8 @@
 ## every call was "unexpected argument call"; dropping one of its refusals (count, range,
 ## kind, ragged or three-level table, error object, UTF-8, a `default` literal) lets that
 ## call reach the stub. `default: ""` is required; a JSON number in `default` is refused.
+## Without the support-symbol rule the `nimvba_about` Declare is "not in CheckLib.json";
+## without its DLL lookup a `nimvba_` alias the DLL lacks passes.
 ## Without the result-kind check a Long left for a Double result, a Boolean for a null
 ## result and Empty for a Long are status 0, exit 0.
 ## Before `--bas` existed it was an unknown option; dropping one module check (ASCII, line
@@ -319,6 +321,23 @@ proc main() =
     doAssert o.code == 0 and o.json["ok"].getBool, $o.json
     doAssert o.json["bas"]["aliases"].getInt == 9, $o.json
     doAssert o.json["bas"]["module"].getStr == "CheckLib", $o.json
+
+  block basSupportSymbol:
+    # An alias starting `nimvba_` is the library's own: it must be in the DLL, need not be
+    # in the manifest, and its Declare's shape is not checked.
+    let support = work / "Support.bas"
+    writeFile(support, basText.replace("Option Explicit\r\n", "Option Explicit\r\n" &
+      "Private Declare PtrSafe Function nvs_about Lib \"CheckLib.dll\" Alias " &
+      "\"nimvba_about\" (ByVal odd As Long) As Variant\r\n"))
+    let o = run(dll, "--bas", support)
+    doAssert o.code == 0 and o.json["ok"].getBool, $o.json
+    doAssert o.json["bas"]["aliases"].getInt == 10, $o.json
+    let gone = work / "SupportGone.bas"
+    writeFile(gone, readFile(support).replace("\"nimvba_about\"", "\"nimvba_gone\""))
+    let g = run(dll, "--bas", gone)
+    g.expectError(1, gone & " line 4: Alias \"nimvba_gone\" is a support symbol of the " &
+      "nimvba library and is not in CheckLib.dll")
+    doAssert g.json["errors"].len == 1, $g.json
 
   block basStaleAlias:
     let path = work / "Planted.bas"
