@@ -77,6 +77,7 @@ type
 
 const maxLine = 1023 ## the longest line the VBA editor imports
 const typeSuffixes = {'$', '%', '!', '#', '@'} # in a word's token; `&` and `^` are symbols
+const typeSuffixTokens = {'$', '%', '&', '!', '#', '@', '^'} # a token between a Declare name and Lib
 
 func isContinued(code: string): bool =
   ## Ends with a line-continuation ` _`.
@@ -436,16 +437,45 @@ func bare(name: string): string =
   if result.len > 0 and result[^1] in typeSuffixes:
     result.setLen result.len - 1
 
+func namesFromDeclare(data: string): seq[string] =
+  ## Names a `Declare` introduces for the keyword check, looser than `declares`. A
+  ## type-suffix token between the name and `Lib` is skipped, and the statement may end at
+  ## the Lib string, with or without `Alias`.
+  for l in logicalLines(data):
+    for s in statements(l.code):
+      var i = 0
+      if i < s.len and (s[i].isWord("Public") or s[i].isWord("Private")):
+        inc i
+      if i < s.len and s[i].isWord("Declare"):
+        inc i
+        if i < s.len and s[i].isWord("PtrSafe"):
+          inc i
+        if i + 1 < s.len and (s[i].isWord("Function") or s[i].isWord("Sub")):
+          var j = i + 2
+          if j < s.len and s[j].kind == tkSymbol and s[j].text.len == 1 and
+              s[j].text[0] in typeSuffixTokens:
+            inc j
+          if j + 1 < s.len and s[j].isWord("Lib") and s[j + 1].kind == tkText:
+            result.add bare(s[i + 1].text)
+            j += 2
+            if j + 1 < s.len and s[j].isWord("Alias") and s[j + 1].kind == tkText:
+              j += 2
+            while j < s.len and s[j].text != "(":
+              inc j
+            if j < s.len:
+              let close = closing(s, j)
+              for (first, last) in groups(s, j + 1, close):
+                result.add bare(formalAt(s, first, last).name)
+
 func declaredNames*(data: string): seq[string] =
   ## The names the module `data` declares in three forms, in lower case and without a type
   ## suffix (`Dim local$` gives `local`): a variable or constant, a parameter, and a
-  ## procedure or `Declare`. Every other declaring form (a line label, a `Type` or `Enum`
-  ## name or member, the module's own name, an `Event`, a `#Const`) is not collected: it is
-  ## left to Excel's compile.
-  for d in declares(data):
-    result.add bare(d.name)
-    for p in d.params:
-      result.add bare(p.name)
+  ## procedure or `Declare`. A type-suffix token between a `Declare` name and `Lib`
+  ## (`&`, `^`, or `$%&!#@^` as its own token) is skipped, and a `Declare` that ends at
+  ## the Lib string, with or without `Alias`, is collected. Every other declaring form
+  ## (a line label, a `Type` or `Enum` name or member, the module's own name, an `Event`,
+  ## a `#Const`) is not collected: it is left to Excel's compile.
+  result.add namesFromDeclare(data)
   for l in logicalLines(data):
     for s in statements(l.code):
       if isDeclaration(s):

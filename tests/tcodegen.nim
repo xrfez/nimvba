@@ -8,6 +8,8 @@
 ## `every_module_closes_its_blocks`; so does a changed or missing Bind message, OneDrive search, `_Put` or `_Unload`.
 ## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`. Skipping the keyword check lets
 ## `keyword.nim` compile.
+## A type-suffix token between a Declare name and Lib, or a Declare that ends at the Lib
+## string, was not collected: `no_declared_name_is_reserved` passed those spellings.
 ## Prefixing a local with `nv_` (`freeName`) hides Declare `nv_r` inside Function r:
 ## `local_names_do_not_hide` fails with `r: local 'nv_r' hides 'nv_r'`.
 ## A module variable `nv_path` duplicates Declare `nv_path` when the export is `path`.
@@ -376,7 +378,11 @@ block no_declared_name_is_reserved:
   # Saw fail first: without the keyword check of `nameProblem`; with `Dim v` of
   # MyLib_Usage.bas renamed `Dim local`; with the type suffix left on the name, every case
   # written with `$`, `%`, `!`, `#` or `@`; with a `.bas` file declaring `Dim local` put
-  # under tests/, which no hand-kept list named; with the walk matching no file.
+  # under tests/, which no hand-kept list named; with the walk matching no file; with a
+  # type-suffix token between a Declare name and Lib (`foo&` and its parameter, `local&`,
+  # `local^`, and a spaced `$%&!#@^`); with `Declare Sub local Lib "a"` ending at the Lib
+  # string. `Declare Sub local Lib "a" Alias "x"` was already collected (a token follows
+  # the Lib string) and is planted so that stays true.
   const planted = [
     "Private Declare PtrSafe Function Local Lib \"a\" () As Long",
     "Private Declare PtrSafe Sub f Lib \"a\" (ByRef local As Long)",
@@ -387,11 +393,19 @@ block no_declared_name_is_reserved:
     "Private Declare PtrSafe Function local$ Lib \"a\" ()",
     "Public Sub S(ByVal local%)\nEnd Sub",
     "Private Const local# = 1",
-    "Public Function local!()\nEnd Function"]
+    "Public Function local!()\nEnd Function",
+    "Declare Function foo& Lib \"a\" (ByVal local As Long)",
+    "Declare Function local& Lib \"a\" ()",
+    "Declare Function local^ Lib \"a\" ()",
+    "Declare Sub local Lib \"a\"",
+    "Declare Sub local Lib \"a\" Alias \"x\""]
   for text in planted:
     doAssert nameProblem(text) == "'local' is a VBA keyword", text
   for suffix in "$%&!#@^":
     let text = "Public Sub S()\n    Dim local" & suffix & "\nEnd Sub"
+    doAssert nameProblem(text) == "'local' is a VBA keyword", text
+  for suffix in "$%&!#@^":
+    let text = "Declare Function local " & suffix & " Lib \"a\" ()"
     doAssert nameProblem(text) == "'local' is a VBA keyword", text
   let root = currentSourcePath().parentDir.parentDir
   var files: seq[string]
