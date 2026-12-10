@@ -552,7 +552,8 @@ workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `READM
 `dist/NimAccept-Excel.zip`; `NIMVBA_KIT_OUT=<folder> nim acceptanceKit` writes them into that
 folder instead (an absolute path, or one relative to the project folder). The folder is not a
 command argument: nim would read it as the project and never run the task. It then reopens the
-zip and the workbook and fails on any file that differs from the build.
+zip and the workbook and fails on any file that differs from the build. A workbook saved in
+Excel and copied back is safe from a rebuild; move it to build again.
 
 `nim acceptanceRead <workbook>` prints the first sheet of a workbook saved after
 `RunAcceptance`, whatever that sheet is named, as a table (Row, Result, Detail; numbers

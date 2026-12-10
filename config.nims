@@ -106,6 +106,14 @@ task acceptanceKit, "Build the Excel acceptance kit into dist/ (or NIMVBA_KIT_OU
   if kitOut.len == 0:
     quit "nim acceptanceKit: NIMVBA_KIT_OUT is empty", 2
   let output = if isAbsolute(kitOut): kitOut else: thisDir() / kitOut
+  let python = when defined(windows): "python" else: "python3"
+  let zipkit = thisDir() / "examples" / "acceptance" / "zipkit.py"
+  # A changed workbook is refused before any directory is made or any DLL is built.
+  let (kept, keptCode) = gorgeEx(python & " -B " & quoteShell(zipkit) & " --keep-returned " &
+    quoteShell(output))
+  # guard: returned-quit. The task stops here: one line, no trace, nothing written.
+  if keptCode != 0:
+    quit(kept.strip, keptCode)
   let build = output / "build"
   let temp = build / "tmp"
   mkDir(temp)
@@ -135,8 +143,7 @@ task acceptanceKit, "Build the Excel acceptance kit into dist/ (or NIMVBA_KIT_OU
     quoteShell(build / "Acceptance.bas")
   # guard: kit-check. zipkit.py reopens the zip and the workbook it wrote and fails the task
   # on any difference from the build.
-  let python = when defined(windows): "python" else: "python3"
-  exec python & " -B " & quoteShell(thisDir() / "examples/acceptance/zipkit.py") & " " &
+  exec python & " -B " & quoteShell(zipkit) & " " &
     quoteShell(build) & " " & quoteShell(output) & " " & quoteShell(commit)
 
 task acceptanceRead, "Print a returned workbook's result table (--work: the second sheet)":

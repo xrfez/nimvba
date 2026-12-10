@@ -3,6 +3,7 @@
 
     python3 -B zipkit.py BUILD OUT COMMIT            stage, zip, then check
     python3 -B zipkit.py --check BUILD OUT COMMIT    check what OUT holds
+    python3 -B zipkit.py --keep-returned OUT         refuse a changed workbook
 
 BUILD holds the DLLs and modules ``nim acceptanceKit`` built (``Stale.bas`` in
 ``BUILD/sidenew``). OUT gets the folder ``NimAccept`` (Acceptance.xlsm with the
@@ -10,6 +11,11 @@ six modules inside, the DLLs, README.txt, KIT.txt and ``modules/``) and
 ``NimAccept-Excel.zip`` of that folder. README.txt is README.md with its
 time-limit marker filled from the risky rows. The check reopens the zip and
 its workbook and fails on any difference from what was built.
+
+When ``OUT/NimAccept/Acceptance.xlsm`` already exists and its SHA-256 is not the
+one ``KIT.txt`` beside it records, staging refuses with one line naming that file
+and saying to move it: nothing is deleted or written. A missing ``KIT.txt``, or
+one that does not list the workbook, is rebuilt.
 """
 
 import contextlib
@@ -153,11 +159,50 @@ def readme_text(rows_path=None):
     return text.replace(LIMITS, limits_table(pairs))
 
 
+def returned_workbook(out):
+    """The refusal text when ``out/NimAccept/Acceptance.xlsm`` was changed after the build.
+
+    None when the workbook is absent, when ``KIT.txt`` is missing or not ASCII, or when
+    ``KIT.txt`` does not list the workbook: a half-built folder is rebuilt. The text names
+    the file and says to move it; it has no ``zipkit.py:`` prefix.
+    """
+    folder = Path(out) / KIT
+    workbook = folder / "Acceptance.xlsm"
+    if not workbook.is_file():
+        return None
+    kit = folder / "KIT.txt"
+    if not kit.is_file():
+        return None
+    try:
+        text = kit.read_text(encoding="ascii")
+    except UnicodeError:
+        return None
+    listed = None
+    for line in text.splitlines():
+        match = DIGEST_LINE.fullmatch(line)
+        if match and match.group(2) == "Acceptance.xlsm":
+            listed = match.group(1)
+            break
+    if listed is None:
+        return None
+    actual = hashlib.sha256(workbook.read_bytes()).hexdigest()
+    # guard: returned. A workbook saved after the build is kept; nothing is deleted or written.
+    if actual != listed:
+        return f"{workbook} was changed after the kit was built; move it to build again"
+    return None
+
+
 def stage(build, out, commit, rows_path=None):
     """Write ``OUT/NimAccept`` from ``build``; return ``{module: bytes padded}``.
 
     ``rows_path`` is the row table the time limits are read from; None is rows.nim.
+    ``ValueError`` when the workbook was changed after the build: nothing is deleted
+    or written, and the message names the file and says to move it.
     """
+    # guard: returned-stop. Refuse before the folder is removed.
+    refused = returned_workbook(out)
+    if refused is not None:
+        raise ValueError(refused)
     folder = out / KIT
     if folder.exists():
         shutil.rmtree(folder)
@@ -358,6 +403,16 @@ def check(build, out, commit, padding=None):
 
 
 def main(argv):
+    if argv[:1] == ["--keep-returned"]:
+        if len(argv) != 2:
+            print("zipkit.py: --keep-returned needs the output folder", file=sys.stderr)
+            return 2
+        refused = returned_workbook(Path(argv[1]))
+        # guard: returned-flag. The early check exits here, before any build.
+        if refused is not None:
+            print(f"zipkit.py: {refused}", file=sys.stderr)
+            return 1
+        return 0
     only_check = argv[:1] == ["--check"]
     if only_check:
         argv = argv[1:]

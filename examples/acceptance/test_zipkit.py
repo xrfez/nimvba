@@ -5,11 +5,14 @@ short modules. Each planted defect must fail the check with its own message.
     python3 -B test_zipkit.py
 """
 
+import os
 import random
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -66,6 +69,11 @@ class KitTest(unittest.TestCase):
 
     def problems(self, padding=None):
         return zipkit.check(self.build, self.out, "c0ffee", padding)[0]
+
+    def tree_bytes(self, root):
+        """``{relative path: bytes}`` of every file under ``root``."""
+        return {p.relative_to(root).as_posix(): p.read_bytes()
+                for p in root.rglob("*") if p.is_file()}
 
     def assertProblem(self, text, padding=None):
         found = self.problems(padding)
@@ -238,6 +246,134 @@ class KitTest(unittest.TestCase):
         (self.folder / "README.txt").write_bytes(text)
         self.rezip()
         self.assertProblem("README.txt does not name Gone.bas")
+
+    def test_changed_workbook_is_kept(self):
+        """A workbook whose SHA-256 is not the one KIT.txt records is refused: one line that
+        names the file and says to move it, non-zero, no traceback, and every file under the
+        output folder is byte-for-byte as before.
+        Seen to fail before the returned guard: the command exited 0 and printed
+        ``zipkit.py: checked ... 14 files as built``."""
+        self.make()
+        book = self.folder / "Acceptance.xlsm"
+        book.write_bytes(book.read_bytes() + b"saved-in-excel")
+        (self.out / "keep-me.txt").write_bytes(b"leave this")
+        before = self.tree_bytes(self.out)
+        proc = subprocess.run(
+            [sys.executable, "-B", str(Path(zipkit.__file__).resolve()),
+             str(self.build), str(self.out), "c0ffee"],
+            capture_output=True, text=True)
+        text = proc.stdout + proc.stderr
+        self.assertNotEqual(proc.returncode, 0, text)
+        self.assertNotEqual(proc.returncode, 2, text)
+        self.assertNotIn("Traceback", text)
+        lines = [line for line in text.splitlines() if line.strip()]
+        self.assertEqual(lines, [
+            f"zipkit.py: {book} was changed after the kit was built; move it to build again"],
+            text)
+        self.assertEqual(self.tree_bytes(self.out), before)
+
+    def test_untouched_earlier_build_is_replaced(self):
+        """An earlier build whose workbook still matches KIT.txt is replaced."""
+        self.make()
+        old_kit = (self.folder / "KIT.txt").read_bytes()
+        (self.build / "MyLib.dll").write_bytes(pe(zipkit.X64) + b"v2")
+        zipkit.stage(self.build, self.out, "c0ffee")
+        self.assertEqual((self.folder / "MyLib.dll").read_bytes(), pe(zipkit.X64) + b"v2")
+        self.assertNotEqual((self.folder / "KIT.txt").read_bytes(), old_kit)
+        self.assertTrue((self.folder / "Acceptance.xlsm").is_file())
+
+    def test_folder_without_kit_txt_is_replaced(self):
+        """A half-built folder with no KIT.txt is rebuilt."""
+        self.make()
+        (self.folder / "KIT.txt").unlink()
+        (self.folder / "Acceptance.xlsm").write_bytes(b"half-built")
+        zipkit.stage(self.build, self.out, "c0ffee")
+        self.assertNotEqual((self.folder / "Acceptance.xlsm").read_bytes(), b"half-built")
+        self.assertIn(b"commit c0ffee", (self.folder / "KIT.txt").read_bytes())
+
+    def test_kit_txt_without_workbook_is_replaced(self):
+        """KIT.txt that does not list the workbook does not block a rebuild."""
+        self.make()
+        (self.folder / "KIT.txt").write_bytes(b"commit c0ffee\r\n")
+        (self.folder / "Acceptance.xlsm").write_bytes(b"half-built")
+        zipkit.stage(self.build, self.out, "c0ffee")
+        self.assertNotEqual((self.folder / "Acceptance.xlsm").read_bytes(), b"half-built")
+
+    def test_keep_returned_writes_nothing(self):
+        """``--keep-returned`` refuses a changed workbook and writes nothing.
+        Seen to fail with the --keep-returned print removed: the command exited 0."""
+        folder = self.out / zipkit.KIT
+        folder.mkdir(parents=True)
+        book = folder / "Acceptance.xlsm"
+        book.write_bytes(b"saved-in-excel")
+        listed = "0" * 64
+        (folder / "KIT.txt").write_bytes(f"{listed}  Acceptance.xlsm\r\n".encode("ascii"))
+        (self.out / "keep-me.txt").write_bytes(b"leave this")
+        before = self.tree_bytes(self.out)
+        proc = subprocess.run(
+            [sys.executable, "-B", str(Path(zipkit.__file__).resolve()),
+             "--keep-returned", str(self.out)],
+            capture_output=True, text=True)
+        text = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 1, text)
+        self.assertNotIn("Traceback", text)
+        lines = [line for line in text.splitlines() if line.strip()]
+        self.assertEqual(lines, [
+            f"zipkit.py: {book} was changed after the kit was built; move it to build again"],
+            text)
+        self.assertEqual(self.tree_bytes(self.out), before)
+
+    def test_nim_acceptance_kit_refuses_before_build(self):
+        """``nim acceptanceKit`` refuses a changed workbook before it creates ``build/``.
+        Seen to fail with the returned-quit guard removed: the task created ``build/``."""
+        folder = self.out / zipkit.KIT
+        folder.mkdir(parents=True)
+        book = folder / "Acceptance.xlsm"
+        book.write_bytes(b"saved-in-excel")
+        (folder / "KIT.txt").write_bytes(
+            ("0" * 64 + "  Acceptance.xlsm\r\n").encode("ascii"))
+        (self.out / "keep-me.txt").write_bytes(b"leave this")
+        before = self.tree_bytes(self.out)
+        root = Path(__file__).resolve().parents[2]
+        xdg = self.tmp / "xdg"
+        env = os.environ.copy()
+        env["NIMVBA_KIT_OUT"] = str(self.out)
+        env["XDG_CACHE_HOME"] = str(xdg / "cache")
+        env["XDG_CONFIG_HOME"] = str(xdg / "config")
+        env["XDG_DATA_HOME"] = str(xdg / "data")
+        env["XDG_STATE_HOME"] = str(xdg / "state")
+        env.pop("WAYLAND_DISPLAY", None)
+        proc = subprocess.Popen(
+            ["nim", "--hints:off", "--warnings:off", "acceptanceKit"],
+            cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.time() + 60
+            while proc.poll() is None and time.time() < deadline:
+                if (self.out / "build").exists():
+                    proc.kill()
+                    proc.communicate(timeout=10)
+                    self.fail("nim acceptanceKit wrote build/ before refusing")
+                time.sleep(0.05)
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+                self.fail("nim acceptanceKit did not refuse within 60s")
+            stdout, stderr = proc.communicate(timeout=10)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
+        text = (stdout or "") + (stderr or "")
+        self.assertNotEqual(proc.returncode, 0, text)
+        self.assertNotEqual(proc.returncode, 2, text)
+        self.assertNotIn("Traceback", text)
+        self.assertNotIn("Error: unhandled exception", text)
+        lines = [line for line in text.splitlines() if line.strip()]
+        self.assertEqual(lines, [
+            f"zipkit.py: {book} was changed after the kit was built; move it to build again"],
+            text)
+        self.assertFalse((self.out / "build").exists())
+        self.assertEqual(self.tree_bytes(self.out), before)
 
     def test_padded_module(self):
         """A module whose last window does not compress is in the workbook padded; the
