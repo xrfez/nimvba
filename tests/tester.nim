@@ -27,8 +27,8 @@
 ##                               Windows program and run with Wine; on Windows the mark is
 ##                               ignored and the file is compiled and run natively
 ## An `## Under Wine` file is cross-compiled with the flags `nim winFlags` prints (the ones
-## `nim winRelease` uses: Zig as the C compiler, x64 Windows target), after the runner's build
-## mode and before `--flags`. It needs `zig` on PATH, and `wine` and `wineserver` to run;
+## `nim winRelease` uses: Zig as the C compiler, x64 Windows target), before the runner's
+## build mode and before `--flags`. It needs `zig` on PATH, and `wine` and `wineserver` to run;
 ## without them it is reported as SKIP with the missing tool, counted as skipped in the
 ## summary, and does not change the exit status (`--compile-only` needs only `zig`). It is
 ## skipped under `nim asan`, whose sanitizer flags do not apply to a Windows cross-build.

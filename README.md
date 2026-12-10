@@ -498,19 +498,23 @@ nim asan ttypes
 Put compiler options such as `-d:release` and `--cc:clang` before `test`. Nim
 also accepts task spellings such as `Test`. Put `--` before runner options when
 invoking a task without a test name. The runner carries the build mode and
-compiler through to each test. `nim asan` applies the caller's `--flags` and then
+compiler through to each test, except `## Under Wine`, which always uses Zig.
+`nim asan` applies the caller's `--flags` and then
 the task's required Clang AddressSanitizer flags. Both tasks build the runner
 with a private executable and compiler cache. Each invocation has private build
 and log directories. Every test compile and run, including retries, gets a fresh
-temporary directory that the runner removes at the end.
+temporary directory that the runner removes at the end, on SIGTERM, SIGINT or
+SIGHUP, and when the runner dies from an unhandled exception.
 
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`; a test name must
 be unique across both. A file whose first comment lines include `## Under Wine` is
 Windows-only. On Windows it is compiled and run natively. On Linux the runner
 cross-compiles it as an x64 Windows program with the Zig flags `nim winRelease`
-uses (`nim winFlags` prints them), in the runner's build mode and with `--flags`,
+uses (`nim winFlags` prints them) before the build-mode flags and `--flags`,
 and runs it with Wine, without a display, in a private prefix that each invocation
-creates once and removes at the end. This needs `zig`, `wine` and `wineserver` on
+creates once and removes at the end, on SIGTERM, SIGINT or SIGHUP, and when the
+runner dies from an unhandled exception. SIGKILL leaves the prefix until the next
+run. This needs `zig`, `wine` and `wineserver` on
 `PATH` (`--compile-only` needs only `zig`). Without them the test is reported as
 `SKIP` with the missing tool, counted as skipped in the summary, and the exit
 status does not change. `nim asan` skips these tests.

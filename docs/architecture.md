@@ -48,13 +48,15 @@ compiler cache. They forward compiler options that precede the task name and
 follow Nim's convention of ignoring case and underscores in task names. Use
 `nim test --` or `nim asan --` to pass runner options without naming a test.
 `tests/tester.nim` builds each test separately using the runner's build mode and C
-compiler. The ASan task adds required Clang sanitizer flags after the caller's
+compiler, except a file marked `## Under Wine`, which is always cross-compiled with
+Zig. The ASan task adds required Clang sanitizer flags after the caller's
 `--flags` in each test compilation. Each invocation has private
 binaries, compiler caches, and logs. Each compilation and execution gets a fresh
 temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
 through which Wine finds its server). This isolates the declaration
 registry during parallel compilation and files written during each retry. The
-runner removes these temporary directories at the end of the invocation.
+runner removes these temporary directories at the end of the invocation, on
+SIGTERM, SIGINT or SIGHUP, and when it dies from an unhandled exception.
 With `--compile-only`, the runner builds the same selection it would normally
 run and skips execution.
 Quoted spans in `--flags` keep spaces inside compiler arguments and preserve
@@ -67,8 +69,12 @@ The runner returns status 1 for failures and flaky tests.
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. A file marked
 `## Under Wine` is Windows-only: on Windows it is compiled and run natively; on
 Linux it is cross-compiled for x64 Windows with the Zig flags of `nim winRelease`
-(printed by `nim winFlags`) and run with Wine, headless, in a private prefix that
-each invocation creates once. Without `zig`, `wine` or `wineserver` on `PATH` the
+(printed by `nim winFlags`; those flags precede the build-mode flags) and run with
+Wine, headless, in a private prefix that each invocation creates once and removes
+at the end, on SIGTERM, SIGINT or SIGHUP, and when the runner dies from an
+unhandled exception. A prefix left by SIGKILL stays until the next run, which
+removes a `wineprefix-<pid>` whose pid is no longer alive. Without `zig`, `wine`
+or `wineserver` on `PATH` the
 test is reported as skipped and the exit status does not change.
 
 The tests it discovers cover type mapping (`ttypes`), export declarations
