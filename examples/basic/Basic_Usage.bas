@@ -160,7 +160,6 @@ Sub Demo_Struct()
     ' Then pass ByRef:  Declare Function nimRectArea Lib "…" (r As Rectangle) As Long
 
     Debug.Print "Use Basic.bas Declare statements and a matching VBA Type declaration."
-    Debug.Print "See examples/basic/README.md for the full struct walkthrough."
 End Sub
 
 ' ---------------------------------------------------------------------------

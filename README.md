@@ -393,8 +393,10 @@ Only the first `nimvbaInit` initialises the runtime. A repeat call returns at
 once and keeps the DLL's state, so a workbook can call it again after it is
 reopened or VBA is reset while Excel keeps the DLL loaded. `nimvbaDeinit`
 releases COM objects and collects memory but leaves the runtime initialised:
-exported functions keep working, and a later `nimvbaInit` does nothing. Both
-are meant for Excel's main thread, which makes every VBA call into the DLL.
+exported functions keep working, and a later `nimvbaInit` does nothing. The
+movable Basic demo calls `nimvbaDeinit` after every run and keeps using the
+DLL; that is safe because the runtime stays up. Both calls are meant for
+Excel's main thread, which makes every VBA call into the DLL.
 
 ---
 
@@ -446,11 +448,14 @@ Each folder contains:
 
 In 64-bit desktop Excel for Windows, import `Basic.bas` and `Basic_Movable.bas`
 for the movable Basic demo. `RunExample` loads `NimBasic.dll` from the saved
-workbook's folder. On the **Example** sheet, C11 shows `7`, C12 shows the loaded
+workbook's folder and calls `nimvbaInit` on every run. It calls `nimvbaDeinit`
+after each run and keeps using the DLL; that cleanup is safe because the
+runtime stays up. On the **Example** sheet, C11 shows `7`, C12 shows the loaded
 DLL path, and C13 shows `DLL call completed.` or an error. If **Example** is
 missing or its result cells cannot be edited, a dialog explains how to fix them.
-Quit Excel completely after closing the workbook or resetting VBA, and before
-moving the workbook and DLL together or replacing the DLL.
+Closing the workbook or resetting VBA does not require quitting Excel. Quit
+Excel only when the DLL is already loaded from another folder, or before moving
+the loaded DLL.
 [Movable Basic setup and checks](examples/basic/README.md)
 
 The range example's `WriteResult` clears the anchor cell for scalar `Empty`.
