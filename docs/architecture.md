@@ -7,8 +7,8 @@ needed to call them.
 - `src/nimvba.nim`: re-exports the VBA interop modules.
 - `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values
   and `toNumber`.
-- `src/nimvba/marshal.nim`: borrowed reads of a caller's Variant, and writes of a
-  fresh scalar into an empty result Variant. Not re-exported.
+- `src/nimvba/marshal.nim`: borrowed reads, fresh results, and write-back into a
+  caller's Variant. Not re-exported.
 - `src/nimvba/types.nim`: parameter kinds and registry types.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro (ABI wrappers).
@@ -45,8 +45,8 @@ result. A dynamic array that was never dimensioned reads as an empty `seq` or a
 table of zero rows, and a 1 x 1 array reads as one value. A missing optional
 argument passed whole fails with "the argument is missing". An `int64` target
 refuses a Double beyond 2^53 as too large to convert exactly. `write[T]` stores
-a scalar, a `seq[T]` or a `seq[seq[T]]` into an empty
-result Variant. A scalar uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0),
+a scalar, a `seq[T]` or a `seq[seq[T]]` into an empty result Variant. A scalar
+uses its own VARTYPE: `bool` is `VT_BOOL` (-1 or 0),
 `int64` is `VT_I8`, and text is a fresh BSTR from UTF-8. A sequence is a fresh
 1-based SAFEARRAY. Number elements are `VT_R8`. `bool`, `string` and `Cell`
 elements are `VT_VARIANT`. A `seq` is one-dimensional. A `seq` of sequences is
@@ -55,7 +55,12 @@ differs. Zero rows are a zero-row array, not Empty. Rows that are all empty
 are rows by zero columns. An `int64` a double cannot hold exactly is an error
 naming the cell. Embedded NUL bytes are kept. Invalid UTF-8 is an error. A
 `Cell` keeps Empty and the error code exact. A failed write frees any BSTR or
-array it made and leaves the Variant as it arrived.
+array it made and leaves the Variant as it arrived. `replace` writes a caller's
+Variant back. It builds the replacement completely, and only then clears the
+old value and moves the new one in. A failure before that swap leaves the
+caller's Variant, array pointer and bytes unchanged. A typed array is replaced
+only when the new value has the same element type; otherwise the error says to
+declare the variable `As Variant`. A locked array is an error and is not freed.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the

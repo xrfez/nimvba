@@ -481,3 +481,133 @@ block cleanup:
   write[seq[float64]](addr slot, @[8.0])
   doAssert elemTag(slot) == VT_R8
   clear(slot)
+
+block replaceScalar:
+  var slot: VARIANT
+  slot.vt = VT_I4
+  slot.lVal = 11
+  replace[string](addr slot, "héllo\0")
+  doAssert slot.vt == VT_BSTR
+  doAssert bstrUnits(slot.bstrVal) == @[0x0068'u16, 0x00E9'u16, 0x006C'u16, 0x006C'u16, 0x006F'u16, 0'u16]
+  doAssert roundOwned("héllo\0") == "héllo\0"
+  clear(slot)
+
+  slot = VARIANT()
+  slot.vt = VT_BSTR
+  slot.bstrVal = SysAllocStringLen(nil, 1)
+  doAssert cast[pointer](slot.bstrVal) != nil
+  replace[seq[float64]](addr slot, @[1.5, 2.5])
+  doAssert elemTag(slot) == VT_R8
+  doAssert doublesOf(slot.parray, 2) == @[1.5, 2.5]
+  clear(slot)
+
+  var inner: VARIANT
+  inner.vt = VT_I2
+  inner.iVal = 4
+  var outer: VARIANT
+  outer.vt = VT_BYREF or VT_VARIANT
+  outer.pvarVal = addr inner
+  replace[bool](addr outer, true)
+  doAssert inner.vt == VT_BOOL
+  doAssert inner.boolVal.int16 == -1'i16
+  doAssert outer.vt == (VT_BYREF or VT_VARIANT)
+
+  var missing: ptr VARIANT = nil
+  let missingMsg = caughtBlock:
+    replace[int32](missing, 1'i32)
+  doAssert missingMsg == "missing worksheet value", missingMsg
+
+block replaceArrays:
+  var slot: VARIANT
+  write[seq[string]](addr slot, @["keep", "me"])
+  let oldText = slot.parray
+  replace[seq[string]](addr slot, @["c", "d", "e"])
+  doAssert slot.parray != oldText
+  doAssert elemTag(slot) == VT_VARIANT
+  doAssert roundOwned(@["c", "d", "e"]) == @["c", "d", "e"]
+  clear(slot)
+
+  slot = VARIANT()
+  write[seq[seq[float64]]](addr slot, @[@[1.0, 2.0], @[3.0, 4.0]])
+  replace[seq[seq[int32]]](addr slot, @[@[5'i32, 6'i32], @[7'i32, 8'i32]])
+  doAssert elemTag(slot) == VT_R8
+  doAssert doublesOf(slot.parray, 4) == @[5.0, 7.0, 6.0, 8.0]
+  doAssert roundOwned(@[@[5'i32, 6'i32], @[7'i32, 8'i32]]) == @[@[5'i32, 6'i32], @[7'i32, 8'i32]]
+  clear(slot)
+
+  slot = VARIANT()
+  write[seq[bool]](addr slot, @[false])
+  replace[seq[seq[bool]]](addr slot, @[@[true, false], @[false, true]])
+  doAssert elemTag(slot) == VT_VARIANT
+  doAssert int(SafeArrayGetDim(slot.parray)) == 2
+  doAssert roundOwned(@[@[true, false], @[false, true]]) == @[@[true, false], @[false, true]]
+  clear(slot)
+
+  var owned: VARIANT
+  write[seq[float64]](addr owned, @[1.5, 2.5])
+  var byref: VARIANT
+  byref.vt = VT_BYREF or VT_ARRAY or VT_R8
+  byref.pparray = addr owned.parray
+  let oldArray = owned.parray
+  replace[seq[int64]](addr byref, @[9'i64, 8'i64, 7'i64])
+  doAssert owned.parray != oldArray
+  doAssert owned.parray != nil
+  doAssert byref.vt == (VT_BYREF or VT_ARRAY or VT_R8)
+  doAssert doublesOf(owned.parray, 3) == @[9.0, 8.0, 7.0]
+  withBorrow(addr byref, view):
+    doAssert read[seq[float64]](view) == @[9.0, 8.0, 7.0]
+  clear(owned)
+
+  owned = VARIANT()
+  write[seq[seq[float64]]](addr owned, @[@[1.0], @[2.0]])
+  byref = VARIANT()
+  byref.vt = VT_BYREF or VT_ARRAY or VT_R8
+  byref.pparray = addr owned.parray
+  replace[seq[seq[float64]]](addr byref, @[@[3.0, 4.0], @[5.0, 6.0]])
+  doAssert int(SafeArrayGetDim(owned.parray)) == 2
+  doAssert doublesOf(owned.parray, 4) == @[3.0, 5.0, 4.0, 6.0]
+  clear(owned)
+
+block replaceRejected:
+  var slot: VARIANT
+  write[seq[string]](addr slot, @["keep", "me"])
+  keeps(slot, "build before swap"):
+    let msg = caughtBlock:
+      replace[seq[string]](addr slot, @["ok", "a\xFF"])
+    doAssert msg == "row 1, column 2 holds text that is not valid UTF-8", msg
+  doAssert roundOwned(@["keep", "me"]) == @["keep", "me"]
+  clear(slot)
+
+  var owned: VARIANT
+  write[seq[float64]](addr owned, @[1.25, 2.5, 3.75])
+  var byref: VARIANT
+  byref.vt = VT_BYREF or VT_ARRAY or VT_R8
+  byref.pparray = addr owned.parray
+  keeps(byref, "typed mismatch"):
+    let msg = caughtBlock:
+      replace[seq[string]](addr byref, @["no"])
+    doAssert msg == "a typed array cannot hold this value; declare the variable As Variant", msg
+  doAssert doublesOf(owned.parray, 3) == @[1.25, 2.5, 3.75]
+
+  inc owned.parray.cLocks
+  keeps(byref, "locked array"):
+    let msg = caughtBlock:
+      replace[seq[float64]](addr byref, @[9.0])
+    doAssert msg == "the array is locked", msg
+  dec owned.parray.cLocks
+  doAssert owned.parray.cLocks == 0
+  clear(owned)
+
+block measureReplace:
+  var table = newSeq[seq[float64]](200_000)
+  for r in 0 ..< table.len:
+    table[r] = newSeq[float64](96)
+  var slot: VARIANT
+  write[seq[seq[float64]]](addr slot, table)
+  table[0][0] = 1.0
+  let started = epochTime()
+  replace[seq[seq[float64]]](addr slot, table)
+  echo "replace 200000x96 ms ", int((epochTime() - started) * 1000)
+  doAssert elemTag(slot) == VT_R8
+  doAssert doublesOf(slot.parray, 1) == @[1.0]
+  clear(slot)

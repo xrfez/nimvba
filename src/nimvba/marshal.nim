@@ -12,7 +12,8 @@
 ## ``write`` builds a fresh value into an empty result Variant. A sequence is a
 ## fresh 1-based array: numbers are doubles, and bool, text and Cell are
 ## Variants. A failure frees every BSTR and array already made and leaves that
-## Variant as it arrived.
+## Variant as it arrived. ``replace`` builds a replacement completely, and only
+## then clears the caller's value and moves the new one in.
 
 import winim/inc/[objbase, windef, winerror, winnls]
 import nimvba/cell
@@ -848,4 +849,100 @@ proc write*[T](dest: ptr VARIANT; value: T) =
     emit(dest, value)
   except CatchableError:
     cleanupResult(dest, original)
+    raise
+
+const typedArrayMsg = "a typed array cannot hold this value; declare the variable As Variant"
+
+proc builtElement(built: VARIANT): VARTYPE =
+  if not isArrayTag(built.vt):
+    return VARTYPE(0)
+  baseType(built.vt)
+
+proc arrayKind(sa: ptr SAFEARRAY; tagged: VARTYPE): VARTYPE =
+  var kind: VARTYPE
+  if SafeArrayGetVartype(sa, addr kind) < 0:
+    raise newException(MarshalError, "the worksheet array type does not match its contents")
+  if tagged != VARTYPE(0) and tagged != kind:
+    raise newException(MarshalError, "the worksheet array type does not match its contents")
+  kind
+
+proc refuseLocked(sa: ptr SAFEARRAY) =
+  if sa.cLocks > 0:
+    raise newException(MarshalError, "the array is locked")
+
+proc refuseTyped(have, need: VARTYPE) =
+  if have != need:
+    raise newException(MarshalError, typedArrayMsg)
+
+proc releaseBuilt(built: var VARIANT) =
+  discard VariantClear(addr built)
+
+proc moveBuilt(dest: ptr VARIANT; built: var VARIANT) =
+  if VariantClear(dest) != 0:
+    raise newException(MarshalError, "the worksheet array could not be replaced")
+  copyMem(dest, addr built, sizeof(VARIANT))
+  zeroMem(addr built, sizeof(VARIANT))
+
+proc swapByRefArray(cur: ptr VARIANT; built: var VARIANT) =
+  if cur[].pparray == nil or cur[].pparray[] == nil:
+    raise newException(MarshalError, "missing worksheet array")
+  let sa = cur[].pparray[]
+  refuseLocked(sa)
+  refuseTyped(arrayKind(sa, baseType(cur[].vt)), builtElement(built))
+  let fresh = built.parray
+  if SafeArrayDestroy(sa) != 0:
+    raise newException(MarshalError, "the worksheet array could not be replaced")
+  cur[].pparray[] = fresh
+  zeroMem(addr built, sizeof(VARIANT))
+
+proc swapVariant(cur: ptr VARIANT; built: var VARIANT; loosen: bool) =
+  let vt = cur[].vt
+  if vt == VT_DISPATCH or vt == VT_UNKNOWN:
+    raise newException(MarshalError, "a worksheet value cannot be an object")
+  if isArrayTag(vt):
+    if cur[].parray == nil:
+      raise newException(MarshalError, "missing worksheet array")
+    refuseLocked(cur[].parray)
+    if not loosen:
+      refuseTyped(arrayKind(cur[].parray, baseType(vt)), builtElement(built))
+  moveBuilt(cur, built)
+
+proc commitReplacement(dest: ptr VARIANT; built: var VARIANT) =
+  var cur = dest
+  var hops = 0
+  var variantBox = false
+  while cur != nil and hasByRef(cur[].vt) and not isArrayTag(cur[].vt) and
+      baseType(cur[].vt) == VT_VARIANT:
+    cur = cur[].pvarVal
+    variantBox = true
+    inc hops
+    if hops > 8:
+      raise newException(MarshalError, "missing worksheet value")
+  if cur == nil:
+    raise newException(MarshalError, "missing worksheet value")
+  if isArrayTag(cur[].vt) and hasByRef(cur[].vt):
+    swapByRefArray(cur, built)
+  elif hasByRef(cur[].vt):
+    raise newException(MarshalError, "the worksheet value is not a supported type")
+  else:
+    swapVariant(cur, built, variantBox)
+
+proc replace*[T](dest: ptr VARIANT; value: T) =
+  ## Replaces the caller's Variant with `value` after the replacement is built.
+  ## `T` is the same closed list as `write`. A by-reference Variant is followed.
+  ## The new value is built completely first. Only then is the caller's value
+  ## cleared and the new one moved in. A failure before that swap leaves the
+  ## caller's Variant, its array pointer and its bytes unchanged. A typed array,
+  ## including `VT_ARRAY or VT_R8 or VT_BYREF`, is replaced only when the new
+  ## value has the same element type. Otherwise the error says to declare the
+  ## variable `As Variant`. A locked array is an error and is not freed.
+  ## Call it as `replace[seq[float64]](dest, value)`.
+  if dest == nil:
+    raise newException(MarshalError, "missing worksheet value")
+  var built: VARIANT
+  write[T](addr built, value)
+  try:
+    commitReplacement(dest, built)
+  except CatchableError:
+    releaseBuilt(built)
     raise
