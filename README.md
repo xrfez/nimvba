@@ -707,7 +707,8 @@ a library that exports no proc of its own is not checked.
 
 Building a library (`--app:lib`) writes, beside the output file and named after it
 (`-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`), the whole files for
-every `{.vbaExport.}` proc, with CRLF line ends and ASCII text. A non-ASCII character of
+every exported proc (`{.vbaExport.}`, `{.vbaFormula.}` or `{.vbaMap.}`), with CRLF line
+ends and ASCII text. A non-ASCII character of
 a doc comment is `?` in the module and a `\uXXXX` escape in the manifest.
 The files are written while the compiler runs, so a build that fails afterwards can leave
 fresh files beside an older DLL. Such a module refuses to bind to a DLL it does not match
@@ -737,8 +738,8 @@ passes fixed values to the DLL and returns its answer: `ok, nimvba <version>`, o
 value that did not arrive as sent.
 
 `MyLib.json` lists `dll`, `module`, the `nimvba` version and per export its name, symbol,
-form, doc comment, parameters (Nim and VBA type, write-back, default), result and the
-VBA signature.
+form, `cell`, doc comment, parameters (Nim and VBA type, write-back, default), result and
+the VBA signature.
 
 A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
 of at most 31 characters, and an export or parameter that is a VBA keyword, a cell
