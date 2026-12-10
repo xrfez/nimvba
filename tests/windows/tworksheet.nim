@@ -1,3 +1,4 @@
+## Under Wine: calls the Windows Automation API (oleaut32) through winim
 ## Returning Empty breaks the numeric callback check. Skipping tag or descriptor checks,
 ## accepting odd-byte BSTRs, ignoring text conversion failures, or omitting array unlock breaks
 ## the rejection cases.
