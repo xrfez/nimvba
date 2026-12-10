@@ -11,7 +11,7 @@
 ## Not freeing the old value (VariantClear on the Variant path,
 ## SafeArrayDestroy on the typed path) fails replaceFreesOld.
 
-import std/[times, assertions]
+import std/[assertions, monotimes, times]
 import winim/inc/[objbase, psapi, winbase, windef]
 import nimvba/[cell, marshal]
 
@@ -481,6 +481,11 @@ block int64Edges:
   doAssert doublesOf(slot.parray, 2) == @[-9.223372036854775808e18, 9.223372036854774784e18]
   clear(slot)
 
+const mode = when defined(danger): "danger" elif defined(release): "release" else: "debug"
+
+proc seconds(started: MonoTime): float64 =
+  (getMonoTime() - started).inNanoseconds.float64 / 1e9
+
 block measureWrite:
   var table = newSeq[seq[float64]](200_000)
   for r in 0 ..< table.len:
@@ -488,15 +493,27 @@ block measureWrite:
   table[0][0] = 1.0
   table[^1][^1] = -1.0
   var slot: VARIANT
-  let started = epochTime()
+  let started = getMonoTime()
   write[seq[seq[float64]]](addr slot, table)
-  echo "write 200000x96 ms ", int((epochTime() - started) * 1000)
+  echo "200000x96 Double() write, ", mode, " build: ", seconds(started), " seconds"
   doAssert elemTag(slot) == VT_R8, "measured table is Double"
   doAssert int(SafeArrayGetDim(slot.parray)) == 2
   let measuredRows = axis(slot.parray, 1)
   let measuredCols = axis(slot.parray, 2)
   doAssert measuredRows.lo == 1 and measuredRows.hi == 200_000
   doAssert measuredCols.lo == 1 and measuredCols.hi == 96
+  clear(slot)
+
+  var flags = newSeq[seq[bool]](200_000)
+  for r in 0 ..< flags.len:
+    flags[r] = newSeq[bool](96)
+  flags[1][2] = true
+  let flagsStarted = getMonoTime()
+  write[seq[seq[bool]]](addr slot, flags)
+  echo "200000x96 Variant write, ", mode, " build: ", seconds(flagsStarted), " seconds"
+  doAssert elemTag(slot) == VT_VARIANT, "measured table is Variant"
+  doAssert variantAt(slot.parray, 2 * 200_000 + 1).boolVal.int16 == -1'i16
+  doAssert variantAt(slot.parray, 2 * 200_000).boolVal.int16 == 0'i16
   clear(slot)
 
 block cleanup:
@@ -814,9 +831,9 @@ block measureReplace:
   var slot: VARIANT
   write[seq[seq[float64]]](addr slot, table)
   table[0][0] = 1.0
-  let started = epochTime()
+  let started = getMonoTime()
   replace[seq[seq[float64]]](addr slot, table)
-  echo "replace 200000x96 ms ", int((epochTime() - started) * 1000)
+  echo "200000x96 Double() replace, ", mode, " build: ", seconds(started), " seconds"
   doAssert elemTag(slot) == VT_R8
   doAssert doublesOf(slot.parray, 1) == @[1.0]
   clear(slot)

@@ -705,14 +705,6 @@ proc putElem[E](slot: ptr VARIANT; value: E; row, col: int) =
   else:
     {.error: "a variant array holds bool, string or Cell".}
 
-proc storeNumber[E](dest: ptr float64; value: E) =
-  when E is float64:
-    dest[] = value
-  elif E is float32:
-    dest[] = float64(value)
-  else:
-    dest[] = float64(value)
-
 template elemTagOf(E: typedesc): VARTYPE =
   when E is bool or E is string or E is Cell: VT_VARIANT
   elif E is int16 or E is int32 or E is int64 or E is uint8 or E is float32 or E is float64:
@@ -743,7 +735,7 @@ proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
     else:
       let nums = cast[ptr UncheckedArray[float64]](data)
       for c in 0 ..< n:
-        storeNumber(addr nums[c], values[c])
+        nums[c] = float64(values[c])
   finally:
     discard SafeArrayUnaccessData(sa)
 
@@ -760,19 +752,23 @@ proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
   if n == 0 or cols == 0:
     return
   let data = lockData(sa)
+  # Rows outer: each row is read once, in order, and its cells go to `cols`
+  # sequential streams of the column-major array, one per column.
   try:
     when E is bool or E is string or E is Cell:
       let slots = cast[ptr UncheckedArray[VARIANT]](data)
-      for c in 0 ..< cols:
-        let base = c * n
-        for r in 0 ..< n:
-          putElem(addr slots[base + r], rows[r][c], r, c)
+      for r in 0 ..< n:
+        var at = r
+        for c in 0 ..< cols:
+          putElem(addr slots[at], rows[r][c], r, c)
+          at += n
     else:
       let nums = cast[ptr UncheckedArray[float64]](data)
-      for c in 0 ..< cols:
-        let base = c * n
-        for r in 0 ..< n:
-          storeNumber(addr nums[base + r], rows[r][c])
+      for r in 0 ..< n:
+        var at = r
+        for value in rows[r]:
+          nums[at] = float64(value)
+          at += n
   finally:
     discard SafeArrayUnaccessData(sa)
 
