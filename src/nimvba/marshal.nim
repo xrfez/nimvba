@@ -20,9 +20,9 @@
 ## then clears the caller's value and moves the new one in; ``prepare`` and
 ## ``commit`` are its two halves, for several write-back arguments at once.
 
-import winim/inc/[objbase, windef, winerror]
+when defined(nimvbaFaults): include nimvba/faultcalls
+else: import winim/inc/[objbase, windef, winerror]
 import nimvba/cell
-
 type
   MarshalError* = object of ValueError ## A worksheet value could not be read or written.
   Borrow* = object ## A view of one borrowed worksheet value, valid inside its `withBorrow`.
