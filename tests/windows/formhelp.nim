@@ -12,7 +12,7 @@ proc parent(path: string): string =
 const
   root* = currentSourcePath().parent.parent.parent
   outDir* = querySetting(SingleValueSetting.outDir)
-  crossBuild = "--os:windows" in querySetting(SingleValueSetting.commandLine)
+  crossBuild* = "--os:windows" in querySetting(SingleValueSetting.commandLine)
 
 proc buildFixture*(source, name, flags: string; dir = outDir): string {.compileTime.} =
   ## Builds `source`, a path relative to `tests/windows/`, as `<dir>/<name>.dll` and returns the DLL's file
