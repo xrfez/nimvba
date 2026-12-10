@@ -8,8 +8,9 @@
 ## With ``-d:probeNext`` ``probePing`` answers ``pong-next``, so a DLL swapped
 ## on disk can be told from the first one by its result. That build also aligns
 ## functions so ``probePing`` is not at the same address as in NimProbe.dll. A jump
-## through a stale address does not fault: it can return from other code. A caller
-## must clear its result before each call and accept only ``pong-next``.
+## through a stale address need not fault: it can return from other code, or end
+## the process. A caller must clear its result before each call and accept only
+## ``pong-next``.
 
 when not (defined(windows) and defined(amd64)):
   {.error: "examples/probe/probe.nim is a Windows x64 probe DLL".}
