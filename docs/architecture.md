@@ -34,9 +34,9 @@ rounds to 0. A number that is not finite and an error cell also raise
 `withBorrow(src, view): body` in `nimvba/marshal` takes the `ptr VARIANT` VBA
 passes. It follows a by-reference Variant, scalar or array, accepts a scalar or
 a one- or two-dimensional SAFEARRAY, and keeps that array locked while `body`
-runs. Copying, moving or returning the view is a compile error; `addr`, `swap`
-and a closure are not prevented and leave a dangling view. The array is unlocked
-in every case. It does not copy, clear or write the caller's value. An object, an unknown tag
+runs. Copying, moving or returning the view is a compile error; `addr`, `swap`,
+a `{.cursor.}` variable and a closure are not prevented and leave a dangling
+view. The array is unlocked in every case. It does not copy, clear or write the caller's value. An object, an unknown tag
 or more than two dimensions raises `MarshalError`. `cellAt`, `numberAt`,
 `textAt` and `boolAt` read one zero-based cell. `numberAt` is strict: Empty,
 text, a Boolean, an error, Null, a Decimal and a missing optional argument

@@ -1,5 +1,6 @@
 ## Copying, moving or returning a `withBorrow` view is a compile error.
-## `addr`, `swap` and a closure are not prevented and leave a dangling view.
+## `addr`, `swap`, a `{.cursor.}` variable and a closure are not prevented and
+## leave a dangling view.
 ## The array is unlocked in every case. The view is undeclared after its
 ## statement. Each fixture is compiled for 64-bit Windows to C only, so no C
 ## compiler or Wine is needed. Fails when `=copy`, `=dup` or `=sink` of Borrow
@@ -30,6 +31,16 @@ proc both(src: ptr VARIANT): float64 =
   withBorrow(src, view):
     result += numberAt(view, 0, 0)
 discard both(nil)
+"""
+
+# The one copy the compiler lets through: a `{.cursor.}` variable. The docs
+# say so, so this must compile.
+const cursorCopy = """
+var kept {.cursor.}: Borrow
+proc keep(src: ptr VARIANT) =
+  withBorrow(src, view):
+    kept = view
+keep(nil)
 """
 
 const escapes = [
@@ -92,6 +103,8 @@ proc main() =
     doAssert ok.exitCode == 0, ok.output
     let named = compileFixture(dir, "twoViews", twoViews)
     doAssert named.exitCode == 0, named.output
+    let cursor = compileFixture(dir, "cursorCopy", cursorCopy)
+    doAssert cursor.exitCode == 0, "a {.cursor.} copy of the view is an error: " & cursor.output
     for (name, body, expected) in escapes:
       let bad = compileFixture(dir, name, body)
       doAssert bad.exitCode != 0, name & " compiled: a view left its block"

@@ -5,7 +5,8 @@
 ## length of its block and names a view of it there. It follows a by-reference
 ## Variant, scalar or array, and it never copies, clears or writes the caller's
 ## value. Copying, moving or returning the view is a compile error. ``addr``,
-## ``swap`` and a closure are not prevented and leave a dangling view. The array
+## ``swap``, a ``{.cursor.}`` variable and a closure are not prevented and leave a
+## dangling view. The array
 ## is unlocked in every case. ``cellAt``,
 ## ``numberAt``, ``textAt`` and ``boolAt`` read one zero-based cell. ``read``
 ## builds a Nim value from the whole view.
@@ -257,9 +258,9 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   ## including any lower bound. A dynamic array that was never dimensioned has
   ## no elements. An object, an unknown type, more than two dimensions or a
   ## missing optional argument raises `MarshalError` before `body` runs. Copying,
-  ## moving or returning the view is a compile error. `addr`, `swap` and a
-  ## closure are not prevented and leave a dangling view. The array is unlocked
-  ## in every case. The view's name is undeclared after this statement.
+  ## moving or returning the view is a compile error. `addr`, `swap`, a
+  ## `{.cursor.}` variable and a closure are not prevented and leave a dangling
+  ## view. The array is unlocked in every case. The view's name is undeclared after this statement.
   ##
   ## .. code-block:: nim
   ##   withBorrow(arg, view):
@@ -411,6 +412,7 @@ proc numberAt*(view: var Borrow; row, col: int): float64 =
   ## Empty, text, a Boolean, an error, Null, a Decimal and a missing argument
   ## fail. A scalar says "the value"; a cell is named with one-based
   ## coordinates. An integer wider than the exact float64 range is rounded.
+  ## A Double that is NaN or infinite is returned as it is.
   let e = openElem(view, row, col)
   result = asNumber(e, located(view, row, col)).f
 
@@ -626,6 +628,8 @@ proc read*[T](view: var Borrow): T =
   ## of zero rows. A scalar takes one value or a 1 x 1 array.
   ## Integer targets reject a non-integral or out-of-range number and name the
   ## cell; `int64` also rejects a Double beyond 2^53, which may be rounded.
+  ## A `float64`, or a `seq` of them, takes a Double as it is, NaN and the
+  ## infinities included; `float32` and the integer targets refuse them.
   result = readAs(view, T)
 
 proc read*[T](src: ptr VARIANT): T =

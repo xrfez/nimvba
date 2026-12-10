@@ -73,7 +73,7 @@ func plainDecimalEnd(text: string; first: int): int =
       let digitsEnd = skipDigits(text, e)
       result = if digitsEnd > e: digitsEnd else: -1
 
-# A halfway point between two doubles has at most 767 significant digits.
+# A halfway point between two doubles has at most 768 significant digits.
 const Keep = 768
 
 type Canon = object
