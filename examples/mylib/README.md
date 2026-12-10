@@ -77,6 +77,8 @@ Error 20003: greet: name is empty
 | `normalizeRows v` | write-back: `v` is changed |
 | `greet("")` | the proc raises, so VBA gets run-time error 20003; `On Error Resume Next` lets `Demo` print it |
 
-In a cell the same functions work as formulas: `=addInts(A1,B1)`, `=scaleBy(A1:D10)` (the factor
-is optional and defaults to 2), `=summarize(A1:D10)`, `=greet(A1)` and `=twice(A1:D10)`, which
-calls `twice` once per cell. `normalizeRows` changes a variable, so it is not for cells.
+`addInts`, `scaleBy` and `summarize` are marked `{.vbaFormula.}` and `twice` is marked
+`{.vbaMap.}`, so cells may use them: `=addInts(A1,B1)`, `=scaleBy(A1:D10)` (the factor
+is optional and defaults to 2), `=summarize(A1:D10)` and `=twice(A1:D10)`, which
+calls `twice` once per cell. `greet` is marked `{.vbaExport.}`, for VBA only: `=greet(A1)`
+shows `#VALUE!`. `normalizeRows` changes a variable, so it is not for cells.

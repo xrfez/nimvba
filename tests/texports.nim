@@ -215,6 +215,49 @@ block symbol_covers_every_form_of_a_real_proc:
     symbols.add symbol
   removeDir(dir)
 
+block a_cell_may_use_formulas_and_maps_only:
+  ## Saw fail first: with `info.cell` set from the form (a function is a formula), `one` is
+  ## marked for cells.
+  let dir = getTempDir() / "nimvba-texports-cell-" & $getCurrentProcessId()
+  createDir(dir)
+  discard nimCheckEcho(dir, "cells", """
+import nimvba/[exports, registry]
+proc one(x: float64): float64 {.vbaExport.} = x
+proc two(x: float64): float64 {.vbaFormula.} = x
+proc three(x: float64): float64 {.vbaMap.} = x
+proc four(x: float64) {.vbaExport.} = discard
+static:
+  var marks: seq[bool]
+  for e in vbaExports():
+    marks.add e.cell
+  doAssert marks == @[false, true, true, false], $marks
+""")
+  removeDir(dir)
+
+block proc_func_and_marker_play_no_part:
+  ## Saw fail first: with the formula macro taking only a `proc`, the `func` fixture does not
+  ## compile; with a `*` marking a cell function, `marked` is `true` for `exported`.
+  let dir = getTempDir() / "nimvba-texports-kinds-" & $getCurrentProcessId()
+  createDir(dir)
+  discard nimCheckEcho(dir, "kinds", """
+import nimvba/[exports, registry]
+proc plain(x: float64): float64 {.vbaFormula.} = x
+func pure(x: float64): float64 {.vbaFormula.} = x
+proc exported*(x: float64): float64 {.vbaExport.} = x
+func hidden(x: float64): float64 {.vbaExport.} = x
+proc neither*(x: float64): float64 = x
+func alsoNeither(x: float64): float64 = x
+static:
+  var names: seq[string]
+  var marked: seq[bool]
+  for e in vbaExports():
+    names.add e.name
+    marked.add e.cell
+  doAssert names == @["plain", "pure", "exported", "hidden"], $names
+  doAssert marked == @[true, true, false, false], $marked
+""")
+  removeDir(dir)
+
 block entries_of_every_form:
   # The list entry of each proc of the example.
   let root = currentSourcePath().parentDir.parentDir

@@ -2,7 +2,7 @@
 ## compiles. `tpublic` checks it.
 
 import std/macros
-import nimvba/[cell, codegen, registry, types, vbanames]
+import nimvba/[cell, codegen, excelnames, registry, types, vbanames]
 when defined(windows):
   import winim/inc/[objbase, windef]
   import nimvba/[abi, marshal]

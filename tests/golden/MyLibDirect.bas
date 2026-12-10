@@ -71,6 +71,9 @@ End Function
 ' Text in, text out.
 ' Second line, ends _.
 Public Function greet(ByVal name As String) As String
+    If TypeName(Application.Caller) = "Range" Then
+        Err.Raise 20003, "MyLib", "greet cannot be used in a cell: it is not marked vbaFormula"
+    End If
     Dim nvl_r As Variant
     If Not ready Then Bind
     If nv_greet(StrPtr(name), nvl_r) <> 0 Then Fail "greet", nvl_r
@@ -96,12 +99,18 @@ End Function
 Public Function typed(ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLong, _
     ByVal u As Byte, ByVal s As Single, ByVal flag As Boolean, _
     Optional ByVal label As String = "x") As LongLong
+    If TypeName(Application.Caller) = "Range" Then
+        Err.Raise 20003, "MyLib", "typed cannot be used in a cell: it is not marked vbaFormula"
+    End If
     Dim nvl_r As Variant
     If Not ready Then Bind
     If nv_typed(i, l, n, u, s, flag, StrPtr(label), nvl_r) <> 0 Then Fail "typed", nvl_r
     typed = nvl_r
 End Function
 Public Function isIt() As Boolean
+    If TypeName(Application.Caller) = "Range" Then
+        Err.Raise 20003, "MyLib", "isIt cannot be used in a cell: it is not marked vbaFormula"
+    End If
     Dim nvl_r As Variant
     If Not ready Then Bind
     If nv_isIt(nvl_r) <> 0 Then Fail "isIt", nvl_r
@@ -109,6 +118,9 @@ Public Function isIt() As Boolean
 End Function
 Public Function combine(ByRef first As Variant, ByRef second As Variant, ByRef into As Variant, _
     ByVal sep As String) As Variant
+    If TypeName(Application.Caller) = "Range" Then
+        Err.Raise 20003, "MyLib", "combine cannot be used in a cell: it is not marked vbaFormula"
+    End If
     If Not ready Then Bind
     If IsObject(into) Then NeedsVariable "combine", "into"
     If nvc_combine(first, second, into, sep, combine) <> 0 Then Fail "combine", combine
@@ -129,6 +141,9 @@ Private Function nvc_combine(ByRef first As Variant, ByRef second As Variant, _
     nvc_combine = nv_combine(first, second, into, StrPtr(sep), nvl_slot)
 End Function
 Public Function r(ByRef held As Variant, ByVal result As Double) As Single
+    If TypeName(Application.Caller) = "Range" Then
+        Err.Raise 20003, "MyLib", "r cannot be used in a cell: it is not marked vbaFormula"
+    End If
     Dim nvl_held As Variant
     Dim nvl_r As Variant
     If Not ready Then Bind

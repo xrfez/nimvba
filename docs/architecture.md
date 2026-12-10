@@ -4,7 +4,7 @@ nimvba turns Nim procedures into Windows DLL exports and generates the VBA modul
 calls them.
 
 ## Modules
-- `src/nimvba.nim`: the public module. It re-exports `vbaExport`, `vbaMap` and `Cell` with
+- `src/nimvba.nim`: the public module. It re-exports `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with
   its kinds, constructors and `toNumber`. The other modules are imported by the macros, which
   name their symbols in the generated code, and are not re-exported. `examples/mylib/` is an
   author's module that uses it.
@@ -14,7 +14,9 @@ calls them.
   caller's Variant. Internal to the library, not an API for users. Not re-exported.
 - `src/nimvba/types.nim`: `ExportTypes`, the closed list of types an export takes and
   returns; the `{.vbaExport.}` check and its error message both read it.
-- `src/nimvba/exports.nim`: the `{.vbaExport.}` macro. It is a typed macro: the compiler
+- `src/nimvba/exports.nim`: the `{.vbaExport.}` and `{.vbaFormula.}` macros, one body: a
+  `vbaFormula` function may be used in a worksheet cell, and the generated function of a
+  `vbaExport` one refuses a cell before it calls the DLL. It is a typed macro: the compiler
   resolves each parameter and result type first, so an alias or a `distinct` type is followed
   to its base before the check against `ExportTypes`. A refusal is a compile error at the
   proc's line naming the parameter, its type and the supported list. The proc stays as
@@ -65,7 +67,8 @@ calls them.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
   name, resolved type, shape, write-back and default, and the result's type and shape),
-  doc comment, parameters with their Nim and VBA types, result. The
+  doc comment, parameters with their Nim and VBA types, result, and whether a cell may use
+  it (the symbol does not cover that: the stub is the same). The
   compiler holds it for the whole compilation, so exports of every module are in it, and
   nothing is written to disk while it fills.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
@@ -89,11 +92,14 @@ calls them.
   same way before writing it, and a failure names the path and the shell's reason. A
   Windows host keeps the directory check; a failure there is still the compiler's stack
   trace.
+- `src/nimvba/excelnames.nim`: the names of Excel's own worksheet functions, which
+  `{.vbaFormula.}` and `{.vbaMap.}` refuse; updated by hand from Microsoft's list.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
-  `{.vbaExport.}` refuses, at the proc's line, a DLL name that is not a VBA module name and
-  an export or parameter that is a VBA keyword, a cell reference (`XFD1048576` is the last
-  cell; `XFE1` and `A1048577` are not), a name the module generates or one VBA reads as
-  equal to another. A parameter may still be `left`: that name is refused only as an export.
+  `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
+  that is not a VBA module name and an export or parameter that is a VBA keyword, a cell
+  reference (`XFD1048576` is the last cell; `XFE1` and `A1048577` are not), a name the
+  module generates or one VBA reads as equal to another. The error names the pragma used.
+  A parameter may still be `left`: that name is refused only as an export.
 
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
@@ -214,7 +220,10 @@ cannot see is listed in the module's doc comment). `--bas` compares each
 this-DLL `Declare` with the stub shape derived from the manifest (text as `ByVal
 LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then a `ByRef ... As Variant` of any
 name for the result, and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
-DLL) and each `Public` wrapper with `vbaSignature` and `result`.
+DLL) and each `Public` wrapper with `vbaSignature` and `result`, and with the manifest's
+`cell`: a function a cell may not use begins with the refusal, no other procedure has one.
+Every export entry of a manifest must have the boolean `cell`; nimvbacheck treats a
+manifest without it as malformed, exactly as it treats a non-boolean.
 
 ## Build and test
 

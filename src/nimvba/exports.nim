@@ -1,18 +1,20 @@
-## nimvba/exports — the `{.vbaExport.}` pragma macro.
+## nimvba/exports — the `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` pragma macros.
 ##
-## Write an ordinary Nim proc and mark it `{.vbaExport.}`. The macro checks its signature
+## Write an ordinary Nim proc and mark it `{.vbaExport.}` (VBA code only) or
+## `{.vbaFormula.}` (VBA code and worksheet cells). The macro checks its signature
 ## against the closed list of `nimvba/types` (`ExportTypes`): every parameter and the result
 ## must resolve to `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`, `float`,
 ## `bool` or `string`, or the proc has no result. A parameter or the result may also be a
 ## `Cell`, a list `seq[T]` or a table `seq[seq[T]]` of those types or of `Cell`; such a
 ## parameter may be `var`, and the call then replaces the caller's Variant with its new value.
+## `{.vbaFormula.}` refuses a `var` parameter and a proc with no result.
 ## A literal default on a number, `bool` or `string` parameter is recorded as a VBA literal
 ## (the parameter is `Optional` in VBA); any other default is a compile error. An alias or a `distinct`
 ## type of one of these resolves to its base. Anything else is a compile error at the proc's
 ## line that names the parameter (or "result"), its type and the supported list.
 
 import std/[macros, options, strutils]
-import nimvba/[cell, codegen, registry, types]
+import nimvba/[cell, codegen, excelnames, registry, types]
 when defined(windows):
   import winim/inc/objbase
   import nimvba/[abi, builtins, marshal]
@@ -93,11 +95,11 @@ proc realGeneric(procDef: NimNode): bool =
       inc openCount
   procDef[2].len != openCount
 
-proc refuse(procDef: NimNode; what, typ, reason: string) =
-  error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & typ & reason &
+proc refuse(procDef: NimNode; pragma, what, typ, reason: string) =
+  error(pragma & " " & $procDef.name & ": " & what & " has type " & typ & reason &
     "; supported: " & supportedTypes() & supportedForms, procDef)
 
-proc refuseUncaughtDefects(procDef: NimNode; pragma = "{.vbaExport.}") =
+proc refuseUncaughtDefects(procDef: NimNode; pragma: string) =
   ## In a DLL the stub turns a Defect into status 3. These three switches are global and
   ## make a Defect end the process before it reaches the stub. `--panics:on` defines
   ## `nimPanics`, so one test covers both.
@@ -109,7 +111,7 @@ proc refuseUncaughtDefects(procDef: NimNode; pragma = "{.vbaExport.}") =
 const guardedChecks = ["overflowChecks", "boundChecks", "rangeChecks", "objChecks",
   "fieldChecks", "assertions"] # the checks `-d:danger` removes
 
-proc checksGuard(procDef: NimNode; pragma = "{.vbaExport.}"): NimNode =
+proc checksGuard(procDef: NimNode; pragma: string): NimNode =
   ## In a DLL, a `when` emitted beside the stub: the first of `guardedChecks` that is off at
   ## the exported proc is a compile error at its line. The compiler evaluates
   ## `compileOption` there, so it sees the switches, the config files and every `{.push.}`
@@ -130,11 +132,11 @@ proc checksGuard(procDef: NimNode; pragma = "{.vbaExport.}"): NimNode =
 
 const exactWhole = 9007199254740992'i64 # 2^53: beyond it a VBA number literal is rounded
 
-proc vbaLiteral(procDef: NimNode; what: string; kind: ExportType; value: NimNode): string =
+proc vbaLiteral(procDef: NimNode; pragma, what: string; kind: ExportType; value: NimNode): string =
   ## The VBA literal of the literal default `value` of a `kind` parameter; anything else is
   ## a compile error at the proc's line.
   proc refuseDefault(why: string) =
-    error("{.vbaExport.} " & $procDef.name & ": " & what & " has the default " & value.repr &
+    error(pragma & " " & $procDef.name & ": " & what & " has the default " & value.repr &
       ": " & why, procDef)
   var n = value
   while n.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and n.len == 2:
@@ -175,7 +177,7 @@ proc vbaLiteral(procDef: NimNode; what: string; kind: ExportType; value: NimNode
   else:
     refuseDefault("a default must be a literal: a number, true, false or a string")
 
-proc parseParam(procDef: NimNode; sym, defs: NimNode): Param =
+proc parseParam(procDef: NimNode; pragma: string; sym, defs: NimNode): Param =
   ## One parameter, checked; a refusal stops the compile.
   let what = "parameter '" & $sym & "'"
   var t = sym.getTypeInst
@@ -185,38 +187,38 @@ proc parseParam(procDef: NimNode; sym, defs: NimNode): Param =
     t = t[0]
   let c = crossing(t)
   if c.isNone:
-    refuse(procDef, what, written, "")
+    refuse(procDef, pragma, what, written, "")
   if writeBack and c.get.shape notin {vsList, vsTable, vsCell}:
-    error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & written &
+    error(pragma & " " & $procDef.name & ": " & what & " has type " & written &
       ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
       "replaces the caller's Variant", procDef)
   var default = ""
   if defs[^1].kind != nnkEmpty:
     if writeBack or c.get.shape notin {vsScalar, vsText}:
-      error("{.vbaExport.} " & $procDef.name & ": " & what & " has a default value: a " &
+      error(pragma & " " & $procDef.name & ": " & what & " has a default value: a " &
         "default is supported only on a number, bool or string parameter", procDef)
-    default = vbaLiteral(procDef, what, c.get.kind, defs[^1])
+    default = vbaLiteral(procDef, pragma, what, c.get.kind, defs[^1])
   Param(name: $sym, written: written, typeNode: t, kind: c.get.kind, shape: c.get.shape,
     retype: c.get.retype, writeBack: writeBack, default: default)
 
-proc parseSignature(procDef: NimNode): Signature =
+proc parseSignature(procDef: NimNode; pragma: string): Signature =
   ## Reads and checks the exported proc's signature; a refusal stops the compile.
   if procDef.kind notin {nnkProcDef, nnkFuncDef}:
-    error("{.vbaExport.} applies to a proc or a func", procDef)
-  refuseUncaughtDefects(procDef)
+    error(pragma & " applies to a proc or a func", procDef)
+  refuseUncaughtDefects(procDef, pragma)
   result = Signature(name: $procDef.name)
   if realGeneric(procDef):
-    error("{.vbaExport.} " & result.name & ": a generic proc cannot be exported", procDef)
+    error(pragma & " " & result.name & ": a generic proc cannot be exported", procDef)
   let formals = procDef.params
   var optional = ""
   for i in 1 ..< formals.len:
     let defs = formals[i]
     for j in 0 ..< defs.len - 2:
-      let p = parseParam(procDef, defs[j], defs)
+      let p = parseParam(procDef, pragma, defs[j], defs)
       if p.default.len > 0:
         optional = p.name
       elif optional.len > 0:
-        error("{.vbaExport.} " & result.name & ": parameter '" & p.name & "' has no default " &
+        error(pragma & " " & result.name & ": parameter '" & p.name & "' has no default " &
           "value but follows '" & optional & "', which has one; VBA's Optional parameters " &
           "come last", procDef)
       result.params.add p
@@ -224,7 +226,7 @@ proc parseSignature(procDef: NimNode): Signature =
   if ret.kind != nnkEmpty and ret.typeKind != ntyVoid:
     let c = crossing(ret)
     if c.isNone:
-      refuse(procDef, "result", ret.repr, "")
+      refuse(procDef, pragma, "result", ret.repr, "")
     result.hasResult = true
     result.resultType = ret
     result.resultKind = c.get.kind
@@ -343,7 +345,7 @@ proc register(procDef: NimNode; info: ExportInfo; pragma: string) =
     error(pragma & " " & info.name & ": another export is already named " &
       vbaExports()[same].name & " (VBA names ignore case)", procDef)
   addVbaExport(info)
-  writeVbaFiles(procDef)
+  writeVbaFiles(procDef, pragma)
 
 proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
@@ -440,8 +442,38 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   else:
     result = newEmptyNode()
 
+proc refuseExcelName(procDef: NimNode; name, pragma: string) =
+  ## A function a cell may use cannot take the name of one of Excel's own.
+  if isExcelFunction(name):
+    error(pragma & " " & name & ": in a cell Excel would use its own function of that " &
+      "name; rename the proc", procDef)
+
+proc exportProc(procDef: NimNode; pragma: string; cell: bool): NimNode =
+  ## What `{.vbaExport.}` and `{.vbaFormula.}` do, each under its own name in messages;
+  ## `cell` says whether a worksheet cell may use the function.
+  let sig = parseSignature(procDef, pragma)
+  if cell:
+    refuseExcelName(procDef, sig.name, pragma)
+    for p in sig.params:
+      if p.writeBack:
+        error(pragma & " " & sig.name & ": parameter '" & p.name & "' is var, but a formula " &
+          "cannot change its arguments; use vbaExport", procDef)
+    if not sig.hasResult:
+      error(pragma & " " & sig.name & ": the proc has no result, but a formula must return " &
+        "a value; use vbaExport", procDef)
+  var info = exportInfo(procDef, sig)
+  info.cell = cell
+  register(procDef, info, pragma)
+  result = newStmtList(procDef, checksGuard(procDef, pragma), stub(procDef, sig, info))
+
 macro vbaExport*(procDef: typed): untyped =
-  ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim; the
+  ## Exports an ordinary Nim proc to VBA, for VBA code only: use it for what no worksheet
+  ## formula should call, and `vbaFormula` for what one may. The function VBA gets for a
+  ## proc with a result refuses a call from a worksheet cell before the DLL is called, with
+  ## the error `<name> cannot be used in a cell: it is not marked vbaFormula`, so the cell
+  ## shows `#VALUE!`. VBA offers no way to tell a cell from the VBA function a cell calls,
+  ## so a call through your own VBA function typed into a cell is refused too. A proc with
+  ## no result becomes a Sub, which a cell cannot call. The proc stays as written and callable from Nim; the
   ## macro adds a stub `<name>_<hash8>` with the C signature `int32 __stdcall (<arguments>,
   ## VARIANT *result)` on Windows and adds the export to the compile-time list of
   ## `nimvba/registry` (`vbaExports`). A library build (`nim c --app:lib`, with or without
@@ -480,10 +512,15 @@ macro vbaExport*(procDef: typed): untyped =
   ## body, are the author's: code compiled with a check off, and what Nim never checks (a
   ## nil dereference, a stack overflow, `quit()`, a `float` out of range converted to an
   ## integer), gives a wrong result or ends the process.
-  let sig = parseSignature(procDef)
-  let info = exportInfo(procDef, sig)
-  register(procDef, info, "{.vbaExport.}")
-  result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))
+  exportProc(procDef, "{.vbaExport.}", cell = false)
+
+macro vbaFormula*(procDef: typed): untyped =
+  ## Exports a proc to VBA as a function a worksheet formula may call, and VBA code too.
+  ## It differs from `vbaExport` by not refusing a call from a cell, by refusing a `var`
+  ## parameter, by refusing a proc with no result, and by refusing the name of an Excel
+  ## worksheet function (case ignored; `nimvba/excelnames`). The proc, its stub and the DLL
+  ## rules are those of `vbaExport`.
+  exportProc(procDef, "{.vbaFormula.}", cell = true)
 
 proc mapSignature(procDef: NimNode): ExportInfo =
   ## The list entry of a `{.vbaMap.}` proc; any signature but the two accepted ones is a
@@ -496,6 +533,7 @@ proc mapSignature(procDef: NimNode): ExportInfo =
   refuseUncaughtDefects(procDef, "{.vbaMap.}")
   if realGeneric(procDef):
     error("{.vbaMap.} " & name & ": a generic proc cannot be exported", procDef)
+  refuseExcelName(procDef, name, "{.vbaMap.}")
   let formals = procDef.params
   var params: seq[NimNode]
   for i in 1 ..< formals.len:
@@ -521,7 +559,7 @@ proc mapSignature(procDef: NimNode): ExportInfo =
       (if ret.kind == nnkEmpty: "" else: ": " & ret.repr)
     error("{.vbaMap.} " & name & shown & " cannot be a per-cell proc; " & accepted, procDef)
   result = ExportInfo(name: name, doc: docComment(procDef), form: efMap, hasResult: true,
-    resultNimType: ret.repr, resultKind: arg.get.kind, resultShape: vsCell)
+    resultNimType: ret.repr, resultKind: arg.get.kind, resultShape: vsCell, cell: true)
   result.params.add ExportParam(name: $params[0], nimType: t.repr, kind: arg.get.kind,
     shape: vsCell)
   result.symbol = symbolFor(result)
@@ -577,7 +615,8 @@ macro vbaMap*(procDef: typed): untyped =
   ## finite `#NUM!` in that cell, not a failed call. A raise inside the proc fails the whole
   ## call (status 2, or 3 for a Defect) with `<proc>: row R, column C: <message>`; a cell
   ## that cannot be read (an object, Null) is status 1. The stub has the shape and the
-  ## rules of `vbaExport`'s, and the export is in the same list and generated files. Any
+  ## rules of `vbaExport`'s, and the export is in the same list and generated files. A proc
+  ## named as one of Excel's own worksheet functions (case ignored) is a compile error. Any
   ## other signature, `var` included, is a compile error at the proc's line that shows the
   ## two accepted ones.
   let info = mapSignature(procDef)

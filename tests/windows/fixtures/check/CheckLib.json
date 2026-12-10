@@ -4,6 +4,7 @@
       "name": "greet",
       "symbol": "greet_929d7ea8",
       "form": "function",
+      "cell": true,
       "doc": "Greets a person by name.",
       "params": [
         {"name": "name", "nim": "string", "vba": "String", "writeBack": false, "default": ""}
@@ -15,6 +16,7 @@
       "name": "addInts",
       "symbol": "addInts_1a011fbc",
       "form": "function",
+      "cell": true,
       "doc": "",
       "params": [
         {"name": "a", "nim": "int32", "vba": "Long", "writeBack": false, "default": ""},
@@ -27,6 +29,7 @@
       "name": "mix",
       "symbol": "mix_e8468c1f",
       "form": "function",
+      "cell": true,
       "doc": "Every number kind at once; the fifth argument goes on the stack.",
       "params": [
         {"name": "a", "nim": "int16", "vba": "Integer", "writeBack": false, "default": ""},
@@ -42,6 +45,7 @@
       "name": "isOn",
       "symbol": "isOn_3347c539",
       "form": "function",
+      "cell": true,
       "doc": "",
       "params": [
         {"name": "flag", "nim": "bool", "vba": "Boolean", "writeBack": false, "default": ""}
@@ -53,6 +57,7 @@
       "name": "touch",
       "symbol": "touch_0fc85ad9",
       "form": "sub",
+      "cell": true,
       "doc": "",
       "params": [],
       "result": null,
@@ -62,6 +67,7 @@
       "name": "echoCell",
       "symbol": "echoCell",
       "form": "function",
+      "cell": true,
       "doc": "Returns its argument: a copy of the Variant.",
       "params": [
         {"name": "value", "nim": "Cell", "vba": "Variant", "writeBack": false, "default": ""}
@@ -73,6 +79,7 @@
       "name": "describe",
       "symbol": "describe",
       "form": "function",
+      "cell": true,
       "doc": "The shape and the elements of its argument as text.",
       "params": [
         {"name": "value", "nim": "seq[seq[Cell]]", "vba": "Variant", "writeBack": false, "default": ""}
@@ -84,6 +91,7 @@
       "name": "doubleTable",
       "symbol": "doubleTable",
       "form": "function",
+      "cell": true,
       "doc": "A 2 x 3 Double() array from (1, 1): row * 10 + column.",
       "params": [],
       "result": {"nim": "seq[seq[float64]]", "vba": "Variant"},
@@ -93,6 +101,7 @@
       "name": "negate",
       "symbol": "negate",
       "form": "sub",
+      "cell": true,
       "doc": "Write-back: replaces a number with its negation.",
       "params": [
         {"name": "values", "nim": "var Cell", "vba": "Variant", "writeBack": true, "default": ""}

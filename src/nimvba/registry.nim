@@ -1,8 +1,10 @@
-## nimvba/registry — the compile-time list of every `{.vbaExport.}` proc.
+## nimvba/registry — the compile-time list of every exported proc (`{.vbaExport.}`,
+## `{.vbaFormula.}`, `{.vbaMap.}`).
 ##
-## Each `{.vbaExport.}` adds one `ExportInfo` (name, symbol, doc comment, parameters with
-## their Nim and VBA types, result) to one list held in the compiler for the whole
-## compilation, so exports from every module of a DLL are in it. Generators read it with
+## Each `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` adds one `ExportInfo` (name,
+## symbol, doc comment, parameters with their Nim and VBA types, result) to one list held
+## in the compiler for the whole compilation, so exports from every module of a DLL are in
+## it. Generators read it with
 ## `vbaExports()`; nothing is written to disk while exports are collected.
 
 import std/strutils
@@ -37,11 +39,12 @@ type
     default*: string  ## the default as a VBA literal, "" when there is none
 
   ExportInfo* = object
-    ## One `{.vbaExport.}` proc: what the stub is called and what crosses.
+    ## One exported proc: what the stub is called and what crosses.
     name*: string            ## the Nim proc's name, the name VBA calls
     symbol*: string          ## the stub's DLL symbol, `<name>_<hash8>`
     doc*: string             ## the proc's doc comment, "" when it has none
     form*: ExportForm
+    cell*: bool              ## a worksheet cell may use it: `{.vbaFormula.}` or `{.vbaMap.}`
     params*: seq[ExportParam]
     hasResult*: bool
     resultNimType*: string   ## the result type as written; "" without a result
@@ -101,5 +104,6 @@ proc findVbaExport*(name: string): int {.compileTime.} =
   -1
 
 proc addVbaExport*(e: ExportInfo) {.compileTime.} =
-  ## Adds `e` to the list. `{.vbaExport.}` calls this after refusing a duplicate name.
+  ## Adds `e` to the list. `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` call this
+  ## after refusing a duplicate name.
   exportList.add e

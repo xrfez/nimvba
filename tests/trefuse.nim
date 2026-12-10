@@ -24,6 +24,13 @@
 ## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
 ## Saw fail first: while the macro skipped the whole of `writeVbaFiles` for an empty output
 ## name, `keywordName.nim` and `cellName.nim` compiled.
+## Saw fail first: `{.vbaFormula.}` took a `var` parameter and a proc with no result; each
+## of its two guards removed compiles its fixtures (`formulaVar`, `formulaVarCell`,
+## `formulaSub`).
+## Saw fail first: `sum`, `XLookup` and `Max` compiled as formula or map before the list.
+## Without `toLowerAscii` in `isExcelFunction` the block `excel_names` and `formulaExcelCase`
+## fail; each `refuseExcelName` call removed compiles its fixtures; refusing under
+## `vbaExport` too refuses `exportExcelName`.
 ## Saw fail first: with `local` not in `vbanames.Keywords`, `localName.nim` and
 ## `localParam.nim` compiled.
 ## Saw fail first: with a checks guard on the built-in exports (src/nimvba/builtins.nim),
@@ -32,6 +39,14 @@
 ## a build stops at the first. Every compiler `Error:` line is at the proc now.
 
 import std/[os, osproc, strutils]
+include nimvba/excelnames
+
+block excel_names:
+  doAssert excelFunctionNames.len == 453, $excelFunctionNames.len
+  doAssert excelFunctionNames.isSorted
+  for name in ["sum", "log", "left", "max", "xlookup"]:
+    doAssert name in excelFunctionNames and isExcelFunction(name.toUpperAscii), name
+  doAssert not isExcelFunction("addInts")
 
 const
   types = "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
@@ -85,6 +100,12 @@ proc varScalar(name, param, typ: string; line = 3; source = ""): Case =
     needle: "{.vbaExport.} bad: parameter '" & param & "' has type " & typ &
       ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
       "replaces the caller's Variant")
+
+proc formula(name, signature, why: string; line = 3; top = ""): Case =
+  ## A `{.vbaFormula.}` fixture the pragma refuses.
+  Case(name: name, line: line,
+    source: top & "proc bad" & signature & " {.vbaFormula.} = discard\n",
+    needle: "{.vbaFormula.} bad: " & why)
 
 proc checkOff(name, check, flags: string; line = 3; source = okProc; top = ""): Case =
   ## A DLL fixture whose exported proc `ok` is compiled with `check` off.
@@ -191,6 +212,32 @@ proc main() =
       source: "proc addInts(a: int32) {.vbaExport.} = discard\n" &
         "proc AddInts(a: int64) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case)"),
+    formula("formulaVar", "(a: var seq[float64]): float64", "parameter 'a' is var, but a " &
+      "formula cannot change its arguments"),
+    formula("formulaVarCell", "(c: var Cell): float64", "parameter 'c' is var, but a " &
+      "formula cannot change its arguments", 4, "import nimvba/cell\n"),
+    formula("formulaSub", "(a: int32)", "the proc has no result, but a formula must return " &
+      "a value"),
+    formula("formulaType", "(a: uint32): int32", "parameter 'a' has type uint32; supported: " &
+      supported),
+    Case(name: "formulaKeyword", line: 3, flags: "--app:lib",
+      source: "proc `end`(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} 'end' is a VBA keyword; rename the proc"),
+    Case(name: "formulaPanics", line: 3, flags: "--app:lib --panics:on",
+      source: "proc ok(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} ok: --panics:on, -d:nimPanics or --exceptions:quirky"),
+    Case(name: "formulaChecks", line: 3, flags: "--app:lib --overflowChecks:off",
+      source: "proc ok(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} ok: overflowChecks is off at this proc"),
+    Case(name: "formulaExcelName", line: 3,
+      source: "proc sum(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} sum: in a cell Excel would use its own function of that name"),
+    Case(name: "formulaExcelCase", line: 3,
+      source: "proc XLookup(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} XLookup: in a cell Excel would use its own function"),
+    Case(name: "mapExcelName", line: 3,
+      source: "proc Max(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.} Max: in a cell Excel would use its own function of that name"),
     mapCase("mapTwo", "(a, b: float64): float64", "takes 2 parameters"),
     mapCase("mapNone", "(): Cell", "takes 0 parameters"),
     mapCase("mapVar", "(c: var Cell): Cell", "parameter 'c' is var, but a per-cell proc " &
@@ -256,6 +303,11 @@ proc main() =
   ]
   for c in cases:
     expectRefused(nim, cache, dir, c)
+
+  # Only a function a cell may use is refused Excel's names.
+  expectAccepted(nim, cache, dir, "exportExcelName",
+    "proc sum(a: int32): int32 {.vbaExport.} = a\nproc Max(a: int32) {.vbaExport.} = discard\n",
+    "--app:lib")
 
   # Outside a DLL there is no stub whose catch the switches would take away.
   expectAccepted(nim, cache, dir, "dangerExe", okProc, "-d:danger")
