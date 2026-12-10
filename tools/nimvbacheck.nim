@@ -44,31 +44,39 @@
 ## calls the stub through `DispCallFunc` with a `VARIANT *result` and prints
 ## `{"status": 0, "result": ...}` (with `"writeBack": {<param>: ...}` for each write-back
 ## parameter) or `{"status": 2, "error": "greet: name is empty"}`. A wrong argument count
-## or kind is refused before the DLL is loaded. A stub that crashes (any error-severity SEH
-## exception whose address is in the DLL, including a nil dereference or a stack overflow)
-## or calls `quit` prints `{"status":"crash","error":"..."}` and exits 1. The handler is a
-## first vectored exception handler, not `SetUnhandledExceptionFilter`: mingw turns an
-## unhandled exception into SIGSEGV before that filter runs, and continuing the search lets
-## `DispCallFunc` swallow it, so the handler writes the object and calls `ExitProcess`.
-## `quit` is the DLL's `exit`, so that import is patched for the call. A Nim exception in
-## the tool, including a defect, is one JSON object and exit 2. Every Variant and string
-## the tool made is freed before it exits.
+## or kind is refused before the DLL is loaded. A Nim exception in the tool, including a
+## defect, is one JSON object and exit 2. Every Variant and string the tool made is freed
+## before it exits.
+##
+## Every command runs in a child process of the tool (`nimvbacheck/child`): the process that
+## prints never loads the DLL. A child that ends without its object (a crash anywhere, `quit`,
+## `TerminateProcess`) is `{"status":"crash","error":"the DLL ended the process before a
+## result: exit code 1"}`, exit 1; one that ends with a code above 2 after its object adds
+## that object as `finished`. A child that takes longer than `--timeout SECONDS` (default 60)
+## is stopped: `{"status":"crash","error":"no result within 60 s: the command was stopped"}`.
+## Text the child printed (the DLL's own `echo`, Nim's SIGSEGV message) is not passed on: the
+## object holds its first 2,000 bytes as `output`. Windows is asked to show no error dialog
+## for the child. `--child` is the tool's own option for that child: typed by hand it is
+## refused.
 ##
 ## Output: one JSON object on standard output: the call's, or `{"ok": true, ...}` or
 ## `{"ok": false, "errors": [...]}`, where each error has `file`, `message` and, when they
 ## apply, `export` and `line`. Exit code 0: all good; 1: a check failed, the call returned
-## a status, or the stub crashed; 2: a usage error, a file that cannot be read, or a Nim
-## exception in the tool.
+## a status, or the DLL crashed or was stopped; 2: a usage error, a file that cannot be
+## read, or a Nim exception in the tool.
 
 import std/[json, options, os, strutils, widestrs]
 from std/unicode import validateUtf8
 import winim/inc/[objbase, windef, winbase, winerror]
-import nimvbacheck/[manifest, pe, variantjson, vbamodule]
+import nimvbacheck/[child, manifest, pe, variantjson, vbamodule]
 
-const usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]] " &
-  "[call <export> ['<JSON array>'|@<file>]]. Non-ASCII on the command line needs a " &
-  "UTF-8 locale under Wine, or pass the arguments as @<file>. Loading a DLL runs its " &
-  "start code: check only a DLL you trust."
+const
+  defaultSeconds = 60  ## the `--timeout` default
+  maxSeconds = 1000000 ## the largest `--timeout`
+  usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]] " &
+    "[--timeout SECONDS] [call <export> ['<JSON array>'|@<file>]]. Non-ASCII on the " &
+    "command line needs a UTF-8 locale under Wine, or pass the arguments as @<file>. " &
+    "Loading a DLL runs its start code: check only a DLL you trust."
 
 type
   Exit = enum
@@ -85,6 +93,7 @@ type
     call: bool     ## `call`: the other fields below apply
     exportName: string
     args: JsonNode ## the call's arguments, a JSON array
+    timeout: int   ## seconds the child may take
 
   Frame = object
     ## The arguments of one stub call; every Variant in it is the tool's and is cleared.
@@ -117,12 +126,24 @@ proc unreadable(path, message: string) {.noreturn.} =
 
 proc argumentText(arg: string): string
 
+proc seconds(text: string): int =
+  ## The `--timeout` value: a whole number of seconds from 1 to `maxSeconds`.
+  try:
+    result = parseInt(text)
+  except ValueError:
+    result = 0
+  if result notin 1..maxSeconds:
+    usage("--timeout takes a whole number of seconds from 1 to " & $maxSeconds & ", not " &
+      text)
+
 proc parseCommand(params: seq[string]): Command =
+  result = Command(timeout: defaultSeconds)
   var i = 0
   proc value(i: var int; option: string): string =
     inc i
     if i >= params.len:
-      usage(option & " needs a file name")
+      usage(option & (if option == "--timeout": " needs a number of seconds" else:
+        " needs a file name"))
     params[i]
   var positional: seq[string]
   while i < params.len:
@@ -131,13 +152,14 @@ proc parseCommand(params: seq[string]): Command =
       # --name FILE, --name=FILE or --name:FILE
       let cut = p.find({'=', ':'})
       let key = if cut < 0: p else: p[0 ..< cut]
-      if key notin ["--manifest", "--bas", "--usage"]:
+      if key notin ["--manifest", "--bas", "--usage", "--timeout"]:
         usage("unknown option " & p)
       let file = if cut < 0: value(i, key) else: p[cut + 1 .. ^1]
       case key
       of "--manifest": result.manifest = file
       of "--bas": result.bas = file
-      else: result.usage = file
+      of "--usage": result.usage = file
+      else: result.timeout = seconds(file)
     else:
       positional.add p
     inc i
@@ -547,198 +569,6 @@ proc clear(f: var Frame) =
     discard VariantClear(addr v)
   discard VariantClear(addr f.res)
 
-var inCall: bool
-var callLo, callHi: uint
-var crashBuf: array[180, char]
-
-proc addRaw(at: var int; s: cstring) =
-  var i = 0
-  while s[i] != '\0' and at < crashBuf.high:
-    crashBuf[at] = s[i]
-    inc at
-    inc i
-
-proc addHex(at: var int; code: uint32) =
-  const digits = "0123456789ABCDEF"
-  addRaw(at, "0x")
-  var hex: array[8, char]
-  var n = code
-  for i in countdown(7, 0):
-    hex[i] = digits[int(n and 0xF)]
-    n = n shr 4
-  for i in 0 .. 7:
-    if at < crashBuf.high:
-      crashBuf[at] = hex[i]
-      inc at
-
-proc addUint(at: var int; n: uint32) =
-  if n == 0:
-    addRaw(at, "0")
-    return
-  var buf: array[10, char]
-  var v = n
-  var i = 10
-  while v > 0 and i > 0:
-    dec i
-    buf[i] = char(ord('0') + int(v mod 10))
-    v = v div 10
-  while i < 10 and at < crashBuf.high:
-    crashBuf[at] = buf[i]
-    inc at
-    inc i
-
-proc writeStdout(n: int) =
-  var wrote: DWORD
-  discard WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), addr crashBuf[0], DWORD(n), addr wrote, nil)
-
-proc emitCrash(what: cstring; code: int) =
-  ## One crash object, then the process ends. `code` < 0 means there is no exception code.
-  var at = 0
-  addRaw(at, "{\"status\":\"crash\",\"error\":\"")
-  addRaw(at, what)
-  if code >= 0:
-    addRaw(at, " (exception ")
-    addHex(at, uint32(code))
-    addRaw(at, ")")
-  addRaw(at, "\"}\n")
-  writeStdout(at)
-  ExitProcess(1)
-
-proc crashWhat(code: uint32): cstring =
-  if code == 0xC0000005'u32: "access violation"
-  elif code == 0xC00000FD'u32: "stack overflow"
-  elif code == 0xC0000094'u32: "integer divide by zero"
-  elif code == 0xC000001D'u32: "illegal instruction"
-  elif code == 0xC0000409'u32: "stack buffer overrun"
-  else: "exception"
-
-proc onStubException(info: ptr EXCEPTION_POINTERS): LONG {.stdcall.} =
-  ## First vectored handler, only while a stub is running. mingw reports an unhandled SEH
-  ## exception as SIGSEGV before `SetUnhandledExceptionFilter`, and continuing the search
-  ## lets `DispCallFunc` swallow it. A handler that runs out of stack on a stack overflow
-  ## cannot report that overflow; that case is not separately tested.
-  if not inCall or info == nil or info.ExceptionRecord == nil:
-    return EXCEPTION_CONTINUE_SEARCH
-  let code = uint32(info.ExceptionRecord.ExceptionCode)
-  if (code and 0xC0000000'u32) != 0xC0000000'u32:
-    return EXCEPTION_CONTINUE_SEARCH
-  let ip = cast[uint](info.ExceptionRecord.ExceptionAddress)
-  if not ((ip >= callLo and ip < callHi) or ip < 0x10000):
-    return EXCEPTION_CONTINUE_SEARCH
-  emitCrash(crashWhat(code), int(code))
-  EXCEPTION_CONTINUE_SEARCH
-
-proc stubQuit(code: UINT) {.stdcall.} =
-  ## Replaces the loaded DLL's `exit` / `ExitProcess` while a stub runs.
-  if inCall:
-    var at = 0
-    addRaw(at, "{\"status\":\"crash\",\"error\":\"the stub called quit (exit code ")
-    addUint(at, uint32(code))
-    addRaw(at, ")\"}\n")
-    writeStdout(at)
-    ExitProcess(1)
-  ExitProcess(code)
-
-type QuitHook = object
-  slot: ptr ULONGLONG
-  old: ULONGLONG
-
-var quitHooks: array[24, QuitHook]
-var quitHookCount: int
-
-proc cstrEq(a: cstring; b: string): bool =
-  var i = 0
-  while i < b.len:
-    if a[i] == '\0' or a[i] != b[i]:
-      return false
-    inc i
-  a[i] == '\0'
-
-proc isQuitName(name: cstring): bool =
-  const names = ["exit", "_exit", "_Exit", "abort", "quick_exit", "ExitProcess",
-    "TerminateProcess", "RtlExitUserProcess"]
-  for n in names:
-    if cstrEq(name, n):
-      return true
-
-proc hookSlot(slot: ptr ULONGLONG) =
-  if quitHookCount >= quitHooks.len or slot[] == cast[ULONGLONG](stubQuit):
-    return
-  var old: DWORD
-  if VirtualProtect(slot, sizeof(ULONGLONG), PAGE_READWRITE, addr old) == 0:
-    return
-  quitHooks[quitHookCount] = QuitHook(slot: slot, old: slot[])
-  slot[] = cast[ULONGLONG](stubQuit)
-  inc quitHookCount
-  var ignored: DWORD
-  discard VirtualProtect(slot, sizeof(ULONGLONG), old, addr ignored)
-
-proc unhookQuit() =
-  while quitHookCount > 0:
-    dec quitHookCount
-    let h = quitHooks[quitHookCount]
-    var old: DWORD
-    if h.slot != nil and VirtualProtect(h.slot, sizeof(ULONGLONG), PAGE_READWRITE,
-        addr old) != 0:
-      h.slot[] = h.old
-      var ignored: DWORD
-      discard VirtualProtect(h.slot, sizeof(ULONGLONG), old, addr ignored)
-
-proc quitAddresses(): seq[ULONGLONG] =
-  for dll in ["kernel32.dll", "kernelbase.dll", "ntdll.dll", "msvcrt.dll", "ucrtbase.dll"]:
-    let m = GetModuleHandleA(cast[LPCSTR](cstring(dll)))
-    if m == 0:
-      continue
-    for name in ["ExitProcess", "TerminateProcess", "RtlExitUserProcess", "exit", "_exit",
-        "_Exit", "abort", "quick_exit"]:
-      let fn = GetProcAddress(m, cast[LPCSTR](cstring(name)))
-      if fn != nil:
-        let a = cast[ULONGLONG](fn)
-        if a notin result:
-          result.add a
-
-proc setImage(base: HMODULE) =
-  callLo = cast[uint](base)
-  callHi = callLo
-  let dos = cast[ptr IMAGE_DOS_HEADER](base)
-  if dos.e_magic != 0x5A4D:
-    return
-  let nt = cast[ptr IMAGE_NT_HEADERS](cast[int](base) + int(dos.e_lfanew))
-  callHi = callLo + uint(nt.OptionalHeader.SizeOfImage)
-
-proc patchQuit(base: HMODULE) =
-  ## Points the DLL's exit imports at `stubQuit` for this call. The tool's own imports
-  ## are left alone, so its `ExitProcess` still ends the process.
-  let dos = cast[ptr IMAGE_DOS_HEADER](base)
-  if dos.e_magic != 0x5A4D:
-    return
-  let nt = cast[ptr IMAGE_NT_HEADERS](cast[int](base) + int(dos.e_lfanew))
-  let dir = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT]
-  if dir.VirtualAddress == 0:
-    return
-  let known = quitAddresses()
-  var imp = cast[ptr IMAGE_IMPORT_DESCRIPTOR](cast[int](base) + int(dir.VirtualAddress))
-  var n = 0
-  while imp.Name != 0 and n < 64:
-    inc n
-    let oft = if imp.union1.OriginalFirstThunk != 0: imp.union1.OriginalFirstThunk
-      else: imp.FirstThunk
-    var orig = cast[ptr IMAGE_THUNK_DATA](cast[int](base) + int(oft))
-    var thunk = cast[ptr IMAGE_THUNK_DATA](cast[int](base) + int(imp.FirstThunk))
-    var k = 0
-    while orig.u1.AddressOfData != 0 and k < 512:
-      inc k
-      var take = thunk.u1.Function in known
-      if not take and not IMAGE_SNAP_BY_ORDINAL(orig.u1.Ordinal):
-        let byName = cast[ptr IMAGE_IMPORT_BY_NAME](cast[int](base) +
-          int(orig.u1.AddressOfData))
-        take = isQuitName(cast[cstring](addr byName.Name[0]))
-      if take:
-        hookSlot(addr thunk.u1.Function)
-      orig = cast[ptr IMAGE_THUNK_DATA](cast[int](orig) + sizeof(IMAGE_THUNK_DATA))
-      thunk = cast[ptr IMAGE_THUNK_DATA](cast[int](thunk) + sizeof(IMAGE_THUNK_DATA))
-    imp = cast[ptr IMAGE_IMPORT_DESCRIPTOR](cast[int](imp) + sizeof(IMAGE_IMPORT_DESCRIPTOR))
-
 proc callStub(r: var Run; f: var Frame; fn: pointer; e: Export; c: Command) =
   var refs = newSeq[ptr VARIANT](f.args.len)
   for i in 0 ..< f.args.len:
@@ -788,18 +618,7 @@ proc runCall(r: var Run; c: Command) =
         r.fail(c.dll, c.dll & " symbol " & e.symbol & " for export " & e.name &
           " is forwarded, not a nimvba export", e.name)
       else:
-        let fn = GetProcAddress(dll, cast[LPCSTR](e.symbol.cstring))
-        setImage(dll)
-        patchQuit(dll)
-        inCall = true
-        let handler = AddVectoredExceptionHandler(ULONG(1), onStubException)
-        try:
-          callStub(r, f, fn, e, c)
-        finally:
-          inCall = false
-          if handler != nil:
-            discard RemoveVectoredExceptionHandler(handler)
-          unhookQuit()
+        callStub(r, f, GetProcAddress(dll, cast[LPCSTR](e.symbol.cstring)), e, c)
   except ArgumentError as x:
     r.fail(c.manifest, x.msg & " (per " & c.manifest & ")", e.name)
   finally:
@@ -820,31 +639,92 @@ proc runCheck(r: var Run; c: Command) =
     finally:
       discard FreeLibrary(dll)
 
-proc main(): Exit =
-  var r = Run(output: newJObject())
-  try:
-    let c = parseCommand(commandLineParams())
-    if c.call: runCall(r, c) else: runCheck(r, c)
-    let status = r.output.getOrDefault("status")
-    result =
-      if r.errors.len > 0 or (status != nil and status.getInt != 0): exitFailed
-      else: exitOk
-  except UsageError as e:
-    r = Run(output: newJObject())
-    r.fail(e.file, e.msg)
-    result = exitUsage
-  except Exception as e:
-    r = Run(output: newJObject())
-    r.fail("", $e.name & ": " & e.msg)
-    result = exitUsage
+proc finish(r: var Run; code: Exit): string =
+  ## The command's one JSON object.
   if not r.output.hasKey("status"):
-    r.output["ok"] = %(result == exitOk)
+    r.output["ok"] = %(code == exitOk)
   if r.errors.len > 0:
     r.output["errors"] = %r.errors
-  stdout.writeLine($r.output)
+  $r.output
+
+proc refusal(file, message: string): string =
+  ## The object for a usage error or a failure of the tool itself.
+  var r = Run(output: newJObject())
+  r.fail(file, message)
+  finish(r, exitUsage)
+
+proc work(params: seq[string]): (string, Exit) =
+  ## One command, run in this process (the child): its JSON object and its exit code.
+  var r = Run(output: newJObject())
+  try:
+    let c = parseCommand(params)
+    if c.call: runCall(r, c) else: runCheck(r, c)
+  except UsageError as e:
+    return (refusal(e.file, e.msg), exitUsage)
+  except Exception as e:
+    return (refusal("", $e.name & ": " & e.msg), exitUsage)
+  let status = r.output.getOrDefault("status")
+  let code =
+    if r.errors.len > 0 or (status != nil and status.getInt != 0): exitFailed
+    else: exitOk
+  (finish(r, code), code)
+
+proc crash(error: string): JsonNode = %*{"status": "crash", "error": error}
+
+proc supervise(): int =
+  ## Checks the command line, runs the command in a child and prints its one object, or one
+  ## that says how the child ended without one.
+  var seconds = 0
+  try:
+    seconds = parseCommand(commandLineParams()).timeout
+  except UsageError as e:
+    stdout.writeLine(refusal(e.file, e.msg))
+    return ord(exitUsage)
+  let child = runChild(seconds)
+  var parsed: JsonNode = nil
+  try:
+    parsed = parseJson(child.text)
+  except CatchableError:
+    parsed = nil
+  var o: JsonNode = nil
+  result = ord(exitFailed)
+  if not child.started:
+    o = parseJson(refusal("", "nimvbacheck could not start its child process: error " &
+      $child.error & ", " & osErrorMsg(OSErrorCode(child.error)).strip))
+    result = ord(exitUsage)
+  elif child.timedOut:
+    o = crash("no result within " & $seconds & " s: the command was stopped")
+  elif parsed != nil and parsed.kind == JObject and child.code <= DWORD(exitUsage):
+    o = parsed
+    result = int(child.code)
+  elif parsed != nil and parsed.kind == JObject:
+    o = crash("the process ended with exit code " & exitText(child.code) &
+      " after the command finished")
+    o["finished"] = parsed
+  else:
+    o = crash("the DLL ended the process before a result: exit code " & exitText(child.code))
+  if child.output.len > 0:
+    o["output"] = %child.output
+  stdout.writeLine($o)
 
 when isMainModule:
-  onUnhandledException = proc (msg: string) {.gcsafe.} =
-    stdout.writeLine($(%*{"ok": false, "errors": [{"file": "", "message": msg}]}))
-    quit(2)
-  quit(ord(main()))
+  let params = commandLineParams()
+  if params.len > 0 and params[0] == "--child":
+    let h = if params.len > 1: childHandle(params[1]) else: INVALID_HANDLE_VALUE
+    if h == INVALID_HANDLE_VALUE:
+      stdout.writeLine(refusal("", "--child is the tool's own option for its child process " &
+        "and needs the handle its parent passes; " & usageText))
+      quit(ord(exitUsage))
+    onUnhandledException = proc (msg: string) {.gcsafe.} =
+      {.cast(gcsafe).}:
+        writeResult(h, refusal("", msg))
+      quit(ord(exitUsage))
+    let (text, code) = work(params[2 .. ^1])
+    writeResult(h, text)
+    quit(ord(code))
+  else:
+    onUnhandledException = proc (msg: string) {.gcsafe.} =
+      {.cast(gcsafe).}:
+        stdout.writeLine(refusal("", msg))
+      quit(ord(exitUsage))
+    quit(supervise())

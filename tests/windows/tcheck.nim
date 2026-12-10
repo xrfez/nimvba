@@ -16,8 +16,10 @@
 ## (counts, Optional, ParamArray, `<Module>.`, `<Module>_`, manifest names, strings,
 ## comments, continuations, `:`/`Then`/`Else`, declarations and shadowing names, named
 ## arguments, a call in `Dim`/`ReDim` bounds) misses a planted call in CheckLib_Broken.bas
-## or reports a good one in CheckLib_Usage.bas. A stub nil write is a status number, not
-## `{"status":"crash"}`; `quit` from a stub is not that object either. A forwarder that
+## or reports a good one in CheckLib_Usage.bas. With the call in the tool's own process
+## (before the child), a stub's nil write is `access violation 0xC0000005` without the
+## DLL's own text, and `quit` reads "the stub called quit"; `--child` and `--timeout` are
+## unknown options. A child that accepts any `--child` number runs the command. A forwarder that
 ## `GetProcAddress` follows is `"ok"`; `\ud800` is refused as "not JSON", not as UTF-16.
 ## `@file` is parsed as JSON, not read as a UTF-8 argument file.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
@@ -499,14 +501,30 @@ proc main() =
     let o = run(dll, "--manifest", manifest, "call", "boom")
     doAssert o.code == 1, "exit " & $o.code & ": " & $o.json
     doAssert o.json["status"].getStr == "crash", $o.json
-    doAssert "0xC0000005" in o.json["error"].getStr, $o.json
+    doAssert "the DLL ended the process before a result: exit code 1" in
+      o.json["error"].getStr, $o.json
+    doAssert "SIGSEGV" in o.json["output"].getStr, $o.json
     let stopped = work / "Stop.json"
     writeFile(stopped,
       """{"exports":[{"name":"stop","symbol":"stop","form":"sub","params":[]}]}""")
     let q = run(dll, "--manifest", stopped, "call", "stop")
     doAssert q.code == 1, "exit " & $q.code & ": " & $q.json
     doAssert q.json["status"].getStr == "crash", $q.json
-    doAssert "quit" in q.json["error"].getStr, $q.json
+    doAssert q.json["error"].getStr ==
+      "the DLL ended the process before a result: exit code 7", $q.json
+
+  block childOption:
+    # `--child` is the tool's own spelling for its child: typed by hand it needs a handle the
+    # parent made, so a number that is no such file is refused.
+    for args in [@["--child"], @["--child", "5", dll], @["--child", "x", dll]]:
+      run(args).expectError(2, "--child is the tool's own option for its child process")
+
+  block timeoutOption:
+    run(dll, "--timeout", "0").expectError(2, "--timeout takes a whole number of seconds")
+    run(dll, "--timeout", "1000001").expectError(2, "from 1 to 1000000, not 1000001")
+    run(dll, "--timeout").expectError(2, "--timeout needs a number of seconds")
+    let o = run(dll, "--timeout=5", "call", "addInts", "[2, 3]")
+    doAssert o.code == 0 and o.json["result"].getInt == 5, $o.json
 
   block forwarder:
     let manifest = work / "Fwd.json"
