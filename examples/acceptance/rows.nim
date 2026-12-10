@@ -23,7 +23,7 @@ type
     ekText           ## column 3 equals `cells`; where column 2 differs is a fact
     ekSpecial        ## row 3, column 2 is `#NUM!`
     ekPrefix         ## one text cell starting with `text`; the detail is that text
-    ekFact           ## what the cells hold, or the error the row caught; never a FAIL
+    ekFirstCall      ## the value or error of the swap's first call; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
     bfPlain       ## `bigValue(r, c)`
@@ -65,6 +65,7 @@ func bigValue*(r, c: int): float64 =
 func n(x: float64): Cell = numberCell(x)
 func t(s: string): Cell = stringCell(s)
 func e(): Cell = emptyCell()
+func numError(): Cell = errorCell(numErrorCode)
 
 func values(cells: varargs[seq[Cell]]): Expect =
   Expect(kind: ekValues, cells: @cells)
@@ -216,7 +217,9 @@ const
     Row(id: "i-still", vba: @["got = MyLib.addInts(1, 2)"], expect: values(@[n(3)])),
     Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
       "MyLib_Put work.Range(\"W1\"), Accept.specials()",
-      "got = work.Range(\"W1:Y1\").Value2"], expect: Expect(kind: ekFact)),
+      "work.Range(\"W2\").Formula2 = \"=specials()\"",
+      "got = work.Range(\"W1:Y2\").Value2"], expect: values(
+      @[numError(), numError(), numError()], @[numError(), numError(), numError()])),
     Row(id: "z-make", kind: rkRisky, budget: 120, vba: @["Set bigBook = Workbooks.Add",
       "Set bigSheet = bigBook.Worksheets(1)", "bigData = Accept.big(200000, 96)",
       "got = Array(UBound(bigData, 1), UBound(bigData, 2))"],
@@ -241,9 +244,14 @@ const
     Row(id: "z-close", kind: rkRisky, budget: 120, vba: @["bigBook.Close False",
       "Set bigSheet = Nothing", "Set bigBook = Nothing", "v = Empty", "res = Empty",
       "got = \"closed\""], expect: values(@[t"closed"])),
-    Row(id: "z-swap", kind: rkRisky, budget: 30, vba: @["Accept_Unload",
+    Row(id: "z-swap-first", kind: rkRisky, budget: 30, vba: @["Accept_Unload",
       "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
-      "got = Accept.version()"], expect: Expect(kind: ekVersion, cells: @[@[t"next"]]))]
+      "v = Empty", "On Error Resume Next", "v = Accept.version()",
+      "got = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
+      "On Error GoTo Failed"],
+      expect: Expect(kind: ekFirstCall)),
+    Row(id: "z-swap", kind: rkRisky, budget: 30, vba: @["got = Accept.version()"],
+      expect: Expect(kind: ekVersion, cells: @[@[t"next"]]))]
     ## Every row of the acceptance run, in the order it runs.
 
 # ---------------------------------------------------------------------------
@@ -445,7 +453,7 @@ func textVerdict(got, want: seq[seq[Cell]]): Verdict =
   else: Verdict(status: "ok", detail: "Excel T differs: " & facts.join("; "))
 
 func specialVerdict(got: seq[seq[Cell]]): Verdict =
-  # X3 must be #NUM!. Row 1 is not read here: z-special reports what it holds.
+  # X3 must be #NUM!. Row 1 is not read here: z-special writes and judges it.
   let caught = errorText(got)
   if caught.len > 0:
     return Verdict(status: "FAIL", detail: caught)
@@ -461,15 +469,25 @@ func specialVerdict(got: seq[seq[Cell]]): Verdict =
       ", want #NUM!")
   Verdict(status: "ok")
 
-func reportVerdict(got: seq[seq[Cell]]): Verdict =
-  # A fact row: what its cells hold, or the error it caught. Nothing here is judged.
-  let caught = errorText(got)
-  if caught.len > 0:
-    return Verdict(status: "fact", detail: caught)
-  var parts: seq[string]
-  for line in got:
-    for c in line: parts.add show(c)
-  Verdict(status: "fact", detail: "W1:Y1: " & parts.join(", "))
+func cellText(c: Cell): string =
+  if c.kind == ckString: c.text else: show(c)
+
+func firstCallVerdict(got: seq[seq[Cell]]): Verdict =
+  # got: `Err.Number`, `Err.Source`, `Err.Description` and the value of the swap's first
+  # call. A caught error means the swap itself failed before the call. Nothing here is
+  # judged: z-swap, the next row, fails when the old DLL is still the one bound.
+  var outcome = errorText(got)
+  if outcome.len > 0:
+    outcome = "not made: " & outcome
+  else:
+    if got.len != 1 or got[0].len != 4:
+      outcome = "not made"
+    elif same(got[0][0], numberCell(0)):
+      outcome = show(got[0][3])
+    else:
+      outcome = "ERROR " & cellText(got[0][0]) & " " & cellText(got[0][1]) & ": " &
+        cellText(got[0][2])
+  Verdict(status: "fact", detail: "first call: " & outcome)
 
 func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
   let want = "text starting with \"" & prefix & "\""
@@ -528,8 +546,8 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
     result = specialVerdict(got)
   of ekPrefix:
     result = prefixVerdict(got, e.text)
-  of ekFact:
-    result = reportVerdict(got)
+  of ekFirstCall:
+    result = firstCallVerdict(got)
   if e.timed:
     let s = seconds(markSeconds)
     if e.limit > 0 and s > e.limit and result.status == "ok":

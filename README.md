@@ -592,7 +592,8 @@ Excel and copied back is safe from a rebuild; move it to build again.
 with 17 significant digits) and one line counting each result. The first line names the
 sheets read. It exits with 0 only when every row reads `ok` or `fact`; `--work` also
 prints the second sheet. A returned workbook on any path, including one outside this
-folder, is read with `python3 -B examples/acceptance/results.py <path> [--work]`.
+folder, is read with `python3 -B examples/acceptance/results.py <path> [--work]`,
+run from the project folder.
 `nim acceptanceRead` is that same reading for a workbook inside the project folder,
 such as `dist/`.
 
