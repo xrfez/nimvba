@@ -217,7 +217,8 @@ cannot see is listed in the module's doc comment). `--bas` compares each
 this-DLL `Declare` with the stub shape derived from the manifest (text as `ByVal
 LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then a `ByRef ... As Variant` of any
 name for the result, and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
-DLL) and each `Public` wrapper with `vbaSignature` and `result`.
+DLL) and each `Public` wrapper with `vbaSignature` and `result`, and with the manifest's
+`cell`: a function a cell may not use begins with the refusal, no other procedure has one.
 
 ## Build and test
 

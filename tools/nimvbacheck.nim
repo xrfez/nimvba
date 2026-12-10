@@ -9,7 +9,8 @@
 ## 32-bit or non-PE file is a failure in words. The manifest is `<Name>.json` beside the DLL
 ## unless `--manifest` names another. The DLL is loaded and every manifest `symbol` looked
 ## up with `GetProcAddress`; each export is reported `ok` or `missing` (a forwarded symbol
-## is `ok`: a VBA `Declare` follows it too).
+## is `ok`: a VBA `Declare` follows it too), with the manifest's `cell` (whether a worksheet
+## cell may use it) when it has one.
 ##
 ## `--bas FILE` checks the generated VBA module: it is ASCII, has CRLF line ends and lines
 ## under 1,024 characters, its `Attribute VB_Name` is the DLL's base name, every `Alias`
@@ -22,7 +23,9 @@
 ## any name, and `As Long`. Text is `ByVal ... As LongPtr`; a Boolean is
 ## `As Long`; a Variant is `ByRef`.
 ## Each `Public` wrapper, continuations joined with single spaces, is checked against
-## `vbaSignature`, and its result type against `result` when that field is present.
+## `vbaSignature`, and its result type against `result` when that field is present. When the
+## export has `cell`, a function with `"cell": false` must first refuse a call from a
+## worksheet cell, and no other procedure may refuse one.
 ##
 ## `--usage FILE` (with `--bas`) checks a hand-written module that calls the generated one:
 ## every call to a procedure the generated module declares `Public` passes an argument count
@@ -78,7 +81,7 @@
 ## a status, or the DLL crashed or was stopped; 2: a usage error, a file that cannot be
 ## read, or a Nim exception in the tool.
 
-import std/[json, options, os, strutils, widestrs]
+import std/[json, options, os, sequtils, strutils, widestrs]
 import winim/inc/[objbase, windef, winbase, winerror]
 import nimvbacheck/[child, manifest, pe, utf8, variantjson, vbamodule]
 
@@ -256,7 +259,10 @@ proc checkExports(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
   var list = newJArray()
   for e in m.exports:
     let found = hasSymbol(dll, e.symbol)
-    list.add %*{"name": e.name, "symbol": e.symbol, "status": if found: "ok" else: "missing"}
+    var entry = %*{"name": e.name, "symbol": e.symbol, "status": if found: "ok" else: "missing"}
+    if e.cellSeen:
+      entry["cell"] = %e.cell
+    list.add entry
     if not found:
       r.fail(c.dll, c.dll & " has no symbol " & e.symbol & " for export " & e.name &
         " listed in " & m.path & ": rebuild the DLL, or the manifest is not this DLL's",
@@ -383,9 +389,35 @@ proc checkStub(r: var Run; c: Command; e: Export; d: Declare) =
     let got = if d.returns.len == 0: "no return type" else: "As " & d.returns
     r.fail(c.bas, at & ": expected As Long, got " & got, e.name, d.line)
 
+func sameCode(s, want: seq[Token]): bool =
+  ## Whether two statements are the same tokens, case aside.
+  s.len == want.len and zip(s, want).allIt(it[0].kind == it[1].kind and
+    cmpIgnoreCase(it[0].text, it[1].text) == 0)
+
+func raisesRefusal(s: seq[Token]; name: string): bool =
+  ## An `Err.Raise` with the text of the refusal of a call from a cell of export `name`.
+  let text = name & " cannot be used in a cell: it is not marked vbaFormula"
+  s.len > 3 and sameCode(s[0 .. 2], tokens("Err.Raise")) and
+    s.anyIt(it.kind == tkText and it.text == text)
+
+proc checkRefusal(r: var Run; c: Command; e: Export; data: string; line: int) =
+  ## A function the manifest marks `"cell": false` first refuses a call from a worksheet
+  ## cell; every other procedure has no such refusal.
+  let body = procBody(data, line)
+  let at = c.bas & " line " & $line & ": export " & e.name
+  if e.form == "function" and not e.cell:
+    let test = tokens("If TypeName(Application.Caller) = \"Range\" Then")
+    if body.len < 2 or not sameCode(body[0], test) or not raisesRefusal(body[1], e.name):
+      r.fail(c.bas, at & " is \"cell\": false, but its function does not first refuse a " &
+        "call from a worksheet cell", e.name, line)
+  elif body.anyIt(raisesRefusal(it, e.name)):
+    r.fail(c.bas, at & " refuses a call from a worksheet cell, but is not a function with " &
+      "\"cell\": false", e.name, line)
+
 proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
-  ## Each export's `Public` wrapper matches `vbaSignature`, and its result type matches
-  ## `result` when that field is present.
+  ## Each export's `Public` wrapper matches `vbaSignature`, its result type matches
+  ## `result` and it refuses a worksheet cell as `cell` says, when those fields are
+  ## present.
   let procs = publicProcs(data)
   for e in m.exports:
     var k = -1
@@ -406,6 +438,8 @@ proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
     elif got != expected:
       r.fail(c.bas, at & " wrapper is \"" & got & "\"; expected \"" & expected &
         "\" (vbaSignature)", e.name, procs[k].line)
+    if e.cellSeen:
+      checkRefusal(r, c, e, data, procs[k].line)
     if e.resultSeen:
       let gotType = signatureResult(got)
       let expType = if e.hasResult: e.resultVba else: ""

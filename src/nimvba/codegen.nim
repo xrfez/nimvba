@@ -680,12 +680,13 @@ proc manifestEntry(e: ExportInfo): JsonNode =
   var res = newJNull()
   if e.form != efSub:
     res = %*{"nim": validUtf8(e.resultNimType), "vba": resultType(e)}
-  %*{"name": e.name, "symbol": e.symbol, "form": $e.form, "doc": validUtf8(e.doc),
+  %*{"name": e.name, "symbol": e.symbol, "form": $e.form, "cell": e.cell,
+    "doc": validUtf8(e.doc),
     "params": params, "result": res, "vbaSignature": vbaSignature(e)}
 
 func renderManifest*(name: string; exports: openArray[ExportInfo]): string =
   ## The text of `<name>.json`: `dll`, `module`, the `nimvba` version and per export `name`,
-  ## `symbol`, `form`, `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
+  ## `symbol`, `form`, `cell` (whether a worksheet cell may use it), `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
   ## literal, "" for none), `result` (`nim`, `vba`; null for a Sub) and `vbaSignature`, the
   ## wrapper's logical line: physical continuation lines joined with single spaces, not one
   ## physical `.bas` line. Keys are in that order; the text is ASCII (other

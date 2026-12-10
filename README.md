@@ -386,7 +386,8 @@ file is reported in words, before any load. Loading the DLL runs its start code,
 check only a DLL you trust. It then reads `MyLib.json` beside the DLL
 (or the `--manifest` file), loads the DLL and reports each export `ok`, or `missing`
 when `GetProcAddress` does not find its `symbol`. A forwarded symbol is `ok`: a VBA
-`Declare` follows it the same way.
+`Declare` follows it the same way. Each report also gives the manifest's `cell`, whether a
+worksheet cell may use the export.
 
 `call <export> '<JSON array>'` (or `call <export> @<file>`, a file holding that
 array) calls the export's stub in the DLL through
@@ -427,7 +428,8 @@ other `Declare` is checked against the manifest: parameter count, order,
 (under any name) and `As Long`. Text is passed as `ByVal ... As
 LongPtr`, a Boolean as `As Long` and a Variant by `ByRef`. Each `Public` wrapper, line continuations joined with single spaces,
 is compared with `vbaSignature`, and its result type with `result` when that field is
-present.
+present. When the export has `cell`, a function with `"cell": false` must first refuse a call
+from a worksheet cell, and no other procedure may refuse one.
 
 `--usage Mine.bas` (with `--bas`) checks a hand-written module that calls the generated
 one: every call to a procedure the generated module declares `Public` passes an argument
@@ -444,7 +446,7 @@ cannot see calls inside `With` blocks (`.name`), late-bound calls (`Application.
 name, or which `#If` branch applies.
 
 The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
-`form` (`function`, `sub` or `map`), `doc`, `params` (each `name`, `nim`, `vba`,
+`form` (`function`, `sub` or `map`), `cell` (whether a worksheet cell may use it), `doc`, `params` (each `name`, `nim`, `vba`,
 `writeBack`, `default`), `result` and `vbaSignature`. `name`, `symbol`, `form` and each
 parameter's `name`, `nim` and `vba` are required. `writeBack: true` is for a Variant
 parameter only; on any other type the manifest is refused.
