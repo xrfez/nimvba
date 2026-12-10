@@ -13,7 +13,8 @@
 ##   nim c --app:lib --noMain --gc:orc -d:release ^
 ##         -o:examples/basic/NimBasic.dll examples/basic/basic.nim
 ##
-## Do not import ``Basic.bas`` into Excel until the example is replaced (see above).
+## The build no longer rewrites ``Basic.bas``: do not import it into Excel until the
+## example is replaced (see above).
 
 import nimvba
 
@@ -51,6 +52,3 @@ func nimClamp*(x, lo, hi: float64): float64 {.vbaExport.} =
     hi
   else:
     x
-
-# ── Emit the VBA module ────────────────────────────────────────────────────
-generateVbaModule("examples/basic/Basic.bas", dllName = "NimBasic.dll")
