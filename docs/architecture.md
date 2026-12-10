@@ -63,7 +63,10 @@ calls them.
   `renderManifest` gives the JSON manifest
   of the same list. In a library build the macro writes both beside the output file, named
   after it, whole, once per export; the output folder is made with the host's shell, since
-  the compiler creates it only when it links.
+  the compiler creates it only when it links. A POSIX host probes each output file the
+  same way before writing it, and a failure names the path and the shell's reason. A
+  Windows host keeps the directory check; a failure there is still the compiler's stack
+  trace.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}` refuses, at the proc's line, a DLL name that is not a VBA module name and
   an export or parameter that is a VBA keyword, a cell reference (`XFD1048576` is the last

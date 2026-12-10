@@ -638,13 +638,27 @@ proc makeDir(dir: string; at: NimNode) {.compileTime.} =
     error("{.vbaExport.} could not create the output folder " & dir & ": " & output, at)
 
 proc writeOut(path, text: string; at: NimNode) {.compileTime.} =
-  ## A path that is a directory is a compile error at `at`, naming the path and the reason.
-  ## `writeFile`'s `IOError` is not catchable in the compiler VM: it is a stack trace, so
-  ## this check has to run before the write.
-  if dirExists(path):
-    error("{.vbaExport.} could not write " & path & ": Is a directory", at)
+  ## A path that cannot be written is a compile error at `at`, naming the path and the
+  ## reason. A POSIX host probes with the same open the write will do (`: > path`); a
+  ## non-zero exit is that error, the shell's reason, or the exit code when the reason is
+  ## empty. A Windows host keeps the directory check. `writeFile`'s `IOError` is not
+  ## catchable in the compiler VM, so either check has to run before the write.
+  # The target's `hostOS` says nothing about this machine; its library path does.
+  let windowsHost = querySetting(SingleValueSetting.libPath).substr(1, 1) == ":"
+  if windowsHost:
+    if dirExists(path):
+      error("{.vbaExport.} could not write " & path & ": Is a directory", at)
+    else:
+      writeFile(path, text)
   else:
-    writeFile(path, text)
+    let (output, code) = gorgeEx(": > " & quoteShellPosix(path))
+    if code != 0:
+      var reason = output.strip(leading = false, trailing = true)
+      if reason.len == 0:
+        reason = "exit " & $code
+      error("{.vbaExport.} could not write " & path & ": " & reason, at)
+    else:
+      writeFile(path, text)
 
 proc writeVbaFiles*(procDef: NimNode) {.compileTime.} =
   ## Called by `{.vbaExport.}` once the proc is in the list. In a library build it refuses,
