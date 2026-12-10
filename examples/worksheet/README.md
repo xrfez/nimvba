@@ -38,7 +38,8 @@ and `NimWorksheet.dll` together when moving or sharing them. If assembling a
 workbook, import the generated `Worksheet.bas` as `NimBridge` and use
 `examples/ranges/WorksheetWriter.bas` for `WriteResult`.
 
-The workbook author ensures `nimvbaInit` runs before first use and
+The workbook author ensures `nimvbaInit` runs before first use (a repeat call
+is harmless and keeps the DLL's state) and
 `nimvbaDeinit` runs after the last use of that loaded DLL instance. Authors
 whose workbooks share an instance in Excel coordinate initialization and
 cleanup across those workbooks.
