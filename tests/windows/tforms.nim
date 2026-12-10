@@ -298,6 +298,26 @@ block write_back:
   doAssert normalizeRows(addr outer, addr r) == 0
   doAssert sameCells(cellsOf(inner), @[@[numberCell(0.5), numberCell(0.5)]])
   clear(inner)
+  # A list passed to a table parameter comes back as a 1 x 2 Double().
+  var list = row(@[numberCell(1), numberCell(3)])
+  doAssert normalizeRows(addr list, addr r) == 0
+  doAssert list.vt == (VT_ARRAY or VT_R8) and dims(list) == @[1, 2], $dims(list)
+  doAssert sameCells(cellsOf(list), @[@[numberCell(0.25), numberCell(0.75)]])
+  clear(list)
+  # A typed Long() array cannot hold the Doubles: refused, untouched (D40).
+  var bounds = [SAFEARRAYBOUND(cElements: 1, lLbound: 1),
+    SAFEARRAYBOUND(cElements: 2, lLbound: 1)]
+  var longs = SafeArrayCreate(VT_I4, 2, addr bounds[0])
+  var data: pointer
+  doAssert SafeArrayAccessData(longs, addr data) == 0
+  cast[ptr UncheckedArray[int32]](data)[0] = 1
+  cast[ptr UncheckedArray[int32]](data)[1] = 3
+  doAssert SafeArrayUnaccessData(longs) == 0
+  var longArg = refToArray(longs, VT_I4)
+  keeps(longArg, "a typed Long() refused"):
+    expectFail(normalizeRows(addr longArg, addr r), r, 2, "normalizeRows: values: a typed " &
+      "array cannot hold this value; declare the variable As Variant")
+  doAssert SafeArrayDestroy(longs) == 0
   clear(v)
 
 block write_back_cells:
