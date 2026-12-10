@@ -23,7 +23,7 @@ type
                      ## writes it back, and the VBA literal an omitted argument takes.
     name*, nim*: string
     kind*: ArgKind
-    writeBack*: bool ## the stub may replace the argument's Variant
+    writeBack*: bool ## the stub may replace the argument's Variant; a Variant parameter only
     default*: string ## VBA literal text an omitted argument takes; "" when it is required
 
   Export* = object    ## One DLL export: the VBA name, the stub symbol, `form`, the
@@ -69,13 +69,12 @@ func findSymbol*(m: Manifest; symbol: string): int =
 
 func stubParam(p: Param): StubParam =
   ## How the stub's `Declare` passes `p`: text is `ByVal ... As LongPtr`; a Variant is
-  ## `ByRef ... As Variant`; a Boolean is `As Long` (the stub takes an int32); `writeBack`
-  ## makes a non-text parameter `ByRef`.
+  ## `ByRef ... As Variant`; a Boolean is `As Long` (the stub takes an int32).
   if p.kind == akText:
     StubParam(byVal: true, name: p.name, typ: "LongPtr")
   elif p.kind == akBool:
-    StubParam(byVal: not p.writeBack, name: p.name, typ: "Long")
-  elif p.kind == akVariant or p.writeBack:
+    StubParam(byVal: true, name: p.name, typ: "Long")
+  elif p.kind == akVariant:
     StubParam(byVal: false, name: p.name, typ: $p.kind)
   else:
     StubParam(byVal: true, name: p.name, typ: $p.kind)
@@ -118,6 +117,9 @@ proc readParam(n: JsonNode; path, where: string): Param =
       "String, Variant)")
   let wb = n.getOrDefault("writeBack")
   result.writeBack = wb != nil and wb.kind == JBool and wb.getBool
+  if result.writeBack and result.kind != akVariant:
+    fail(path, where & " parameter " & result.name, "\"writeBack\" is true but VBA type \"" &
+      vba & "\" is not Variant: only a Variant is written back")
   let d = n.getOrDefault("default")
   if d == nil or d.kind == JNull:
     result.default = ""

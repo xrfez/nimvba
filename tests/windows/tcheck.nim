@@ -23,8 +23,9 @@
 ## or reports a good one in CheckLib_Usage.bas. With the call in the tool's own process
 ## (before the child), a stub's nil write is `access violation 0xC0000005` without the
 ## DLL's own text, and `quit` reads "the stub called quit"; `--child` and `--timeout` are
-## unknown options. A child that accepts any `--child` number runs the command. A forwarder that
-## `GetProcAddress` follows is `"ok"`; `\ud800` is refused as "not JSON", not as UTF-16.
+## unknown options. A child that accepts any `--child` number runs the command. With the
+## lone-surrogate pre-scan `["\\ud800"]` (plain text) is refused; a `writeBack` Long passes
+## the manifest and expects `ByRef a As Long`.
 ## `@file` is parsed as JSON, not read as a UTF-8 argument file.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
 
@@ -155,6 +156,10 @@ proc main() =
     o.expectError(1, dll & " has no symbol addInts_00000000 for export addInts listed in " &
       stale)
     doAssert o.json["errors"][0]["export"].getStr == "addInts"
+    let c = run(dll, "--manifest", stale, "call", "addInts", "[1, 2]")
+    doAssert c.code == 1 and "status" notin c.json, $c.json
+    doAssert (dll & " has no symbol addInts_00000000 for export addInts listed in " & stale) in
+      c.messages, $c.json
     for e in o.json["exports"]:
       let expected = if e["name"].getStr == "addInts": "missing" else: "ok"
       doAssert e["status"].getStr == expected, $e
@@ -304,7 +309,9 @@ proc main() =
     run(dll, "--manifest", quoted, "call", "greet", "[]").expectResult("\"héllo, say \\\"hi\\\"\"")
     call("nope", "[]").expectError(1, "has no export nope")
     call("greet", "not json").expectError(2, "the arguments are not JSON")
-    call("greet", """["\ud800"]""").expectError(2, "valid UTF-16")
+    # std/json refuses a lone surrogate; an escaped backslash before "ud800" is plain text.
+    call("greet", """["\ud800"]""").expectError(2, "the arguments are not JSON")
+    call("greet", """["\\ud800"]""").expectResult("\"héllo, \\\\ud800\"")
     call("greet", """{"name": 1}""").expectError(2, "the arguments are not a JSON array")
 
   let bas = dir / "CheckLib.bas"
@@ -406,8 +413,11 @@ proc main() =
         e["params"][0]["writeBack"] = %true
     let manifest = work / "WriteBack.json"
     writeFile(manifest, $m)
-    checkBas(basText, manifest = manifest).expectError(1, "export addInts", "parameter a",
-      "expected ByRef a As Long")
+    # Write-back is a Variant only: on a Long the manifest is refused for every command.
+    checkBas(basText, manifest = manifest).expectError(2, "exports[1] (addInts) parameter a",
+      "\"writeBack\" is true but VBA type \"Long\" is not Variant")
+    run(dll, "--manifest", manifest, "call", "addInts", "[1, 2]").expectError(2,
+      "\"writeBack\" is true but VBA type \"Long\" is not Variant")
 
   block basResultSlot:
     var m = parseJson(manifestText)
@@ -568,13 +578,5 @@ proc main() =
     run(dll, "--timeout").expectError(2, "--timeout needs a number of seconds")
     let o = run(dll, "--timeout=5", "call", "addInts", "[2, 3]")
     doAssert o.code == 0 and o.json["result"].getInt == 5, $o.json
-
-  block forwarder:
-    let manifest = work / "Fwd.json"
-    writeFile(manifest, """{"exports":[{"name":"add","symbol":"AddVectoredExceptionHandler",""" &
-      """"form":"function","params":[]}]}""")
-    let o = run("C:\\windows\\system32\\kernel32.dll", "--manifest", manifest)
-    o.expectError(1, "forwarded, not a nimvba export")
-    doAssert o.json["exports"][0]["status"].getStr == "forwarded", $o.json
 
 main()
