@@ -5,7 +5,8 @@ needed to call them.
 
 ## Modules
 - `src/nimvba.nim`: re-exports the VBA interop modules.
-- `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values.
+- `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values
+  and `toNumber`.
 - `src/nimvba/marshal.nim`: borrowed reads of a caller's Variant. Not re-exported.
 - `src/nimvba/types.nim`: parameter kinds and registry types.
 - `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
@@ -20,7 +21,9 @@ needed to call them.
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
 worksheet error code. Strings retain their bytes, and errors retain their codes.
-`Cell` is independent of `VbaVariant` and numeric-only worksheet coercion.
+`Cell` is independent of `VbaVariant`. `toNumber` is the value a cell contributes
+to worksheet arithmetic: a number unchanged, Empty as 0, a Boolean as 1 or 0,
+and numeric text converted. Other text and an error cell raise `ValueError`.
 
 `borrow` in `nimvba/marshal` takes the `ptr VARIANT` VBA passes. It follows a
 by-reference Variant, scalar or array, accepts a scalar or a one- or

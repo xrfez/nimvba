@@ -187,7 +187,9 @@ or `errorCell(2042)`. Use `case cell.kind` to select the corresponding field
 `Cell` owns its text, including Unicode and embedded NUL bytes. `stringCell("")`
 is a string cell distinct from Empty, and `errorCell` stores the supplied 32-bit
 code exactly. A mixed callback can return a cell unchanged to preserve its kind
-and value. Numeric-only worksheet arithmetic and its coercion rules are separate.
+and value. `toNumber` is what that cell contributes to worksheet arithmetic:
+a number unchanged, Empty as 0, a Boolean as 1 or 0, and numeric text converted.
+Other text and an error cell raise `ValueError`.
 See the [mixed callback test](tests/tcell.nim) for an example.
 
 On 64-bit Windows, import `nimvba/worksheet` and call `mapWorksheetCells(addr value, transform)`

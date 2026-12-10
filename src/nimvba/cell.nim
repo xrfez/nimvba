@@ -1,6 +1,9 @@
 ## Owned worksheet values for mixed Nim callbacks. Construct a `Cell` with the
 ## helper for its kind and use `case cell.kind` to select its payload. Mixed
 ## callbacks can return a cell unchanged to preserve its kind and value.
+## `toNumber` is the value a cell contributes to worksheet arithmetic.
+
+import std/strutils
 
 type
   CellKind* = enum ## The worksheet value stored by a `Cell`.
@@ -42,3 +45,23 @@ func stringCell*(text: string): Cell {.raises: [].} =
 func errorCell*(errorCode: int32): Cell {.raises: [].} =
   ## Creates an error cell with the supplied code.
   Cell(kind: ckError, errorCode: errorCode)
+
+proc toNumber*(cell: Cell): float64 =
+  ## Returns the value this cell contributes to worksheet arithmetic.
+  ## A number is unchanged, Empty is 0 and a Boolean is 1 or 0. Numeric text
+  ## converts. Any other text, or an error cell, raises `ValueError`.
+  case cell.kind
+  of ckNumber: result = cell.number
+  of ckEmpty: result = 0.0
+  of ckBoolean:
+    result = if cell.boolean: 1.0 else: 0.0
+  of ckString:
+    let text = cell.text.strip(leading = true, trailing = true, chars = {' '})
+    try:
+      result = parseFloat(text)
+    except ValueError:
+      raise newException(ValueError, "text is not a number")
+    if result != result or result == Inf or result == NegInf:
+      raise newException(ValueError, "text is not a number")
+  of ckError:
+    raise newException(ValueError, "worksheet error " & $cell.errorCode)

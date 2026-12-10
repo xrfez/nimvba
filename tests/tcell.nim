@@ -1,5 +1,7 @@
 ## The mixed-cell test fails without the Cell module, when errorCell always
 ## stores 2007, or when the callback reads a string without checking its kind.
+## toNumber fails if Empty is not 0, a Boolean is not 1 or 0, numeric text is
+## left unchanged, or an error code is omitted from the failure.
 
 import std/[assertions, sequtils]
 import nimvba/cell
@@ -41,3 +43,29 @@ block ownedText:
 
 block defaultCell:
   doAssert default(Cell).kind == ckEmpty, "default cell is Empty"
+
+template valueError(body: untyped): string =
+  try:
+    discard body
+    doAssert false, "expected ValueError"
+    ""
+  except ValueError as err:
+    err.msg
+
+block worksheetNumber:
+  doAssert toNumber(numberCell(1.25)) == 1.25
+  doAssert toNumber(numberCell(-3.5)) == -3.5
+  doAssert toNumber(numberCell(Inf)) == Inf
+  doAssert toNumber(emptyCell()) == 0.0
+  doAssert toNumber(booleanCell(true)) == 1.0
+  doAssert toNumber(booleanCell(false)) == 0.0
+  doAssert toNumber(stringCell("1.5")) == 1.5
+  doAssert toNumber(stringCell("  -2 ")) == -2.0
+  doAssert toNumber(stringCell("1e2")) == 100.0
+  doAssert valueError(toNumber(stringCell(" TRUE "))) == "text is not a number"
+  doAssert valueError(toNumber(stringCell(""))) == "text is not a number"
+  doAssert valueError(toNumber(stringCell("   "))) == "text is not a number"
+  doAssert valueError(toNumber(stringCell("1.5x"))) == "text is not a number"
+  doAssert valueError(toNumber(stringCell("inf"))) == "text is not a number"
+  doAssert valueError(toNumber(stringCell("nan"))) == "text is not a number"
+  doAssert valueError(toNumber(errorCell(2042))) == "worksheet error 2042"
