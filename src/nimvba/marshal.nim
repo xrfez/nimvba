@@ -471,10 +471,13 @@ proc boolAt*(view: var Borrow; row, col: int): bool =
     refuse(located(view, row, col), kindName(e), "a Boolean")
   result = boolOf(e) != VARIANT_FALSE
 
+const cellExpected = "a number, text, a Boolean, an error or Empty"
+
 proc cellAt*(view: var Borrow; row, col: int): Cell =
   ## Returns the cell, keeping Empty and the error code exact.
   ## Dates and currency are numbers. Text keeps embedded NUL bytes.
-  ## Null, a Decimal and a missing argument fail. A scalar says "the value".
+  ## Null, a Decimal, an object and a missing argument fail, and the message
+  ## says what a cell may hold. A scalar says "the value".
   let where = located(view, row, col)
   let e = openElem(view, row, col)
   case e.vt
@@ -482,16 +485,16 @@ proc cellAt*(view: var Borrow; row, col: int): Cell =
   of VT_BOOL: result = booleanCell(boolOf(e) != VARIANT_FALSE)
   of VT_ERROR:
     if isMissing(e):
-      raise newException(MarshalError, where & " holds a missing argument")
+      refuse(where, "a missing argument", cellExpected)
     result = errorCell(scodeOf(e))
   of VT_BSTR: result = stringCell(readText(bstrOf(e), where))
   of VT_DISPATCH, VT_UNKNOWN:
-    raise newException(MarshalError, where & " holds an object")
+    refuse(where, "an object", cellExpected)
   of VT_I1, VT_UI1, VT_I2, VT_UI2, VT_I4, VT_UI4, VT_I8, VT_INT, VT_UINT, VT_R4, VT_R8, VT_DATE,
       VT_CY:
     result = numberCell(asNumber(e, where).f)
   else:
-    raise newException(MarshalError, where & " holds " & kindName(e))
+    refuse(where, kindName(e), cellExpected)
 
 proc load[E](view: var Borrow; row, col: int): E =
   when E is Cell: result = cellAt(view, row, col)

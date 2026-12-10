@@ -1,6 +1,7 @@
 ## Under Wine: reads borrowed Variants through oleaut32. Skipping by-reference
 ## resolution, leaving an array locked, or treating Empty as a number hides a
-## broken reader.
+## broken reader. A bad cell read as a Cell named no expected value ("holds a
+## Decimal") before cellAt said what a cell may hold (`named cells`).
 import std/[assertions, monotimes, times]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, marshal]
@@ -529,7 +530,8 @@ block innerRejection:
     withBorrow(addr input, view):
       doAssert input.parray.cLocks == 1
       let msg = caught(cellAt(view, 0, 0))
-      doAssert msg == "row 1, column 1 holds an object"
+      doAssert msg == "row 1, column 1 holds an object, expected a number, text, a Boolean, " &
+        "an error or Empty", msg
       let number = caught(numberAt(view, 0, 0))
       doAssert number == "row 1, column 1 holds an object, expected a number"
       doAssert numberAt(view, 0, 1) == 4
@@ -711,7 +713,8 @@ block namedKinds:
         let text = caught(textAt(view, 0, 0))
         doAssert text == "the value holds " & kind & ", expected text", text
         let cell = caught(read[Cell](view))
-        doAssert cell == "the value holds " & kind, cell
+        doAssert cell == "the value holds " & kind & ", expected a number, text, a Boolean, " &
+          "an error or Empty", cell
   input.vt = VT_ERROR
   input.scode = DISP_E_PARAMNOTFOUND
   keeps(input, "missing argument"):
@@ -735,11 +738,13 @@ block namedKinds:
       let missing = caught(numberAt(view, 1, 0))
       doAssert missing == "row 2, column 1 holds a missing argument, expected a number", missing
       let missingCell = caught(cellAt(view, 1, 0))
-      doAssert missingCell == "row 2, column 1 holds a missing argument", missingCell
+      doAssert missingCell == "row 2, column 1 holds a missing argument, expected a number, " &
+        "text, a Boolean, an error or Empty", missingCell
       let decimal = caught(numberAt(view, 1, 1))
       doAssert decimal == "row 2, column 2 holds a Decimal, expected a number", decimal
       let cell = caught(cellAt(view, 1, 1))
-      doAssert cell == "row 2, column 2 holds a Decimal", cell
+      doAssert cell == "row 2, column 2 holds a Decimal, expected a number, text, a Boolean, " &
+        "an error or Empty", cell
       let flag = caught(boolAt(view, 0, 1))
       doAssert flag == "row 1, column 2 holds Null, expected a Boolean", flag
   clear(grid)
