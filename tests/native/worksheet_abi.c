@@ -400,6 +400,7 @@ int wmain(int argc, wchar_t **argv)
     DoubleCells call = (DoubleCells)loadExport(module, "nimDoubleWorksheetCells");
 
     init();
+    init(); /* a repeat call is harmless */
     testScalars(call);
     testMixed(call, true);
     testMixed(call, false);
@@ -414,6 +415,10 @@ int wmain(int argc, wchar_t **argv)
     testSingletonAxes(call);
     testUnsupported(call);
     testLateUnsupported(call);
+    deinit();
+    testScalars(call); /* calls keep working after cleanup */
+    init();            /* and after initialising again */
+    testScalars(call);
     deinit();
 
     expectLong("FreeLibrary", TRUE, !!FreeLibrary(module));

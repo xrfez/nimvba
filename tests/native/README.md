@@ -13,6 +13,8 @@ Run from Windows with the path to the built x64 DLL.
 ```
 
 The caller resolves `nimvbaInit`, `nimDoubleWorksheetCells`, and `nimvbaDeinit`.
+It calls `nimvbaInit` twice before the checks and, after `nimvbaDeinit`, checks
+that scalar calls still work before and after another `nimvbaInit`.
 It checks the Windows Automation ABI, scalar values, a mixed rectangle at
 non-one-based and Excel one-based coordinates, two-dimensional bounds and cell
 coordinates, source/result independence, and the native Excel `#VALUE!` SCODE
