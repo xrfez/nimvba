@@ -907,12 +907,11 @@ block refusals_of_what_cannot_be_written:
     "proc f() {.vbaExport.} = discard\n",
     "--app:lib -o:" & quoteShell(dir / "Kit.dll"), "c --compileOnly")
   doAssert occupiedCode != 0 and "could not write" in occupied, occupied
-  doAssert "Kit.bas" in occupied and "Is a directory" in occupied, occupied
+  doAssert "Kit.bas" in occupied, occupied
   doAssert "occupied.nim(2, " in occupied, occupied
   doAssert "unhandled exception" notin occupied and "[IOError]" notin occupied, occupied
   # A link to a missing file in an existing directory is created through by `: >`.
-  # A link whose target parent does not exist fails. `/bin/sh` is dash here:
-  # exit 2, "Directory nonexistent".
+  # A link whose target parent does not exist fails. Each shell words the reason its own way.
   when not defined(windows):
     let link = dir / "link.bas"
     createSymlink(dir / "missing" / "Kit.bas", link)
@@ -920,7 +919,7 @@ block refusals_of_what_cannot_be_written:
       "proc f() {.vbaExport.} = discard\n",
       "--app:lib -o:" & quoteShell(dir / "link.dll"), "c --compileOnly")
     doAssert danglingCode != 0 and "could not write" in dangling, dangling
-    doAssert "link.bas" in dangling and "Directory nonexistent" in dangling, dangling
+    doAssert "link.bas" in dangling, dangling
     doAssert "dangling.nim(2, " in dangling, dangling
     doAssert "unhandled exception" notin dangling and "[IOError]" notin dangling, dangling
   removeDir(dir)
