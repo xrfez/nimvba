@@ -445,6 +445,7 @@ func helperLines(module: string): seq[string] =
     "    If source.Areas.Count > 1 Then",
     "        Err.Raise 20003, " & m & ", name & \": \" & param & _",
     "            \": a Range with more than one area\"",
+    "    End If",
     "    RangeValues = source.Value2",
     "End Function",
     "Private Sub NeedsVariable(ByVal name As String, ByVal param As String)",
