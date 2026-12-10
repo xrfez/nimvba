@@ -17,7 +17,8 @@
 ## fresh 1-based array: numbers are doubles, and bool, text and Cell are
 ## Variants. A failure frees every BSTR and array already made and leaves that
 ## Variant as it arrived. ``replace`` builds a replacement completely, and only
-## then clears the caller's value and moves the new one in.
+## then clears the caller's value and moves the new one in; ``prepare`` and
+## ``commit`` are its two halves, for several write-back arguments at once.
 
 import winim/inc/[objbase, windef, winerror, winnls]
 import nimvba/cell
@@ -55,6 +56,24 @@ proc `=dup`*(src: Borrow): Borrow {.error.}
 proc `=sink`*(dest: var Borrow; src: Borrow) {.error.}
   ## A view cannot be moved into another variable: it is valid only inside its
   ## `withBorrow` block.
+
+type Replacement* = object
+  ## A value built for a caller's Variant by `prepare` and checked against it, not yet
+  ## swapped in: `commit` does that. It cannot be copied; one dropped without `commit`
+  ## frees what it built and leaves the caller's Variant as it was.
+  dest: ptr VARIANT
+  built: VARIANT
+  ready: bool ## built and not swapped in: `built` is owned here
+
+proc `=destroy`*(r: Replacement) =
+  if r.ready:
+    discard VariantClear(addr r.built)
+
+proc `=wasMoved`*(r: var Replacement) =
+  r.ready = false
+
+proc `=copy`*(dest: var Replacement; src: Replacement) {.error.}
+proc `=dup`*(src: Replacement): Replacement {.error.}
 
 const ExactIntLimit = 9007199254740992.0
 
@@ -920,60 +939,87 @@ proc refuseTyped(have, need: VARTYPE) =
   if have != need:
     raise newException(MarshalError, typedArrayMsg)
 
-proc releaseBuilt(built: var VARIANT) =
-  discard VariantClear(addr built)
+proc target(dest: ptr VARIANT): ptr VARIANT =
+  ## The Variant VBA passed, by-reference Variants followed.
+  if dest == nil:
+    raise newException(MarshalError, "missing worksheet value")
+  result = dest
+  var hops = 0
+  while result != nil and hasByRef(result[].vt) and not isArrayTag(result[].vt) and
+      baseType(result[].vt) == VT_VARIANT:
+    result = result[].pvarVal
+    inc hops
+    if hops > 8:
+      raise newException(MarshalError, "missing worksheet value")
+  if result == nil:
+    raise newException(MarshalError, "missing worksheet value")
 
-proc moveBuilt(dest: ptr VARIANT; built: var VARIANT) =
-  if VariantClear(dest) != 0:
-    raise newException(MarshalError, "the worksheet array could not be replaced")
-  copyMem(dest, addr built, sizeof(VARIANT))
-  zeroMem(addr built, sizeof(VARIANT))
-
-proc swapByRefArray(cur: ptr VARIANT; built: var VARIANT) =
-  if cur[].pparray == nil:
-    raise newException(MarshalError, "missing worksheet array")
-  let sa = cur[].pparray[]
-  if sa == nil:
-    # A dynamic array never dimensioned: only its declared type is known.
-    refuseTyped(baseType(cur[].vt), builtElement(built))
-  else:
-    refuseFixed(sa)
-    refuseLocked(sa)
-    refuseTyped(arrayKind(sa, baseType(cur[].vt)), builtElement(built))
-    if SafeArrayDestroy(sa) != 0:
-      raise newException(MarshalError, "the worksheet array could not be replaced")
-  cur[].pparray[] = built.parray
-  zeroMem(addr built, sizeof(VARIANT))
-
-proc swapVariant(cur: ptr VARIANT; built: var VARIANT) =
-  # A plain Variant takes any new value, whatever it holds now.
+proc checkTarget(cur: ptr VARIANT; built: VARIANT) =
+  ## Raises unless `built` can replace what `cur` holds; changes nothing.
   let vt = cur[].vt
-  if vt == VT_DISPATCH or vt == VT_UNKNOWN:
+  if isArrayTag(vt) and hasByRef(vt):
+    if cur[].pparray == nil:
+      raise newException(MarshalError, "missing worksheet array")
+    let sa = cur[].pparray[]
+    if sa == nil:
+      # A dynamic array never dimensioned: only its declared type is known.
+      refuseTyped(baseType(vt), builtElement(built))
+    else:
+      refuseFixed(sa)
+      refuseLocked(sa)
+      refuseTyped(arrayKind(sa, baseType(vt)), builtElement(built))
+  elif hasByRef(vt):
+    raise newException(MarshalError, "the worksheet value is not a supported type")
+  elif vt == VT_DISPATCH or vt == VT_UNKNOWN:
     raise newException(MarshalError, "a worksheet value cannot be an object")
-  if isArrayTag(vt):
+  elif isArrayTag(vt):
+    # A plain Variant takes any new value, whatever array it holds now.
     if cur[].parray == nil:
       raise newException(MarshalError, "missing worksheet array")
     refuseFixed(cur[].parray)
     refuseLocked(cur[].parray)
-  moveBuilt(cur, built)
 
-proc commitReplacement(dest: ptr VARIANT; built: var VARIANT) =
-  var cur = dest
-  var hops = 0
-  while cur != nil and hasByRef(cur[].vt) and not isArrayTag(cur[].vt) and
-      baseType(cur[].vt) == VT_VARIANT:
-    cur = cur[].pvarVal
-    inc hops
-    if hops > 8:
-      raise newException(MarshalError, "missing worksheet value")
-  if cur == nil:
-    raise newException(MarshalError, "missing worksheet value")
+proc swapIn(cur: ptr VARIANT; built: var VARIANT) =
+  ## Frees what `cur` holds and moves `built` in; `checkTarget` has passed.
   if isArrayTag(cur[].vt) and hasByRef(cur[].vt):
-    swapByRefArray(cur, built)
-  elif hasByRef(cur[].vt):
-    raise newException(MarshalError, "the worksheet value is not a supported type")
+    let sa = cur[].pparray[]
+    if sa != nil and SafeArrayDestroy(sa) != 0:
+      raise newException(MarshalError, "the worksheet array could not be replaced")
+    cur[].pparray[] = built.parray
   else:
-    swapVariant(cur, built)
+    if VariantClear(cur) != 0:
+      raise newException(MarshalError, "the worksheet array could not be replaced")
+    copyMem(cur, addr built, sizeof(VARIANT))
+  zeroMem(addr built, sizeof(VARIANT))
+
+proc prepare*[T](dest: ptr VARIANT; value: T): Replacement =
+  ## Builds `value` for the caller's Variant `dest` and checks that `dest` can take it,
+  ## without changing `dest`: the first half of `replace`. `T` and the rules are those of
+  ## `replace`; a refusal raises `MarshalError` here. Several write-back parameters are
+  ## each prepared before the first `commit`, so a refusal of any leaves every one as it
+  ## was. Call it after the `withBorrow` block of the same argument has ended.
+  ##
+  ## .. code-block:: nim
+  ##   var first = prepare[seq[float64]](a, rowsA)
+  ##   var second = prepare[seq[seq[Cell]]](b, rowsB)
+  ##   commit(first)
+  ##   commit(second)
+  result = Replacement(dest: dest)
+  write[T](addr result.built, value)
+  result.ready = true
+  checkTarget(target(dest), result.built)
+
+proc commit*(r: var Replacement) =
+  ## Frees the caller's old value and moves the prepared one in. It checks the caller's
+  ## Variant again first, so a change since `prepare` (another replacement of the same
+  ## variable) is refused, not freed by force; after a `prepare` of each with nothing
+  ## between, it does not fail. A second `commit` of the same replacement is refused.
+  if not r.ready:
+    raise newException(MarshalError, "the replacement was already committed")
+  let cur = target(r.dest)
+  checkTarget(cur, r.built)
+  swapIn(cur, r.built)
+  r.ready = false
 
 proc replace*[T](dest: ptr VARIANT; value: T) =
   ## Replaces the caller's Variant with `value` after the replacement is built.
@@ -1002,12 +1048,5 @@ proc replace*[T](dest: ptr VARIANT; value: T) =
   ##     rows = read[seq[seq[float64]]](view)
   ##   rows.add @[0.0, 0.0]
   ##   replace[seq[seq[float64]]](arg, rows)
-  if dest == nil:
-    raise newException(MarshalError, "missing worksheet value")
-  var built: VARIANT
-  write[T](addr built, value)
-  try:
-    commitReplacement(dest, built)
-  except CatchableError:
-    releaseBuilt(built)
-    raise
+  var r = prepare[T](dest, value)
+  commit(r)

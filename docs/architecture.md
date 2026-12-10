@@ -137,7 +137,11 @@ paths: "a fixed-size array cannot be replaced; declare it without bounds or As
 Variant". A locked array is an error and is not freed. `replace` runs after
 the `withBorrow` block of the same argument has ended: the stub reads a copy
 inside the block, runs the proc, then replaces. Inside the block the array is
-still locked, and `replace` refuses it with a message saying so.
+still locked, and `replace` refuses it with a message saying so. `replace` is
+`prepare` (build the replacement and check the caller's Variant can take it,
+changing nothing) followed by `commit` (free the old value, move the new one in).
+A stub with several write-back parameters prepares each before the first commit,
+so a refusal of any leaves every caller variable as it was (D42).
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
