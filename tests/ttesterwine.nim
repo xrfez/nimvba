@@ -13,10 +13,8 @@
 ## a pipe instead of `--exec-direct`, not waiting for the server to listen, ignoring the
 ## prefix's exit status or timeout, or stopping the server without `wineserver -k`.
 ## SIGTERM, SIGINT or SIGHUP to the runner PID while a Wine test sleeps must stop that
-## prefix's server and remove the prefix (exit 128 + signal). A `wineprefix-<pid>` folder
-## under the cache is removed at start when that pid is dead, and kept when it is alive.
-## Dropping the stop handler leaves the wineserver and the prefix after SIGTERM. Dropping
-## the sweep's liveness check removes a live runner's prefix.
+## prefix's server and remove the prefix (exit 128 + signal). Dropping the stop handler
+## leaves the wineserver and the prefix after SIGTERM.
 ## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
@@ -41,12 +39,11 @@ proc alive(pid: int): bool =
     result = false
 
 proc prefixesNamed(root: string): seq[string] =
-  ## `wineprefix` and `wineprefix-<pid>` directories under root. Symlinks are not followed.
+  ## `wineprefix` directories under root. Symlinks are not followed.
   if not dirExists(root): return
   for kind, path in walkDir(root):
     if kind == pcDir:
-      let name = path.extractFilename
-      if name == "wineprefix" or name.startsWith("wineprefix-"):
+      if path.extractFilename == "wineprefix":
         result.add path
       else:
         result.add prefixesNamed(path)
@@ -138,51 +135,6 @@ while true: sleep 100
     let required = buildRunner("required", @["-d:testerRequiredFlags=-d:required"])
     let (output, code) = invoke(required, @["twpass"])
     doAssert code == 0 and "SKIP   twpass (the required flags" in output, output
-
-  block stalePrefixSweep:
-    # A prefix left by a runner that died without cleanup (SIGKILL) is removed at the next
-    # start when its pid is dead. A live pid's folder stays. A symlink is unlinked, not followed.
-    let cacheHome = fx / "sweep-cache"
-    let root = cacheHome / "nim" / "nimvba-tests"
-    createDir(root)
-    let live = startProcess(findExe("sleep"), args = @["300"])
-    let dead = startProcess(findExe("sleep"), args = @["300"])
-    let deadPid = dead.processID
-    dead.kill()
-    discard dead.waitForExit()
-    dead.close()
-    let deadDir = root / ("wineprefix-" & $deadPid)
-    let liveDir = root / ("wineprefix-" & $live.processID)
-    createDir(deadDir)
-    createDir(liveDir)
-    writeFile(deadDir / "canary", "d")
-    writeFile(liveDir / "canary", "l")
-    let deadLink = startProcess(findExe("sleep"), args = @["300"])
-    let deadLinkPid = deadLink.processID
-    deadLink.kill()
-    discard deadLink.waitForExit()
-    deadLink.close()
-    let canary = fx / "sweep-canary"
-    createDir(canary)
-    writeFile(canary / "keep", "yes")
-    let link = root / ("wineprefix-" & $deadLinkPid)
-    createSymlink(canary, link)
-    defer:
-      if live.running:
-        live.kill()
-        discard live.waitForExit()
-      live.close()
-      if dirExists(liveDir): removeDir(liveDir)
-      if symlinkExists(link): removeFile(link)
-    writeFile(tests / "tsweep.nim", "echo \"SWEEP\"\n")
-    defer: removeFile(tests / "tsweep.nim")
-    let (output, code) = invoke(runner, @["tsweep", "--once"], cacheHome = cacheHome)
-    doAssert code == 0 and "PASS   tsweep" in output, output
-    doAssert not dirExists(deadDir), "dead runner prefix was left: " & deadDir
-    doAssert dirExists(liveDir) and readFile(liveDir / "canary") == "l",
-      "live prefix was removed: " & liveDir
-    doAssert not symlinkExists(link), "stale prefix symlink was left: " & link
-    doAssert fileExists(canary / "keep"), "prefix symlink was followed: " & canary
 
   if not haveWine:
     echo "ttesterwine: zig, wine or wineserver is missing; the Wine runs were not checked"

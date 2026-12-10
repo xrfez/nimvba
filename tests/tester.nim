@@ -32,17 +32,16 @@
 ## without them it is reported as SKIP with the missing tool, counted as skipped in the
 ## summary, and does not change the exit status (`--compile-only` needs only `zig`). It is
 ## skipped under `nim asan`, whose sanitizer flags do not apply to a Windows cross-build.
-## All Wine runs of one invocation share a private prefix (WINEPREFIX) named
-## `wineprefix-<pid>` (this process's id) under its temporary directory, one TMPDIR (Wine
-## finds the prefix's server through it) and a wineserver the runner starts for it, with
-## WINEDEBUG=-all and no DISPLAY: Wine needs no display. The timeout kills the test's
-## process group. At the end, on SIGTERM, SIGINT or SIGHUP, and when the runner dies from
-## an unhandled exception, it stops that server with `wineserver -k` for this prefix, then
-## by PID or process group for what remains (never by name), and removes the prefix. The
-## handler only stores the signal number; cleanup runs from the main loop, then the runner
-## exits with status 128 + the signal. A prefix left by SIGKILL stays until the next start,
-## which removes any `wineprefix-<pid>` under the cache whose pid is no longer alive. A
-## symlink of that name is unlinked, not followed.
+## All Wine runs of one invocation share a private prefix (WINEPREFIX) under its temporary
+## directory, one TMPDIR (Wine finds the prefix's server through it) and a wineserver the runner
+## starts for it, with WINEDEBUG=-all and no DISPLAY: Wine needs no display. The timeout kills the
+## test's process group. At the end, on SIGTERM, SIGINT or SIGHUP, and when the runner dies from an
+## unhandled exception, it stops that server with `wineserver -k` for this prefix, then by PID or
+## process group for what remains (never by name), and removes the prefix. The handler only stores
+## the signal number; cleanup runs from the main loop, then the runner exits with status 128 + the
+## signal. SIGKILL cannot be handled: the wineserver, the Wine processes and the prefix of that run
+## (about 0.7 GB) stay until removed by hand; the prefix is `nim/nimvba-tests/run-*/tmp/wineprefix`
+## under XDG_CACHE_HOME (else the temp directory).
 ## A failing file is retried once unless `--once` is set. The first failure is saved
 ## as `<name>.fail.log`, and the retry writes `<name>.log`. A successful retry is
 ## reported as FLAKY. The runner prints "N of M passed, K FAILED, F flaky" (with
@@ -88,42 +87,6 @@ when not defined(windows):
     for sig in [SIGTERM, SIGINT, SIGHUP]:
       if sigaction(sig, action) != 0:
         quit "tester: could not install a stop handler for signal " & $sig, 1
-
-  proc prefixPid(name: string): int =
-    const mark = "wineprefix-"
-    if name.startsWith(mark):
-      let rest = name[mark.len .. ^1]
-      if rest.len > 0 and rest.len <= 10 and rest.allCharsInSet(Digits):
-        try:
-          result = parseInt(rest)
-        except ValueError:
-          result = 0
-
-  proc ownerAlive(pid: int): bool =
-    ## True while a process with this pid exists. The stale-prefix sweep's guard.
-    if pid <= 0:
-      return true
-    errno = 0
-    result = posix.kill(pid.Pid, cint(0)) == 0 or errno != ESRCH
-
-  proc removeStalePrefix(path: string; kind: PathComponent) =
-    if kind == pcDir and not symlinkExists(path):
-      removeDir(path)
-    else:
-      removeFile(path)
-
-  proc sweepStalePrefixes(root: string) =
-    if not dirExists(root): return
-    var stack = @[root]
-    while stack.len > 0:
-      let dir = stack.pop()
-      for kind, path in walkDir(dir):
-        let owner = prefixPid(path.extractFilename)
-        if owner != 0:
-          if not ownerAlive(owner):
-            removeStalePrefix(path, kind)
-        elif kind == pcDir:
-          stack.add path
 
   proc killRemainder(prefix: string) =
     ## Stop whatever of this prefix is still up, by PID and by process group when that
@@ -282,9 +245,6 @@ proc main() =
     nim = getCurrentCompilerExe()
     xvfb = when defined(windows): "" else: findExe("xvfb-run")
   createDir(cacheRoot)
-  when not defined(windows):
-    sweepStalePrefixes(cacheRoot)
-    if stopped(): exitNow(signalStatus())
   var tests: seq[Test]
   var knownNames: seq[string]
   var files: seq[string]
@@ -348,7 +308,7 @@ proc main() =
   for t in tests.mitems:
     t.log = cache / t.name & ".log"
 
-  let winePrefix = tempRoot / ("wineprefix-" & $getCurrentProcessId())
+  let winePrefix = tempRoot / "wineprefix"
   let wineTemp = tempRoot / "wine"
 
   proc environment(wine: bool): StringTableRef =
