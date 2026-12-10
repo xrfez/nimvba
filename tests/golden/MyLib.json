@@ -1,0 +1,318 @@
+{
+  "dll": "MyLib.dll",
+  "module": "MyLib",
+  "nimvba": "0.2.0",
+  "exports": [
+    {
+      "name": "addInts",
+      "symbol": "addInts_0123abcd",
+      "form": "function",
+      "doc": "Adds two whole numbers.",
+      "params": [
+        {
+          "name": "a",
+          "nim": "int32",
+          "vba": "Long",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "b",
+          "nim": "int32",
+          "vba": "Long",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "int32",
+        "vba": "Long"
+      },
+      "vbaSignature": "Public Function addInts(ByVal a As Long, ByVal b As Long) As Long"
+    },
+    {
+      "name": "scaleBy",
+      "symbol": "scaleBy_0123abcd",
+      "form": "function",
+      "doc": "Multiplies every number.",
+      "params": [
+        {
+          "name": "values",
+          "nim": "seq[seq[float64]]",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "factor",
+          "nim": "float64",
+          "vba": "Double",
+          "writeBack": false,
+          "default": "2"
+        }
+      ],
+      "result": {
+        "nim": "float64",
+        "vba": "Variant"
+      },
+      "vbaSignature": "Public Function scaleBy(ByRef values As Variant, Optional ByVal factor As Double = 2) As Variant"
+    },
+    {
+      "name": "summarize",
+      "symbol": "summarize_0123abcd",
+      "form": "function",
+      "doc": "Counts the numbers; the answer has its own shape.",
+      "params": [
+        {
+          "name": "cells",
+          "nim": "seq[seq[Cell]]",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "float64",
+        "vba": "Variant"
+      },
+      "vbaSignature": "Public Function summarize(ByRef cells As Variant) As Variant"
+    },
+    {
+      "name": "greet",
+      "symbol": "greet_0123abcd",
+      "form": "function",
+      "doc": "Text in, text out.\nSecond line, ends _",
+      "params": [
+        {
+          "name": "name",
+          "nim": "string",
+          "vba": "String",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "string",
+        "vba": "String"
+      },
+      "vbaSignature": "Public Function greet(ByVal name As String) As String"
+    },
+    {
+      "name": "normalizeRows",
+      "symbol": "normalizeRows_0123abcd",
+      "form": "sub",
+      "doc": "Rewrites the caller's variable.",
+      "params": [
+        {
+          "name": "values",
+          "nim": "float64",
+          "vba": "Variant",
+          "writeBack": true,
+          "default": ""
+        }
+      ],
+      "result": null,
+      "vbaSignature": "Public Sub normalizeRows(ByRef values As Variant)"
+    },
+    {
+      "name": "twice",
+      "symbol": "twice_0123abcd",
+      "form": "map",
+      "doc": "",
+      "params": [
+        {
+          "name": "c",
+          "nim": "Cell",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "float64",
+        "vba": "Variant"
+      },
+      "vbaSignature": "Public Function twice(ByRef c As Variant) As Variant"
+    },
+    {
+      "name": "typed",
+      "symbol": "typed_0123abcd",
+      "form": "function",
+      "doc": "",
+      "params": [
+        {
+          "name": "i",
+          "nim": "int16",
+          "vba": "Integer",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "l",
+          "nim": "int64",
+          "vba": "LongLong",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "n",
+          "nim": "int",
+          "vba": "LongLong",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "u",
+          "nim": "uint8",
+          "vba": "Byte",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "s",
+          "nim": "float32",
+          "vba": "Single",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "flag",
+          "nim": "bool",
+          "vba": "Boolean",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "label",
+          "nim": "string",
+          "vba": "String",
+          "writeBack": false,
+          "default": "\"x\""
+        }
+      ],
+      "result": {
+        "nim": "int64",
+        "vba": "LongLong"
+      },
+      "vbaSignature": "Public Function typed(ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLong, ByVal u As Byte, ByVal s As Single, ByVal flag As Boolean, Optional ByVal label As String = \"x\") As LongLong"
+    },
+    {
+      "name": "isIt",
+      "symbol": "isIt_0123abcd",
+      "form": "function",
+      "doc": "",
+      "params": [],
+      "result": {
+        "nim": "bool",
+        "vba": "Boolean"
+      },
+      "vbaSignature": "Public Function isIt() As Boolean"
+    },
+    {
+      "name": "combine",
+      "symbol": "combine_0123abcd",
+      "form": "function",
+      "doc": "",
+      "params": [
+        {
+          "name": "first",
+          "nim": "seq[string]",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "second",
+          "nim": "seq[float64]",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "into",
+          "nim": "float64",
+          "vba": "Variant",
+          "writeBack": true,
+          "default": ""
+        },
+        {
+          "name": "sep",
+          "nim": "string",
+          "vba": "String",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "string",
+        "vba": "Variant"
+      },
+      "vbaSignature": "Public Function combine(ByRef first As Variant, ByRef second As Variant, ByRef into As Variant, ByVal sep As String) As Variant"
+    },
+    {
+      "name": "r",
+      "symbol": "r_0123abcd",
+      "form": "function",
+      "doc": "",
+      "params": [
+        {
+          "name": "held",
+          "nim": "float64",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "result",
+          "nim": "float64",
+          "vba": "Double",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "float32",
+        "vba": "Single"
+      },
+      "vbaSignature": "Public Function r(ByRef held As Variant, ByVal result As Double) As Single"
+    },
+    {
+      "name": "longNames",
+      "symbol": "longNames_0123abcd",
+      "form": "sub",
+      "doc": "",
+      "params": [
+        {
+          "name": "theFirstParameterWithAVeryLongName",
+          "nim": "float64",
+          "vba": "Double",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "theSecondParameterWithAVeryLongName",
+          "nim": "float64",
+          "vba": "Double",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "theThirdParameterWithAVeryLongName",
+          "nim": "float64",
+          "vba": "Double",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "theFourthParameterWithAVeryLongName",
+          "nim": "float64",
+          "vba": "Double",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": null,
+      "vbaSignature": "Public Sub longNames(ByVal theFirstParameterWithAVeryLongName As Double, ByVal theSecondParameterWithAVeryLongName As Double, ByVal theThirdParameterWithAVeryLongName As Double, ByVal theFourthParameterWithAVeryLongName As Double)"
+    }
+  ]
+}

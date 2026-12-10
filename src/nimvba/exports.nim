@@ -8,7 +8,7 @@
 ## the parameter (or "result"), its type and the supported list.
 
 import std/[macros, options]
-import nimvba/[cell, registry, types]
+import nimvba/[cell, codegen, registry, types]
 when defined(windows):
   import winim/inc/objbase
   import nimvba/abi
@@ -138,6 +138,9 @@ proc baseType(t: ExportType): NimNode =
   of etBool: bindSym"bool"
   of etString: bindSym"string"
 
+func shapeOf(t: ExportType): ValueShape =
+  if t == etString: vsText else: vsScalar
+
 proc abiType(t: ExportType): NimNode =
   ## The stub's C argument type: `bool` as `int32`, text as a pointer to UTF-16 units.
   case t
@@ -162,12 +165,15 @@ proc docComment(procDef: NimNode): string =
       return ""
 
 proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
-  result = ExportInfo(name: sig.name, doc: docComment(procDef), hasResult: sig.hasResult)
+  result = ExportInfo(name: sig.name, doc: docComment(procDef), hasResult: sig.hasResult,
+    form: if sig.hasResult: efFunction else: efSub)
   for p in sig.params:
-    result.params.add ExportParam(name: p.name, nimType: p.typeNode.repr, kind: p.kind)
+    result.params.add ExportParam(name: p.name, nimType: p.typeNode.repr, kind: p.kind,
+      shape: shapeOf(p.kind))
   if sig.hasResult:
     result.resultNimType = sig.resultType.repr
     result.resultKind = sig.resultKind
+    result.resultShape = shapeOf(sig.resultKind)
   result.symbol = symbolFor(result)
 
 proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
@@ -229,19 +235,22 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
     result = newEmptyNode()
 
 macro vbaExport*(procDef: typed): untyped =
-  ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim;
-  ## the macro adds a stub `<name>_<hash8>` with the C signature
-  ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and adds the export to the
-  ## compile-time list of `nimvba/registry` (`vbaExports`). Two exports whose names differ
-  ## only in case are refused: VBA could not tell them apart. Numbers cross by value, `bool`
-  ## as an `int32` (non-zero is true) and text as a pointer to a BSTR's UTF-16 data (VBA's
-  ## `StrPtr`). The stub returns 0 with the value in `result`, 1 when an argument cannot be
-  ## read (text that is not valid UTF-16), 2 when the proc raises a `CatchableError` (or
-  ## returns text that is not valid UTF-8) and 3 when it raises a Defect (an overflow, an
-  ## index out of bounds, a failed assert); on failure `result` holds the text
-  ## `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no start-up
-  ## call is needed. Built with `--noMain`, a call that the starting thread itself makes
-  ## while the library is starting (top-level code that calls back into the DLL) returns
+  ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim; the
+  ## macro adds a stub `<name>_<hash8>` with the C signature `int32 __stdcall (<arguments>,
+  ## VARIANT *result)` on Windows and adds the export to the compile-time list of
+  ## `nimvba/registry` (`vbaExports`). A library build (`nim c --app:lib`, with or without
+  ## `-o`) writes the VBA module and the manifest of the list (`nimvba/codegen`) beside the
+  ## output file. `nim check` writes nothing; without `-o` it also knows no DLL name, so the
+  ## rules on that name wait for the build, and every other name rule still applies. Two
+  ## exports whose names differ only in case are refused: VBA could not tell them apart.
+  ## Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a pointer to
+  ## a BSTR's UTF-16 data (VBA's `StrPtr`). The stub returns 0 with the value in `result`, 1
+  ## when an argument cannot be read (text that is not valid UTF-16), 2 when the proc raises a
+  ## `CatchableError` (or returns text that is not valid UTF-8) and 3 when it raises a Defect
+  ## (an overflow, an index out of bounds, a failed assert); on failure `result` holds the
+  ## text `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no
+  ## start-up call is needed. Built with `--noMain`, a call that the starting thread itself
+  ## makes while the library is starting (top-level code that calls back into the DLL) returns
   ## status 3 with the text `<proc>: called while the library is starting`; a second thread
   ## calling meanwhile waits for the start and then runs normally. Built without `--noMain`,
   ## Windows starts the runtime when the DLL is loaded and such a call runs normally.
@@ -262,4 +271,5 @@ macro vbaExport*(procDef: typed): untyped =
     error("{.vbaExport.} " & info.name & ": another export is already named " &
       vbaExports()[same].name & " (VBA names ignore case)", procDef)
   addVbaExport(info)
+  writeVbaFiles(procDef)
   result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))

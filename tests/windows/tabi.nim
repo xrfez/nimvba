@@ -71,11 +71,15 @@ type
 
 proc symbol(name: string; params: openArray[ExportType]; res: openArray[ExportType]): string =
   ## The symbol of `name(a, b, ...)` with the given resolved types (`res` empty: no result).
-  var e = ExportInfo(name: name, hasResult: res.len > 0)
+  ## Text is `vsText`; anything else is a scalar. A result makes a function, otherwise a sub.
+  var e = ExportInfo(name: name, hasResult: res.len > 0,
+    form: if res.len > 0: efFunction else: efSub)
   for i, t in params:
-    e.params.add ExportParam(name: $chr(ord('a') + i), kind: t)
+    e.params.add ExportParam(name: $chr(ord('a') + i), kind: t,
+      shape: if t == etString: vsText else: vsScalar)
   if res.len > 0:
     e.resultKind = res[0]
+    e.resultShape = if res[0] == etString: vsText else: vsScalar
   symbolFor(e)
 
 proc symbol1(name: string; t: ExportType): string =

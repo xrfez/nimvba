@@ -3,9 +3,6 @@
 ## `ExportTypes` is the one table both the `{.vbaExport.}` check and its error message read:
 ## a type crosses when it resolves to one of these kinds. An alias or a `distinct` type of a
 ## supported type resolves to its base, so `type Num = int32` crosses as `int32`.
-##
-## The older `Declare` description types (`VbaTypeKind`, `VbaParam`) stay for hand-written
-## declarations next to generated ones.
 
 import std/[macros, options, strutils]
 
@@ -61,43 +58,3 @@ func exportTypeOf*(kind: NimTypeKind): Option[ExportType] =
     if ExportTypes[t].nimKind == kind:
       return some(t)
   none(ExportType)
-
-type
-  VbaTypeKind* = enum
-    ## The VBA type of a parameter in a hand-written `Declare`.
-    vtkLong     ## 32-bit signed integer  →  VBA ``Long``
-    vtkLongLong ## 64-bit signed integer  →  VBA ``LongLong`` (64-bit Office)
-    vtkInteger  ## 16-bit signed integer  →  VBA ``Integer``
-    vtkByte     ## 8-bit unsigned integer →  VBA ``Byte``
-    vtkSingle   ## 32-bit float          →  VBA ``Single``
-    vtkDouble   ## 64-bit float          →  VBA ``Double``
-    vtkBoolean  ## bool (mapped as Long)  →  VBA ``Long``  (0 / non-zero)
-    vtkString   ## BSTR                  →  VBA ``String``
-    vtkLongPtr  ## pointer / handle       →  VBA ``LongPtr``
-    vtkVariant  ## COM Variant           →  VBA ``Variant``
-    vtkVoid     ## no return value        →  Sub (not Function)
-
-  VbaPassBy* = enum
-    ## Whether VBA should pass the argument ByVal or ByRef.
-    pbByVal
-    pbByRef
-
-  VbaParam* = object ## A parameter of a hand-written `Declare`.
-    name*: string
-    vbaType*: VbaTypeKind
-    passBy*: VbaPassBy
-
-const VbaTypeNames*: array[VbaTypeKind, string] = [
-  "Long", "LongLong", "Integer", "Byte", "Single", "Double", "Long", "String",
-  "LongPtr", "Variant", "",
-]
-
-func vbaTypeName*(k: VbaTypeKind): string =
-  ## Return the VBA keyword for *k*.
-  VbaTypeNames[k]
-
-func vbaPassByStr*(pb: VbaPassBy): string =
-  ## The VBA keyword for *pb*: ``ByVal`` or ``ByRef``.
-  case pb
-  of pbByVal: "ByVal"
-  of pbByRef: "ByRef"
