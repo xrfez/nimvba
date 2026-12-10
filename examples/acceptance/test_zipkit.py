@@ -196,6 +196,26 @@ class KitTest(unittest.TestCase):
         self.assertTrue(put and "10 minutes" in put[0], changed)
         self.assertNotIn("10 minutes", staged)
 
+    def test_readme_names_unstaged_file(self):
+        """A file name the README gives must be staged.
+        Seen to fail when check_readme only required a fixed word list: AlsoMissing.bas
+        was not a problem."""
+        self.make()
+        text = (self.folder / "README.txt").read_bytes()
+        text = text.replace(b"Acceptance.bas", b"Acceptance.bas AlsoMissing.bas", 1)
+        (self.folder / "README.txt").write_bytes(text)
+        self.rezip()
+        self.assertProblem("README.txt names AlsoMissing.bas, which is not staged")
+
+    def test_readme_names_every_handled_file(self):
+        """A staged file the owner opens or imports must be named.
+        Seen to fail when check_readme did not require the staged .bas files."""
+        self.make()
+        text = (self.folder / "README.txt").read_bytes().replace(b"Gone.bas", b"Gone")
+        (self.folder / "README.txt").write_bytes(text)
+        self.rezip()
+        self.assertProblem("README.txt does not name Gone.bas")
+
     def test_padded_module(self):
         """A module whose last window does not compress is in the workbook padded; the
         check expects exactly the padding the writer reported, or asks the writer again.

@@ -4,15 +4,17 @@
 ## zip; each planted defect fails with its own message: an extra file, a missing DLL, one
 ## changed byte in a workbook module, an x64 `Bits.dll`, a file that is not a DLL, a module
 ## that is not the one built, a wrong digest or commit in KIT.txt, other sheet names, a README
-## with LF line ends, a time table copied by hand instead of generated from the risky rows, and
-## a padded module checked without its padding.
+## with LF line ends, a time table copied by hand instead of generated from the risky rows, a
+## README that names AlsoMissing.bas, a handled file the README does not name, and a padded
+## module checked without its padding.
 ## Saw fail first: with each `# guard:` of zipkit.py removed alone (file-list, as-built,
-## machine, sheets, module-bytes, kit-digest, readme-crlf, limits) and with the padding left
-## out of the expected module text, its planted defect passed and its Python test failed.
+## machine, sheets, module-bytes, kit-digest, readme-crlf, limits, readme-names,
+## readme-handled) and with the padding left out of the expected module text, its planted
+## defect passed and its Python test failed.
 
 import std/[assertions, os, osproc, strutils]
 
-const expectedTests = 14
+const expectedTests = 16
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir

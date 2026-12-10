@@ -41,6 +41,9 @@ ROWS = Path(__file__).resolve().parent / "rows.nim"
 LIMITS = "@risky-limits@"
 PADDED = re.compile(r"module (\w+): padded (\d+) bytes")
 DIGEST_LINE = re.compile(r"([0-9a-f]{64})  (\S+)")
+NAMED = re.compile(r"[\w.-]+\.(?:xlsm|dll|bas|txt|zip)\b")
+# The owner opens the workbook and, on the fallback, imports the modules.
+HANDLED = (".xlsm", ".bas")
 
 
 def sources(build):
@@ -258,8 +261,13 @@ def check_kit_txt(text, members, commit):
     return problems
 
 
-def check_readme(data):
-    """Problems of README.txt: ASCII, CRLF, and the names the owner looks for."""
+def named_files(text):
+    """File names the README gives: words ending .xlsm, .dll, .bas, .txt or .zip."""
+    return sorted(set(NAMED.findall(text)))
+
+
+def check_readme(data, staged):
+    """Problems of README.txt: ASCII, CRLF, and the files it names against ``staged``."""
     problems = []
     try:
         text = data.decode("ascii")
@@ -268,9 +276,19 @@ def check_readme(data):
     # guard: readme-crlf. Notepad of older Windows shows a file with LF ends as one line.
     if "\n" in text.replace("\r\n", "") or "\r" in text.replace("\r\n", ""):
         problems.append("README.txt has a line not ending in CRLF")
-    for word in ["Acceptance.xlsm", "RunAcceptance"] + [f"{m}.bas" for m in MODULES]:
-        if word not in text:
-            problems.append(f"README.txt does not name {word}")
+    if "RunAcceptance" not in text:
+        problems.append("README.txt does not name RunAcceptance")
+    named = named_files(text)
+    staged_names = {PurePosixPath(name).name for name in staged}
+    # guard: readme-names. A file the README names must be in the kit.
+    for name in named:
+        if name not in staged_names:
+            problems.append(f"README.txt names {name}, which is not staged")
+    handled = sorted(name for name in staged_names if name.endswith(HANDLED))
+    # guard: readme-handled. A file the owner opens or imports must be named.
+    for name in handled:
+        if name not in named:
+            problems.append(f"README.txt does not name {name}")
     return problems
 
 
@@ -322,7 +340,7 @@ def check(build, out, commit, padding=None):
         problems += check_kit_txt(members["KIT.txt"].decode("ascii", "replace"), members,
                                   commit)
     if "README.txt" in members:
-        problems += check_readme(members["README.txt"])
+        problems += check_readme(members["README.txt"], members)
     return problems, notes
 
 
