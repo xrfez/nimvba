@@ -4,9 +4,12 @@
 ## 200,000 x 96 rows counts wrong cells.
 ## Saw fail first: with the value compare in `same` reduced to the kinds, every planted bad
 ## `got` that differs only in a value was judged `ok`; with z-make moved before i-still,
-## `risky_last` failed.
-import std/[assertions, strutils]
+## `risky_last` failed. With the column-3 compare removed, f-text's bad plant was judged
+## `ok`; with the `#NUM!` compare removed, g-special's was; with the prefix compare removed,
+## h-selfcheck's was.
+import std/[assertions, os, strutils]
 import nimvba
+import ../examples/acceptance/kit
 import ../examples/acceptance/rows
 
 const folder = "C:\\Book"
@@ -18,7 +21,17 @@ func err(code: int32): Cell = errorCell(code)
 
 const
   valueCode = 0x800A07DF'i32
+  numCode = 0x800A07F4'i32
   nameCode = 0x800A07ED'i32
+
+func fText(): seq[seq[Cell]] =
+  ## S, T and U for f-text, with T equal to the library column so no fact is listed.
+  var want: seq[seq[Cell]]
+  for row in kitRows:
+    if row.id == "f-text": want = row.expect.cells
+  doAssert want.len == kitTexts.len
+  for i, s in kitTexts:
+    result.add @[t(s), want[i][0], want[i][0]]
 
 func table(rows, cols: int; value: proc (r, c: int): float64 {.noSideEffect, nimcall.}):
     seq[seq[Cell]] =
@@ -42,6 +55,7 @@ type Plant = object
   bad: seq[seq[Cell]]  ## judged `FAIL`
   says: string         ## the start of the detail `bad` gets
   mark: float64        ## the marked seconds `bad` is judged with
+  fact: bool           ## a fact row: `good` and `bad` both report `fact`, never `FAIL`
 
 let
   times2 = table(10, 4, proc (r, c: int): float64 = float64(2 * (10 * r + c)))
@@ -56,8 +70,9 @@ let
     "value; declare the variable As Variant"
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
-      t("c:\\book\\ACCEPT.dll"), t"commit abc"]], bad: @[@[t"16.0", t"Windows (64-bit) NT 10.00",
-      t(folder), t("C:\\Other\\Accept.dll"), t"commit abc"]],
+      t("c:\\book\\ACCEPT.dll"), t"commit abc", t"first"]], bad: @[@[t"16.0",
+      t"Windows (64-bit) NT 10.00", t(folder), t("C:\\Other\\Accept.dll"), t"commit abc",
+      t"first"]],
       says: "Accept.dll was loaded from C:\\Other\\Accept.dll, want C:\\Book\\Accept.dll"),
     Plant(id: "b-add", good: @[@[n(7)]], bad: @[@[t"7"]],
       says: "row 1, column 1: got \"7\", want 7"),
@@ -117,6 +132,14 @@ let
     Plant(id: "e-untouched", good: @[@[e(), e(), e()], @[e(), e(), e()], @[e(), e(), e()]],
       bad: @[@[e(), e(), e()], @[e(), n(0), e()], @[e(), e(), e()]],
       says: "row 2, column 2: got 0, want Empty"),
+    Plant(id: "f-text", good: fText(), bad: fText().changed(1, 3, n(0)),
+      says: "row 1, column 3: got 0, want 5"),
+    Plant(id: "g-special", good: @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
+      @[n(1e308), err(numCode), e()]], bad: @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
+      @[n(1e308), n(1), e()]], says: "row 3, column 2: got 1, want #NUM!"),
+    Plant(id: "h-selfcheck", good: @[@[t"ok, nimvba 0.2.0"]],
+      bad: @[@[t"element 1: nimvba_about failed"]],
+      says: "got \"element 1: nimvba_about failed\", want text starting with \"ok\""),
     Plant(id: "i-missing", good: @[@[t(missing)]],
       bad: @[@[t(missing.replace("C:\\Book", "C:\\Other"))]],
       says: "got \"ERROR 20001 Gone: Gone.dll was not found beside this workbook (C:\\Other"),
@@ -132,6 +155,8 @@ let
       bad: @[@[t"ERROR 20003 Stale: ping: 1"]], says: "got \"ERROR 20003 Stale: ping: 1\""),
     Plant(id: "i-still", good: @[@[n(3)]], bad: @[@[t(missing.replace("Gone", "MyLib"))]],
       says: "ERROR 20001 MyLib: MyLib.dll was not found"),
+    Plant(id: "z-special", fact: true, good: @[@[n(NaN), n(Inf), n(NegInf)]],
+      bad: @[@[t(excel1004)]], says: "ERROR 1004"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
       says: "row 1, column 1: got 199999, want 200000"),
     Plant(id: "z-put", good: @[@[n(101), n(20_000_096), e()]],
@@ -156,9 +181,13 @@ block planted_good_and_bad:
   for p in plants:
     ids.add p.id
     let good = verdict(p.id, p.good, folder, 1.0, 1.0)
-    doAssert good.status == "ok", p.id & " good: " & good.status & " " & good.detail
     let bad = verdict(p.id, p.bad, folder, 1.0, p.mark)
-    doAssert bad.status == "FAIL", p.id & " bad: " & bad.status & " " & bad.detail
+    if p.fact:
+      doAssert good.status == "fact", p.id & " good: " & good.status & " " & good.detail
+      doAssert bad.status == "fact", p.id & " bad: " & bad.status & " " & bad.detail
+    else:
+      doAssert good.status == "ok", p.id & " good: " & good.status & " " & good.detail
+      doAssert bad.status == "FAIL", p.id & " bad: " & bad.status & " " & bad.detail
     doAssert bad.detail.startsWith(p.says), p.id & " bad says: " & bad.detail
   for row in kitRows:
     doAssert row.id in ids, "no planted got for " & row.id
@@ -174,6 +203,39 @@ block details:
   let twice = verdict("z-twice", digest("z-twice", "0", ""), folder, 2, 1.5)
   doAssert twice.detail == "0 wrong cells; 1.50 s (limit 10.00 s); row 2.00 s", twice.detail
   doAssert verdict("b-add", @[@[n(7)]], folder, 0, 0).detail == ""
+  doAssert verdict("f-text", fText(), folder, 0, 0).detail == ""
+  doAssert verdict("f-text", @[@[n(5.0)]], folder, 0, 0).detail.startsWith("shape:")
+  doAssert verdict("g-special", @[@[n(1.0)]], folder, 0, 0).detail.startsWith("shape:")
+  var excelT = fText()
+  excelT[2][1] = n(0)
+  let differs = verdict("f-text", excelT, folder, 0, 0)
+  doAssert differs.status == "ok" and differs.detail.startsWith("Excel T differs: row 3:"),
+    differs.detail
+  doAssert verdict("g-special", @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
+    @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
+  # The fact row never fails, whatever it got; the planted `got` shapes are
+  # an error, a table of no rows, and one cell.
+  doAssert verdict("z-special", @[], folder, 2, 0).status == "fact"
+  doAssert verdict("z-special", @[@[n(1.0)]], folder, 2, 0).status == "fact"
+  let held = verdict("z-special", @[@[n(NaN), n(Inf), n(NegInf)]], folder, 2, 0)
+  doAssert held.detail == "W1:Y1: nan, inf, -inf; row 2.00 s", held.detail
+  doAssert verdict("h-selfcheck", @[@[t"ok, nimvba 0.2.0"]], folder, 0, 0).detail ==
+    "ok, nimvba 0.2.0"
+
+block used_folder:
+  # A second run in a folder used before loads the `next` build (the unload
+  # swap left it there), so a-place fails and says to take a fresh copy. Removing the
+  # `next` check in placeVerdict (rows.nim) fails this block.
+  var got = plants[0].good
+  got[0][5] = t"next"
+  let v = verdict("a-place", got, folder, 0, 0)
+  doAssert v.status == "FAIL" and
+    v.detail == "this folder was used before: take a fresh copy", v.detail
+  doAssert verdict("a-place", plants[0].good, folder, 0, 0).status == "ok"
+  got[0][5] = t"second" # any text but `first` is a FAIL, not only `next`
+  let other = verdict("a-place", got, folder, 0, 0)
+  doAssert other.status == "FAIL" and other.detail == "got version \"second\", want \"first\"",
+    other.detail
 
 block refusals_are_facts:
   # A formula Excel refuses (`=r(1)` read as a reference) is a fact, not a FAIL.
@@ -192,7 +254,7 @@ block one_drive:
   # D34: a workbook whose folder is a web address finds the DLL under a OneDrive folder.
   let web = "https://d.docs.live.net/0123/Docs"
   let got = @[@[t"16.0", t"Windows", t(web), t("C:\\Users\\me\\OneDrive\\Docs\\Accept.dll"),
-    t"commit abc"]]
+    t"commit abc", t"first"]]
   let found = verdict("a-place", got, web, 0, 0, ["C:\\Users\\me\\OneDrive\\"])
   doAssert found.status == "ok" and found.detail.startsWith("OneDrive: found C:\\Users"),
     found.detail
@@ -204,6 +266,39 @@ block one_drive:
 block unknown_row:
   let v = verdict("b-nothing", @[@[n(1)]], folder, 0, 0)
   doAssert v.status == "FAIL" and v.detail == "no row named b-nothing"
+
+func writesFormulaIntoS(vba: seq[string]): bool =
+  ## True when a line of `vba` writes a formula into column S, the Text-formatted column.
+  for line in vba:
+    if line.startsWith("work.Range(\"S1") and "Formula2" in line:
+      return true
+
+block texts_are_values:
+  # S1:S14 is Text-formatted, and a formula written into a Text cell stays
+  # literal text, so the texts are written as values. Writing `Formula2 = "=texts()"` into
+  # S1 again (rows.nim, f-text) fails this block. Removing `writesFormulaIntoS`'s check
+  # (returns false) fails it too, on the planted line.
+  var textRow: Row
+  for row in kitRows:
+    if row.id == "f-text": textRow = row
+  doAssert "work.Range(\"S1:S14\").NumberFormat = \"@\"" in textRow.vba, textRow.vba.join("; ")
+  doAssert "work.Range(\"S1:S14\").Value2 = Accept.texts()" in textRow.vba,
+    textRow.vba.join("; ")
+  doAssert not writesFormulaIntoS(textRow.vba), textRow.vba.join("; ")
+  doAssert writesFormulaIntoS(@["work.Range(\"S1\").Formula2 = \"=texts()\""])
+
+block template_adds_the_sheet:
+  # On the fallback path a new workbook has one sheet, so the runner adds the
+  # second before it binds `work`; `work` is `As Object`, so a property an older Excel lacks
+  # fails one row, not the compile. Removing the add (kit.nim) fails the order check; putting
+  # back `As Worksheet` fails the declaration check.
+  let text = renderRunner(kitRows)
+  let add = text.find("If ThisWorkbook.Worksheets.Count < 2 Then\r\n" &
+    "        ThisWorkbook.Worksheets.Add After:=ThisWorkbook.Worksheets(1)\r\n    End If\r\n")
+  let setWork = text.find("Set work = ThisWorkbook.Worksheets(2)")
+  doAssert add >= 0 and setWork > add, "the second sheet is not added before work is bound"
+  doAssert "Private work As Object\r\n" in text
+  doAssert "Private work As Worksheet" notin text
 
 block big_digest:
   # The 200,000 x 96 table: corners as literals, then one planted wrong cell.
@@ -248,3 +343,244 @@ block order_and_budgets:
   doAssert risky, "no risky row"
   doAssert kitRows[^1].id == "z-swap", "z-swap is not last"
   doAssert kitRows[0].kind == rkCheck
+  doAssert kitRows.len == 47 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
+
+block specials_are_a_fact:
+  # The judged row only reads X3 (`#NUM!`); the writing of NaN and infinities
+  # is the fact row z-special, a risky row before z-make, so it is saved before it runs.
+  # Putting `Accept.specials()` back into g-special (rows.nim) fails the first check; with
+  # z-special's `fact` status made `FAIL`, the planted check fails.
+  var judged, fact: Row
+  var factAt, makeAt = -1
+  for i, row in kitRows:
+    if row.id == "g-special": judged = row
+    if row.id == "z-special":
+      fact = row
+      factAt = i
+    if row.id == "z-make": makeAt = i
+  doAssert not ("specials" in judged.vba.join("; ")), judged.vba.join("; ")
+  doAssert fact.kind == rkRisky and fact.budget > 0 and fact.expect.kind == ekFact
+  doAssert factAt >= 0 and factAt < makeAt, "z-special is not before z-make"
+  doAssert "MyLib_Put work.Range(\"W1\"), Accept.specials()" in fact.vba, fact.vba.join("; ")
+
+# ---------------------------------------------------------------------------
+# The rendered runner
+# ---------------------------------------------------------------------------
+
+const
+  libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
+  builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
+    "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
+    "FileCopy", "To"]
+  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark"]
+  forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
+
+func stripStrings(line: string): string =
+  var i = 0
+  while i < line.len:
+    if line[i] == '"':
+      result.add "\"\""
+      inc i
+      while i < line.len:
+        if line[i] == '"':
+          inc i
+          if i < line.len and line[i] == '"': inc i
+          else: break
+        else: inc i
+    else:
+      result.add line[i]
+      inc i
+
+func hasWord(s, word: string): bool =
+  var at = 0
+  while at + word.len <= s.len:
+    if s[at ..< at + word.len] == word:
+      let before = at == 0 or s[at - 1] notin IdentChars
+      let after = at + word.len == s.len or s[at + word.len] notin IdentChars
+      if before and after: return true
+    inc at
+
+func formOf(line: string): string =
+  let s = stripStrings(line).strip
+  if s == "Accept_Unload": return "unload"
+  if s.startsWith("FileCopy "): return "filecopy"
+  if s.startsWith("ReDim "): return "redim"
+  if s.startsWith("MyLib_Put "): return "put"
+  if s == "bigBook.Close False": return "close"
+  if s.startsWith("Set ") and " = " in s: return "set"
+  let eq = s.find(" = ")
+  if eq > 0:
+    let left = s[0 ..< eq]
+    if '(' in left and '.' notin left: return "element"
+    if '.' in left: return "prop"
+    if left.allCharsInSet(IdentChars): return "assign"
+  for m in libraryModules:
+    if s.startsWith(m & ".") and " = " notin s: return "call"
+  ""
+
+func variablesOf(line: string): seq[string] =
+  let s = stripStrings(line)
+  var i = 0
+  var prev = ""
+  while i < s.len:
+    if s[i] in Whitespace:
+      inc i
+    elif s[i] in IdentStartChars:
+      let start = i
+      while i < s.len and s[i] in IdentChars: inc i
+      let name = s[start ..< i]
+      var j = i
+      while j < s.len and s[j] in Whitespace: inc j
+      let dotted = j < s.len and s[j] == '.'
+      var call = name in ["Accept_Unload", "MyLib_Put"]
+      for m in libraryModules:
+        if name.startsWith(m & "_"): call = true
+      if prev != "." and name notin builtins and not (dotted and name in libraryModules) and
+          not call:
+        result.add name
+      prev = name
+    elif s[i] == '&' and i + 1 < s.len and s[i + 1] in {'H', 'h'}:
+      i += 2
+      while i < s.len and s[i] in HexDigits: inc i
+      prev = "&"
+    elif s[i] in Digits:
+      while i < s.len and s[i] in Digits + {'.', 'E', 'e', '#', '+', '-'}: inc i
+      prev = "0"
+    else:
+      prev = $s[i]
+      inc i
+
+func bodyLines(text: string): seq[string] =
+  var on = false
+  for line in text.split("\r\n"):
+    let s = line.strip
+    if s == "Select Case i": on = true
+    elif s == "End Select": break
+    elif on and s.len > 0 and not s.startsWith("Case "): result.add s
+
+func declarations(text: string): seq[string] =
+  for line in text.split("\r\n"):
+    let s = line.strip
+    if s.startsWith("Public Sub") or s.startsWith("Private Sub") or
+        s.startsWith("Public Function") or s.startsWith("Private Function"):
+      break
+    if s.startsWith("Private ") and not s.startsWith("Private Const "):
+      var rest = s["Private ".len .. ^1]
+      var cut = rest.len
+      for i, c in rest:
+        if c notin IdentChars:
+          cut = i
+          break
+      if cut > 0: result.add rest[0 ..< cut]
+
+func times(names: seq[string]; name: string): int =
+  for n in names:
+    if n == name: inc result
+
+func basProblems(text: string): seq[string] =
+  for i, c in text:
+    if ord(c) > 127: return @["not ASCII at byte " & $i]
+  var i = 0
+  while i < text.len:
+    if text[i] == '\n' and (i == 0 or text[i - 1] != '\r'): return @["LF line end"]
+    if text[i] == '\r' and (i + 1 >= text.len or text[i + 1] != '\n'): return @["CR without LF"]
+    inc i
+  if not text.endsWith("\r\n"): result.add "does not end with CRLF"
+  let split = text.split("\r\n")
+  let physical = if split.len > 0 and split[^1].len == 0: split[0 ..< ^1] else: split
+  if physical.len == 0 or physical[0] != "Attribute VB_Name = \"Acceptance\"":
+    result.add "Attribute VB_Name is not first"
+  var cont = 0
+  for n, line in physical:
+    if line.len > 1023:
+      result.add "line " & $(n + 1) & " is " & $line.len & " characters"
+    if line.endsWith(" _"):
+      inc cont
+      if cont > 24: result.add "more than 24 continuations"
+    else: cont = 0
+
+func structureProblems(text: string): seq[string] =
+  var sel, ifs, fors = 0
+  for line in text.split("\r\n"):
+    let s = stripStrings(line).strip
+    if s.startsWith("Select Case"): inc sel
+    elif s == "End Select":
+      dec sel
+      if sel < 0: result.add "End Select without Select Case"
+    elif s.startsWith("If "): inc ifs
+    elif s == "End If":
+      dec ifs
+      if ifs < 0: result.add "End If without If"
+    elif s.startsWith("For "): inc fors
+    elif s == "Next" or s.startsWith("Next "):
+      dec fors
+      if fors < 0: result.add "Next without For"
+  if sel != 0: result.add "Select Case not balanced"
+  if ifs != 0: result.add "If not balanced"
+  if fors != 0: result.add "For not balanced"
+  for line in bodyLines(text):
+    if formOf(line).len == 0:
+      result.add "not an allowed statement: " & line
+    let bare = stripStrings(line)
+    for word in forbidden:
+      if hasWord(bare, word): result.add "forbidden " & word & " in " & line
+  let decls = declarations(text)
+  var used: seq[string]
+  for line in bodyLines(text):
+    for name in variablesOf(line):
+      if name notin used: used.add name
+  for name in used:
+    if times(decls, name) != 1:
+      result.add name & " declared " & $times(decls, name) & " times"
+  for name in decls:
+    if times(decls, name) != 1:
+      result.add name & " declared " & $times(decls, name) & " times"
+
+func goldenDiff(text, want: string): string =
+  if text == want: return ""
+  let got = text.splitLines
+  let lines = want.splitLines
+  for i in 0 ..< max(got.len, lines.len):
+    let a = if i < got.len: got[i] else: "<end>"
+    let b = if i < lines.len: lines[i] else: "<end>"
+    if a != b: return "line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
+  "differs in line ends"
+
+block runner:
+  # Checks 3, 4 and 5. A planted defect must be rejected, so removing the guard fails here.
+  let text = renderRunner(kitRows)
+  doAssert basProblems(text).len == 0, basProblems(text).join("; ")
+  doAssert "LF line end" in basProblems(text.replace("\r\n", "\n")).join("; ")
+  doAssert "CR without LF" in basProblems(text.replace("\r\n", "\r")).join("; ")
+  doAssert "does not end with CRLF" in basProblems(text[0 .. ^3]).join("; ")
+  doAssert "ASCII" in basProblems(text.replace("Row", "Röw")).join("; ")
+  doAssert "VB_Name" in basProblems("Option Explicit\r\n").join("; ")
+  doAssert "characters" in basProblems(text & repeat('x', 1024) & "\r\n").join("; ")
+  var continued = "Attribute VB_Name = \"Acceptance\"\r\n"
+  for i in 1 .. 25: continued.add "x _\r\n"
+  continued.add "x\r\n"
+  doAssert "continuations" in basProblems(continued).join("; ")
+  doAssert structureProblems(text).len == 0, structureProblems(text).join("; ")
+  doAssert "End If without If" in structureProblems(text & "    End If\r\n").join("; ")
+  doAssert "End Select without Select Case" in structureProblems(text &
+    "    End Select\r\n").join("; ")
+  doAssert "Select Case not balanced" in structureProblems(text.replace(
+    "    End Select\r\n", "")).join("; ")
+  doAssert "If not balanced" in structureProblems(text.replace(
+    "    End If\r\n", "")).join("; ")
+  let bare = text.replace("got = MyLib.addInts(3, 4)", "Debug.Print 1")
+  doAssert "not an allowed statement" in structureProblems(bare).join("; ")
+  let swallowed = text.replace("got = MyLib.addInts(3, 4)", "On Error Resume Next")
+  doAssert "forbidden On Error" in structureProblems(swallowed).join("; ")
+  let extra = text.replace("got = MyLib.addInts(3, 4)", "extra = 1")
+  doAssert "extra declared 0 times" in structureProblems(extra).join("; ")
+  doAssert declarations(text) == bodyVars
+  var fromRows: seq[string]
+  for row in kitRows:
+    for line in row.vba: fromRows.add line
+  doAssert bodyLines(text) == fromRows
+  let path = currentSourcePath().parentDir / "golden" / "Acceptance.bas"
+  if existsEnv("NIMVBA_UPDATE_GOLDEN"): writeFile(path, text)
+  let want = readFile(path)
+  doAssert goldenDiff(text, want).len == 0, goldenDiff(text, want)
+  doAssert goldenDiff(text & "x", want).startsWith("line ")

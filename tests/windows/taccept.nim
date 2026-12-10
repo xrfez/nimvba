@@ -4,12 +4,16 @@
 ## `Bits.dll` is a 32-bit library Windows refuses with error 193; `Stale.bas` names a symbol
 ## `Stale.dll` lacks; `Gone.dll` is left out.
 ## Saw fail first: with `AcceptNext` built without `-d:acceptNext`, `next_version` failed;
-## with `Stale.bas` built without `-d:sideNew`, `stale_and_gone` failed.
+## with `Stale.bas` built without `-d:sideNew`, `stale_and_gone` failed. With `acceptTwice`
+## returning `x`, `doubled_texts` failed `sameCells`; with `texts` writing `"no"`, `makers`
+## failed `sameCells`; with `specials` returning zeros, `makers` failed `sameCells`.
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
 import nimvba/cell
 import formhelp
+import ../../examples/acceptance/kit
 import ../../examples/acceptance/rows
+import ../../tools/nimvbacheck/vbamodule
 
 proc compileC(source, dll, target: string): string {.compileTime.} =
   ## Builds the C file `source` as the Windows library `<outDir>/<dll>` with Zig.
@@ -22,6 +26,10 @@ proc compileC(source, dll, target: string): string {.compileTime.} =
 const
   acceptDll = buildFixture("../../examples/acceptance/accept.nim", "Accept", "--noMain")
   acceptJson = staticRead(outDir & "/Accept.json")
+  acceptBas = staticRead(outDir & "/Accept.bas")
+  mylibDll = buildFixture("../../examples/mylib/mylib.nim", "MyLib", "--noMain")
+  mylibJson = staticRead(outDir & "/MyLib.json")
+  mylibBas = staticRead(outDir & "/MyLib.bas")
   nextDll = buildFixture("../../examples/acceptance/accept.nim", "AcceptNext",
     "--noMain -d:acceptNext")
   nextJson = staticRead(outDir & "/AcceptNext.json")
@@ -188,3 +196,180 @@ block stale_and_gone:
   removeFile(getAppDir() / goneDll)
   doAssert not fileExists(getAppDir() / goneDll)
   doAssert "Lib \"Gone.dll\"" in goneBas
+
+type
+  Map = proc (src: ptr VARIANT; r: Out): Status {.stdcall.}
+  LibProc = object
+    module, name: string
+    sub: bool
+    minA, maxA: int
+
+func libraryProcs(module, bas: string): seq[LibProc] =
+  var seen: seq[string]
+  for sig in publicProcs(bas):
+    if "Declare" in sig.text: continue
+    let key = sig.name.toLowerAscii
+    if key in seen: continue
+    seen.add key
+    result.add LibProc(module: module, name: sig.name, sub: " Sub " in (" " & sig.text),
+      minA: sig.minArgs, maxA: sig.maxArgs)
+
+func findProc(procs: seq[LibProc]; module, name: string): int =
+  result = -1
+  for i, p in procs:
+    if cmpIgnoreCase(p.module, module) == 0 and cmpIgnoreCase(p.name, name) == 0:
+      return i
+
+func formulaNames(text: string): seq[string] =
+  var i = 0
+  while i < text.len:
+    if text[i] != '"':
+      inc i
+      continue
+    inc i
+    var lit = ""
+    while i < text.len:
+      if text[i] == '"':
+        inc i
+        if i < text.len and text[i] == '"':
+          lit.add '"'
+          inc i
+        else: break
+      else:
+        lit.add text[i]
+        inc i
+    var j = 0
+    while j < lit.len:
+      if lit[j] in IdentStartChars:
+        let start = j
+        while j < lit.len and lit[j] in IdentChars: inc j
+        if j < lit.len and lit[j] == '(' and lit[start ..< j] notin result:
+          result.add lit[start ..< j]
+      else: inc j
+
+func owners(procs: seq[LibProc]; name: string): int =
+  var mods: seq[string]
+  for p in procs:
+    if cmpIgnoreCase(p.name, name) == 0 and p.module notin mods:
+      mods.add p.module
+  mods.len
+
+func stripQuotes(text: string): string =
+  var i = 0
+  while i < text.len:
+    if text[i] == '"':
+      result.add "\"\""
+      inc i
+      while i < text.len:
+        if text[i] == '"':
+          inc i
+          if i < text.len and text[i] == '"': inc i
+          else: break
+        else: inc i
+    else:
+      result.add text[i]
+      inc i
+
+func subAsValue(text: string; procs: seq[LibProc]): seq[string] =
+  let low = stripQuotes(text).toLowerAscii
+  for p in procs:
+    if not p.sub: continue
+    for form in [p.module & "." & p.name, p.module & "_" & p.name]:
+      var at = 0
+      let want = form.toLowerAscii
+      while true:
+        let i = low.find(want, at)
+        if i < 0: break
+        var j = i - 1
+        while j >= 0 and low[j] in {' ', '\t'}: dec j
+        if j >= 0 and low[j] == '=':
+          result.add form & " is a Sub used as a value"
+          break
+        at = i + want.len
+
+func nameProblems(runner: string; procs: seq[LibProc]): seq[string] =
+  var watched: seq[tuple[module: string; names: seq[string]]]
+  for p in procs:
+    var found = false
+    for m in watched.mitems:
+      if cmpIgnoreCase(m.module, p.module) == 0:
+        m.names.add p.name
+        found = true
+    if not found: watched.add (module: p.module, names: @[p.name])
+  for m in watched:
+    for c in calls(runner, m.module, m.names):
+      let qualified = c.qualified or
+        c.name.toLowerAscii.startsWith(m.module.toLowerAscii & "_")
+      if not qualified:
+        result.add "unqualified call " & c.name
+        continue
+      let i = findProc(procs, m.module, c.name)
+      if i < 0:
+        result.add "no public " & m.module & "." & c.name
+        continue
+      let p = procs[i]
+      if p.maxA >= 0 and (c.args < p.minA or c.args > p.maxA):
+        result.add c.name & " has " & $c.args & " arguments, wants " & $p.minA & ".." & $p.maxA
+  for problem in subAsValue(runner, procs): result.add problem
+  for name in formulaNames(runner):
+    let n = owners(procs, name)
+    if n != 1: result.add "formula " & name & " is in " & $n & " modules"
+
+block doubled_texts:
+  # D44, D49, D4: the DLL's per-cell doubling, including a non-finite result.
+  let fn = load[Map](accept, "acceptTwice")
+  var src: seq[seq[Cell]]
+  for s in kitTexts: src.add @[stringCell(s)]
+  var g = grid(src)
+  doAssert fn(addr g, addr r) == 0
+  var want: seq[seq[Cell]]
+  for row in kitRows:
+    if row.id == "f-text": want = row.expect.cells
+  doAssert sameCells(cellsOf(r), want)
+  clear(r)
+  clear(g)
+  var big = scalar(numberCell(1e308))
+  doAssert fn(addr big, addr r) == 0
+  let cell = cellOf(r)
+  doAssert cell.kind == ckError and cell.errorCode == 0x800A07F4'i32
+  clear(r)
+  clear(big)
+
+block makers:
+  doAssert load[NoArg](accept, "texts")(addr r) == 0
+  doAssert dims(r) == @[14, 1]
+  var texts: seq[seq[Cell]]
+  for s in kitTexts: texts.add @[stringCell(s)]
+  doAssert sameCells(cellsOf(r), texts)
+  clear(r)
+  doAssert load[NoArg](accept, "specials")(addr r) == 0
+  doAssert dims(r) == @[1, 3]
+  doAssert sameCells(cellsOf(r), @[@[numberCell(NaN), numberCell(Inf), numberCell(NegInf)]])
+  clear(r)
+
+block names:
+  # Check 6: every library call is a public of that module, with a fitting argument count.
+  var procs: seq[LibProc]
+  procs.add libraryProcs("MyLib", mylibBas)
+  procs.add libraryProcs("Accept", acceptBas)
+  procs.add libraryProcs("Gone", goneBas)
+  procs.add libraryProcs("Bits", bitsBas)
+  procs.add libraryProcs("Stale", staleBas)
+  for module in ["MyLib", "Accept", "Gone", "Bits", "Stale"]:
+    var n = 0
+    for p in procs:
+      if p.module == module: inc n
+    doAssert n > 0, module & " has no public procedure"
+  let runner = renderRunner(kitRows)
+  doAssert nameProblems(runner, procs).len == 0, nameProblems(runner, procs).join("; ")
+  doAssert owners(procs, "ping") == 3
+  let bare = runner.replace("MyLib.addInts(3, 4)", "addInts(3, 4)")
+  doAssert "unqualified call addInts" in nameProblems(bare, procs).join("; ")
+  let arity = runner.replace("MyLib.addInts(3, 4)", "MyLib.addInts(3)")
+  doAssert "addInts has 1 arguments" in nameProblems(arity, procs).join("; ")
+  let asValue = runner.replace("MyLib.normalizeRows v", "got = MyLib.normalizeRows(v)")
+  doAssert "Sub used as a value" in nameProblems(asValue, procs).join("; ")
+  let clash = runner.replace("=r(1)", "=ping(1)")
+  doAssert "formula ping is in 3 modules" in nameProblems(clash, procs).join("; ")
+  let missing = runner.replace("=r(1)", "=noSuch(1)")
+  doAssert "formula noSuch is in 0 modules" in nameProblems(missing, procs).join("; ")
