@@ -146,6 +146,10 @@ The Immediate window shows `5` and `4`.
 From a cell, type `=hypotenuse(A1,B1)`. `wordCount` is marked `{.vbaExport.}`, so
 `=wordCount(A1)` shows `#VALUE!`.
 
+To change the code while Excel stays open (this works in Excel 365): type `MyTool_Unload` in
+the Immediate window, build again, replace the workbook's `MyTool.dll` and call again; import
+the new `MyTool.bas` too if an export was added, renamed or given another signature.
+
 ---
 
 ## The example, from a clone
@@ -269,6 +273,8 @@ only once the list is updated. A `{.vbaExport.}` proc may use such a name.
 The pragma alone decides: `proc` or `func`, and the `*` marker, play no part, and a proc with
 none of the three pragmas is not exported.
 
+A NaN or infinite number returned to a cell, or written to one, shows `#NUM!`.
+
 ### One formula over a range
 
 `scaleBy` from [the example](examples/mylib/mylib.nim) takes a table and returns one, so one
@@ -349,6 +355,9 @@ table `seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
 | `float64`, `float` | `Double` | `ByVal As Double` | `Double` (`VT_R8`) |
 | `bool` | `Boolean` | `ByVal As Long` (non-zero is true) | `Boolean` (`VT_BOOL`) |
 | `string` | `String` | `ByVal As LongPtr` (`StrPtr`) | `String` (`VT_BSTR`) |
+
+An `int64` or `int` result is exact in VBA (`LongLong`); in a cell Excel shows it as a Double,
+rounded beyond 2^53.
 
 Any other type is a compile error at the proc's line that names the parameter (or
 "result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
