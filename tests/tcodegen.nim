@@ -4,7 +4,8 @@
 ## A build of a fixture library checks that the files appear beside `-o`: not creating the
 ## output folder fails it, and so does writing for an executable.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
-## export, changes the golden text; so does a changed or missing Bind message, OneDrive search, `_Put` or `_Unload`.
+## export, changes the golden text, and a block left open fails
+## `every_module_closes_its_blocks`; so does a changed or missing Bind message, OneDrive search, `_Put` or `_Unload`.
 ## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`. Skipping the keyword check lets
 ## `keyword.nim` compile.
 ## Prefixing a local with `nv_` (`freeName`) hides Declare `nv_r` inside Function r:
@@ -362,6 +363,142 @@ block local_names_do_not_hide:
   for batch in hostileExports():
     assertClean(batch[0].name, renderBas("MyLib", batch))
     assertClean(batch[0].name & " direct", renderBas("MyLib", batch, passResult = true))
+
+# ---------------------------------------------------------------------------
+# Blocks left open
+# ---------------------------------------------------------------------------
+
+func codeOnly(line: string): string =
+  ## `line` without its comment, and with each string literal emptied.
+  var inString = false
+  for c in line:
+    if c == '"':
+      inString = not inString
+      result.add c
+    elif not inString:
+      if c == '\'':
+        break
+      result.add c
+
+func blockProblem(text: string): string =
+  ## "" when every block opener has its closer and they nest: `If`, `For`, `Do`, `While`,
+  ## `Select Case`, `With`, `Sub`, `Function` and `#If`. A single-line `If` opens nothing.
+  var open: seq[string]
+  var procName = "module"
+  for line in logicalLines(text):
+    var words = codeOnly(line).toLowerAscii.splitWhitespace
+    if words.len > 0 and words[0] in ["public", "private"]:
+      words.delete(0)
+    if words.len == 0:
+      continue
+    let next = if words.len > 1: words[1] else: ""
+    var opens, closes, within = ""
+    case words[0]
+    of "if":
+      if words[^1] == "then":
+        opens = "if"
+    of "#if", "for", "do", "while", "with", "sub", "function":
+      opens = words[0]
+    of "select":
+      if next == "case":
+        opens = "select"
+    of "next":
+      closes = "for"
+    of "loop":
+      closes = "do"
+    of "wend":
+      closes = "while"
+    of "end":
+      if next in ["if", "select", "with", "sub", "function"]:
+        closes = next
+    of "#end":
+      closes = "#" & next
+    of "else", "elseif":
+      within = "if"
+    of "#else", "#elseif":
+      within = "#if"
+    else:
+      discard
+    let top = if open.len > 0: open[^1] else: "nothing"
+    if within.len > 0 and top != within:
+      return procName & ": '" & line & "' is not inside " & within
+    if closes.len > 0:
+      if top != closes:
+        return procName & ": '" & line & "' while " & top & " is open"
+      discard open.pop()
+      if closes in ["sub", "function"]:
+        procName = "module"
+    if opens.len > 0:
+      if opens in ["sub", "function"]:
+        if "sub" in open or "function" in open:
+          return procName & ": '" & line & "' inside a procedure"
+        procName = procStart(line)
+      open.add opens
+  if open.len > 0:
+    return procName & ": unclosed " & open[^1]
+
+block block_check_finds_planted_faults:
+  for (text, want) in [
+      ("Sub S()\n    If a Then\nEnd Sub", "S: 'End Sub' while if is open"),
+      ("Sub S()\n    Next i\nEnd Sub", "'Next i' while sub is open"),
+      ("Sub S()\n    For i = 1 To 2\n    Loop\nEnd Sub", "'Loop' while for is open"),
+      ("Sub S()\n    Else\nEnd Sub", "'Else' is not inside if"),
+      ("Sub S()\n    ElseIf a Then\nEnd Sub", "is not inside if"),
+      ("#Else", "'#Else' is not inside #if"),
+      ("#If Win64 Then\nSub S()\nEnd Sub", "module: unclosed #if"),
+      ("Sub S()\n    Do While a", "S: unclosed do"),
+      ("Sub S()\n    While a\nEnd Sub", "while while is open"),
+      ("Sub S()\n    With a\nEnd Sub", "while with is open"),
+      ("Sub S()\n    Select Case a\nEnd Sub", "while select is open"),
+      ("Private Function F()\nPublic Sub S()\nEnd Sub\nEnd Function", "inside a procedure"),
+      ("Sub S()\n    If a Then ' note\nEnd Sub", "while if is open"),
+      ("Sub S()\n    If a And _\n        b Then\nEnd Sub", "while if is open")]:
+    let problem = blockProblem(text)
+    doAssert want in problem, text & "\ngave: " & problem
+  const sound = """
+#If Win64 Then
+Private Declare PtrSafe Function F Lib "k" () As Long
+Public Sub S()
+    If a Then b = "x'" Else b = 2
+    If a = "Then" Then Exit Sub
+    ' If a Then
+    ' a comment that goes on _
+    If a Then
+    x = "For Next ' If a Then"
+    If a Then
+    ElseIf b Then
+    Else
+    End If
+    For Each v In w
+        Do While a
+        Loop
+    Next v
+    While a
+    Wend
+    With a
+        Select Case b
+        Case Else
+        End Select
+    End With
+End Sub
+#Else
+Public Function G() As Variant
+End Function
+#End If
+"""
+  doAssert blockProblem(sound) == "", blockProblem(sound)
+
+block every_module_closes_its_blocks:
+  ## Saw fail first: `RangeValues` without the `End If` of its `Areas` check fails with
+  ## `RangeValues: 'End Function' while if is open`.
+  let scalars = @[anExport("addInts", @[param("a", etInt32), param("b", etInt32)],
+    res = etInt32)]
+  var batches = hostileExports()
+  batches.add scalars
+  for batch in batches:
+    for passResult in [false, true]:
+      let problem = blockProblem(renderBas("MyLib", batch, passResult = passResult))
+      doAssert problem.len == 0, batch[0].name & ", passResult " & $passResult & ": " & problem
 
 func conditionalBranch(text, head: string; wantElse: bool): string =
   ## The body of the first `#If` line starting with `head`, or of its `#Else`.
