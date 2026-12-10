@@ -41,6 +41,9 @@ const ExportTypes*: array[ExportType, ExportTypeInfo] = [
   etString: ExportTypeInfo(nimKind: ntyString, vbaType: "String", declareType: "LongPtr"),
   etCell: ExportTypeInfo(nimKind: ntyNone, vbaType: "Variant", declareType: "Variant"),
 ]
+  ## How each `ExportType` is recognised in a resolved Nim type and written in VBA. It has an
+  ## entry for every `ExportType`; the export check, its error message and the generated
+  ## module all follow it.
 
 func vbaType*(t: ExportType): string =
   ## The VBA type the caller passes or receives for `t`.

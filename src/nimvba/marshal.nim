@@ -66,14 +66,21 @@ type Replacement* = object
   ready: bool ## built and not swapped in: `built` is owned here
 
 proc `=destroy`*(r: Replacement) =
+  ## Frees the value `prepare` built, with its text and array, when it was not committed.
+  ## After `commit`, or with nothing built, it frees nothing. It never touches the
+  ## caller's Variant.
   if r.ready:
     discard VariantClear(addr r.built)
 
 proc `=wasMoved`*(r: var Replacement) =
+  ## Marks a moved-from replacement as owning nothing, so only the destination of the move
+  ## frees the built value. `commit` of the moved-from one is refused.
   r.ready = false
 
 proc `=copy`*(dest: var Replacement; src: Replacement) {.error.}
+  ## A replacement cannot be copied: two would own, and free, one built value. Move it.
 proc `=dup`*(src: Replacement): Replacement {.error.}
+  ## A replacement cannot be duplicated, for the same reason as `=copy`. Move it.
 
 const ExactIntLimit = 9007199254740992.0
 

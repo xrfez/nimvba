@@ -288,7 +288,8 @@ test is reported as skipped and the exit status does not change.
 The tests it discovers cover type mapping (`ttypes`), the export list
 (`texports`), compile-time refusals of unsupported export types (`trefuse`), the stub ABI of an
 export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and manifest (`tcodegen`), worksheet cell values (`tcell`),
-what `import nimvba` shows (`tpublic`), the dependency checker (`tdeps`), Nim file
+what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
+`src/` and `tools/` (`tdocs`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the export forms (`tforms`),
 the example built as a DLL (`tmylib`), borrowed Variant reads (`tmarshal_read`) and result

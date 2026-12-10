@@ -39,3 +39,6 @@ const SelfCheckProbe* = Probe(
 table: [
     [probe(pkDouble, numberCell(1.5)), probe(pkString, stringCell("a"))],
     [probe(pkBoolean, booleanCell(false)), probe(pkLong, numberCell(7))]])
+  ## The array a self-check sends and expects back: `nimvba/codegen` renders it into
+  ## `<Name>_SelfCheck` and `nimvba_selfcheck` compares what arrives with it, so both sides
+  ## agree value for value, type for type.
