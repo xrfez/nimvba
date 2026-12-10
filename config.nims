@@ -61,7 +61,7 @@ proc buildProbes() =
 task probeDll, "Cross-compile the two Excel probe DLLs into examples/probe/":
   buildProbes()
 
-task probeKit, "Build the probe DLLs and zip the Excel kit into dist/":
+task probeKit, "Build the probe DLLs, zip the Excel kit into dist/ and check the zip":
   buildProbes()
   exec "python3 examples/probe/make_kit.py"
   # guard: kit-check. The zip is checked after it is written, so a changed module fails the task.
