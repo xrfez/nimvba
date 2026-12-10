@@ -292,7 +292,8 @@ The tests it discovers cover type mapping (`ttypes`), the export list
 that cannot leave their block (`tborrow`), the stub ABI of an
 export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and manifest (`tcodegen`), worksheet cell values (`tcell`),
 what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
-`src/` and `tools/` (`tdocs`), the link check of `nim docs` (`tdoclinks`), the dependency checker (`tdeps`), Nim file
+`src/` and `tools/` (`tdocs`), the link check of `nim docs` (`tdoclinks`), the docs task's output
+folder (`tdocsoutdir`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`), the checker's UTF-8 handling (`tutf8`) and
 retried child start (`tretry`), the Excel acceptance kit's rows (`tacceptrows`), kit check
@@ -302,10 +303,12 @@ self-check export (`tselfcheck`), the checker on a fixture DLL (`tcheck`) and on
 (`tcheckreal`), the acceptance kit's DLLs (`taccept`) and its staged build (`tacceptkit`),
 borrowed Variant reads (`tmarshal_read`) and result writes (`tmarshal_write`).
 
-`nim docs` builds the API reference from the source comments into `htmldocs/`, which it
-empties first: the public module `nimvba`, then every module under `src/nimvba/` as on
-Windows, and the index `theindex.html`. The public API is `nimvba`; a page of another module
-is there because the module can be linked to, not because it is an API for users. `nim doc`
+`nim docs` builds the API reference from the source comments into the folder `htmldocs`
+beside `config.nims`, which it empties first, whatever the working directory. If that
+path is a symlink, or exists and is not a folder, the task stops with one line naming it
+and deletes nothing. It documents the public module `nimvba`, then every module under
+`src/nimvba/` as on Windows, and the index `theindex.html`. The public API is `nimvba`; a page of
+another module is there because the module can be linked to, not because it is an API for users. `nim doc`
 indexes an enum value with an anchor it does not write, so the task points those entries at
 the enum. `tools/doclinks.nim` then fails the task on a relative link or source in a page
 whose file or fragment is missing. See the [README](../README.md#development) for checkout

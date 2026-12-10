@@ -570,8 +570,11 @@ Testing the DLL from Excel requires Windows.
 
 ```sh
 nim fmt   # Format the library, tests, and tools with nimpretty on Linux
-nim docs  # Build the API reference in htmldocs/
+nim docs  # Empty htmldocs/ beside config.nims, then build the API reference there
 ```
+
+`nim docs` empties that folder first. If it is a symlink, or exists and is not a folder, the
+task stops with one line naming it and deletes nothing.
 
 On Windows, build the example with
 `nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim`, or
