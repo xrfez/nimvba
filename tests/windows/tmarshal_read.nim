@@ -1,7 +1,7 @@
 ## Under Wine: reads borrowed Variants through oleaut32. Skipping by-reference
 ## resolution, leaving an array locked, or treating Empty as a number hides a
 ## broken reader.
-import std/[times, assertions]
+import std/[assertions, monotimes, times]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, marshal]
 
@@ -659,6 +659,20 @@ block strictFallback:
       doAssert table == "row 1, column 2 holds " & kind & ", expected a number", table
     clear(line)
 
+block readingOrder:
+  # Fails when a table is read columns outer: the first refused cell is then
+  # row 2, column 1 instead of row 1, column 2.
+  var grid = rectangle(2, 2, 1, 1)
+  putNumber(grid, 1, 1, 1)
+  putNumber(grid, 2, 2, 4)
+  keeps(grid, "reading order"):
+    var view = borrow(addr grid)
+    let msg = caught(read[seq[seq[float64]]](view))
+    doAssert msg == "row 1, column 2 holds Empty, expected a number", msg
+    let integers = caught(read[seq[seq[int32]]](view))
+    doAssert integers == "row 1, column 2 holds Empty, expected a number", integers
+  clear(grid)
+
 block wideGrid:
   const rows = 200_000
   const cols = 96
@@ -689,11 +703,13 @@ block wideGrid:
   doAssert sample(2, 3) == 102
   doAssert sample(LONG(rows), LONG(cols)) == float64((rows - 1) * 100 + (cols - 1))
   let locks = input.parray.cLocks
-  let started = cpuTime()
+  const mode = when defined(danger): "danger" elif defined(release): "release" else: "debug"
+  let started = getMonoTime()
   block:
     var view = borrow(addr input)
     let table = read[seq[seq[float64]]](view)
-    echo "200000x96: ", cpuTime() - started, " seconds"
+    let seconds = (getMonoTime() - started).inNanoseconds.float64 / 1e9
+    echo "200000x96 Variant read, ", mode, " build: ", seconds, " seconds"
     doAssert table[0][0] == sample(1, 1)
     doAssert table[1][2] == sample(2, 3)
     doAssert table[rows - 1][cols - 1] == sample(LONG(rows), LONG(cols))

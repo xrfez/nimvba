@@ -478,34 +478,37 @@ proc readVector[E](view: var Borrow): seq[E] =
     result[i] = load[E](view, spot.row, spot.col)
 
 proc readTable[E](view: var Borrow): seq[seq[E]] =
+  # Rows outer, columns inner: each output row is filled once, in order.
   let rows = view.rows
   let cols = view.cols
   result = newSeq[seq[E]](rows)
-  for r in 0 ..< rows:
-    result[r] = newSeq[E](cols)
   when E is float64:
     if view.rank >= 1 and not view.variantElems and view.vt == VT_R8:
       let slots = cast[ptr UncheckedArray[float64]](view.data)
-      for c in 0 ..< cols:
-        let base = c * rows
-        for r in 0 ..< rows:
-          result[r][c] = slots[base + r]
+      for r in 0 ..< rows:
+        var line = newSeqUninit[float64](cols)
+        for c in 0 ..< cols:
+          line[c] = slots[c * rows + r]
+        result[r] = line
       return
     if view.rank >= 1 and view.variantElems:
       let step = uint(view.elemSize)
       let origin = cast[uint](view.data)
-      for c in 0 ..< cols:
-        let base = c * rows
-        for r in 0 ..< rows:
-          let p = cast[ptr VARIANT](origin + uint(base + r) * step)
+      for r in 0 ..< rows:
+        var line = newSeqUninit[float64](cols)
+        for c in 0 ..< cols:
+          let p = cast[ptr VARIANT](origin + uint(c * rows + r) * step)
           if p[].vt == VT_R8:
-            result[r][c] = p[].dblVal
+            line[c] = p[].dblVal
           else:
-            result[r][c] = numberAt(view, r, c)
+            line[c] = numberAt(view, r, c)
+        result[r] = line
       return
-  for c in 0 ..< cols:
-    for r in 0 ..< rows:
-      result[r][c] = load[E](view, r, c)
+  for r in 0 ..< rows:
+    var line = newSeq[E](cols)
+    for c in 0 ..< cols:
+      line[c] = load[E](view, r, c)
+    result[r] = line
 
 proc readScalar[E](view: var Borrow): E =
   if view.rank != 0:
