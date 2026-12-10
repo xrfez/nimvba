@@ -269,6 +269,21 @@ only once the list is updated. A `{.vbaExport.}` proc may use such a name.
 The pragma alone decides: `proc` or `func`, and the `*` marker, play no part, and a proc with
 none of the three pragmas is not exported.
 
+### One formula over a range
+
+`scaleBy` from [the example](examples/mylib/mylib.nim) takes a table and returns one, so one
+formula covers a whole range and the result spills (Excel 365):
+
+| | In the sheet | Calls into the DLL |
+|---|---|---|
+| One formula | `=scaleBy(A1:D1000,3)` in `F1` | one, for all 4,000 cells |
+| Per cell | `=scaleBy(A1,3)` in `F1`, filled across and down | one for each of the 4,000 cells |
+
+Use one formula over the range for large blocks: it is the fast pattern. Use a formula per
+cell when each cell stands alone and a change to one input should recalculate only the cells
+that depend on it. A [`{.vbaMap.}`](#per-cell-functions-vbamap) function takes a whole range
+in one formula too, and Nim sees one cell at a time.
+
 ### Mixed worksheet cells in Nim
 
 `import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds, constructors and
