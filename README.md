@@ -198,8 +198,8 @@ nim c ^
   mylib.nim
 ```
 
-That command is what builds a library today. The examples under `examples/` do not
-build with this version, so there is no example task to run.
+That command is what builds a library today. Only `examples/basic` builds a DLL;
+the other examples do not build with this version, so there is no example task to run.
 
 ### config.nims shortcut
 
@@ -230,8 +230,8 @@ Each folder contains:
 
 Only `basic` builds a DLL at present; its `.bas` files and the Excel demo in examples/basic/README.md predate the new export shape and do not work with it until the example is replaced. Arrays and ranges still use the `seq`,
 `VbaVariant` and `VbaString` exports that `{.vbaExport.}` no longer accepts, and
-do not build. `examples/worksheet/` is not one of those examples: it exports
-through a hand-written `exportc` proc and builds.
+do not build. `examples/worksheet/` exports through a hand-written `exportc` proc and
+calls `generateVbaModule`, which this version no longer has, so it does not build.
 
 The range example's `WriteResult` clears the anchor cell for scalar `Empty`.
 A rank-two result with known bounds and zero rows raises Excel's native
@@ -389,7 +389,7 @@ nimvba/
 │   ├── tester.nim            # test runner
 │   ├── native/               # C check of the worksheet DLL ABI
 │   └── windows/              # Under Wine: worksheet adapter, stub ABI (tabi)
-├── examples/                 # do not build; replaced in a later task
+├── examples/                 # only basic builds; others are replaced in a later task
 │   ├── basic/
 │   ├── arrays/
 │   └── ranges/

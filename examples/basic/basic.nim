@@ -18,7 +18,6 @@
 
 import nimvba
 
-setVbaDllName("NimBasic.dll")
 nimvbaSetup()
 
 # ── Arithmetic ─────────────────────────────────────────────────────────────

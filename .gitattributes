@@ -4,4 +4,4 @@
 *.ico binary
 examples/probe/*.bas text eol=crlf
 *.bas eol=crlf
-tests/golden/* -text
+tests/golden/* -text -eol
