@@ -41,8 +41,10 @@ calls them.
   when the DLL is loaded and such a call runs normally. This module's own initialisation claims the started state if it is still
   idle, so NimMain runs once whether a stub ran it or, in a build without `--noMain`,
   the `DllMain` Nim emits. Calls come from the host's one thread (VBA); a call from
-  another thread is not supported beyond not corrupting the start. Also strict
-  UTF-16/UTF-8 text conversion and the raw VARIANT writes of results and messages.
+  another thread is not supported beyond not corrupting the start. Also the raw
+  VARIANT writes of scalar results and messages; text goes through marshal.nim's
+  `decodeUtf16` and `toBstr`, the library's one UTF-16/UTF-8 conversion (strict, the same
+  on every platform; `toBstr` is lenient only for a failure message).
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
   name, resolved type, shape, write-back and default, and the result's type and shape),

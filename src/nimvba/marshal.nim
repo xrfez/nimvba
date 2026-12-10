@@ -20,7 +20,7 @@
 ## then clears the caller's value and moves the new one in; ``prepare`` and
 ## ``commit`` are its two halves, for several write-back arguments at once.
 
-import winim/inc/[objbase, windef, winerror, winnls]
+import winim/inc/[objbase, windef, winerror]
 import nimvba/cell
 
 type
@@ -453,24 +453,123 @@ proc integerAt(view: var Borrow; row, col: int; lo, hi: int64; what: string): in
     refuseInteger(where, what)
   result = i
 
-proc readText(text: BSTR; where: string): string =
-  if cast[pointer](text) == nil:
-    return ""
+type Units = ptr UncheckedArray[uint16]
+
+
+proc addUtf8(s: var string; cp: uint32) =
+  if cp < 0x80:
+    s.add char(cp)
+  elif cp < 0x800:
+    s.add char(0xC0 or (cp shr 6))
+    s.add char(0x80 or (cp and 0x3F))
+  elif cp < 0x10000:
+    s.add char(0xE0 or (cp shr 12))
+    s.add char(0x80 or ((cp shr 6) and 0x3F))
+    s.add char(0x80 or (cp and 0x3F))
+  else:
+    s.add char(0xF0 or (cp shr 18))
+    s.add char(0x80 or ((cp shr 12) and 0x3F))
+    s.add char(0x80 or ((cp shr 6) and 0x3F))
+    s.add char(0x80 or (cp and 0x3F))
+
+proc decodeUtf16*(text: BSTR; dest: var string): int =
+  ## The library's one UTF-16 to UTF-8 conversion: the text of `text`, whose length prefix
+  ## gives its size (embedded NULs are kept), strictly into `dest`. Returns 0, -1 when the
+  ## byte length is odd, or the 1-based position of the first unpaired surrogate; `dest`
+  ## is then incomplete. A null BSTR is "".
+  dest = ""
+  if pointer(text) == nil:
+    return 0
   if SysStringByteLen(text) mod 2 != 0:
+    return -1
+  let n = int(SysStringLen(text))
+  let units = cast[Units](text)
+  dest = newStringOfCap(n)
+  var i = 0
+  while i < n:
+    let u = uint32(units[i])
+    if u in 0xD800'u32..0xDBFF'u32 and i + 1 < n and
+        uint32(units[i + 1]) in 0xDC00'u32..0xDFFF'u32:
+      dest.addUtf8(0x10000'u32 + ((u - 0xD800) shl 10) + (uint32(units[i + 1]) - 0xDC00))
+      i += 2
+    elif u in 0xD800'u32..0xDFFF'u32:
+      return i + 1
+    else:
+      dest.addUtf8(u)
+      inc i
+  0
+
+proc nextCodePoint(s: string; i: var int): int32 =
+  ## Decodes the UTF-8 sequence at `i` and moves past it. An invalid sequence (truncated,
+  ## overlong, a surrogate or above U+10FFFF) gives -1 and moves one byte.
+  let b0 = uint32(s[i])
+  var need = 0
+  var cp, least: uint32
+  if b0 < 0x80:
+    inc i
+    return int32(b0)
+  elif b0 in 0xC2'u32..0xDF'u32:
+    (need, cp, least) = (1, b0 and 0x1F, 0x80'u32)
+  elif b0 in 0xE0'u32..0xEF'u32:
+    (need, cp, least) = (2, b0 and 0x0F, 0x800'u32)
+  elif b0 in 0xF0'u32..0xF4'u32:
+    (need, cp, least) = (3, b0 and 0x07, 0x10000'u32)
+  else:
+    inc i
+    return -1
+  if i + need >= s.len:
+    inc i
+    return -1
+  for k in 1..need:
+    let b = uint32(s[i + k])
+    if (b and 0xC0) != 0x80:
+      inc i
+      return -1
+    cp = (cp shl 6) or (b and 0x3F)
+  if cp < least or cp > 0x10FFFF or cp in 0xD800'u32..0xDFFF'u32:
+    inc i
+    return -1
+  i += need + 1
+  int32(cp)
+
+proc toBstr*(s: string; strict: bool): BSTR {.raises: [ValueError].} =
+  ## The library's one UTF-8 to UTF-16 conversion: a fresh BSTR holding `s` as UTF-16.
+  ## Invalid UTF-8 (truncated, overlong, a surrogate or above U+10FFFF) raises `ValueError`
+  ## when `strict`, and becomes U+FFFD otherwise. Nil when the allocation fails.
+  var n = 0
+  var i = 0
+  while i < s.len:
+    let at = i
+    let cp = nextCodePoint(s, i)
+    if cp < 0 and strict:
+      raise newException(ValueError,
+        "the result is not valid UTF-8 text (byte " & $(at + 1) & ")")
+    n += (if cp >= 0x10000: 2 else: 1)
+  result = SysAllocStringLen(nil, UINT(n))
+  if pointer(result) == nil:
+    return
+  let units = cast[Units](result)
+  var j = 0
+  i = 0
+  while i < s.len:
+    let cp = nextCodePoint(s, i)
+    if cp < 0:
+      units[j] = 0xFFFD
+      inc j
+    elif cp >= 0x10000:
+      let v = uint32(cp) - 0x10000
+      units[j] = uint16(0xD800'u32 + (v shr 10))
+      units[j + 1] = uint16(0xDC00'u32 + (v and 0x3FF))
+      j += 2
+    else:
+      units[j] = uint16(cp)
+      inc j
+
+proc readText(text: BSTR; where: string): string =
+  let fault = decodeUtf16(text, result)
+  if fault == -1:
     raise newException(MarshalError, where & " holds text with a broken length")
-  let units = SysStringLen(text)
-  if units == 0:
-    return ""
-  if units.int64 > high(int32).int64:
-    raise newException(MarshalError, where & " holds text that is not valid Unicode")
-  let data = cast[ptr WCHAR](text)
-  let wide = int32(units)
-  let bytes = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, data, wide, nil, 0, nil, nil)
-  if bytes <= 0:
-    raise newException(MarshalError, where & " holds text that is not valid Unicode")
-  result = newString(bytes)
-  if WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, data, wide, addr result[0], bytes, nil,
-      nil) != bytes:
+  if fault > 0:
     raise newException(MarshalError, where & " holds text that is not valid Unicode")
 
 proc textAt*(view: var Borrow; row, col: int): string =
@@ -676,22 +775,15 @@ proc putText(dest: ptr VARIANT; text: string; row, col: int; located: bool) =
       if located: place(row, col) & " holds text that is too long"
       else: "text is too long"
     raise newException(MarshalError, msg)
-  let bytes = int32(text.len)
-  var units: int32 = 0
-  if bytes > 0:
-    units = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, addr text[0], bytes, nil, 0)
-    if units <= 0:
-      raise newException(MarshalError, textFault(row, col, located))
-  let owned = SysAllocStringLen(nil, UINT(units))
-  if cast[pointer](owned) == nil:
+  var owned: BSTR
+  try:
+    owned = toBstr(text, strict = true)
+  except ValueError:
+    raise newException(MarshalError, textFault(row, col, located))
+  if pointer(owned) == nil:
     raise newException(MarshalError, "the result could not be allocated")
   dest[].vt = VT_BSTR
   dest[].bstrVal = owned
-  if units > 0:
-    let written = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, addr text[0], bytes,
-      cast[ptr WCHAR](owned), units)
-    if written != units:
-      raise newException(MarshalError, textFault(row, col, located))
 
 proc putCell(dest: ptr VARIANT; cell: Cell; row, col: int; located: bool) =
   case cell.kind

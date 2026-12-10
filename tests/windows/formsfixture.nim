@@ -137,3 +137,5 @@ proc defectAt(x: float64): float64 {.vbaMap.} =
   small[int(x)]
 
 func badCell(c: Cell): Cell {.vbaMap.} = stringCell("a\xffb")
+
+proc texts(a: string; b: seq[string]): seq[string] {.vbaExport.} = @[a] & b

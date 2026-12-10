@@ -14,6 +14,8 @@
 ## changed`). Before defaults, `scaleBy` (`factor = 2.0`) was refused.
 ## Turning the text "1,000" into an error for the whole `{.vbaMap.}` call instead of
 ## `#VALUE!` in its cell fails `worksheet_arithmetic` (`doubled(addr g, addr r) == 0`).
+## Text parameters (abi.nim) and text cells (marshal.nim) share one converter: breaking its
+## surrogate pairs fails `one_text_conversion` for both.
 import std/[assertions, json, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/cell
@@ -498,3 +500,31 @@ block per_cell_failures:
     expectFail(twice(addr null, addr r), r, 1, "twice: c: row 1, column 2 holds Null, " &
       "expected a number, text, a Boolean, an error or Empty")
   clear(null)
+
+block one_text_conversion:
+  # A text parameter, a text cell and a text result go through one conversion: the same
+  # UTF-16 gives the same UTF-8 and comes back as the same UTF-16.
+  let texts = load[proc (a: ptr uint16; b: ptr VARIANT; r: Out): Status {.stdcall.}](f,
+    "texts")
+  for s in ["", "a\0b", "Jörg 😀", "\u{FFFF}\u{E000}\u{D7FF}", "\u{10FFFF}"]:
+    let a = bstrOf(s)
+    var b = row(@[stringCell(s)])
+    doAssert texts(cast[ptr uint16](a), addr b, addr r) == 0
+    doAssert sameCells(cellsOf(r), @[@[stringCell(s), stringCell(s)]]), s
+    clear(r)
+    clear(b)
+    SysFreeString(a)
+  var lone = [0x41'u16, 0xDC00'u16]
+  let bad = SysAllocStringLen(addr lone[0], 2)
+  var good = row(@[stringCell("x")])
+  expectFail(texts(cast[ptr uint16](bad), addr good, addr r), r, 1,
+    "texts: parameter 'a' is not valid UTF-16 text (unpaired surrogate at character 2)")
+  var badCell: VARIANT
+  badCell.vt = VT_BSTR
+  badCell.bstrVal = bad
+  let ok = bstrOf("ok")
+  expectFail(texts(cast[ptr uint16](ok), addr badCell, addr r), r, 1,
+    "texts: b: the value holds text that is not valid Unicode")
+  SysFreeString(ok)
+  clear(badCell)
+  clear(good)
