@@ -25,14 +25,13 @@ proc winX64Flags(): seq[string] =
   @["--cc:clang", "--clang.exe:" & zigcc, "--clang.linkerexe:" & zigcc, "--os:windows",
     "--cpu:amd64", "--passC:-target x86_64-windows-gnu", "--passL:-target x86_64-windows-gnu"]
 
-task winRelease, "Cross-compile the basic example as a Windows x64 DLL with Zig":
+task winRelease, "Cross-compile the mylib example as a Windows x64 DLL with Zig":
   let temp = getTempDir()
   putEnv("TEMP", temp)
   putEnv("TMP", temp)
   var cmd = "c"
   for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
-  selfExec cmd & " -d:dll --passC:'-include tools/nimmain.h' -o:bin/NimBasic.dll " &
-    "examples/basic/basic.nim"
+  selfExec cmd & " --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim"
 
 task winFlags, "Print the Windows x64 cross-compile flags, one per line":
   for flag in winX64Flags(): echo flag
@@ -131,11 +130,11 @@ task fmt, "Format every Nim file with nimpretty":
   exec "find src tests tools -name '*.nim' -exec nimpretty --indent:2 --maxLineLen:100 {} +"
 
 task docs, "HTML documentation into htmldocs/":
-  selfExec "doc --project --outdir:htmldocs " & main
-  # Modules callers import on their own, which `main` does not import. They are
-  # documented as on Windows, the platform they are built for.
-  for module in ["src/nimvba/cell.nim", "src/nimvba/marshal.nim"]:
-    selfExec "doc --os:windows --outdir:htmldocs/nimvba " & module
+  selfExec "doc --outdir:htmldocs " & main
+  # The pages `main` links to for what it re-exports, and marshal.nim, which can be
+  # imported on its own. Documented as on Windows, the platform they are built for.
+  for module in ["src/nimvba/cell.nim", "src/nimvba/exports.nim", "src/nimvba/marshal.nim"]:
+    selfExec "doc --os:windows --outdir:htmldocs " & module
 
 task depsStatus, "Each locked dependency: locked vs checked-out commit, mounts, local changes":
   selfExec "r --hints:off --warnings:off tools/deps.nim status"

@@ -1,4 +1,4 @@
-## Under Wine: the design's whole file (`mylib.nim`) built as `MyLib.dll`; each of its six
+## Under Wine: the example `examples/mylib/mylib.nim` built as `MyLib.dll`; each of its six
 ## procs is called through its C signature, found by the symbol `MyLib.json` names, and
 ## `scaleBy` and `twice` run over 200,000 x 96 cells with their times printed.
 ## Saw fail first: before lists, tables, cells, write-back, defaults and `{.vbaMap.}`, the
@@ -9,7 +9,7 @@ import nimvba/cell
 import formhelp
 
 const
-  dll = buildFixture("mylib.nim", "MyLib", "--noMain")
+  dll = buildFixture("../../examples/mylib/mylib.nim", "MyLib", "--noMain")
   manifest = staticRead(outDir & "/MyLib.json")
 
 type One = proc (a: ptr VARIANT; r: Out): Status {.stdcall.}

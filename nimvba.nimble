@@ -19,8 +19,5 @@ task test, "Run the whole test suite; takes no arguments":
       quit "nimble test takes no arguments: give test names and options to `nim test`", 1
   selfExec "--hints:off test"
 
-task example_basic, "Compile basic example as a DLL (requires Windows for full test)":
-  exec "nim c --app:lib --noMain --gc:orc -d:release -o:bin/NimBasic.dll examples/basic/basic.nim"
-
-task example_arrays, "Compile arrays example as a DLL":
-  exec "nim c --app:lib --noMain --gc:orc -d:release -o:examples/arrays/nimarrays.dll examples/arrays/arrays.nim"
+task example_mylib, "Compile the mylib example as a DLL, with its VBA module and manifest in bin/":
+  exec "nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim"

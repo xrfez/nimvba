@@ -12,7 +12,7 @@
 ## `local_names_do_not_hide` fails with `r: local 'nv_r' hides 'nv_r'`.
 ## A module variable `nv_path` duplicates Declare `nv_path` when the export is `path`.
 ## Recording a `Cell` element as `float64` gives `summarize` the symbol of a number table
-## (`the_design_file_builds_a_module_and_a_manifest`).
+## (`the_example_builds_a_module_and_a_manifest`).
 
 import std/[assertions, json, os, osproc, strutils]
 import nimvba/[registry, types]
@@ -355,11 +355,13 @@ proc hostileExports(): seq[seq[ExportInfo]] =
     result.add one
   result.add goldenExports()
 
-block readme_does_not_tell_you_to_build_the_removed_examples:
+block readme_names_only_the_examples_there_are:
+  # Saw fail first: with the section that lists the removed examples still in README.md.
   let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
-  doAssert "nimble example_basic" notin readme
-  doAssert "replaced before 1.0" in readme
-  doAssert "examples/worksheet" in readme and "do not build" in readme
+  for gone in ["examples/basic", "examples/arrays", "examples/ranges", "examples/worksheet",
+      "nimble example_basic"]:
+    doAssert gone notin readme, gone
+  doAssert "examples/mylib" in readme
 
 block local_names_do_not_hide:
   for batch in hostileExports():
@@ -942,8 +944,8 @@ block vba_signature_is_the_joined_bas_line:
         found = true
     doAssert found, e["name"].getStr & ": " & want
 
-block the_design_file_builds_a_module_and_a_manifest:
-  # The six procs of the design, built as a library: the module passes the block, `#Else`
+block the_example_builds_a_module_and_a_manifest:
+  # The six procs of the example, built as a library: the module passes the block, `#Else`
   # and name checks above, and each manifest entry is the proc's form, types, write-back
   # and default, with the symbol of that signature.
   let root = currentSourcePath().parentDir.parentDir
@@ -953,12 +955,19 @@ block the_design_file_builds_a_module_and_a_manifest:
     " c --compileOnly --app:lib --hints:off --warnings:off --path:" &
     quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
     " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(dir / "MyLib.dll") & " " &
-    quoteShell(root / "tests" / "windows" / "mylib.nim"))
+    quoteShell(root / "examples" / "mylib" / "mylib.nim"))
   doAssert code == 0, log
   let bas = readFile(dir / "MyLib.bas")
   doAssert blockProblem(bas) == "", blockProblem(bas)
   doAssert elseProblem(bas) == "", elseProblem(bas)
   assertClean("mylib.nim", bas)
+  # The hand-written module beside it imports like a generated one: ASCII with CRLF.
+  # Saw fail first: with LF line ends this failed on the count.
+  let usage = readFile(root / "examples" / "mylib" / "MyLib_Usage.bas")
+  for c in usage:
+    doAssert c in {'\r', '\n', ' ' .. '~'}, $c.ord
+  doAssert usage.count('\n') == usage.count("\r\n"), "a line of MyLib_Usage.bas ends in LF only"
+  doAssert "\r\nOption Explicit\r\n" in usage
   let m = parseJson(readFile(dir / "MyLib.json"))
   let entries = m["exports"]
   doAssert entries.len == 6

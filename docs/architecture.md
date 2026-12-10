@@ -4,14 +4,16 @@ nimvba turns Nim procedures into Windows DLL exports and generates the VBA modul
 calls them.
 
 ## Modules
-- `src/nimvba.nim`: re-exports the VBA interop modules.
+- `src/nimvba.nim`: the public module. It re-exports `vbaExport`, `vbaMap` and `Cell` with
+  its kinds, constructors and `toNumber`. The other modules are imported by the macros, which
+  name their symbols in the generated code, and are not re-exported. `examples/mylib/` is an
+  author's module that uses it.
 - `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values
   and `toNumber`.
 - `src/nimvba/marshal.nim`: borrowed reads, fresh results, and write-back into a
   caller's Variant. Internal to the library, not an API for users. Not re-exported.
 - `src/nimvba/types.nim`: `ExportTypes`, the closed list of types an export takes and
   returns; the `{.vbaExport.}` check and its error message both read it.
-- `src/nimvba/variant.nim`: `VbaVariant`, `VbaString`, pack/unpack, `VbaVarKind`.
 - `src/nimvba/exports.nim`: the `{.vbaExport.}` macro. It is a typed macro: the compiler
   resolves each parameter and result type first, so an alias or a `distinct` type is followed
   to its base before the check against `ExportTypes`. A refusal is a compile error at the
@@ -86,16 +88,10 @@ calls them.
   an export or parameter that is a VBA keyword, a cell reference (`XFD1048576` is the last
   cell; `XFE1` and `A1048577` are not), a name the module generates or one VBA reads as
   equal to another. A parameter may still be `left`: that name is refused only as an export.
-- `src/nimvba/init.nim`: `nimvbaSetup`, which emits the older VBA lifecycle exports, which
-  `{.vbaExport.}` stubs do not need; a `nimvbaInit` after a stub started the runtime starts
-  it again. The movable Basic demo, which predates the new export shape and does not work with
-  it until the example is replaced, calls `nimvbaDeinit` after every run and keeps using the
-  DLL; that is safe because the runtime stays up.
 
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
-worksheet error code. Strings retain their bytes, and errors retain their codes.
-`Cell` is independent of `VbaVariant`. `toNumber` is the value a cell contributes
+worksheet error code. Strings retain their bytes, and errors retain their codes. `toNumber` is the value a cell contributes
 to worksheet arithmetic: a finite number unchanged, Empty as 0, a Boolean as 1
 or 0, and text only when it is a plain decimal number: an optional sign, digits
 with an optional decimal point, an optional exponent, and spaces around it. Any
@@ -163,14 +159,6 @@ A stub with several write-back parameters prepares each before the first commit,
 so a refusal of any leaves every caller variable as it was (D42). When the same VBA
 variable is passed for two write-back parameters, the last one written wins.
 
-On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
-It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
-returned cell to independently owned storage. Text conversion uses explicit UTF-16 and
-UTF-8 lengths. For rank-two Variant SAFEARRAYs, the adapter checks the element type, size
-and extents, then traverses locked source and destination data in the same storage order.
-The result starts at (1, 1) regardless of the source bounds. An unsupported tag or failed
-conversion clears partial output and returns `VT_ERROR` with SCODE `0x800A07DF`.
-
 ## Build and test
 
 `config.nims` adds the library's source directory and selects ORC. `nim.cfg` contains the
@@ -231,15 +219,13 @@ test is reported as skipped and the exit status does not change.
 The tests it discovers cover type mapping (`ttypes`), the export list
 (`texports`), compile-time refusals of unsupported export types (`trefuse`), the stub ABI of an
 export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and manifest (`tcodegen`), worksheet cell values (`tcell`),
-repeated initialisation and deinitialisation (`tinit`), the movable Basic demo's
-VBA (`tbasic_movable`), the dependency checker (`tdeps`), Nim file formatting
-(`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
-`nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the Windows
-worksheet adapter (`tworksheet` in `tests/windows/`), borrowed Variant reads
-(`tmarshal_read`) and result writes (`tmarshal_write`). Outside that discovery,
-`tests/native/` checks the worksheet DLL's ABI from C.
+what `import nimvba` shows (`tpublic`), the dependency checker (`tdeps`), Nim file
+formatting (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
+`nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the export forms (`tforms`),
+the example built as a DLL (`tmylib`), borrowed Variant reads (`tmarshal_read`) and result
+writes (`tmarshal_write`).
 
-`nim docs` builds the VBA interop API reference from the source comments, including
-`nimvba/cell`, which callers import on their own. `nimvba/marshal` is internal to
-the library, not an API for users. See the
+`nim docs` builds the API reference from the source comments into `htmldocs/`: the public
+module `nimvba`, the pages of what it re-exports (`cell`, `exports`) and `marshal`, which is
+internal to the library, not an API for users. See the
 [README](../README.md#development) for checkout setup and commands.
