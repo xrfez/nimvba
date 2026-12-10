@@ -244,14 +244,14 @@ const
     Row(id: "z-close", kind: rkRisky, budget: 120, vba: @["bigBook.Close False",
       "Set bigSheet = Nothing", "Set bigBook = Nothing", "v = Empty", "res = Empty",
       "got = \"closed\""], expect: values(@[t"closed"])),
-    Row(id: "z-swap", kind: rkRisky, budget: 30, vba: @["Accept_Unload",
+    Row(id: "z-swap-first", kind: rkRisky, budget: 30, vba: @["Accept_Unload",
       "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
       "v = Empty", "On Error Resume Next", "v = Accept.version()",
-      "firstCall = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
-      "On Error GoTo Failed", "got = Accept.version()"],
-      expect: Expect(kind: ekVersion, cells: @[@[t"next"]])),
-    Row(id: "z-swap-first", kind: rkRisky, budget: 30, vba: @["got = firstCall"],
-      expect: Expect(kind: ekFirstCall))]
+      "got = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
+      "On Error GoTo Failed"],
+      expect: Expect(kind: ekFirstCall)),
+    Row(id: "z-swap", kind: rkRisky, budget: 30, vba: @["got = Accept.version()"],
+      expect: Expect(kind: ekVersion, cells: @[@[t"next"]]))]
     ## Every row of the acceptance run, in the order it runs.
 
 # ---------------------------------------------------------------------------
@@ -474,9 +474,12 @@ func cellText(c: Cell): string =
 
 func firstCallVerdict(got: seq[seq[Cell]]): Verdict =
   # got: `Err.Number`, `Err.Source`, `Err.Description` and the value of the swap's first
-  # call, or Empty when z-swap did not reach it. Nothing here is judged.
+  # call. A caught error means the swap itself failed before the call. Nothing here is
+  # judged: z-swap, the next row, fails when the old DLL is still the one bound.
   var outcome = errorText(got)
-  if outcome.len == 0:
+  if outcome.len > 0:
+    outcome = "not made: " & outcome
+  else:
     if got.len != 1 or got[0].len != 4:
       outcome = "not made"
     elif same(got[0][0], numberCell(0)):

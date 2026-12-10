@@ -16,8 +16,7 @@ const declarations = [
   "Private bigBook As Workbook",
   "Private bigSheet As Worksheet",
   "Private bigData As Variant",
-  "Private mark As Double",
-  "Private firstCall As Variant"]
+  "Private mark As Double"]
 
 func pad(line: string; n: int): string =
   if line.len == 0: "" else: " ".repeat(n) & line

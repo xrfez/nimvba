@@ -11,8 +11,7 @@ Private bigBook As Workbook
 Private bigSheet As Worksheet
 Private bigData As Variant
 Private mark As Double
-Private firstCall As Variant
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-greet-empty|c-twice|c-r|c-c|c-rc|d-list|d-cell|d-double|d-long|d-long-kept|d-same|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap|z-swap-first"
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-greet-empty|c-twice|c-r|c-c|c-rc|d-list|d-cell|d-double|d-long|d-long-kept|d-same|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap"
 Private Const RowCount As Long = 48
 Private Const FirstRisky As Long = 39
 
@@ -217,12 +216,11 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             v = Empty
             On Error Resume Next
             v = Accept.version()
-            firstCall = Array(Err.Number, Err.Source, Err.Description, v)
+            got = Array(Err.Number, Err.Source, Err.Description, v)
             Err.Clear
             On Error GoTo Failed
-            got = Accept.version()
         Case 48
-            got = firstCall
+            got = Accept.version()
     End Select
     Exit Sub
 Failed:

@@ -324,7 +324,8 @@ block big_digest:
   doAssert digestOf("b-add", big)[3] == "no digest row named b-add"
 
 block order_and_budgets:
-  # Check 2: unique plain ids; the risky rows last, each with a budget; z-swap the very last.
+  # Check 2: unique plain ids; the risky rows last, each with a budget; z-swap the very last,
+  # after the row that swaps the DLL and makes the first call.
   var seen: seq[string]
   var risky = false
   for row in kitRows:
@@ -341,8 +342,8 @@ block order_and_budgets:
     for line in row.vba:
       doAssert line.allCharsInSet({' '..'~'}), row.id & ": not printable ASCII: " & line
   doAssert risky, "no risky row"
-  doAssert kitRows[^2].id == "z-swap" and kitRows[^1].id == "z-swap-first",
-    "z-swap and its first call are not last"
+  doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
+    "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
   doAssert kitRows.len == 48 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
 
@@ -365,27 +366,27 @@ block specials_are_judged:
     "got = work.Range(\"W1:Y2\").Value2"], row.vba.join("; ")
 
 const trapped = ["On Error Resume Next", "v = Accept.version()",
-  "firstCall = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
+  "got = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
   "On Error GoTo Failed"]
   ## The only lines of a row that may trap an error: the swap's first call.
 
 block swap_is_called_twice:
-  # The first call after the swap runs trapped, and its outcome is the fact row
-  # z-swap-first: it never fails the run, whether it raised, returned the old value or was
-  # never made. The error is cleared, then the second call is `got`, which fails the row
-  # when it is the old value. With the first call left out of z-swap (rows.nim) the line
-  # check fails; with z-swap-first's `fact` status made `FAIL`, the planted checks fail.
+  # The row z-swap-first swaps the DLL and makes the first call trapped; its outcome is a
+  # fact: it never fails the run, whether it raised, returned the old value or was never
+  # made. The error is cleared there. The row z-swap makes the second call, which fails it
+  # when it is the old value. With the first call left out of z-swap-first (rows.nim) the
+  # line check fails; with its `fact` status made `FAIL`, the planted checks fail.
   let row = kitRows[^2]
   doAssert row.vba == @["Accept_Unload",
     "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
-    "v = Empty"] & @trapped & @["got = Accept.version()"], row.vba.join("; ")
-  doAssert kitRows[^1].vba == @["got = firstCall"]
+    "v = Empty"] & @trapped, row.vba.join("; ")
+  doAssert kitRows[^1].vba == @["got = Accept.version()"], kitRows[^1].vba.join("; ")
   let old = verdict("z-swap", @[@[t"first"]], folder, 0, 0)
   doAssert old.status == "FAIL" and old.detail.startsWith("the old DLL is still bound")
   for (got, says) in {raised: "first call: ERROR 453 VBAProject: Can't find DLL entry point",
       @[@[n(0), t"", t"", t"first"]]: "first call: \"first\"",
       @[@[e()]]: "first call: not made",
-      @[@[t(excel1004)]]: "first call: " & excel1004}:
+      @[@[t(excel1004)]]: "first call: not made: " & excel1004}:
     let v = verdict("z-swap-first", got, folder, 0, 2)
     doAssert v.status == "fact" and v.detail == says & "; row 0.00 s", v.status & " " & v.detail
 
@@ -398,7 +399,7 @@ const
   builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
     "FileCopy", "To", "Err"]
-  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark", "firstCall"]
+  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark"]
   forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
 
 func stripStrings(line: string): string =
@@ -532,6 +533,27 @@ func untrapped(lines: seq[string]): seq[string] =
   if at >= 0 and at + trapped.len <= lines.len and lines[at ..< at + trapped.len] == trapped:
     result = lines[0 ..< at] & @[lines[at + 1], lines[at + 2]] & lines[at + trapped.len .. ^1]
 
+func swapOrderProblem(text: string): string =
+  ## Why the first call's outcome could be lost to a hang or crash in the second call, or
+  ## "". The two calls must sit in two arms, the first's earlier, and the runner must write
+  ## each row's verdict to the table after running it and save before running a risky one.
+  var arm, first, second = 0
+  var loop: seq[string]
+  for line in text.split("\r\n"):
+    let s = line.strip
+    if s.startsWith("Case "): arm = parseInt(s["Case ".len .. ^1])
+    elif s == "v = Accept.version()": first = arm
+    elif s == "got = Accept.version()": second = arm
+    elif s in ["ThisWorkbook.Save", "RunRow i, got",
+        "table.Cells(i + 1, 2).Resize(1, 2).Value2 = pair"]:
+      loop.add s
+  if first == 0 or second == 0: "a call is missing"
+  elif first >= second: "the second call is not in a later arm than the first"
+  elif loop != @["ThisWorkbook.Save", "RunRow i, got",
+      "table.Cells(i + 1, 2).Resize(1, 2).Value2 = pair", "ThisWorkbook.Save"]:
+    "the runner does not save, run, then write each row"
+  else: ""
+
 func structureProblems(text: string): seq[string] =
   var sel, ifs, fors = 0
   for name in keywordNames(text):
@@ -581,6 +603,23 @@ func goldenDiff(text, want: string): string =
     let b = if i < lines.len: lines[i] else: "<end>"
     if a != b: return "line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
   "differs in line ends"
+
+block first_outcome_is_on_the_sheet_before_the_second_call:
+  # With both calls back in one row, or the rows in the other order (rows.nim), the first
+  # assertion fails.
+  let text = renderRunner(kitRows)
+  doAssert swapOrderProblem(text) == "", swapOrderProblem(text)
+  var joined = kitRows
+  joined[^2].vba.add "got = Accept.version()"
+  joined[^1].vba = @["got = Empty"]
+  doAssert swapOrderProblem(renderRunner(joined)) ==
+    "the second call is not in a later arm than the first"
+  var reversed = kitRows
+  swap(reversed[^2], reversed[^1])
+  doAssert swapOrderProblem(renderRunner(reversed)) ==
+    "the second call is not in a later arm than the first"
+  doAssert swapOrderProblem(text.replace("            ThisWorkbook.Save\r\n", "")) ==
+    "the runner does not save, run, then write each row"
 
 block runner:
   # Checks 3, 4 and 5. A planted defect must be rejected, so removing the guard fails here.
