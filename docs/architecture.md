@@ -291,8 +291,8 @@ export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and
 what `import nimvba` shows (`tpublic`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`) and, under Wine, the export forms (`tforms`),
-the example built as a DLL (`tmylib`), borrowed Variant reads (`tmarshal_read`) and result
-writes (`tmarshal_write`).
+the example built as a DLL (`tmylib`), borrowed Variant reads (`tmarshal_read`), result
+writes (`tmarshal_write`) and each Windows call of both failing in turn (`tmarshal_fail`).
 
 `nim docs` builds the API reference from the source comments into `htmldocs/`: the public
 module `nimvba`, the pages of what it re-exports (`cell`, `exports`) and `marshal`, which is

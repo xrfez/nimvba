@@ -697,6 +697,8 @@ The tests cover:
 - `tabi`, `tforms`, `tmylib` (`tests/windows/`): the stubs of built DLLs, called under Wine
   on Linux; `tmylib` builds the example.
 - `tmarshal_read`, `tmarshal_write` (`tests/windows/`): reading and writing worksheet values.
+- `tmarshal_fail` (`tests/windows/`): each Windows call of the reading and writing failing in
+  turn, built with the fault seam `-d:nimvbaFaults`.
 - `tcheck` (`tests/windows/`): `nimvbacheck` against a test DLL and hand-written
   manifest and modules (`fixtures/check/`), run under Wine on Linux.
 - `treadme` (`tests/windows/`): builds this README's [Quick Start](#quick-start) from its own
