@@ -54,7 +54,9 @@ proc buildProbes() =
   if getEnv("XDG_CACHE_HOME").len == 0:
     putEnv("XDG_CACHE_HOME", thisDir() / ".nimcache")
   buildProbe("NimProbe.dll", "amd64", "x86_64-windows-gnu")
-  buildProbe("NimProbeNext.dll", "amd64", "x86_64-windows-gnu", "-d:probeNext")
+  # 4096-byte alignment puts probePing at a different RVA than NimProbe.dll.
+  buildProbe("NimProbeNext.dll", "amd64", "x86_64-windows-gnu",
+    "-d:probeNext --passC:-falign-functions=4096")
 
 task probeDll, "Cross-compile the two Excel probe DLLs into examples/probe/":
   buildProbes()

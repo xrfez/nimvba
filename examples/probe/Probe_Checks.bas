@@ -19,6 +19,7 @@ Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModule
 Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal hLibModule As LongPtr) As Long
 Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
 Private Declare PtrSafe Function probePing Lib "NimProbe.dll" (ByRef result As Variant) As Long
+Private Declare PtrSafe Function probePingFresh Lib "NimProbe.dll" Alias "probePing" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeText Lib "NimProbe.dll" (ByVal text As LongPtr, ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeTextOut Lib "NimProbe.dll" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeVariant Lib "NimProbe.dll" (ByRef value As Variant, ByRef result As Variant) As Long
@@ -117,7 +118,7 @@ Private Function RowNames() As String
     names = names & "F zero-row-resize|F zero-row-assign|"
     names = names & "H udf-range|H udf-raise|H udf-array|H udf-int64|H udf-nan|"
     names = names & "I byref-result|I local-assign|"
-    names = names & "J about-to-unload|J after-unload|J backup|J swap|J call-after-swap|"
+    names = names & "J about-to-unload|J backup|J unload|J swap|J reload|J call-fresh|J call-cached|"
     names = names & "runner"
     RowNames = names
 End Function
@@ -725,100 +726,140 @@ Private Function FolderOf(ByVal path As String) As String
 End Function
 
 Private Sub GroupJ()
-    On Error GoTo Boom
-    Dim saved As Boolean
+    On Error GoTo BeforeBoom
+    Dim base As LongPtr
     Note "J about-to-unload", "about to unload", _
-        "table so far is written; saving, then FreeLibrary until GetModuleHandleW is 0"
-    saved = SaveWorkbook()
-    If Not saved Then
+        "table so far is written; saving, then unload, then swap, then reload"
+    If Not SaveWorkbook() Then
         NotRun "J ", "ThisWorkbook.Save failed, so the unload was not tried"
         Exit Sub
     End If
-    UnloadAndCall
-    SwapAndCall
+    If Not KeepBackup() Then Exit Sub
+    If Not UnloadProbe(base) Then Exit Sub
+    If Not SwapProbe() Then Exit Sub
+    ReloadAndCall base
     Exit Sub
-Boom:
+BeforeBoom:
     NotRun "J ", "group J raised before the unload: " & ErrorText()
 End Sub
 
-Private Sub UnloadAndCall()
+' Copy the loaded file aside. On failure nothing after this runs.
+Private Function KeepBackup() As Boolean
+    Dim backup As String
     On Error GoTo Boom
-    Dim handle As LongPtr
-    Dim freed As Long
-    Dim slot As Variant
-    Dim status As Long
-    Dim dllName As String
-    dllName = ProbeDll
-    freed = FreeProbe()
-    handle = GetModuleHandleW(StrPtr(dllName))
-    status = probePing(slot)
-    Note "J after-unload", "ok", "freed=" & CStr(freed) & "; handleAfter=" & CStr(handle) & _
-        "; status=" & CStr(status) & "; result=" & CStr(slot)
-SaveAfter:
-    On Error Resume Next
-    ThisWorkbook.Save
-    Exit Sub
+    backup = FolderOf(dllPath) & BackupDll
+    FileCopy dllPath, backup
+    Note "J backup", "ok", "copied " & dllPath & " to " & backup & " while the DLL was still loaded"
+    KeepBackup = True
+    Exit Function
 Boom:
-    Note "J after-unload", ErrorText(), "call after FreeLibrary raised"
-    Resume SaveAfter
-End Sub
+    Note "J backup", ErrorText(), "no copy of NimProbe.dll could be kept while it was loaded"
+    NotRun "J ", "no backup of NimProbe.dll, so it was not unloaded or overwritten"
+    KeepBackup = False
+End Function
 
-Private Function FreeProbe() As Long
+' Record the base, then FreeLibrary until the module is gone. No call.
+Private Function UnloadProbe(ByRef base As LongPtr) As Boolean
+    Dim after As LongPtr
+    Dim freed As Long
     Dim handle As LongPtr
     Dim i As Long
     Dim dllName As String
-    Dim freed As Long
+    On Error GoTo Boom
     dllName = ProbeDll
+    base = GetModuleHandleW(StrPtr(dllName))
     For i = 1 To 32
         handle = GetModuleHandleW(StrPtr(dllName))
         If handle = 0 Then Exit For
         If FreeLibrary(handle) = 0 Then Exit For
         freed = freed + 1
     Next i
-    FreeProbe = freed
+    after = GetModuleHandleW(StrPtr(dllName))
+    Note "J unload", "ok", "base=" & CStr(base) & "; freed=" & CStr(freed) & _
+        "; handleAfter=" & CStr(after)
+    UnloadProbe = True
+    Exit Function
+Boom:
+    Note "J unload", ErrorText(), "FreeLibrary raised; the file was not overwritten"
+    NotRun "J ", "unload failed, so the DLL file was not overwritten"
+    UnloadProbe = False
 End Function
 
-' Copy NimProbeNext.dll over the loaded DLL's file, then ask which text answers.
-Private Sub SwapAndCall()
+Private Function SwapProbe() As Boolean
     Dim source As String
-    Dim backup As String
-    Dim kept As String
+    Dim held As String
+    On Error GoTo Boom
+    source = FolderOf(dllPath) & NextDll
+    FileCopy source, dllPath
+    Note "J swap", "ok", "copied " & NextDll & " over " & dllPath
+    SwapProbe = True
+    Exit Function
+Boom:
+    held = ""
+    If Err.Number = 70 Then held = " (70 means the file is still held)"
+    Note "J swap", ErrorText(), "copy over " & dllPath & " refused or failed" & held
+    NotRun "J ", "the swap failed, so nothing was reloaded or called"
+    SwapProbe = False
+End Function
+
+' Load by absolute path, save the two about-to-call rows, then call.
+Private Sub ReloadAndCall(ByVal base As LongPtr)
+    Dim handle As LongPtr
+    Dim after As LongPtr
+    Dim changed As String
+    Dim dllName As String
     Dim slot As Variant
     Dim status As Long
-    Dim handle As LongPtr
-    Dim freed As Long
-    On Error GoTo BackupBoom
-    source = FolderOf(dllPath) & NextDll
-    backup = FolderOf(dllPath) & BackupDll
-    freed = FreeProbe()
-    If FileExists(backup) Then
-        kept = "a backup was already there and is kept: " & backup
-    Else
-        FileCopy dllPath, backup
-        kept = "copied to " & backup
-    End If
-    Note "J backup", "ok", kept
-    On Error GoTo SwapBoom
-    FileCopy source, dllPath
-    Note "J swap", "ok", "copied " & NextDll & " over " & dllPath & "; freed before=" & CStr(freed)
-CallAgain:
-    On Error GoTo CallBoom
-    SaveWorkbook
+    Dim detail As String
+    On Error GoTo ReloadBoom
+    dllName = ProbeDll
     handle = LoadLibraryW(StrPtr(dllPath))
+    after = GetModuleHandleW(StrPtr(dllName))
+    If after <> base Then changed = "yes" Else changed = "no"
+    Note "J reload", "ok", "LoadLibraryW=" & CStr(handle) & "; baseBefore=" & CStr(base) & _
+        "; baseAfter=" & CStr(after) & "; changed=" & changed
+    If handle = 0 Then
+        NotRun "J call-", "LoadLibraryW returned 0, so neither ping was called"
+        Exit Sub
+    End If
+    Note "J call-fresh", "about to call", _
+        "about to call; if this is still here, the call ended Excel"
+    Note "J call-cached", "about to call", _
+        "about to call; if this is still here, the call ended Excel"
+    If Not SaveWorkbook() Then
+        NotRun "J call-", "save before the calls failed, so neither ping was called"
+        Exit Sub
+    End If
+    On Error GoTo FreshBoom
+    status = probePingFresh(slot)
+    detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
+        " (pong-next is the swapped file, pong the old one)"
+    Note "J call-fresh", "ok", detail
+    SaveWorkbook
+    On Error GoTo CachedBoom
     status = probePing(slot)
-    Note "J call-after-swap", "ok", "result=" & CStr(slot) & _
-        " (pong-next is the swapped file, pong the old one); status=" & CStr(status) & _
-        "; LoadLibraryW=" & CStr(handle)
+    detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
+        " (pong-next is the swapped file, pong the old one)"
+    Note "J call-cached", "ok", detail
     SaveWorkbook
     Exit Sub
-BackupBoom:
-    Note "J backup", ErrorText(), "no copy of NimProbe.dll could be kept"
-    NotRun "J ", "no backup of NimProbe.dll, so it was not overwritten"
+ReloadBoom:
+    Note "J reload", ErrorText(), "LoadLibraryW by absolute path raised"
+    NotRun "J call-", "reload raised, so neither ping was called"
     Exit Sub
-SwapBoom:
-    Note "J swap", ErrorText(), "copy over " & dllPath & " refused or failed (70 is a file " & _
-        "still held); freed before=" & CStr(freed)
-    Resume CallAgain
-CallBoom:
-    Note "J call-after-swap", ErrorText(), "call after the swap raised"
+FreshBoom:
+    Note "J call-fresh", ErrorText(), "probePingFresh raised"
+    SaveWorkbook
+    Resume CallCached
+CallCached:
+    On Error GoTo CachedBoom
+    status = probePing(slot)
+    detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _
+        " (pong-next is the swapped file, pong the old one)"
+    Note "J call-cached", "ok", detail
+    SaveWorkbook
+    Exit Sub
+CachedBoom:
+    Note "J call-cached", ErrorText(), "probePing raised"
+    SaveWorkbook
 End Sub

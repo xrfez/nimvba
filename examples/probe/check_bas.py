@@ -264,6 +264,42 @@ def fact_problems(text):
     return problems
 
 
+def j_problems(text):
+    """Group J unloads, swaps, then calls. A call in between proves nothing."""
+    problems = []
+    # guard: fresh-declare. The first call after the swap must be a Declare never used before.
+    if 'Function probePingFresh Lib "NimProbe.dll" Alias "probePing"' not in text:
+        problems.append("probePingFresh is not a second Declare of probePing")
+    unload = text.find('Note "J unload"')
+    swap = text.find('Note "J swap"')
+    # guard: unload-before-swap. The file is copied only after FreeLibrary has run.
+    if unload < 0 or swap < 0 or unload > swap:
+        problems.append("J unload is not written before J swap")
+    else:
+        between = text[unload:swap]
+        # guard: no-call-between. A call here cannot tell a stale pointer from a new load.
+        if re.search(r"\bprobePing(Fresh)?\b", between):
+            problems.append("a ping call sits between unload and swap")
+    phrase = "about to call; if this is still here, the call ended Excel"
+    for row in ("J call-fresh", "J call-cached"):
+        noted = re.search(rf'Note "{row}"(.*?)(?:\n\s*Note |\Z)', text, re.S)
+        # guard: about-to-call. The saved row is the fact if that call ends Excel.
+        if noted is None or phrase not in noted.group(0):
+            problems.append(f"{row} is not saved as an about-to-call row")
+    return problems
+
+
+J_OK = (
+    'Function probePingFresh Lib "NimProbe.dll" Alias "probePing"\n'
+    'Note "J unload", "ok", ""\n'
+    'Note "J swap", "ok", ""\n'
+    'Note "J call-fresh", "about to call", '
+    '"about to call; if this is still here, the call ended Excel"\n'
+    'Note "J call-cached", "about to call", '
+    '"about to call; if this is still here, the call ended Excel"\n'
+)
+
+
 FACTS = (
     'If Len(ThisWorkbook.Path) = 0 Then\n'
     'report.Range("L2:N8").Calculate\n'
@@ -318,6 +354,15 @@ PLANTED = [
      "calculation mode is not recorded"),
     (fact_problems, FACTS.replace('CellText(report.Range("H51"))', "dest.Address"),
      "does not record what H51 holds"),
+    (j_problems, J_OK.replace("probePingFresh", "probePingOld"),
+     "probePingFresh is not a second Declare of probePing"),
+    (j_problems, J_OK.replace('Note "J unload"', 'Note "J done"'),
+     "J unload is not written before J swap"),
+    (j_problems, J_OK.replace('Note "J swap"', "probePing slot\n" 'Note "J swap"'),
+     "a ping call sits between unload and swap"),
+    (j_problems, J_OK.replace(
+        "about to call; if this is still here, the call ended Excel", "calling", 1),
+     "J call-fresh is not saved as an about-to-call row"),
 ]
 
 
@@ -421,14 +466,16 @@ def vba_declares(text):
         if " PtrSafe " not in f" {stripped} ":
             fail(f"line {line_no} Declare is not PtrSafe")
         match = re.match(
-            r"Private Declare PtrSafe Function (\w+) Lib \"([^\"]+)\"(?: Alias \"\w+\")?"
+            r"Private Declare PtrSafe Function (\w+) Lib \"([^\"]+)\"(?: Alias \"(\w+)\")?"
             r" \((.*)\) As (\w+)",
             stripped,
         )
         if not match:
             fail(f"line {line_no} Declare is not a one-line PtrSafe Function")
             continue
-        name, lib, params, ret = match.groups()
+        name, lib, alias, params, ret = match.groups()
+        # Alias is the export. probePingFresh is a second Declare of probePing.
+        name = alias or name
         parsed = []
         for part in split_top(params):
             pm = re.match(r"(ByRef|ByVal)\s+(\w+)\s+As\s+(\w+)", part, re.I)
@@ -456,7 +503,7 @@ def main():
     if "Public Sub RunProbes(" not in text:
         fail("Public Sub RunProbes is missing")
     for check in (name_problems, handler_problems, strptr_problems, row_problems,
-                  active_problems, fact_problems):
+                  active_problems, fact_problems, j_problems):
         for problem in check(text):
             fail(problem)
     if not NIM.is_file() or not DLL.is_file():

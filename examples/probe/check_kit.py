@@ -5,6 +5,7 @@ Run after ``nim probeKit``. Each check is first run on a planted defect.
 """
 
 import io
+import struct
 import sys
 import tempfile
 import zipfile
@@ -35,7 +36,87 @@ def problems(archive):
             # guard: ascii. The VBA editor reads the module in the local code page.
             if any(byte > 127 for byte in data):
                 found.append(f"{name} is not ASCII")
+        first = Path(folder) / "NimProbe.dll"
+        second = Path(folder) / "NimProbeNext.dll"
+        if first.is_file() and second.is_file():
+            problem = address_problem(first.read_bytes(), second.read_bytes())
+            if problem:
+                found.append(problem)
     return found
+
+
+def ping_rva(data):
+    """The RVA of the probePing export, or None when this is not a PE to compare."""
+    if not data.startswith(b"MZ"):
+        return None
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if struct.unpack_from("<H", data, pe + 24)[0] != 0x20B:
+        raise ValueError("not PE32+")
+    nsect = struct.unpack_from("<H", data, pe + 6)[0]
+    opt = struct.unpack_from("<H", data, pe + 20)[0]
+    sect = pe + 24 + opt
+    sections = []
+    for i in range(nsect):
+        off = sect + i * 40
+        vsize, va, rawsize, raw = struct.unpack_from("<IIII", data, off + 8)
+        sections.append((va, max(vsize, rawsize), raw))
+
+    def rva_off(rva):
+        for va, size, raw in sections:
+            if va <= rva < va + size:
+                return raw + (rva - va)
+        raise ValueError(hex(rva))
+
+    export_rva = struct.unpack_from("<I", data, pe + 24 + 112)[0]
+    eo = rva_off(export_rva)
+    nnames = struct.unpack_from("<I", data, eo + 24)[0]
+    funcs_rva = struct.unpack_from("<I", data, eo + 28)[0]
+    names_rva = struct.unpack_from("<I", data, eo + 32)[0]
+    ords_rva = struct.unpack_from("<I", data, eo + 36)[0]
+    fo, no, oo = rva_off(funcs_rva), rva_off(names_rva), rva_off(ords_rva)
+    for i in range(nnames):
+        nr = struct.unpack_from("<I", data, no + i * 4)[0]
+        name = data[rva_off(nr):].split(b"\0", 1)[0]
+        if name == b"probePing":
+            ordinal = struct.unpack_from("<H", data, oo + i * 2)[0]
+            return struct.unpack_from("<I", data, fo + ordinal * 4)[0]
+    raise ValueError("probePing is not exported")
+
+
+def address_problem(first, second):
+    """None when the two probePing RVAs differ, or this pair is not two PEs."""
+    if not first.startswith(b"MZ") or not second.startswith(b"MZ"):
+        return None
+    try:
+        one, two = ping_rva(first), ping_rva(second)
+    except (struct.error, ValueError, IndexError) as exc:
+        return f"probePing address unreadable ({exc})"
+    # guard: ping-address. The same RVA cannot tell a new load from a stale pointer.
+    if one == two:
+        return f"probePing address {one:#x} is the same in both DLLs"
+    return None
+
+
+def pe_with_ping(rva):
+    """A PE32+ just complete enough for ping_rva to read this probePing RVA."""
+    blob = bytearray(0x600)
+    blob[0:2] = b"MZ"
+    struct.pack_into("<I", blob, 0x3C, 0x80)
+    struct.pack_into("<I", blob, 0x80, 0x4550)
+    struct.pack_into("<H", blob, 0x86, 1)
+    struct.pack_into("<H", blob, 0x94, 0xF0)
+    struct.pack_into("<H", blob, 0x98, 0x20B)
+    struct.pack_into("<I", blob, 0x108, 0x1000)
+    struct.pack_into("<IIII", blob, 0x188 + 8, 0x200, 0x1000, 0x200, 0x400)
+    struct.pack_into("<III", blob, 0x400 + 20, 1, 1, 0)
+    struct.pack_into("<I", blob, 0x400 + 28, 0x1100)
+    struct.pack_into("<I", blob, 0x400 + 32, 0x1104)
+    struct.pack_into("<I", blob, 0x400 + 36, 0x1108)
+    struct.pack_into("<I", blob, 0x500, rva)
+    struct.pack_into("<I", blob, 0x504, 0x1110)
+    struct.pack_into("<H", blob, 0x508, 0)
+    blob[0x510:0x510 + 10] = b"probePing\0"
+    return bytes(blob)
 
 
 def planted(**changes):
@@ -57,10 +138,17 @@ def main():
         (planted(Probe_Checks_dot_bas=b"a\n"), "CRLF"),
         (planted(README_dot_txt=b"a\r\nb\n"), "CRLF"),
         (planted(README_dot_txt=b"\xc3\xb6\r\n"), "ASCII"),
+        (planted(NimProbe_dot_dll=pe_with_ping(0xA300),
+                 NimProbeNext_dot_dll=pe_with_ping(0xA300)), "probePing address"),
     ):
         got = problems(archive)
         if not any(want in problem for problem in got):
             failed.append(f"self-test: did not report '{want}', got {got}")
+    here = Path(__file__).resolve().parent
+    built = address_problem((here / "NimProbe.dll").read_bytes(),
+                            (here / "NimProbeNext.dll").read_bytes())
+    if built:
+        failed.append(built)
     if ZIP.is_file():
         failed += problems(ZIP)
     else:

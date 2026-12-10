@@ -6,7 +6,8 @@
 ## nil. The Nim runtime starts on the first call.
 ##
 ## With ``-d:probeNext`` ``probePing`` answers ``pong-next``, so a DLL swapped
-## on disk can be told from the first one.
+## on disk can be told from the first one. That build also aligns functions so
+## ``probePing`` is not at the same address as in NimProbe.dll.
 
 when not (defined(windows) and defined(amd64)):
   {.error: "examples/probe/probe.nim is a Windows x64 probe DLL".}
