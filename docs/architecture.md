@@ -137,7 +137,14 @@ paths: "a fixed-size array cannot be replaced; declare it without bounds or As
 Variant". A locked array is an error and is not freed. `replace` runs after
 the `withBorrow` block of the same argument has ended: the stub reads a copy
 inside the block, runs the proc, then replaces. Inside the block the array is
-still locked, and `replace` refuses it with a message saying so. `replace` is
+still locked, and `replace` refuses it with a message saying so.
+`mapCells` and `mapNumbers` are the per-cell path of `{.vbaMap.}`: they borrow the
+input, call the proc once per cell in storage order and write a fresh scalar or
+1-based array of Variants of the same shape; `mapNumbers` turns a cell into a number
+by `toNumber`, passes an error through, and writes `#VALUE!` for a cell that is not a
+number and `#NUM!` for a result that is not finite. A raise in the proc propagates
+with the cell's place put in front of its message; a cell that cannot be read raises
+`MarshalError`, a result cell that cannot be written `ValueError`. `replace` is
 `prepare` (build the replacement and check the caller's Variant can take it,
 changing nothing) followed by `commit` (free the old value, move the new one in).
 A stub with several write-back parameters prepares each before the first commit,

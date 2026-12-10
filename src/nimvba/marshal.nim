@@ -906,6 +906,103 @@ proc write*[T](dest: ptr VARIANT; value: T) =
     cleanupResult(dest, original)
     raise
 
+const
+  ExcelValueError* = 0x800A07DF'i32 ## `CVErr(xlErrValue)`, `#VALUE!`
+  ExcelNumError* = 0x800A07F4'i32   ## `CVErr(xlErrNum)`, `#NUM!`
+
+proc mapAt(view: var Borrow; row, col: int): Cell {.inline.} =
+  # The common cells of a Variant array without naming the cell; the rest through cellAt.
+  if view.rank >= 1 and view.variantElems:
+    let p = cast[ptr VARIANT](cast[uint](view.data) +
+      uint(col * view.rows + row) * uint(view.elemSize))
+    case p[].vt
+    of VT_R8: return numberCell(p[].dblVal)
+    of VT_EMPTY: return emptyCell()
+    else: discard
+  cellAt(view, row, col)
+
+proc numberStep(fn: proc (x: float64): float64 {.nimcall.}; c: Cell): Cell {.inline.} =
+  # Worksheet arithmetic (D4): an error passes through, a cell that is not a number is
+  # #VALUE! and a result that is not finite is #NUM!, in that cell.
+  if c.kind == ckError:
+    return c
+  var x = 0.0
+  try:
+    x = toNumber(c)
+  except ValueError:
+    return errorCell(ExcelValueError)
+  let y = fn(x)
+  if y != y or y == Inf or y == NegInf: errorCell(ExcelNumError) else: numberCell(y)
+
+template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
+  ## Calls `step` (an expression of the cell `c`) once per cell of `src` and writes a
+  ## fresh value of the same shape into the empty `dest`.
+  if dest == nil:
+    raise newException(MarshalError, "missing result")
+  if dest[].vt != VT_EMPTY:
+    raise newException(MarshalError, "the result is not empty")
+  var original: array[sizeof(VARIANT), byte]
+  copyMem(addr original[0], dest, sizeof(VARIANT))
+  withBorrow(src, view):
+    try:
+      if view.rank == 0:
+        let c = mapAt(view, 0, 0)
+        let made =
+          try: step
+          except Exception as e:
+            e.msg = "the value: " & e.msg
+            raise
+        try:
+          putCell(dest, made, 0, 0, false)
+        except MarshalError as e:
+          raise newException(ValueError, e.msg)
+      else:
+        let rows = if view.rank == 1: 1 else: view.rows
+        let cols = view.cols
+        let sa = freshArray(VT_VARIANT, view.rank, rows, cols)
+        attachArray(dest, VT_VARIANT, sa)
+        if rows > 0 and cols > 0:
+          let slots = cast[ptr UncheckedArray[VARIANT]](lockData(sa))
+          try:
+            for col in 0 ..< cols:
+              for row in 0 ..< rows:
+                let c = mapAt(view, row, col)
+                let made =
+                  try: step
+                  except Exception as e:
+                    e.msg = place(row, col) & ": " & e.msg
+                    raise
+                try:
+                  putCell(addr slots[col * rows + row], made, row, col, true)
+                except MarshalError as e:
+                  raise newException(ValueError, e.msg)
+          finally:
+            discard SafeArrayUnaccessData(sa)
+    except Exception:
+      cleanupResult(dest, original)
+      raise
+
+proc mapCells*(src, dest: ptr VARIANT; fn: proc (c: Cell): Cell {.nimcall.}) =
+  ## Calls `fn` once per cell of the Variant VBA passed (borrowed as by `withBorrow`: a
+  ## scalar, a one- or two-dimensional array of Variants or of a typed element) and writes
+  ## the cells it returns into the empty result Variant `dest`, in the same shape: a
+  ## scalar, or a fresh 1-based array of Variants with the same rows and columns, read
+  ## and written in storage order with no copy of the input. A cell `src` cannot hold as
+  ## a `Cell` raises `MarshalError` naming it (an argument error). What `fn` raises,
+  ## Defects included, propagates with `row R, column C: ` (or `the value: `) put in
+  ## front of its message; a returned cell that cannot be written (text that is not
+  ## valid UTF-8) raises `ValueError` naming the cell. Either way `dest` is left as it
+  ## arrived and the input is unlocked.
+  mapInto(src, dest, c, fn(c))
+
+proc mapNumbers*(src, dest: ptr VARIANT; fn: proc (x: float64): float64 {.nimcall.}) =
+  ## `mapCells` with worksheet arithmetic (D4): each cell becomes a number by `toNumber`
+  ## (Empty 0, a Boolean 1 or 0, plain decimal text) and `fn`'s result is a number cell.
+  ## An error cell passes through unchanged; a cell that is not a number is `#VALUE!`
+  ## (`ExcelValueError`) and a result that is not finite `#NUM!` (`ExcelNumError`), in
+  ## that cell: neither fails the call.
+  mapInto(src, dest, c, numberStep(fn, c))
+
 const typedArrayMsg = "a typed array cannot hold this value; declare the variable As Variant"
 
 proc builtElement(built: VARIANT): VARTYPE =

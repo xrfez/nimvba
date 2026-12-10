@@ -12,6 +12,8 @@
 ## parameters were refused; committing each replacement right after preparing it changes
 ## the first variable before the second is refused (`the first of two: the Variant
 ## changed`). Before defaults, `scaleBy` (`factor = 2.0`) was refused.
+## Turning the text "1,000" into an error for the whole `{.vbaMap.}` call instead of
+## `#VALUE!` in its cell fails `worksheet_arithmetic` (`doubled(addr g, addr r) == 0`).
 import std/[assertions, json, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/cell
@@ -390,3 +392,109 @@ block defaults:
     got.add p["default"].getStr
   doAssert got == @["\"say \"\"hi\"\"\"", "True", "-3", "0.1", "1E+300", "255",
     "9007199254740992", "1.5", "False"], $got
+
+const
+  valueError = 0x800A07DF'i32 # #VALUE!
+  numError = 0x800A07F4'i32   # #NUM!
+  naError = 0x800A07FA'i32    # #N/A
+
+block per_cell:
+  let twice = load[One](f, "twice")
+  var s = scalar(numberCell(2))
+  doAssert twice(addr s, addr r) == 0
+  doAssert r.vt == VT_R8 and r.dblVal == 4
+  clear(r)
+  var t = scalar(stringCell("x"))
+  doAssert twice(addr t, addr r) == 0
+  doAssert textOf(r) == "x"
+  clear(r)
+  clear(t)
+  let cells = @[@[numberCell(1), stringCell("a"), emptyCell()],
+    @[errorCell(naError), booleanCell(true), numberCell(-2.5)]]
+  var g = grid(cells)
+  keeps(g, "a table mapped"):
+    doAssert twice(addr g, addr r) == 0
+  doAssert r.vt == (VT_ARRAY or VT_VARIANT) and dims(r) == @[2, 3]
+  doAssert sameCells(cellsOf(r), @[@[numberCell(2), stringCell("a"), emptyCell()],
+    @[errorCell(naError), booleanCell(true), numberCell(-5)]])
+  clear(r)
+  clear(g)
+  # One dimension, any lower bound: the same shape back, 1-based.
+  var l = row(@[numberCell(3), stringCell("b")], lo = 0)
+  doAssert twice(addr l, addr r) == 0
+  doAssert dims(r) == @[2]
+  doAssert sameCells(cellsOf(r), @[@[numberCell(6), stringCell("b")]])
+  clear(r)
+  clear(l)
+  # A typed Double() array by reference.
+  var typed = doubles(2, 2, proc (r, c: int): float64 = float64(r + 2 * c))
+  var held = typed.parray
+  var arg = refToArray(held, VT_R8)
+  keeps(arg, "a typed table mapped"):
+    doAssert twice(addr arg, addr r) == 0
+  doAssert sameCells(cellsOf(r), @[@[numberCell(0), numberCell(4)],
+    @[numberCell(2), numberCell(6)]])
+  clear(r)
+  clear(typed)
+  var none = row(@[])
+  doAssert twice(addr none, addr r) == 0
+  doAssert dims(r) == @[0]
+  clear(r)
+  clear(none)
+
+block worksheet_arithmetic:
+  # D4, D44: a cell is used as a number the way `=A1*2` would; what is not a number is
+  # #VALUE! in that cell, an error passes through, a result that is not finite is #NUM!.
+  let doubled = load[One](f, "doubled")
+  var g = grid(@[@[numberCell(1.5), stringCell(" 12 "), stringCell("1,000")],
+    @[emptyCell(), booleanCell(true), errorCell(naError)]])
+  keeps(g, "worksheet arithmetic"):
+    doAssert doubled(addr g, addr r) == 0
+  doAssert sameCells(cellsOf(r), @[@[numberCell(3), numberCell(24), errorCell(valueError)],
+    @[numberCell(0), numberCell(2), errorCell(naError)]])
+  clear(r)
+  clear(g)
+  let inverse = load[One](f, "inverse")
+  var z = row(@[numberCell(0), numberCell(4)])
+  doAssert inverse(addr z, addr r) == 0
+  doAssert sameCells(cellsOf(r), @[@[errorCell(numError), numberCell(0.25)]])
+  clear(r)
+  clear(z)
+  var text = scalar(stringCell("abc"))
+  doAssert doubled(addr text, addr r) == 0
+  doAssert r.vt == VT_ERROR and r.scode == valueError
+  clear(r)
+  clear(text)
+
+block per_cell_failures:
+  # D41: a raise inside the proc fails the whole call and names the cell.
+  let boomAt = load[One](f, "boomAt")
+  var g = grid(@[@[stringCell("a")], @[stringCell("boom")]])
+  keeps(g, "a raise in a per-cell proc"):
+    expectFail(boomAt(addr g, addr r), r, 2, "boomAt: row 2, column 1: boom")
+  clear(g)
+  var s = scalar(stringCell("boom"))
+  expectFail(boomAt(addr s, addr r), r, 2, "boomAt: the value: boom")
+  clear(s)
+  let defectAt = load[One](f, "defectAt")
+  var l = row(@[numberCell(0), numberCell(5)])
+  doAssert defectAt(addr l, addr r) == 3
+  doAssert textOf(r).startsWith("defectAt: row 1, column 2: index 5 not in 0 .. 0"), textOf(r)
+  clear(r)
+  clear(l)
+  let badCell = load[One](f, "badCell")
+  var one = row(@[emptyCell()])
+  expectFail(badCell(addr one, addr r), r, 2,
+    "badCell: row 1, column 1 holds text that is not valid UTF-8")
+  clear(one)
+  # A value that cannot be a cell is an argument error.
+  let twice = load[One](f, "twice")
+  var null = row(@[numberCell(1), emptyCell()])
+  var data: pointer
+  doAssert SafeArrayAccessData(null.parray, addr data) == 0
+  cast[ptr UncheckedArray[VARIANT]](data)[1].vt = VT_NULL
+  doAssert SafeArrayUnaccessData(null.parray) == 0
+  keeps(null, "a Null cell mapped"):
+    expectFail(twice(addr null, addr r), r, 1, "twice: c: row 1, column 2 holds Null, " &
+      "expected a number, text, a Boolean, an error or Empty")
+  clear(null)

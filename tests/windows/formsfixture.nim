@@ -119,3 +119,21 @@ proc scaleBy(values: seq[seq[float64]]; factor = 2.0): seq[seq[float64]] {.vbaEx
 proc defaults(a = "say \"hi\""; b = true; c: int16 = -3; d: float32 = 0.1; e = 1e300;
     f: uint8 = 255; g = 9007199254740992'i64; h = 1.5; i = false): string {.vbaExport.} =
   a & " " & $b & " " & $c & " " & $d & " " & $e & " " & $f & " " & $g & " " & $h & " " & $i
+
+proc twice(c: Cell): Cell {.vbaMap.} =
+  ## Called once per cell of whatever VBA passes; same shape back (D4).
+  if c.kind == ckNumber: numberCell(c.number * 2) else: c
+
+proc doubled(x: float64): float64 {.vbaMap.} = x * 2
+proc inverse(x: float): float {.vbaMap.} = 1 / x
+
+proc boomAt(c: Cell): Cell {.vbaMap.} =
+  if c.kind == ckString and c.text == "boom":
+    raise newException(ValueError, "boom")
+  c
+
+proc defectAt(x: float64): float64 {.vbaMap.} =
+  let small = @[1.0]
+  small[int(x)]
+
+func badCell(c: Cell): Cell {.vbaMap.} = stringCell("a\xffb")

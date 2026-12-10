@@ -97,19 +97,19 @@ proc refuse(procDef: NimNode; what, typ, reason: string) =
   error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & typ & reason &
     "; supported: " & supportedTypes() & supportedForms, procDef)
 
-proc refuseUncaughtDefects(procDef: NimNode) =
+proc refuseUncaughtDefects(procDef: NimNode; pragma = "{.vbaExport.}") =
   ## In a DLL the stub turns a Defect into status 3. These three switches are global and
   ## make a Defect end the process before it reaches the stub. `--panics:on` defines
   ## `nimPanics`, so one test covers both.
   if appType == "lib" and (defined(nimPanics) or compileOption("exceptions", "quirky")):
-    error("{.vbaExport.} " & $procDef.name & ": --panics:on, -d:nimPanics or " &
+    error(pragma & " " & $procDef.name & ": --panics:on, -d:nimPanics or " &
       "--exceptions:quirky makes a Defect end the process (Excel) instead of reaching the " &
       "stub, which reports it as status 3; build the DLL without it", procDef)
 
 const guardedChecks = ["overflowChecks", "boundChecks", "rangeChecks", "objChecks",
   "fieldChecks", "assertions"] # the checks `-d:danger` removes
 
-proc checksGuard(procDef: NimNode): NimNode =
+proc checksGuard(procDef: NimNode; pragma = "{.vbaExport.}"): NimNode =
   ## In a DLL, a `when` emitted beside the stub: the first of `guardedChecks` that is off at
   ## the exported proc is a compile error at its line. The compiler evaluates
   ## `compileOption` there, so it sees the switches, the config files and every `{.push.}`
@@ -119,7 +119,7 @@ proc checksGuard(procDef: NimNode): NimNode =
     return newEmptyNode()
   result = nnkWhenStmt.newTree()
   for check in guardedChecks:
-    let message = "{.vbaExport.} " & $procDef.name & ": " & check & " is off at this proc, " &
+    let message = pragma & " " & $procDef.name & ": " & check & " is off at this proc, " &
       "so a bug it would catch gives a wrong result or ends Excel instead of status 3; an " &
       "exported proc of a DLL needs overflowChecks, boundChecks, rangeChecks, objChecks, " &
       "fieldChecks and assertions on (-d:release keeps them; -d:danger, --checks:off or a " &
@@ -335,6 +335,16 @@ proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
     result.resultShape = sig.resultShape
   result.symbol = symbolFor(result)
 
+proc register(procDef: NimNode; info: ExportInfo; pragma: string) =
+  ## Adds the export to the list after refusing a name VBA could not tell apart, and
+  ## rewrites the generated files.
+  let same = findVbaExport(info.name)
+  if same >= 0:
+    error(pragma & " " & info.name & ": another export is already named " &
+      vbaExports()[same].name & " (VBA names ignore case)", procDef)
+  addVbaExport(info)
+  writeVbaFiles(procDef)
+
 proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
   ## starts the runtime (status 3 with `--noMain` when the call comes from the thread that
@@ -469,10 +479,104 @@ macro vbaExport*(procDef: typed): untyped =
   ## integer), gives a wrong result or ends the process.
   let sig = parseSignature(procDef)
   let info = exportInfo(procDef, sig)
-  let same = findVbaExport(info.name)
-  if same >= 0:
-    error("{.vbaExport.} " & info.name & ": another export is already named " &
-      vbaExports()[same].name & " (VBA names ignore case)", procDef)
-  addVbaExport(info)
-  writeVbaFiles(procDef)
+  register(procDef, info, "{.vbaExport.}")
   result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))
+
+proc mapSignature(procDef: NimNode): ExportInfo =
+  ## The list entry of a `{.vbaMap.}` proc; any signature but the two accepted ones is a
+  ## compile error at the proc's line that shows them.
+  const accepted = "a per-cell proc takes and returns one Cell or one float64: " &
+    "proc f(c: Cell): Cell or proc f(x: float64): float64"
+  if procDef.kind notin {nnkProcDef, nnkFuncDef}:
+    error("{.vbaMap.} applies to a proc or a func", procDef)
+  let name = $procDef.name
+  refuseUncaughtDefects(procDef, "{.vbaMap.}")
+  if realGeneric(procDef):
+    error("{.vbaMap.} " & name & ": a generic proc cannot be exported", procDef)
+  let formals = procDef.params
+  var params: seq[NimNode]
+  for i in 1 ..< formals.len:
+    for j in 0 ..< formals[i].len - 2:
+      params.add formals[i][j]
+      if formals[i][^1].kind != nnkEmpty:
+        error("{.vbaMap.} " & name & ": parameter '" & $formals[i][j] & "' has a default " &
+          "value; " & accepted, procDef)
+  if params.len != 1:
+    error("{.vbaMap.} " & name & ": takes " & $params.len & " parameters; " & accepted,
+      procDef)
+  let t = params[0].getTypeInst
+  if t.kind == nnkVarTy:
+    error("{.vbaMap.} " & name & ": parameter '" & $params[0] & "' is var, but a per-cell " &
+      "proc returns its new cell; " & accepted, procDef)
+  let ret = formals[0]
+  let arg = crossing(t)
+  let res = if ret.kind == nnkEmpty: none(Crossing) else: crossing(ret)
+  if arg.isNone or res.isNone or arg.get.retype or res.get.retype or
+      arg.get.kind != res.get.kind or arg.get.kind notin {etCell, etFloat64} or
+      arg.get.shape notin {vsScalar, vsCell}:
+    let shown = "(" & $params[0] & ": " & t.repr & ")" &
+      (if ret.kind == nnkEmpty: "" else: ": " & ret.repr)
+    error("{.vbaMap.} " & name & shown & " cannot be a per-cell proc; " & accepted, procDef)
+  result = ExportInfo(name: name, doc: docComment(procDef), form: efMap, hasResult: true,
+    resultNimType: ret.repr, resultKind: arg.get.kind, resultShape: vsCell)
+  result.params.add ExportParam(name: $params[0], nimType: t.repr, kind: arg.get.kind,
+    shape: vsCell)
+  result.symbol = symbolFor(result)
+
+proc mapStub(procDef: NimNode; info: ExportInfo): NimNode =
+  ## `proc <symbol>(cells, result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`: the
+  ## stub shape of `stub`, calling the proc once per cell through marshal.nim's
+  ## `mapCells` or `mapNumbers`.
+  when defined(windows):
+    let output = genSym(nskParam, "result")
+    let raw = genSym(nskParam, info.params[0].name)
+    let name = newLit(info.name)
+    let paramName = newLit(info.params[0].name)
+    let fn = procDef.name
+    let map = newCall(if info.resultKind == etCell: bindSym"mapCells" else: bindSym"mapNumbers",
+      raw, output, fn)
+    let body = quote do:
+      let started = startNim()
+      if `output` == nil:
+        return StatusBadArgument
+      if not started:
+        return fail(`output`, StatusDefect, `name`, "called while the library is starting")
+      try:
+        try:
+          `map`
+        except MarshalError as e:
+          return fail(`output`, StatusBadArgument, `name`, `paramName` & ": " & e.msg)
+        result = StatusOk
+      except CatchableError as e:
+        result = fail(`output`, StatusRaised, `name`, e.msg)
+      except Exception as e:
+        result = fail(`output`, StatusDefect, `name`, e.msg)
+    result = newProc(genSym(nskProc, info.name), body = body)
+    result.params = nnkFormalParams.newTree(bindSym"int32",
+      newIdentDefs(raw, nnkPtrTy.newTree(bindSym"VARIANT")),
+      newIdentDefs(output, nnkPtrTy.newTree(bindSym"VARIANT")))
+    result.addPragma newColonExpr(ident"exportc", newLit(info.symbol))
+    result.addPragma ident"dynlib"
+    result.addPragma ident"stdcall"
+    result.addPragma newColonExpr(ident"raises", nnkBracket.newTree())
+  else:
+    result = newEmptyNode()
+
+macro vbaMap*(procDef: typed): untyped =
+  ## Exports a per-cell proc to VBA: `proc f(c: Cell): Cell` or `proc f(x: float64):
+  ## float64`. VBA passes one value, a one-dimensional or a two-dimensional array (a Range's
+  ## `Value2`, a Variant or a typed array) and gets the same shape back, a fresh 1-based
+  ## array of Variants for an array: the proc is called once per cell, with no copy of the
+  ## input, so it is the form for very big ranges. The `Cell` form gets each cell as it is.
+  ## The `float64` form follows worksheet arithmetic (`Cell`'s `toNumber`): Empty is 0, a
+  ## Boolean 1 or 0, text a number only when it is a plain decimal number; an error cell
+  ## passes through, a cell that is not a number gives `#VALUE!` and a result that is not
+  ## finite `#NUM!` in that cell, not a failed call. A raise inside the proc fails the whole
+  ## call (status 2, or 3 for a Defect) with `<proc>: row R, column C: <message>`; a cell
+  ## that cannot be read (an object, Null) is status 1. The stub has the shape and the
+  ## rules of `vbaExport`'s, and the export is in the same list and generated files. Any
+  ## other signature, `var` included, is a compile error at the proc's line that shows the
+  ## two accepted ones.
+  let info = mapSignature(procDef)
+  register(procDef, info, "{.vbaMap.}")
+  result = newStmtList(procDef, checksGuard(procDef, "{.vbaMap.}"), mapStub(procDef, info))

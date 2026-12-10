@@ -113,9 +113,11 @@ with a nonraising `Cell -> Cell` callback. A scalar yields a scalar. A rectangul
 array yields a one-based array with the same rows and columns. The input stays borrowed,
 and the caller owns the result and releases it with `VariantClear`. An unsupported value,
 including an object anywhere in the input, yields one scalar Excel `#VALUE!` error.
-`Cell` is not yet a `{.vbaExport.}` parameter type. `examples/worksheet/` used a
-hand-written `exportc` proc for that, but that example does not build with this
-version. It is replaced before 1.0.
+An export takes and returns `Cell` directly (see [Lists, tables and
+cells](#lists-tables-and-cells)), and `{.vbaMap.}` calls a `Cell` proc once per cell (see
+[Per-cell functions](#per-cell-functions-vbamap)). `examples/worksheet/` used a hand-written
+`exportc` proc for that, but that example does not build with this version. It is replaced
+before 1.0.
 
 ---
 
@@ -162,6 +164,22 @@ Any other type is a compile error at the proc's line that names the parameter (o
 `ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
 `Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` on a scalar
 or text parameter is refused with what `var` supports.
+
+### Per-cell functions: `{.vbaMap.}`
+
+```nim
+proc twice*(c: Cell): Cell {.vbaMap.} =
+  if c.kind == ckNumber: numberCell(c.number * 2) else: c
+```
+
+A `{.vbaMap.}` proc is `(c: Cell): Cell` or `(x: float64): float64`; any other signature,
+`var` included, is a compile error showing these two. VBA passes one value, a row or a table
+(a Range's `Value2` too) and gets the same shape back: the proc is called once per cell and
+the input is not copied, so it is the form for very big ranges. The `float64` form follows
+worksheet arithmetic, as `=A1*2` does: Empty is 0, a Boolean 1 or 0, text a number only
+when it is a plain decimal number; an error cell passes through unchanged, a cell that is
+not a number becomes `#VALUE!` and a result that is not finite `#NUM!`, in that cell only.
+A raise inside the proc fails the whole call with `<proc>: row R, column C: <message>`.
 
 ### Default values
 

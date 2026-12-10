@@ -17,7 +17,8 @@
 ## result procs of `forms.nim` were refused. Before write-back, `var` on any parameter was
 ## "not supported yet"; accepting it on a scalar compiles `varInt.nim`. Before defaults, every
 ## default was "not supported yet"; dropping the literal check compiles `defaultConst.nim`,
-## dropping the order check compiles `defaultOrder.nim`. Before lists, tables and cells were read,
+## dropping the order check compiles `defaultOrder.nim`. Accepting any one-parameter proc for
+## `{.vbaMap.}` compiles `mapInt.nim`. Before lists, tables and cells were read,
 ## `forms.nim` was refused; reading the element of a `seq` without following a `distinct`
 ## refuses its `seq[Id]`, and recognising `Cell` by `ntyObject` refuses its alias `Value`.
 ## `typedesc` and `static[int]` were refused as a generic proc, without the supported list.
@@ -60,6 +61,14 @@ proc badDefault(name, param, decl, shown, why: string; line = 3; top = ""): Case
     source: top & "proc bad(" & param & ": " & decl & ") {.vbaExport.} = discard\n",
     needle: "{.vbaExport.} bad: parameter '" & param & "' has the default " & shown & ": " &
       why)
+
+proc mapCase(name, signature, why: string; sep = ": "; top = ""): Case =
+  ## A `{.vbaMap.}` fixture with a signature other than the two accepted ones.
+  Case(name: name, line: 4 + top.count('\n'),
+    source: "import nimvba/cell\n" & top & "proc bad" & signature &
+      " {.vbaMap.} = discard\n",
+    needle: "{.vbaMap.} bad" & sep & why & "; a per-cell proc takes and returns one Cell " &
+      "or one float64: proc f(c: Cell): Cell or proc f(x: float64): float64")
 
 proc varScalar(name, param, typ: string; line = 3; source = ""): Case =
   ## A fixture with `var` on a scalar or text parameter.
@@ -174,6 +183,29 @@ proc main() =
       source: "proc addInts(a: int32) {.vbaExport.} = discard\n" &
         "proc AddInts(a: int64) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case)"),
+    mapCase("mapTwo", "(a, b: float64): float64", "takes 2 parameters"),
+    mapCase("mapNone", "(): Cell", "takes 0 parameters"),
+    mapCase("mapVar", "(c: var Cell): Cell", "parameter 'c' is var, but a per-cell proc " &
+      "returns its new cell"),
+    mapCase("mapInt", "(x: int32): int32", "(x: int32): int32 cannot be a per-cell proc", ""),
+    mapCase("mapMixed", "(c: Cell): float64", "(c: Cell): float64 cannot be a per-cell proc",
+      ""),
+    mapCase("mapNoResult", "(x: float64)", "(x: float64) cannot be a per-cell proc", ""),
+    mapCase("mapList", "(x: seq[float64]): seq[float64]",
+      "(x: seq[float64]): seq[float64] cannot be a per-cell proc", ""),
+    mapCase("mapDistinct", "(x: Amount): Amount", "(x: Amount): Amount cannot be a per-cell " &
+      "proc", "", "type Amount = distinct float64\n"),
+    mapCase("mapDefault", "(x = 1.0): float64", "parameter 'x' has a default value"),
+    Case(name: "mapChecks", line: 3, flags: "--app:lib --overflowChecks:off",
+      source: "proc ok(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.} ok: overflowChecks is off at this proc"),
+    Case(name: "mapPanics", line: 3, flags: "--app:lib --panics:on",
+      source: "proc ok(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.} ok: --panics:on, -d:nimPanics or --exceptions:quirky"),
+    Case(name: "mapDuplicate", line: 4,
+      source: "proc twice(x: float64): float64 {.vbaExport.} = x\n" &
+        "proc Twice(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.} Twice: another export is already named twice"),
     # The VBA name rules need no DLL name: a check without -o applies them too.
     Case(name: "keywordName", line: 3, flags: "--app:lib",
       source: "proc `end`(a: int32) {.vbaExport.} = discard\n",
@@ -251,6 +283,9 @@ proc main() =
   forms.add "proc one(): Cell {.vbaExport.} = discard\n"
   forms.add "proc defaults(a = 2.0; b = \"x\"; c = true; d: int16 = -3; e: float32 = 1.5; " &
     "f: uint8 = 7; g = 5'i64; h: Num = 4) {.vbaExport.} = discard\n"
+  forms.add "proc m1(c: Cell): Cell {.vbaMap.} = c\nfunc m2(x: float): float {.vbaMap.} = x\n" &
+    "proc m3(v: Value): Value {.vbaMap.} = v\nproc m4(x: float64): float64 {.vbaMap.} =\n" &
+    "  ## Doubles.\n  x * 2\n"
   forms.add "proc back(a: var seq[int16]; b: var seq[seq[Cell]]; c: var Cell; d: var Value; " &
     "e: var seq[Id]; f: var seq[Row]) {.vbaExport.} = discard\n"
   expectAccepted(nim, cache, dir, "forms", forms)
