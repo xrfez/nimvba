@@ -172,6 +172,7 @@ Private Sub Bind()
         If Not (nvl_path Like "[A-Za-z]:\*" Or nvl_path Like "\\*") Then Err.Raise 20001, "MyLib", LocationText(nvl_path)
     End If
     nvl_file = nvl_path
+    If Len(nvl_path) >= 260 Then Err.Raise 20001, "MyLib", TooLongText(nvl_path)
     If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, "MyLib", MissingText(nvl_path)
     ' the file a bare Lib name is already bound to, if anything
     nvl_bare = "MyLib.dll"
@@ -200,6 +201,10 @@ End Function
 Private Function MissingText(ByVal path As String) As String
     MissingText = "MyLib.dll was not found beside this workbook (" & path & _
         "). Copy it into that folder."
+End Function
+Private Function TooLongText(ByVal path As String) As String
+    TooLongText = path & " is too long (" & Len(path) & _
+        " characters). Move the workbook and MyLib.dll to a shorter folder."
 End Function
 Private Function LoadText(ByVal path As String, ByVal code As Long) As String
     If code = 193 Then
@@ -247,6 +252,7 @@ Private Function OneDriveDll(ByVal address As String) As String
                     nvl_candidate = nvl_candidate & "\" & nvl_folders(nvl_i)
                 Next nvl_i
                 nvl_candidate = nvl_candidate & "\MyLib.dll"
+                If Len(nvl_candidate) >= 260 Then Err.Raise 20001, "MyLib", TooLongText(nvl_candidate)
                 If GetFileAttributesW(StrPtr(nvl_candidate)) <> -1 Then
                     If nvl_tail > nvl_longest Then
                         nvl_found = nvl_candidate

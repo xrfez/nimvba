@@ -480,7 +480,7 @@ It raises these VBA errors, with source `MyLib`:
 
 | Number | When |
 |---|---|
-| 20001 | the DLL is missing or cannot be located, Excel is 32-bit, the file is not a 64-bit library, or a copy from another folder is already loaded |
+| 20001 | the DLL is missing or cannot be located, its path is 260 characters or longer, Excel is 32-bit, the file is not a 64-bit library, or a copy from another folder is already loaded |
 | 20002 | the module does not match the DLL; the message names the functions |
 | 20003 | the proc failed, or an argument was wrong |
 

@@ -494,6 +494,22 @@ block bind_messages_are_the_failure_table:
       "Err.Raise 20002, \"MyLib\", StaleText(", "#If Win64 Then", "#Else"]:
     doAssert needle in text, needle
 
+block a_path_of_260_characters_is_an_error:
+  ## Saw fail first: no length check before GetFileAttributesW, this fails with
+  ## `beside-workbook length check is missing`.
+  let text = renderBas("MyLib", goldenExports())
+  let beside = text.find("If Len(nvl_path) >= 260 Then Err.Raise 20001,")
+  let besideAttr = text.find("GetFileAttributesW(StrPtr(nvl_path))")
+  let candidate = text.find("If Len(nvl_candidate) >= 260 Then Err.Raise 20001,")
+  let candidateAttr = text.find("GetFileAttributesW(StrPtr(nvl_candidate))")
+  doAssert beside >= 0 and beside < besideAttr, "beside-workbook length check is missing"
+  doAssert candidate >= 0 and candidate < candidateAttr,
+    "OneDrive length check is missing"
+  doAssert "is too long (\" & Len(path)" in text
+  doAssert "Move the workbook and MyLib.dll to a shorter folder." in text
+  doAssert "the generated module uses" in
+    exportNameProblem(anExport("TooLongText", @[]), "MyLib")
+
 block web_address_is_looked_up_in_the_onedrive_folders:
   let text = renderBas("MyLib", goldenExports())
   for needle in [

@@ -55,7 +55,9 @@ calls them.
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise
   20001, so 32-bit Excel compiles. `Bind` records the module handle of the bare DLL
   name, loads the workbook's DLL, and raises 20001 when that handle was already a
-  different module. Handles are compared; paths are not.
+  different module. Handles are compared; paths are not. A path of 260 characters or
+  more, beside the workbook or under a OneDrive folder, raises 20001 with its length
+  and is not skipped for a shorter candidate.
   Each `On Error Resume Next` clears `Err` before the probed statement and reads only that
   result. The caller's `Err` number, description, source, help file and help context are
   saved first and written back after the last `On Error`, with no `Exit` after the write.

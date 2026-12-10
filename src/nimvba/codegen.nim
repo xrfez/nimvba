@@ -245,7 +245,7 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
   ## `Bind`: finds the DLL beside the workbook, loads it, refuses another copy already
   ## bound to the bare DLL name and checks that every export resolves. The copy check
   ## compares module handles: the handle of the bare name before `LoadLibraryW`, and the
-  ## handle that call returned.
+  ## handle that call returned. A path of 260 characters or more is an error, not a load.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   result = @[
@@ -261,6 +261,7 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
       "Err.Raise 20001, " & m & ", LocationText(nvl_path)",
     "    End If",
     "    nvl_file = nvl_path",
+    "    If Len(nvl_path) >= 260 Then Err.Raise 20001, " & m & ", TooLongText(nvl_path)",
     "    If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, " & m &
     ", MissingText(nvl_path)",
     "    ' the file a bare Lib name is already bound to, if anything",
@@ -280,6 +281,7 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
 
 func messageLines(module: string): seq[string] =
   ## The texts of `Bind`'s errors. `OtherCopyText` names the folder of the loaded copy.
+  ## `TooLongText` names a path of 260 characters or more, with its length.
   let dll = module & ".dll"
   @[
     "Private Function LocationText(ByVal path As String) As String",
@@ -289,6 +291,10 @@ func messageLines(module: string): seq[string] =
     "Private Function MissingText(ByVal path As String) As String",
     "    MissingText = \"" & dll & " was not found beside this workbook (\" & path & _",
     "        \"). Copy it into that folder.\"",
+    "End Function",
+    "Private Function TooLongText(ByVal path As String) As String",
+    "    TooLongText = path & \" is too long (\" & Len(path) & _",
+    "        \" characters). Move the workbook and " & dll & " to a shorter folder.\"",
     "End Function",
     "Private Function LoadText(ByVal path As String, ByVal code As Long) As String",
     "    If code = 193 Then",
@@ -318,6 +324,7 @@ func messageLines(module: string): seq[string] =
 func oneDriveLines(module: string): seq[string] =
   ## D34: for a workbook whose location is a web address, the DLL is looked for under each
   ## local OneDrive folder Windows names, at the longest tail of the address that exists.
+  ## A candidate of 260 characters or more is an error; it is not skipped for a shorter one.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   @[
@@ -347,6 +354,8 @@ func oneDriveLines(module: string): seq[string] =
     "                    nvl_candidate = nvl_candidate & \"\\\" & nvl_folders(nvl_i)",
     "                Next nvl_i",
     "                nvl_candidate = nvl_candidate & \"\\" & dll & "\"",
+    "                If Len(nvl_candidate) >= 260 Then Err.Raise 20001, " & m &
+    ", TooLongText(nvl_candidate)",
     "                If GetFileAttributesW(StrPtr(nvl_candidate)) <> -1 Then",
     "                    If nvl_tail > nvl_longest Then",
     "                        nvl_found = nvl_candidate",

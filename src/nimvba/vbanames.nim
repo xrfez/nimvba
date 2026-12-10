@@ -44,7 +44,7 @@ const
     "getmodulehandlew", "getprocaddress", "instr", "instrrev", "isarray", "islist", "join",
     "lcase", "left", "loadlibraryw", "loadtext", "locationtext", "missingtext", "msgbox",
     "onedrivedll", "othercopytext", "range", "right", "sametable", "split",
-    "staletext", "strcomp", "thisworkbook", "typename", "urldecode", "vartype",
+    "staletext", "strcomp", "thisworkbook", "toolongtext", "typename", "urldecode", "vartype",
     "vbbinarycompare", "vbcrlf", "vbinformation", "vbnullchar", "vbstring", "vbtextcompare"]
 
 func isIdentifier(s: string): bool =
