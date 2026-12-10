@@ -289,12 +289,38 @@ def j_problems(text):
     return problems
 
 
+def pong_block(row, call):
+    """The seven lines of one pong-next check as ReloadAndCall writes them, lower-cased."""
+    tag = row.lower()
+    lines = [
+        "slot = Empty",
+        call,
+        "If ReturnedPongNext(status, slot) Then",
+        'detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _',
+        '" (pong-next is the swapped file, pong the old one)"',
+        f'Note "{tag}", "ok", detail',
+        "Else",
+        f'Note "{tag}", "stale or wrong", PingDetail(status, slot)',
+        "End If",
+    ]
+    return [line.lower() for line in lines]
+
+
+# The three checks in the order ReloadAndCall runs them: fresh, cached on the main path, cached
+# at CallCached. Each is compared line for line, so an extra branch or a swapped Note fails.
+PONG_CHECKS = [
+    ("J call-fresh", pong_block("J call-fresh", "status = probePingFresh(slot)")),
+    ("J call-cached", pong_block("J call-cached", "status = probePing(slot)")),
+    ("J call-cached", pong_block("J call-cached", "status = probePing(slot)")),
+]
+
+
 def reset_problems(text):
     """Group J clears the result before each call and writes ok only for a pong-next result.
 
     A stale jump returns with the slot the last call left, so a call that is not preceded by
-    `slot = Empty` can read as a success. Each ok needs its own `If ReturnedPongNext`: an
-    earlier If that an `End If` has already closed does not count.
+    `slot = Empty` can read as a success. Each of the three checks must match its expected
+    block line for line, so an ok outside its own `If ReturnedPongNext` cannot pass.
     """
     problems = []
     body = re.search(r"^Private Sub ReloadAndCall\b.*?^End Sub", text, re.S | re.M)
@@ -307,20 +333,16 @@ def reset_problems(text):
             # guard: reset. The call must come straight after slot = Empty.
             if i == 0 or lower[i - 1] != "slot = empty":
                 problems.append(f"{raw[i]} is not preceded by slot = Empty")
-    for row in ("J call-fresh", "J call-cached"):
-        oks = [i for i, line in enumerate(lower) if line.startswith(f'note "{row.lower()}", "ok"')]
-        if not oks:
-            problems.append(f"{row} never writes ok")
-        for i in oks:
-            prior = [line for line in lower[:i] if line.startswith("if ")]
-            # guard: ok-conditional. ok is written only inside the pong-next test.
-            if not prior or prior[-1] != "if returnedpongnext(status, slot) then":
-                problems.append(f"{row} ok is not conditional on ReturnedPongNext")
-            else:
-                opened = max(j for j, line in enumerate(lower[:i]) if line.startswith("if "))
-                # guard: ok-enclosed. An End If between that If and the Note closed it.
-                if any(line == "end if" for line in lower[opened + 1:i]):
-                    problems.append(f"{row} ok is not conditional on ReturnedPongNext")
+    resets = [i for i, line in enumerate(lower) if line == "slot = empty"]
+    # guard: block-count. Each pong-next check starts at its own slot = Empty line.
+    if len(resets) != len(PONG_CHECKS):
+        problems.append(f"ReloadAndCall has {len(resets)} slot = Empty lines, "
+                        f"not {len(PONG_CHECKS)}")
+    else:
+        for n, (i, (row, want)) in enumerate(zip(resets, PONG_CHECKS), 1):
+            # guard: exact-block. The lines from the reset to its End If match line for line.
+            if lower[i:i + len(want)] != want:
+                problems.append(f"{row} pong-next check {n} is not the expected block")
     helper = re.search(r"^Private Function ReturnedPongNext\b.*?^End Function", text,
                        re.S | re.M)
     if helper is None:
@@ -333,6 +355,12 @@ def reset_problems(text):
                 problems.append(f"ReturnedPongNext does not test {need}")
     return problems
 
+
+# The two lines the module writes before each ok Note, which record the result.
+DETAIL = (
+    '        detail = "result=" & CStr(slot) & "; status=" & CStr(status) & _\n'
+    '            " (pong-next is the swapped file, pong the old one)"\n'
+)
 
 # Group J as the fixed module writes it, cut to the parts the check reads.
 J_SUB = (
@@ -348,7 +376,7 @@ J_SUB = (
     '    slot = Empty\n'
     '    status = probePingFresh(slot)\n'
     '    If ReturnedPongNext(status, slot) Then\n'
-    '        Note "J call-fresh", "ok", "pong-next"\n'
+    + DETAIL + '        Note "J call-fresh", "ok", detail\n'
     '    Else\n'
     '        Note "J call-fresh", "stale or wrong", PingDetail(status, slot)\n'
     '    End If\n'
@@ -357,7 +385,7 @@ J_SUB = (
     '    slot = Empty\n'
     '    status = probePing(slot)\n'
     '    If ReturnedPongNext(status, slot) Then\n'
-    '        Note "J call-cached", "ok", "pong-next"\n'
+    + DETAIL + '        Note "J call-cached", "ok", detail\n'
     '    Else\n'
     '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
     '    End If\n'
@@ -367,7 +395,7 @@ J_SUB = (
     '    slot = Empty\n'
     '    status = probePing(slot)\n'
     '    If ReturnedPongNext(status, slot) Then\n'
-    '        Note "J call-cached", "ok", "pong-next"\n'
+    + DETAIL + '        Note "J call-cached", "ok", detail\n'
     '    Else\n'
     '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
     '    End If\n'
@@ -453,18 +481,32 @@ PLANTED = [
     (reset_problems, J_SUB.replace("    slot = Empty\n    status = probePingFresh(slot)",
                                    "    status = probePingFresh(slot)"),
      "status = probePingFresh(slot) is not preceded by slot = Empty"),
+    # Broke: a stray slot = Empty before the fresh call makes four resets for three checks.
+    (reset_problems, J_SUB.replace(
+        "    On Error GoTo FreshBoom\n", "    slot = Empty\n    On Error GoTo FreshBoom\n"),
+     "ReloadAndCall has 4 slot = Empty lines, not 3"),
     (reset_problems, J_SUB.replace("SaveWorkbook\n    On Error GoTo CachedBoom\n    slot = Empty\n",
                                    "SaveWorkbook\n    On Error GoTo CachedBoom\n"),
      "status = probePing(slot) is not preceded by slot = Empty"),
     (reset_problems, J_SUB.replace(
-        '    If ReturnedPongNext(status, slot) Then\n        Note "J call-fresh", "ok", "pong-next"\n'
+        '    If ReturnedPongNext(status, slot) Then\n'
+        + DETAIL + '        Note "J call-fresh", "ok", detail\n'
         '    Else\n        Note "J call-fresh", "stale or wrong", PingDetail(status, slot)\n    End If',
         '    Note "J call-fresh", "ok", "pong-next"'),
-     "J call-fresh ok is not conditional"),
+     "J call-fresh pong-next check 1 is not the expected block"),
+    # Broke: the fresh check gets an ElseIf with its own ok Note.
+    (reset_problems, J_SUB.replace(
+        '    Else\n'
+        '        Note "J call-fresh", "stale or wrong", PingDetail(status, slot)\n',
+        '    ElseIf status = 0 Then\n'
+        '        Note "J call-fresh", "ok", "pong-next"\n'
+        '    Else\n'
+        '        Note "J call-fresh", "stale or wrong", PingDetail(status, slot)\n'),
+     "J call-fresh pong-next check 1 is not the expected block"),
     # Broke: cached ok is unconditional; the fresh call's If ReturnedPongNext remains and has ended.
     (reset_problems, J_SUB.replace(
         '    If ReturnedPongNext(status, slot) Then\n'
-        '        Note "J call-cached", "ok", "pong-next"\n'
+        + DETAIL + '        Note "J call-cached", "ok", detail\n'
         '    Else\n'
         '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
         '    End If\n'
@@ -473,25 +515,40 @@ PLANTED = [
         '    Note "J call-cached", "ok", "pong-next"\n'
         '    Exit Sub\n'
         'CallCached:'),
-     "J call-cached ok is not conditional"),
-    # Broke: CallCached ok is unconditional; the main-path If ReturnedPongNext remains and has ended.
+     "J call-cached pong-next check 2 is not the expected block"),
+    # Broke: CallCached ok is unconditional; the main-path If ReturnedPongNext has ended.
     (reset_problems, J_SUB.replace(
         '    If ReturnedPongNext(status, slot) Then\n'
-        '        Note "J call-cached", "ok", "pong-next"\n'
+        + DETAIL + '        Note "J call-cached", "ok", detail\n'
         '    Else\n'
         '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
         '    End If\n'
         'CachedBoom:',
         '    Note "J call-cached", "ok", "pong-next"\n'
         'CachedBoom:'),
-     "J call-cached ok is not conditional"),
+     "J call-cached pong-next check 3 is not the expected block"),
+    # Broke: the two Notes of the CallCached check are swapped, so the ok sits under Else.
+    (reset_problems, J_SUB.replace(
+        '    If ReturnedPongNext(status, slot) Then\n'
+        + DETAIL + '        Note "J call-cached", "ok", detail\n'
+        '    Else\n'
+        '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
+        '    End If\n'
+        'CachedBoom:',
+        '    If ReturnedPongNext(status, slot) Then\n'
+        '        Note "J call-cached", "stale or wrong", PingDetail(status, slot)\n'
+        '    Else\n'
+        + DETAIL + '        Note "J call-cached", "ok", detail\n'
+        '    End If\n'
+        'CachedBoom:'),
+     "J call-cached pong-next check 3 is not the expected block"),
     (reset_problems, J_SUB.replace("    If status <> 0 Then Exit Function\n", ""),
      "ReturnedPongNext does not test status <> 0"),
     (reset_problems, J_SUB.replace("Private Function ReturnedPongNext", "Private Function Other"),
      "ReturnedPongNext is missing"),
-    (reset_problems, J_SUB.replace('Note "J call-fresh", "ok", "pong-next"',
+    (reset_problems, J_SUB.replace('Note "J call-fresh", "ok", detail',
                                    'Note "J call-fresh", "stale or wrong", "x"'),
-     "J call-fresh never writes ok"),
+     "J call-fresh pong-next check 1 is not the expected block"),
     (reset_problems, J_SUB.replace('    If TypeName(slot) <> "String" Then Exit Function\n', ""),
      'ReturnedPongNext does not test typename(slot) <> "string"'),
     (reset_problems, J_SUB.replace('    ReturnedPongNext = (CStr(slot) = "pong-next")\n',
