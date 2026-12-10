@@ -699,6 +699,8 @@ The tests cover:
 - `tmarshal_read`, `tmarshal_write` (`tests/windows/`): reading and writing worksheet values.
 - `tcheck` (`tests/windows/`): `nimvbacheck` against a test DLL and hand-written
   manifest and modules (`fixtures/check/`), run under Wine on Linux.
+- `treadme` (`tests/windows/`): builds this README's [Quick Start](#quick-start) from its own
+  code blocks and calls the DLL.
 
 Testing the DLL from Excel requires Windows.
 
@@ -772,7 +774,8 @@ nimvba/
 │   ├── tester.nim            # test runner
 │   └── windows/              # Under Wine: stub ABI (tabi), export forms (tforms), the
 │                             # example (tmylib), marshalling, nimvbacheck (tcheck),
-│                             # the acceptance kit (taccept, tacceptkit)
+│                             # the acceptance kit (taccept, tacceptkit), the Quick Start
+│                             # (treadme)
 ├── examples/
 │   ├── acceptance/           # the Excel acceptance kit (nim acceptanceKit)
 │   ├── acceptance/book/      # writes an .xlsm with VBA modules; reads values back
