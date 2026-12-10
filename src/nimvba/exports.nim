@@ -7,6 +7,7 @@
 ## `bool` or `string`, or the proc has no result. A parameter or the result may also be a
 ## `Cell`, a list `seq[T]` or a table `seq[seq[T]]` of those types or of `Cell`; such a
 ## parameter may be `var`, and the call then replaces the caller's Variant with its new value.
+## `{.vbaFormula.}` refuses a `var` parameter and a proc with no result.
 ## A literal default on a number, `bool` or `string` parameter is recorded as a VBA literal
 ## (the parameter is `Optional` in VBA); any other default is a compile error. An alias or a `distinct`
 ## type of one of these resolves to its base. Anything else is a compile error at the proc's
@@ -515,11 +516,10 @@ macro vbaExport*(procDef: typed): untyped =
 
 macro vbaFormula*(procDef: typed): untyped =
   ## Exports a proc to VBA as a function a worksheet formula may call, and VBA code too.
-  ## It differs from `vbaExport` only in that its function does not refuse a call from a
-  ## cell: the proc, its stub, the signatures accepted, the refusals and the DLL rules are
-  ## those of `vbaExport`. A proc named as one of Excel's own worksheet functions (case
-  ## ignored; `nimvba/excelnames`) is a compile error. A formula cannot change its arguments and must return a value, so
-  ## a `var` parameter or a proc with no result is a compile error.
+  ## It differs from `vbaExport` by not refusing a call from a cell, by refusing a `var`
+  ## parameter, by refusing a proc with no result, and by refusing the name of an Excel
+  ## worksheet function (case ignored; `nimvba/excelnames`). The proc, its stub and the DLL
+  ## rules are those of `vbaExport`.
   exportProc(procDef, "{.vbaFormula.}", cell = true)
 
 proc mapSignature(procDef: NimNode): ExportInfo =
