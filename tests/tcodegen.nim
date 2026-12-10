@@ -787,6 +787,11 @@ block refusals_at_the_proc_line:
         "'end' is a VBA keyword", 3),
       ("cell", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "parameter 'b2' is a cell reference", 3),
+      # A check without -o has no DLL name, and still applies the rules that need none.
+      ("keywordNoOut", ok & "proc `end`(a: int32) {.vbaExport.} = discard\n", "--app:lib",
+        "'end' is a VBA keyword", 3),
+      ("cellNoOut", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib",
+        "parameter 'b2' is a cell reference", 3),
       ("helper", "proc Kit_Put() {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'Kit_Put' is the name of a procedure the module generates", 2),
       ("module", ok & ok.replace("fine", "other"), "--app:lib -o:my-lib.dll",

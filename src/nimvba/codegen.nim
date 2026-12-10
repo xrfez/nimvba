@@ -663,13 +663,15 @@ proc writeVbaFiles*(procDef: NimNode) {.compileTime.} =
   ## Called by `{.vbaExport.}` once the proc is in the list. In a library build it refuses,
   ## at the proc's line, a name the VBA module cannot hold, then writes `<Name>.bas` and
   ## `<Name>.json`, `<Name>` being the output file's base name, with every export so far.
-  ## Nothing is checked or written unless the output is a library. A path that cannot be
-  ## written is a compile error at that same line.
+  ## With no output name (`nim check` without `-o`) only the rules on `<Name>` itself, and
+  ## on names made from it, wait. Nothing is checked or written unless the output is a
+  ## library, and `nim check` writes nothing. A path that cannot be written is a compile
+  ## error at that same line.
   if appType != "lib":
     return
   let module = querySetting(SingleValueSetting.outFile).splitFile.name
   let exports = vbaExports()
-  var why = moduleNameProblem(module)
+  var why = if module.len > 0: moduleNameProblem(module) else: ""
   if why.len == 0:
     why = exportNameProblem(exports[^1], module)
   if why.len > 0:

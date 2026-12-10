@@ -15,6 +15,8 @@
 ## test lets `quirky.nim` compile.
 ## A seq or Cell result omitted "not supported yet". `typedesc` and `static[int]` were
 ## refused as a generic proc, without the supported list.
+## Saw fail first: while the macro skipped the whole of `writeVbaFiles` for an empty output
+## name, `keywordName.nim` and `cellName.nim` compiled.
 
 import std/[os, osproc, strutils]
 
@@ -134,6 +136,13 @@ proc main() =
       source: "proc addInts(a: int32) {.vbaExport.} = discard\n" &
         "proc AddInts(a: int64) {.vbaExport.} = discard\n",
       needle: "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case)"),
+    # The VBA name rules need no DLL name: a check without -o applies them too.
+    Case(name: "keywordName", line: 3, flags: "--app:lib",
+      source: "proc `end`(a: int32) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} 'end' is a VBA keyword; rename the proc"),
+    Case(name: "cellName", line: 3, flags: "--app:lib",
+      source: "proc total(b2: int32) {.vbaExport.} = discard\n",
+      needle: "{.vbaExport.} parameter 'b2' is a cell reference in Excel; rename it"),
     # A Defect that could not reach the stub: one message for the three switches.
     endsProcess("panics", "--panics:on"),
     endsProcess("nimPanics", "-d:nimPanics"),

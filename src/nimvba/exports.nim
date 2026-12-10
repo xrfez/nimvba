@@ -7,7 +7,7 @@
 ## these resolves to its base. Anything else is a compile error at the proc's line that names
 ## the parameter (or "result"), its type and the supported list.
 
-import std/[compilesettings, macros, options, os]
+import std/[macros, options]
 import nimvba/[cell, codegen, registry, types]
 when defined(windows):
   import winim/inc/objbase
@@ -238,9 +238,9 @@ macro vbaExport*(procDef: typed): untyped =
   ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim;
   ## the macro adds a stub `<name>_<hash8>` with the C signature
   ## `int32 __stdcall (<arguments>, VARIANT *result)` on Windows and adds the export to the
-  ## compile-time list of `nimvba/registry` (`vbaExports`). A library build whose `-o` names a
-  ## file writes the VBA module and the manifest of the list (`nimvba/codegen`); a check with
-  ## no output file does not, so the checks guard can still refuse that proc. Two exports whose
+  ## compile-time list of `nimvba/registry` (`vbaExports`). A library build writes the VBA
+  ## module and the manifest of the list (`nimvba/codegen`); a check with no output file
+  ## applies the name rules for exports and parameters and writes nothing. Two exports whose
   ## names differ
   ## only in case are refused: VBA could not tell them apart. Numbers cross by value, `bool`
   ## as an `int32` (non-zero is true) and text as a pointer to a BSTR's UTF-16 data (VBA's
@@ -271,6 +271,5 @@ macro vbaExport*(procDef: typed): untyped =
     error("{.vbaExport.} " & info.name & ": another export is already named " &
       vbaExports()[same].name & " (VBA names ignore case)", procDef)
   addVbaExport(info)
-  if querySetting(SingleValueSetting.outFile).splitFile.name.len > 0:
-    writeVbaFiles(procDef)
+  writeVbaFiles(procDef)
   result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))
