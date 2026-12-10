@@ -2,6 +2,7 @@
 ## Builds tools/nimvbacheck.nim and checkfixture.nim (as CheckLib.dll), then runs each
 ## command of the tool against the hand-written files under fixtures/check/ and checks its
 ## JSON output and exit code.
+## Reporting `cell` for a manifest without it fails `goodDll`.
 ## Saw fail first: before the tool existed it did not build. Dropping the machine check
 ## accepts the 32-bit header; dropping the IMAGE_FILE_DLL check accepts the tool's own .exe;
 ## reporting every symbol `ok` misses the stale manifest's addInts. Before `call` existed
@@ -116,6 +117,7 @@ proc main() =
     var names: seq[string]
     for e in o.json["exports"]:
       doAssert e["status"].getStr == "ok", $e
+      doAssert "cell" notin e, $e # the manifest has no `cell`, so none is reported
       names.add e["name"].getStr
     doAssert names == @["greet", "addInts", "mix", "isOn", "touch", "echoCell", "describe",
       "doubleTable", "negate"], $names
