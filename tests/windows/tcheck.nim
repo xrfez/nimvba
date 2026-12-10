@@ -451,14 +451,27 @@ proc main() =
       "\"writeBack\" is true but VBA type \"Long\" is not Variant")
 
   block basResultSlot:
+    # The trailing parameter of a stub is `ByRef ... As Variant` under any name.
+    let last = "Alias \"touch_0fc85ad9\" ( _\r\n    ByRef result As Variant)"
+    doAssert last in basText
+    proc touch(decl: string): string =
+      basText.replace(last, "Alias \"touch_0fc85ad9\" ( _\r\n    " & decl & ")")
+    checkBas(touch("ByRef nvl_result As Variant"), "CheckLib_slot.bas").expectResultOk()
+    let line = work / "CheckLib_slot.bas line 17: Declare for export touch parameter result: " &
+      "expected ByRef result As Variant, got "
+    for decl in ["ByVal x As Variant", "ByRef x As Long"]:
+      checkBas(touch(decl), "CheckLib_slot.bas").expectError(1, line & decl)
+
+  block basParameterName:
+    # Every parameter before the trailing one keeps its name.
     var m = parseJson(manifestText)
     for e in m["exports"].elems:
       if e["name"].getStr == "addInts":
-        e["params"][0]["name"] = %"result"
-    let manifest = work / "ResultName.json"
+        e["params"][0]["name"] = %"other"
+    let manifest = work / "Renamed.json"
     writeFile(manifest, $m)
     checkBas(basText, manifest = manifest).expectError(1, "export addInts",
-      "parameter nv_result", "expected ByRef nv_result As Variant")
+      "parameter other: expected ByVal other As Long, got ByVal a As Long")
 
   block basSignature:
     let text = basText.replace(

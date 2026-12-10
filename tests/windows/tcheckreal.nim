@@ -78,8 +78,7 @@ proc main() =
 
   block removedParameter:
     let line = basText.lineOf("Alias \"" & symbol("scaleBy") & "\"")
-    let path = copyOf("Param.bas", basText.plant("ByRef values As Variant, ByVal factor As " &
-      "Double, ByRef result", "ByRef values As Variant, ByRef result"))
+    let path = copyOf("Param.bas", basText.plant("ByVal factor As Double, ByRef", "ByRef"))
     run(dll, "--bas", path).expectError(1, path & " line " & $line &
       ": Declare for export scaleBy parameter factor: expected ByVal factor As Double")
 
