@@ -13,7 +13,7 @@
 ## line that names the parameter (or "result"), its type and the supported list.
 
 import std/[macros, options, strutils]
-import nimvba/[cell, codegen, registry, types]
+import nimvba/[cell, codegen, excelnames, registry, types]
 when defined(windows):
   import winim/inc/objbase
   import nimvba/[abi, builtins, marshal]
@@ -441,11 +441,18 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   else:
     result = newEmptyNode()
 
+proc refuseExcelName(procDef: NimNode; name, pragma: string) =
+  ## A function a cell may use cannot take the name of one of Excel's own.
+  if isExcelFunction(name):
+    error(pragma & " " & name & ": in a cell Excel would use its own function of that " &
+      "name; rename the proc", procDef)
+
 proc exportProc(procDef: NimNode; pragma: string; cell: bool): NimNode =
   ## What `{.vbaExport.}` and `{.vbaFormula.}` do, each under its own name in messages;
   ## `cell` says whether a worksheet cell may use the function.
   let sig = parseSignature(procDef, pragma)
   if cell:
+    refuseExcelName(procDef, sig.name, pragma)
     for p in sig.params:
       if p.writeBack:
         error(pragma & " " & sig.name & ": parameter '" & p.name & "' is var, but a formula " &
@@ -510,7 +517,8 @@ macro vbaFormula*(procDef: typed): untyped =
   ## Exports a proc to VBA as a function a worksheet formula may call, and VBA code too.
   ## It differs from `vbaExport` only in that its function does not refuse a call from a
   ## cell: the proc, its stub, the signatures accepted, the refusals and the DLL rules are
-  ## those of `vbaExport`. A formula cannot change its arguments and must return a value, so
+  ## those of `vbaExport`. A proc named as one of Excel's own worksheet functions (case
+  ## ignored; `nimvba/excelnames`) is a compile error. A formula cannot change its arguments and must return a value, so
   ## a `var` parameter or a proc with no result is a compile error.
   exportProc(procDef, "{.vbaFormula.}", cell = true)
 
@@ -525,6 +533,7 @@ proc mapSignature(procDef: NimNode): ExportInfo =
   refuseUncaughtDefects(procDef, "{.vbaMap.}")
   if realGeneric(procDef):
     error("{.vbaMap.} " & name & ": a generic proc cannot be exported", procDef)
+  refuseExcelName(procDef, name, "{.vbaMap.}")
   let formals = procDef.params
   var params: seq[NimNode]
   for i in 1 ..< formals.len:
@@ -606,7 +615,8 @@ macro vbaMap*(procDef: typed): untyped =
   ## finite `#NUM!` in that cell, not a failed call. A raise inside the proc fails the whole
   ## call (status 2, or 3 for a Defect) with `<proc>: row R, column C: <message>`; a cell
   ## that cannot be read (an object, Null) is status 1. The stub has the shape and the
-  ## rules of `vbaExport`'s, and the export is in the same list and generated files. Any
+  ## rules of `vbaExport`'s, and the export is in the same list and generated files. A proc
+  ## named as one of Excel's own worksheet functions (case ignored) is a compile error. Any
   ## other signature, `var` included, is a compile error at the proc's line that shows the
   ## two accepted ones.
   let info = mapSignature(procDef)

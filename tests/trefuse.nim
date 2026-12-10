@@ -27,12 +27,24 @@
 ## Saw fail first: `{.vbaFormula.}` took a `var` parameter and a proc with no result; each
 ## of its two guards removed compiles its fixtures (`formulaVar`, `formulaVarCell`,
 ## `formulaSub`).
+## Saw fail first: `sum`, `XLookup` and `Max` compiled as formula or map before the list.
+## Without `toLowerAscii` in `isExcelFunction` the block `excel_names` and `formulaExcelCase`
+## fail; each `refuseExcelName` call removed compiles its fixtures; refusing under
+## `vbaExport` too refuses `exportExcelName`.
 ## Saw fail first: with a checks guard on the built-in exports (src/nimvba/builtins.nim),
 ## the checks-off fixture `mapChecks.nim` got that module's error first. `nim check` goes
 ## on after an error, so the fixture's own line was in the output too and the case passed;
 ## a build stops at the first. Every compiler `Error:` line is at the proc now.
 
 import std/[os, osproc, strutils]
+include nimvba/excelnames
+
+block excel_names:
+  doAssert excelFunctionNames.len == 453, $excelFunctionNames.len
+  doAssert excelFunctionNames.isSorted
+  for name in ["sum", "log", "left", "max", "xlookup"]:
+    doAssert name in excelFunctionNames and isExcelFunction(name.toUpperAscii), name
+  doAssert not isExcelFunction("addInts")
 
 const
   types = "int16, int32, int64, int, uint8, float32, float64, float, bool, string"
@@ -215,6 +227,15 @@ proc main() =
     Case(name: "formulaChecks", line: 3, flags: "--app:lib --overflowChecks:off",
       source: "proc ok(a: int32): int32 {.vbaFormula.} = a\n",
       needle: "{.vbaFormula.} ok: overflowChecks is off at this proc"),
+    Case(name: "formulaExcelName", line: 3,
+      source: "proc sum(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} sum: in a cell Excel would use its own function of that name"),
+    Case(name: "formulaExcelCase", line: 3,
+      source: "proc XLookup(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} XLookup: in a cell Excel would use its own function"),
+    Case(name: "mapExcelName", line: 3,
+      source: "proc Max(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.} Max: in a cell Excel would use its own function of that name"),
     mapCase("mapTwo", "(a, b: float64): float64", "takes 2 parameters"),
     mapCase("mapNone", "(): Cell", "takes 0 parameters"),
     mapCase("mapVar", "(c: var Cell): Cell", "parameter 'c' is var, but a per-cell proc " &
@@ -273,6 +294,11 @@ proc main() =
   ]
   for c in cases:
     expectRefused(nim, cache, dir, c)
+
+  # Only a function a cell may use is refused Excel's names.
+  expectAccepted(nim, cache, dir, "exportExcelName",
+    "proc sum(a: int32): int32 {.vbaExport.} = a\nproc Max(a: int32) {.vbaExport.} = discard\n",
+    "--app:lib")
 
   # Outside a DLL there is no stub whose catch the switches would take away.
   expectAccepted(nim, cache, dir, "dangerExe", okProc, "-d:danger")

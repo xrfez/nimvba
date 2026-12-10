@@ -154,6 +154,11 @@ function a cell calls, so a call through your own VBA function in a cell is refu
 A formula cannot change its arguments and must return a value, so `{.vbaFormula.}` on a proc
 with a `var` parameter or with no result is a compile error.
 
+A `{.vbaFormula.}` or `{.vbaMap.}` proc may not take the name of one of Excel's own worksheet
+functions (`SUM`, `LOG`, `LEFT`, `MAX`, ..., case ignored): in a cell Excel would use its own.
+The list is Microsoft's as read in December 2026, so a function a later Excel adds is refused
+only once the list is updated. A `{.vbaExport.}` proc may use such a name.
+
 The pragma alone decides: `proc` or `func`, and the `*` marker, play no part, and a proc with
 none of the three pragmas is not exported.
 
@@ -587,6 +592,7 @@ nimvba/
 │       ├── registry.nim      # compile-time list of exports
 │       ├── exports.nim       # {.vbaExport.}, {.vbaFormula.}, {.vbaMap.}
 │       ├── codegen.nim       # the generated .bas and .json
+│       ├── excelnames.nim    # Excel's worksheet function names
 │       └── vbanames.nim      # names the VBA module can hold
 ├── tests/
 │   ├── config.nims           # shared --path switch

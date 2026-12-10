@@ -92,6 +92,8 @@ calls them.
   same way before writing it, and a failure names the path and the shell's reason. A
   Windows host keeps the directory check; a failure there is still the compiler's stack
   trace.
+- `src/nimvba/excelnames.nim`: the names of Excel's own worksheet functions, which
+  `{.vbaFormula.}` and `{.vbaMap.}` refuse; updated by hand from Microsoft's list.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}` refuses, at the proc's line, a DLL name that is not a VBA module name and
   an export or parameter that is a VBA keyword, a cell reference (`XFD1048576` is the last

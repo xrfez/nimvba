@@ -29,6 +29,8 @@ template internalNames*(check: untyped) =
   check renderBas, compiles(renderBas("", []))
   check renderManifest, compiles(renderManifest("", []))
   check writeVbaFiles, compiles(writeVbaFiles(newEmptyNode()))
+  # excelnames
+  check isExcelFunction, compiles(isExcelFunction(""))
   # vbanames
   check moduleNameProblem, compiles(moduleNameProblem(""))
   check exportNameProblem, compiles(exportNameProblem(default(ExportInfo), ""))
