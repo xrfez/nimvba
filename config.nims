@@ -135,6 +135,18 @@ task acceptanceKit, "Build the Excel acceptance kit and its zip into dist/ (or t
   exec python & " -B " & quoteShell(thisDir() / "examples/acceptance/zipkit.py") & " " &
     quoteShell(build) & " " & quoteShell(output) & " " & quoteShell(commit)
 
+task acceptanceRead, "Print the result table of a workbook saved after RunAcceptance (--work: also the Work sheet)":
+  var cmd = (when defined(windows): "python" else: "python3") & " -B " &
+    quoteShell(thisDir() / "examples/acceptance/results.py")
+  for arg in taskArgs("acceptanceRead"):
+    # gorgeEx runs in this file's folder: a workbook path is made absolute here.
+    let path = if arg.startsWith("-") or isAbsolute(arg): arg else: getCurrentDir() / arg
+    cmd.add " " & quoteShell(path)
+  let (output, code) = gorgeEx(cmd)
+  echo output
+  # The exit status is the reader's: 0 only when every row reads ok or fact.
+  quit code
+
 proc runTests(taskName: string; extraCompilerArgs = "") =
   ## Build the runner with private artifacts and forward the task arguments. `all` as the
   ## first argument stands for "no test name": runner options follow it.
