@@ -1,6 +1,7 @@
-## nimvba/exports — the `{.vbaExport.}` pragma macro.
+## nimvba/exports — the `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` pragma macros.
 ##
-## Write an ordinary Nim proc and mark it `{.vbaExport.}`. The macro checks its signature
+## Write an ordinary Nim proc and mark it `{.vbaExport.}` (VBA code only) or
+## `{.vbaFormula.}` (VBA code and worksheet cells). The macro checks its signature
 ## against the closed list of `nimvba/types` (`ExportTypes`): every parameter and the result
 ## must resolve to `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`, `float`,
 ## `bool` or `string`, or the proc has no result. A parameter or the result may also be a
@@ -440,15 +441,23 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   else:
     result = newEmptyNode()
 
-proc exportProc(procDef: NimNode; pragma: string): NimNode =
-  ## What `{.vbaExport.}` and `{.vbaFormula.}` do, each under its own name in messages.
+proc exportProc(procDef: NimNode; pragma: string; cell: bool): NimNode =
+  ## What `{.vbaExport.}` and `{.vbaFormula.}` do, each under its own name in messages;
+  ## `cell` says whether a worksheet cell may use the function.
   let sig = parseSignature(procDef, pragma)
-  let info = exportInfo(procDef, sig)
+  var info = exportInfo(procDef, sig)
+  info.cell = cell and sig.hasResult
   register(procDef, info, pragma)
   result = newStmtList(procDef, checksGuard(procDef, pragma), stub(procDef, sig, info))
 
 macro vbaExport*(procDef: typed): untyped =
-  ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim; the
+  ## Exports an ordinary Nim proc to VBA, for VBA code only: use it for what no worksheet
+  ## formula should call, and `vbaFormula` for what one may. The function VBA gets for a
+  ## proc with a result refuses a call from a worksheet cell before the DLL is called, with
+  ## the error `<name> cannot be used in a cell: it is not marked vbaFormula`, so the cell
+  ## shows `#VALUE!`. VBA offers no way to tell a cell from the VBA function a cell calls,
+  ## so a call through your own VBA function typed into a cell is refused too. A proc with
+  ## no result becomes a Sub, which a cell cannot call. The proc stays as written and callable from Nim; the
   ## macro adds a stub `<name>_<hash8>` with the C signature `int32 __stdcall (<arguments>,
   ## VARIANT *result)` on Windows and adds the export to the compile-time list of
   ## `nimvba/registry` (`vbaExports`). A library build (`nim c --app:lib`, with or without
@@ -487,13 +496,14 @@ macro vbaExport*(procDef: typed): untyped =
   ## body, are the author's: code compiled with a check off, and what Nim never checks (a
   ## nil dereference, a stack overflow, `quit()`, a `float` out of range converted to an
   ## integer), gives a wrong result or ends the process.
-  exportProc(procDef, "{.vbaExport.}")
+  exportProc(procDef, "{.vbaExport.}", cell = false)
 
 macro vbaFormula*(procDef: typed): untyped =
   ## Exports a proc to VBA as a function a worksheet formula may call, and VBA code too.
-  ## The proc, its stub, the signatures accepted, the refusals and the DLL rules are those
-  ## of `vbaExport`.
-  exportProc(procDef, "{.vbaFormula.}")
+  ## It differs from `vbaExport` only in that its function does not refuse a call from a
+  ## cell: the proc, its stub, the signatures accepted, the refusals and the DLL rules are
+  ## those of `vbaExport`.
+  exportProc(procDef, "{.vbaFormula.}", cell = true)
 
 proc mapSignature(procDef: NimNode): ExportInfo =
   ## The list entry of a `{.vbaMap.}` proc; any signature but the two accepted ones is a
@@ -531,7 +541,7 @@ proc mapSignature(procDef: NimNode): ExportInfo =
       (if ret.kind == nnkEmpty: "" else: ": " & ret.repr)
     error("{.vbaMap.} " & name & shown & " cannot be a per-cell proc; " & accepted, procDef)
   result = ExportInfo(name: name, doc: docComment(procDef), form: efMap, hasResult: true,
-    resultNimType: ret.repr, resultKind: arg.get.kind, resultShape: vsCell)
+    resultNimType: ret.repr, resultKind: arg.get.kind, resultShape: vsCell, cell: true)
   result.params.add ExportParam(name: $params[0], nimType: t.repr, kind: arg.get.kind,
     shape: vsCell)
   result.symbol = symbolFor(result)

@@ -4,10 +4,11 @@
 ## stubs, one public `Function` or `Sub` per export, `<Name>_SelfCheck`, `<Name>_Put`,
 ## `<Name>_Unload` and the private helpers they share.
 ## Generated locals use the `nvl_` prefix, which an export or a parameter cannot start with.
+## The function of an export no cell may use first refuses a call from a worksheet cell.
 ## `renderManifest` gives the JSON manifest of the same list. Both are pure functions of the
 ## list, so they run at compile time and in tests.
 ##
-## When a library is built, `{.vbaExport.}` writes `<Name>.bas` and `<Name>.json` beside the
+## When a library is built, an export pragma writes `<Name>.bas` and `<Name>.json` beside the
 ## output file, named after it (`-o:out/MyLib.dll` gives `out/MyLib.bas` and
 ## `out/MyLib.json`), rewritten whole as each export is seen.
 
@@ -190,7 +191,18 @@ func variantHelper(e: ExportInfo): seq[string] {.raises: [ValueError].} =
   result.add statement("    " & self & " = nv_" & e.name & "(", callArgs(e, names, slot), ")")
   result.add "End Function"
 
-func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [ValueError].} =
+func refusalLines(e: ExportInfo; module: string): seq[string] =
+  ## For a function no cell may use, its first statement: the module's usual error when the
+  ## caller is a worksheet cell, before `Bind` and before any argument is read.
+  if e.form == efFunction and not e.cell:
+    result = @[
+      "    If TypeName(Application.Caller) = \"Range\" Then",
+      "        Err.Raise 20003, \"" & module & "\", \"" & e.name &
+        " cannot be used in a cell: it is not marked vbaFormula\"",
+      "    End If"]
+
+func wrapperLines(e: ExportInfo; module: string; passResult: bool): seq[string]
+    {.raises: [ValueError].} =
   var params, names, objects: seq[string]
   var variants: seq[int]
   for i, p in e.params:
@@ -207,6 +219,7 @@ func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [Value
 
   result = commentLines(e.doc)
   result.add statement("Public " & kind & " " & e.name & "(", params, tail)
+  result.add refusalLines(e, module)
   if reads.len == 1 and variants.len == 1:
     result.add "    Dim " & held & " As Variant"
   if not direct:
@@ -613,7 +626,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   lines.add [
     "Private ready As Boolean"]
   for e in exports:
-    lines.add wrapperLines(e, passResult)
+    lines.add wrapperLines(e, name, passResult)
   lines.add bindLines(name, exports)
   lines.add messageLines(name)
   lines.add oneDriveLines(name)

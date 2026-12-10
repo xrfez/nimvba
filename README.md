@@ -3,9 +3,10 @@
 > **Write idiomatic Nim. Call it from Excel.**
 
 nimvba is a Nim library that eliminates the boilerplate of building Windows DLLs
-callable from VBA/Excel.  A single pragma — `{.vbaExport.}` — checks an ordinary Nim
-proc's signature and adds a stub with one calling convention for every export, and
-building the DLL writes a ready-to-import VBA module (`.bas`) and a JSON manifest.
+callable from VBA/Excel.  One pragma on an ordinary Nim proc — `{.vbaExport.}` (VBA),
+`{.vbaFormula.}` (VBA and worksheet cells) or `{.vbaMap.}` (once per cell) — checks its
+signature and adds a stub with one calling convention for every export, and building the
+DLL writes a ready-to-import VBA module (`.bas`) and a JSON manifest.
 
 ```
 Excel  ←────────────────────────────────────────────────────────→  Nim DLL
@@ -20,8 +21,8 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 
 ## Why nimvba?
 
-- **One pragma, an ordinary proc** — `{.vbaExport.}` leaves your proc as written
-  (callable and testable from Nim) and adds an exported stub beside it.
+- **One pragma, an ordinary proc** — it leaves your proc as written (callable and
+  testable from Nim) and adds an exported stub beside it.
 - **A closed list of types, checked at compile time** — numbers, `bool` and `string`;
   anything else is a compile error at the proc's line that says what is supported.
 - **Failures are values, not crashes** — every stub returns a status; when your proc
@@ -46,12 +47,12 @@ steps build it and run it.
 ### 1 — The DLL source
 
 [`examples/mylib/mylib.nim`](examples/mylib/mylib.nim) holds ordinary Nim procs, each marked
-`{.vbaExport.}` or `{.vbaMap.}`. Two of them:
+`{.vbaFormula.}`, `{.vbaExport.}` or `{.vbaMap.}`. Two of them:
 
 ```nim
 import nimvba
 
-proc addInts*(a, b: int32): int32 {.vbaExport.} =
+proc addInts*(a, b: int32): int32 {.vbaFormula.} =
   ## Adds two whole numbers.
   a + b
 
@@ -131,15 +132,28 @@ hello, Jörg
 Error 20003: greet: name is empty
 ```
 
-No start-up call is needed. The same functions can be used in a cell: `=addInts(A1,B1)`.
+No start-up call is needed. A `{.vbaFormula.}` function can also be used in a cell:
+`=addInts(A1,B1)`. `greet` is marked `{.vbaExport.}`, so only VBA may call it.
 
 ---
 
 ## Worksheet cells
 
+### Which pragma
+
+| Pragma | Use it for | In VBA | In a cell |
+|---|---|---|---|
+| `{.vbaFormula.}` | a function a formula may call | yes | yes |
+| `{.vbaExport.}` | what only VBA code should call, and every proc with no result | yes | no: `#VALUE!` |
+| `{.vbaMap.}` | a per-cell function ([below](#per-cell-functions-vbamap)) | yes | yes |
+
+A `{.vbaExport.}` function typed into a cell raises `<name> cannot be used in a cell: it is
+not marked vbaFormula` before the DLL is called. VBA offers no way to tell a cell from the VBA
+function a cell calls, so a call through your own VBA function in a cell is refused too.
+
 ### Mixed worksheet cells in Nim
 
-`import nimvba` brings `vbaExport`, `vbaMap` and `Cell` with its kinds, constructors and
+`import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds, constructors and
 `toNumber`, and nothing else. `Cell` comes from `nimvba/cell`, which a pure Nim callback can
 import alone. Build values with
 `emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
@@ -185,8 +199,9 @@ Variant.
 
 ## Type Mapping Reference
 
-A `{.vbaExport.}` proc takes and returns only these types (or returns nothing). An alias or a
-`distinct` type of one of them crosses as its base: `type Num = int32` is a `Long`.
+A `{.vbaExport.}` or `{.vbaFormula.}` proc takes and returns only these types (or, for
+`vbaExport`, returns nothing). An alias or a `distinct` type of one of them crosses as its
+base: `type Num = int32` is a `Long`.
 A parameter or the result may also be a `Cell` (one worksheet value), a list `seq[T]` or a
 table `seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
 [Lists, tables and cells](#lists-tables-and-cells).
@@ -562,7 +577,7 @@ nimvba/
 │       ├── builtins.nim      # nimvba_about, nimvba_echo, nimvba_selfcheck (Windows DLL)
 │       ├── selfcheck.nim     # the fixed values of the self-check
 │       ├── registry.nim      # compile-time list of exports
-│       ├── exports.nim       # {.vbaExport.} and {.vbaMap.} macros
+│       ├── exports.nim       # {.vbaExport.}, {.vbaFormula.}, {.vbaMap.}
 │       ├── codegen.nim       # the generated .bas and .json
 │       └── vbanames.nim      # names the VBA module can hold
 ├── tests/
@@ -603,11 +618,11 @@ nimvba/
 
 ## How It Works
 
-### The `{.vbaExport.}` Macro
+### The `{.vbaExport.}` and `{.vbaFormula.}` Macros
 
-`{.vbaExport.}` is a typed macro: the compiler checks your proc first and resolves
-every parameter and result type, so an alias or a `distinct` type is followed to its
-base. The macro then
+`{.vbaExport.}` and `{.vbaFormula.}` are one typed macro: the compiler checks your proc
+first and resolves every parameter and result type, so an alias or a `distinct` type is
+followed to its base. The macro then
 
 1. **checks the signature** against the closed list (`ExportTypes` in
    `nimvba/types`) and stops the compile at the proc's line on anything else;

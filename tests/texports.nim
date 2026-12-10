@@ -215,6 +215,25 @@ block symbol_covers_every_form_of_a_real_proc:
     symbols.add symbol
   removeDir(dir)
 
+block a_cell_may_use_formulas_and_maps_only:
+  ## Saw fail first: with `info.cell` set from the form (a function is a formula), `one` is
+  ## marked for cells.
+  let dir = getTempDir() / "nimvba-texports-cell-" & $getCurrentProcessId()
+  createDir(dir)
+  discard nimCheckEcho(dir, "cells", """
+import nimvba/[exports, registry]
+proc one(x: float64): float64 {.vbaExport.} = x
+proc two(x: float64): float64 {.vbaFormula.} = x
+proc three(x: float64): float64 {.vbaMap.} = x
+proc four(x: float64) {.vbaExport.} = discard
+static:
+  var marks: seq[bool]
+  for e in vbaExports():
+    marks.add e.cell
+  doAssert marks == @[false, true, true, false], $marks
+""")
+  removeDir(dir)
+
 block entries_of_every_form:
   # The list entry of each proc of the example.
   let root = currentSourcePath().parentDir.parentDir

@@ -4,7 +4,7 @@ nimvba turns Nim procedures into Windows DLL exports and generates the VBA modul
 calls them.
 
 ## Modules
-- `src/nimvba.nim`: the public module. It re-exports `vbaExport`, `vbaMap` and `Cell` with
+- `src/nimvba.nim`: the public module. It re-exports `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with
   its kinds, constructors and `toNumber`. The other modules are imported by the macros, which
   name their symbols in the generated code, and are not re-exported. `examples/mylib/` is an
   author's module that uses it.
@@ -14,7 +14,9 @@ calls them.
   caller's Variant. Internal to the library, not an API for users. Not re-exported.
 - `src/nimvba/types.nim`: `ExportTypes`, the closed list of types an export takes and
   returns; the `{.vbaExport.}` check and its error message both read it.
-- `src/nimvba/exports.nim`: the `{.vbaExport.}` macro. It is a typed macro: the compiler
+- `src/nimvba/exports.nim`: the `{.vbaExport.}` and `{.vbaFormula.}` macros, one body: a
+  `vbaFormula` function may be used in a worksheet cell, and the generated function of a
+  `vbaExport` one refuses a cell before it calls the DLL. It is a typed macro: the compiler
   resolves each parameter and result type first, so an alias or a `distinct` type is followed
   to its base before the check against `ExportTypes`. A refusal is a compile error at the
   proc's line naming the parameter, its type and the supported list. The proc stays as
@@ -65,7 +67,8 @@ calls them.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
   symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
   name, resolved type, shape, write-back and default, and the result's type and shape),
-  doc comment, parameters with their Nim and VBA types, result. The
+  doc comment, parameters with their Nim and VBA types, result, and whether a cell may use
+  it (the symbol does not cover that: the stub is the same). The
   compiler holds it for the whole compilation, so exports of every module are in it, and
   nothing is written to disk while it fills.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a

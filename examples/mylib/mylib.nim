@@ -2,15 +2,15 @@
 ## another shape, text, write-back and a per-cell proc. `README.md` beside this file says how to
 ## build it and use it from Excel.
 import nimvba
-proc addInts*(a, b: int32): int32 {.vbaExport.} =
+proc addInts*(a, b: int32): int32 {.vbaFormula.} =
   ## Adds two whole numbers.
   a + b
-proc scaleBy*(values: seq[seq[float64]], factor = 2.0): seq[seq[float64]] {.vbaExport.} =
+proc scaleBy*(values: seq[seq[float64]], factor = 2.0): seq[seq[float64]] {.vbaFormula.} =
   ## Multiplies every number.
   result = values
   for row in result.mitems:
     for x in row.mitems: x *= factor
-proc summarize*(cells: seq[seq[Cell]]): seq[seq[Cell]] {.vbaExport.} =
+proc summarize*(cells: seq[seq[Cell]]): seq[seq[Cell]] {.vbaFormula.} =
   ## Counts the numbers; the answer has its own shape.
   var n = 0
   for row in cells:
