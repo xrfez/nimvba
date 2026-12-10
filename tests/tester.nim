@@ -1,6 +1,7 @@
-## Test runner: compiles and runs every `tests/t*.nim` in its own process, several
-## at a time, so a crash or leftover state in one file cannot reach another and a
-## failure names its file. Works the same on Linux and Windows (no shell tools).
+## Test runner: compiles and runs every `tests/t*.nim` and `tests/windows/t*.nim` in its
+## own process, several at a time, so a crash or leftover state in one file cannot reach
+## another and a failure names its file. Works the same on Linux and Windows (no shell
+## tools). Test names are file names without `.nim` and must be unique across both folders.
 ##
 ##   nim test [names] [options]
 ##   nim test -- [options]    # use -- when an option immediately follows test
@@ -22,15 +23,31 @@
 ##   ## Needs display: <why>     a window or GL context; under Xvfb when it exists
 ##   ## Runs alone: <why>        measures time: run after the others, one at a time
 ##   ## Not on Windows: <why>    POSIX-only (sockets, signals, modes): skipped on Windows
+##   ## Under Wine: <why>        Windows-only: on other hosts it is cross-compiled as an x64
+##                               Windows program and run with Wine; on Windows the mark is
+##                               ignored and the file is compiled and run natively
+## An `## Under Wine` file is cross-compiled with the flags `nim winFlags` prints (the ones
+## `nim winRelease` uses: Zig as the C compiler, x64 Windows target), after the runner's build
+## mode and before `--flags`. It needs `zig` on PATH, and `wine` and `wineserver` to run;
+## without them it is reported as SKIP with the missing tool, counted as skipped in the
+## summary, and does not change the exit status (`--compile-only` needs only `zig`). It is
+## skipped under `nim asan`, whose sanitizer flags do not apply to a Windows cross-build.
+## All Wine runs of one invocation share a private prefix (WINEPREFIX) under its temporary
+## directory, one TMPDIR (Wine finds the prefix's server through it) and a wineserver the
+## runner starts for it, with WINEDEBUG=-all and no DISPLAY: Wine needs no display. The
+## timeout kills the test's process group; at the end the runner stops its wineserver with
+## `wineserver -k`, which ends every process in the prefix, and by PID if it is still up.
 ## A failing file is retried once unless `--once` is set. The first failure is saved
 ## as `<name>.fail.log`, and the retry writes `<name>.log`. A successful retry is
-## reported as FLAKY. The runner prints "N of M passed, K FAILED, F flaky" and exits
-## with status 1 for failures and flaky tests, or 2 for invalid or empty selections.
+## reported as FLAKY. The runner prints "N of M passed, K FAILED, F flaky" (with
+## ", S skipped" when files were skipped) and exits with status 1 for failures and flaky
+## tests, or 2 for invalid or empty selections.
 ## Each invocation gets its own build and log directories. Every compile and run
-## gets a fresh temporary directory through TMPDIR, TMP, and TEMP. The runner
-## removes those directories at the end. Test builds inherit the runner's build
-## mode and C compiler before applying `--flags`. The `nim asan` task supplies
-## required sanitizer flags that are applied after `--flags`.
+## gets a fresh temporary directory through TMPDIR, TMP, and TEMP (Wine runs share
+## one TMPDIR, see below). The runner removes those directories at the end. Test
+## builds inherit the runner's build mode and C compiler (Zig for `## Under Wine`)
+## before applying `--flags`. The `nim asan` task supplies required sanitizer flags
+## that are applied after `--flags`.
 ## A process stopped by the runner's deadline is reported as timed out. A test
 ## that returns status 124 is reported as "exit 124".
 
@@ -43,7 +60,9 @@ else:
 type
   Test = object
     name, file, log: string
+    skip: string ## why the file is neither compiled nor run; empty when it is
     display, alone, notWindows: bool
+    wine: bool   ## marked `## Under Wine` on a host other than Windows
   Running = object
     idx: int
     p: Process
@@ -69,7 +88,7 @@ const cCompiler =
 
 const testerRequiredFlags {.strdefine.} = ""
 
-proc header(f: string): tuple[display, alone, notWindows: bool] =
+proc header(f: string): tuple[display, alone, notWindows, underWine: bool] =
   for line in lines(f):
     if not line.startsWith("##"):
       break
@@ -77,6 +96,7 @@ proc header(f: string): tuple[display, alone, notWindows: bool] =
     if l.startsWith("## needs display"): result.display = true
     if l.startsWith("## runs alone"): result.alone = true
     if l.startsWith("## not on windows"): result.notWindows = true
+    if l.startsWith("## under wine"): result.underWine = true
 
 proc splitFlags(s: string): seq[string] =
   # Quotes may start anywhere in a word. Keep backslashes as written for Windows paths.
@@ -102,12 +122,20 @@ proc execMode() =
   ## tester --exec <log> <exe> [args]: run exe, save stdout and stderr to log, and exit
   ## with its exit code. On POSIX it first leads a new process group, so a timeout can kill
   ## the whole tree (xvfb-run, Xvfb, the test).
+  ## tester --exec-direct ... (POSIX): the same, but exe writes straight into log and the
+  ## run ends when exe exits. Wine leaves background processes (services.exe, explorer.exe)
+  ## that inherit its output; through a pipe they would hold the run open until they end.
   when not defined(windows):
     discard setsid()
   let log = paramStr(2)
   var args: seq[string]
   for i in 4 .. paramCount(): args.add paramStr(i)
   let f = open(log, fmWrite)
+  when not defined(windows):
+    if paramStr(1) == "--exec-direct":
+      discard dup2(f.getFileHandle, STDOUT_FILENO)
+      discard dup2(f.getFileHandle, STDERR_FILENO)
+      quit startProcess(paramStr(3), args = args, options = {poParentStreams}).waitForExit
   let p = startProcess(paramStr(3), args = args, options = {poStdErrToStdOut})
   # Written as it arrives (read() returns what is there), so a test killed for hanging still
   # leaves what it printed before it hung.
@@ -124,7 +152,7 @@ proc execMode() =
   quit code
 
 proc main() =
-  if paramCount() >= 3 and paramStr(1) == "--exec":
+  if paramCount() >= 3 and paramStr(1) in ["--exec", "--exec-direct"]:
     execMode()
   var
     jobs = max(1, countProcessors() div 2)
@@ -157,10 +185,16 @@ proc main() =
     xvfb = when defined(windows): "" else: findExe("xvfb-run")
   var tests: seq[Test]
   var knownNames: seq[string]
-  for f in walkFiles(dir / "t*.nim"):
+  var files: seq[string]
+  for f in walkFiles(dir / "t*.nim"): files.add f
+  # Windows-only tests; they carry `## Under Wine` to run on other hosts.
+  for f in walkFiles(dir / "windows" / "t*.nim"): files.add f
+  for f in files:
     let n = f.extractFilename.changeFileExt("")
     if n == "tester":
       continue
+    if n in knownNames:
+      quit "tester: two tests named " & n & " (tests/ and tests/windows/)", 2
     knownNames.add n
     if names.len > 0 and n notin names:
       continue
@@ -168,13 +202,40 @@ proc main() =
     if (defined(windows) and h.notWindows) or (noDisplay and h.display) or
         (noTiming and h.alone) or (onlyTiming and not h.alone):
       continue
-    tests.add Test(name: n, file: f, display: h.display, alone: h.alone, notWindows: h.notWindows)
+    tests.add Test(name: n, file: f, display: h.display, alone: h.alone,
+      notWindows: h.notWindows, wine: not defined(windows) and h.underWine)
   tests.sort(proc(a, b: Test): int = cmp(a.name, b.name))
   for n in names:
     if n notin knownNames:
       quit "tester: no test named " & n, 2
   if tests.len == 0:
     quit "tester: no tests to run (check the names and filters)", 2
+
+  let
+    wineExe = findExe("wine")
+    wineserverExe = findExe("wineserver")
+  var crossFlags: seq[string]
+  for t in tests.mitems:
+    if t.wine:
+      if testerRequiredFlags.len > 0:
+        t.skip = "the required flags of this run do not apply to a Windows cross-build"
+      else:
+        var missing: seq[string]
+        if findExe("zig").len == 0: missing.add "zig"
+        if not compileOnly:
+          if wineExe.len == 0: missing.add "wine"
+          if wineserverExe.len == 0: missing.add "wineserver"
+        if missing.len > 0:
+          t.skip = missing.join(", ") & " not found on PATH"
+      if t.skip.len == 0 and crossFlags.len == 0:
+        # The one definition of the cross flags is in config.nims, beside this folder.
+        let flagsCmd = startProcess(nim, workingDir = dir.parentDir,
+          args = ["--hints:off", "winFlags"], options = {poStdErrToStdOut})
+        let (lines, code) = flagsCmd.readLines
+        flagsCmd.close
+        if code != 0:
+          quit "tester: `nim winFlags` failed with exit " & $code & ":\n" & lines.join("\n"), 1
+        crossFlags = lines
 
   createDir(cacheRoot)
   let cache = createTempDir("run-", "", cacheRoot)
@@ -185,38 +246,62 @@ proc main() =
   for t in tests.mitems:
     t.log = cache / t.name & ".log"
 
-  proc wrapped(t: Test; log, exe: string; args: seq[string]): Process =
+  let winePrefix = tempRoot / "wineprefix"
+  let wineTemp = tempRoot / "wine"
+
+  proc environment(wine: bool): StringTableRef =
+    result = newStringTable(modeCaseSensitive)
+    for k, v in envPairs():
+      # Wine without DISPLAY is headless, so no window reaches a desktop.
+      if k != "WAYLAND_DISPLAY" and not (wine and k == "DISPLAY"): result[k] = v
+    if wine:
+      result["WINEPREFIX"] = winePrefix
+      result["WINEDEBUG"] = "-all"
+      # Wine finds the prefix's server in a directory it names under TMPDIR, so every Wine
+      # process of this run shares one TMPDIR.
+      result["TMPDIR"] = wineTemp
+
+  proc wrapped(name, log, exe: string; args: seq[string]; wine = false): Process =
     # This program again, in --exec mode: it runs exe and saves its output to log, so this
     # loop holds no pipes and never blocks on a test's output.
-    let env = newStringTable(modeCaseSensitive)
-    for k, v in envPairs():
-      if k != "WAYLAND_DISPLAY": env[k] = v
+    let env = environment(wine)
     # VBA declaration generation also uses a temporary file during compilation.
-    let temp = createTempDir(t.name & "-", "", tempRoot)
+    let temp = createTempDir(name & "-", "", tempRoot)
     for key in ["TMPDIR", "TEMP", "TMP"]:
-      env[key] = temp
-    startProcess(getAppFilename(), args = @["--exec", log, exe] & args, env = env,
+      if not (wine and key == "TMPDIR"): env[key] = temp
+    let mode = if wine: "--exec-direct" else: "--exec"
+    startProcess(getAppFilename(), args = @[mode, log, exe] & args, env = env,
       options = {poParentStreams})
 
-  proc binary(t: Test): string = build / t.name / t.name.addFileExt(ExeExt)
+  proc binary(t: Test): string =
+    build / t.name / t.name.addFileExt(if t.wine: "exe" else: ExeExt)
 
   proc compile(t: Test): Process =
     var args = @["c", "--hints:off", "--warnings:off", "--nimcache:" & build / t.name,
-      "-o:" & t.binary, "--cc:" & cCompiler]
+      "-o:" & t.binary]
+    if t.wine:
+      # For a Windows target the compile-time getTempDir() of src/nimvba/registry.nim yields
+      # `<TMPDIR>\` (`/tmp\` without TMPDIR, outside any writable folder), so its declaration
+      # file lands beside this compile's own TMPDIR from `wrapped`, inside tempRoot.
+      args.add crossFlags
+    else:
+      args.add "--cc:" & cCompiler
     when defined(danger):
       args.add "-d:danger"
     elif defined(release):
       args.add "-d:release"
     args.add extraFlags
     args.add t.file
-    wrapped(t, cache / t.name & ".compile.log", nim, args)
+    wrapped(t.name, cache / t.name & ".compile.log", nim, args)
 
   proc run(t: Test): Process =
-    if t.display and xvfb.len > 0:
+    if t.wine:
+      wrapped(t.name, t.log, wineExe, @[t.binary], wine = true)
+    elif t.display and xvfb.len > 0:
       # Its own virtual display; no WAYLAND_DISPLAY, so no window reaches a desktop.
-      wrapped(t, t.log, xvfb, @["-a", "-s", "-screen 0 1920x1080x24", t.binary])
+      wrapped(t.name, t.log, xvfb, @["-a", "-s", "-screen 0 1920x1080x24", t.binary])
     else:
-      wrapped(t, t.log, t.binary, @[])
+      wrapped(t.name, t.log, t.binary, @[])
 
   proc killTree(p: Process) =
     when defined(windows):
@@ -257,6 +342,66 @@ proc main() =
         inc k
       sleep(50)
 
+  # One wineserver for the private prefix, started on the first Wine run and stopped at the
+  # end. It runs in the foreground (-f) as this program's child, so its PID is known, and
+  # stays up between tests (-p) with the prefix's services.
+  var wineServer: Process = nil
+  var wineError = ""
+  let wineLog = cache / "wineprefix.log"
+
+  proc listening(server: Process): bool =
+    # Wine's server moves into its server directory and listens on `socket` there.
+    when defined(linux):
+      let cwd = "/proc/" & $server.processID & "/cwd"
+      var st: Stat
+      try:
+        result = expandSymlink(cwd).extractFilename.startsWith("server-") and
+          stat(cstring(cwd / "socket"), st) == 0 and S_ISSOCK(st.st_mode)
+      except OSError:
+        result = false
+    else:
+      result = true
+
+  proc startWine() =
+    createDir(winePrefix)
+    createDir(wineTemp)
+    wineServer = startProcess(wineserverExe, args = ["-f", "-p"], env = environment(true),
+      options = {poParentStreams})
+    # A Wine client started before the server listens would start a second, detached one.
+    let started = epochTime()
+    proc inTime(): bool = timeout <= 0 or epochTime() - started < timeout.float
+    while wineServer.running and not wineServer.listening and inTime():
+      sleep(20)
+    if not wineServer.listening:
+      wineError = "wineserver did not start for " & winePrefix
+      return
+    # Create the prefix once; the timeout bounds the server start and this together.
+    let boot = wrapped("wineboot", wineLog, wineExe, @["wineboot", "--init"], wine = true)
+    while boot.running and inTime():
+      sleep(50)
+    if boot.running:
+      boot.killTree
+      wineError = "creating the Wine prefix timed out after " & $timeout & "s"
+    elif boot.peekExitCode != 0:
+      wineError = "creating the Wine prefix failed with exit " & $boot.peekExitCode
+    boot.close
+
+  proc stopWine() =
+    if wineServer != nil:
+      # `wineserver -k` makes this prefix's server end every process it hosts, then exit.
+      # Ending the server by its PID alone leaves those processes running.
+      let k = startProcess(wineserverExe, args = ["-k"], env = environment(true),
+        options = {poParentStreams})
+      discard k.waitForExit
+      k.close
+      let deadline = epochTime() + 10
+      while wineServer.running and epochTime() < deadline:
+        sleep(50)
+      if wineServer.running:
+        wineServer.kill
+      discard wineServer.waitForExit
+      wineServer.close
+
   # Compile everything first (the timeout is for running, not compiling); a file that does
   # not compile fails with the compiler's output as its log.
   proc test(idxs: seq[int]; parallel: int): seq[Outcome] =
@@ -267,13 +412,28 @@ proc main() =
       else: copyFile(cache / tests[i].name & ".compile.log", tests[i].log)
     if compileOnly:
       return
-    let ran = runAll(ok, parallel, run, timeout)
-    for i in ok: result[i] = ran[i]
+    var runnable: seq[int]
+    for i in ok:
+      if tests[i].wine and wineServer == nil:
+        startWine()
+      if tests[i].wine and wineError.len > 0:
+        result[i] = Outcome(code: 1)
+        let setup = if fileExists(wineLog): readFile(wineLog) else: ""
+        writeFile(tests[i].log, setup & "\n" & wineError & "\n")
+      else:
+        runnable.add i
+    let ran = runAll(runnable, parallel, run, timeout)
+    for i in runnable: result[i] = ran[i]
 
   # Display tests share one desktop when there is no Xvfb: they run one at a time.
   var normal, serial: seq[int]
   for i, t in tests:
-    if t.alone or (t.display and xvfb.len == 0): serial.add i else: normal.add i
+    if t.skip.len > 0:
+      discard
+    elif t.alone or (t.display and xvfb.len == 0):
+      serial.add i
+    else:
+      normal.add i
   let t0 = epochTime()
   var outcomes = test(normal, jobs)
   let serialOutcomes = test(serial, 1)
@@ -301,8 +461,12 @@ proc main() =
     for line in lines[max(0, lines.len - 20) .. ^1]:
       echo "       ", line
 
+  var skipped = 0
   for i, t in tests:
-    if i in failed:
+    if t.skip.len > 0:
+      echo "SKIP   ", t.name, " (", t.skip, ")"
+      inc skipped
+    elif i in failed:
       echo "FAIL   ", t.name, " (", why(outcomes[i]), ", log ", t.log, ")"
       tail t.log
       if fileExists(t.failLog):
@@ -314,14 +478,17 @@ proc main() =
       tail t.failLog
     else:
       echo (if compileOnly: "BUILT  " else: "PASS   "), t.name
+  stopWine()
   removeDir(build)
   removeDir(tempRoot)
+  let total = tests.len - skipped
+  let skipNote = if skipped > 0: ", " & $skipped & " skipped" else: ""
   if compileOnly:
-    echo tests.len - failed.len, " of ", tests.len, " compiled, ", failed.len, " FAILED (",
-      formatFloat(epochTime() - t0, ffDecimal, 1), "s; nothing was run)"
+    echo total - failed.len, " of ", total, " compiled, ", failed.len, " FAILED", skipNote,
+      " (", formatFloat(epochTime() - t0, ffDecimal, 1), "s; nothing was run)"
     quit(if failed.len > 0: 1 else: 0)
-  echo tests.len - failed.len - flaky.len, " of ", tests.len, " passed, ", failed.len,
-    " FAILED, ", flaky.len, " flaky (", formatFloat(epochTime() - t0, ffDecimal, 1), "s)"
+  echo total - failed.len - flaky.len, " of ", total, " passed, ", failed.len, " FAILED, ",
+    flaky.len, " flaky", skipNote, " (", formatFloat(epochTime() - t0, ffDecimal, 1), "s)"
   quit(if failed.len + flaky.len > 0: 1 else: 0)
 
 main()
