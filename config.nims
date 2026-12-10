@@ -19,7 +19,7 @@ const main = "src/nimvba.nim"
 
 proc winX64Flags(): seq[string] =
   ## Compiler flags that cross-compile for 64-bit Windows with Zig as the C compiler and
-  ## linker. The one definition: `winRelease` and `buildProbe` use it, and the test runner
+  ## linker. The one definition: `winRelease` and `winCheck` use it, and the test runner
   ## reads it through `nim winFlags` for files marked `## Under Wine`.
   let zigcc = thisDir() / "tools" / "zigcc"
   @["--cc:clang", "--clang.exe:" & zigcc, "--clang.linkerexe:" & zigcc, "--os:windows",
@@ -43,36 +43,6 @@ task winCheck, "Cross-compile the DLL checker as bin/nimvbacheck.exe with Zig":
 
 task winFlags, "Print the Windows x64 cross-compile flags, one per line":
   for flag in winX64Flags(): echo flag
-
-proc buildProbe(dll: string; defines = "") =
-  ## One DLL from examples/probe/probe.nim, with a cache of its own.
-  let cache = thisDir() / ".nimcache" / "probe" / dll.changeFileExt("")
-  var cmd = "c"
-  for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
-  selfExec cmd & " -d:dll " & defines & " --passC:'-include tools/nimmain.h' " &
-    "--nimcache:" & quoteShell(cache) & " -o:examples/probe/" & dll &
-    " examples/probe/probe.nim"
-
-proc buildProbes() =
-  let temp = thisDir() / ".scratch" / "tmp"
-  exec "mkdir -p " & quoteShell(temp)
-  putEnv("TMPDIR", temp)
-  putEnv("TEMP", temp)
-  putEnv("TMP", temp)
-  if getEnv("XDG_CACHE_HOME").len == 0:
-    putEnv("XDG_CACHE_HOME", thisDir() / ".nimcache")
-  buildProbe("NimProbe.dll")
-  # 4096-byte alignment puts probePing at a different RVA than NimProbe.dll.
-  buildProbe("NimProbeNext.dll", "-d:probeNext --passC:-falign-functions=4096")
-
-task probeDll, "Cross-compile the two Excel probe DLLs into examples/probe/":
-  buildProbes()
-
-task probeKit, "Build the probe DLLs, zip the Excel kit into dist/ and check the zip":
-  buildProbes()
-  exec "python3 examples/probe/make_kit.py"
-  # guard: kit-check. The zip is checked after it is written, so a changed module fails the task.
-  exec "python3 examples/probe/check_kit.py"
 
 proc taskArgs(taskName: string): seq[string] =
   ## The command line arguments after `taskName`.
