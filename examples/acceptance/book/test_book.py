@@ -480,6 +480,26 @@ class Project(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "used twice"):
                 vbaproject.build_project(modules)
 
+    def test_a_module_named_like_a_project_stream_is_refused(self):
+        """Guard stream-name. Without it a module named Dir is a second dir stream
+        and read_project returns the dir stream as its source. Saw fail first:
+        build_project([('Dir', ...)]) succeeded."""
+        with self.assertRaisesRegex(ValueError, "module name Dir is a project stream"):
+            vbaproject.build_project([("Dir", b"' hi\r\n")])
+        for name in ["dir", "DIR", "PROJECT", "PROJECTwm", "ProjectWM",
+                     "_VBA_PROJECT", "__SRP_0", "__srp_1"]:
+            with self.assertRaisesRegex(ValueError, f"module name {name} is a project stream"):
+                vbaproject.build_project([(name, b"' hi\r\n")])
+        with self.assertRaisesRegex(ValueError, "module name Dir is a project stream"):
+            vbaproject.build_project([], ("Dir", "Sheet2"))
+        folder = scratch_folder(self)
+        bas = folder / "Dir.bas"
+        bas.write_bytes(b"Attribute VB_Name = \"Dir\"\r\n' hi\r\n")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(xlsm.main([str(folder / "d.xlsm"), "Results", "Data", str(bas)]), 1)
+        self.assertIn("module name Dir is a project stream", err.getvalue())
+
     def test_incompressible_text_is_padded_to_a_raw_chunk(self):
         """Fails when printable CRLF of 3812 to 3886 bytes is refused instead of
         padded to 4096 and stored raw. Saw fail first: ValueError 'do not compress'."""

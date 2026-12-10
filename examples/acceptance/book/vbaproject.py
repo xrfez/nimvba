@@ -495,6 +495,8 @@ STANDARD, DOCUMENT = 0x0021, 0x0022
 WORKBOOK_BASE = "0{00020819-0000-0000-C000-000000000046}"
 WORKSHEET_BASE = "0{00020820-0000-0000-C000-000000000046}"
 IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,30}")
+# Streams the project writes itself. A module of the same name is a second stream.
+PROJECT_STREAMS = {"DIR", "_VBA_PROJECT", "PROJECT", "PROJECTWM"}
 
 
 def document_header(name, base):
@@ -679,8 +681,10 @@ def build_project(modules, sheet_code_names=("Sheet1", "Sheet2")):
     line. The project also holds the document modules ``ThisWorkbook`` and one
     per sheet code name. A final window that does not compress is padded to
     4096 bytes and stored raw; stderr says which module got how many bytes.
-    Raises ``ValueError`` naming the module (and line) of a source or name it
-    cannot store.
+    A name of a project stream (``dir``, ``_VBA_PROJECT``, ``PROJECT``,
+    ``PROJECTwm``, or any ``__SRP_`` name, ignoring case) is refused. Raises
+    ``ValueError`` naming the module (and line) of a source or name it cannot
+    store.
     """
     documents = [("ThisWorkbook", WORKBOOK_BASE)] + [(n, WORKSHEET_BASE)
                                                        for n in sheet_code_names]
@@ -688,6 +692,10 @@ def build_project(modules, sheet_code_names=("Sheet1", "Sheet2")):
     seen = set()
     for name, header, kind in [(n, document_header(n, b), DOCUMENT) for n, b in documents] + [
             (n, None, STANDARD) for n, _ in modules]:
+        # guard: stream-name. A module of this name is a second stream of the
+        # project's own (dir, _VBA_PROJECT, PROJECT, PROJECTwm, or __SRP_*).
+        if name.upper() in PROJECT_STREAMS or name.upper().startswith("__SRP_"):
+            raise ValueError(f"module name {name} is a project stream")
         # guard: name. A VBA module name is an identifier of at most 31 characters.
         if not IDENTIFIER.fullmatch(name):
             raise ValueError(f"module name {name!r} is not a letter followed by at most 30 "

@@ -8,7 +8,8 @@ and Sheet2), minimal styles and ``xl/vbaProject.bin`` holding each ``.bas``
 file as a standard module (see vbaproject.py). A ``.bas`` file starts with
 ``Attribute VB_Name = "<name>"`` and is ASCII with CRLF line ends, as VBA's
 own export writes it. A module whose last window does not compress is padded;
-stderr says which module got how many bytes. The package holds only the parts
+stderr says which module got how many bytes. A module named like a project
+stream is refused. The package holds only the parts
 Excel needs, stored uncompressed with fixed times, so the same input gives the
 same bytes.
 """
