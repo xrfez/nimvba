@@ -14,10 +14,12 @@
 ## Recording a `Cell` element as `float64` gives `summarize` the symbol of a number table
 ## (`the_example_builds_a_module_and_a_manifest`).
 
-import std/[assertions, json, os, osproc, strutils]
+import std/[assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
+from ../tools/nimvbacheck/vbamodule import Call, Signature, Token, TokenKind, calls, publicProcs,
+  tokens
 
 # ---------------------------------------------------------------------------
 # Golden files
@@ -438,6 +440,57 @@ func blockProblem(text: string): string =
       open.add opens
   if open.len > 0:
     return procName & ": unclosed " & open[^1]
+
+func demoOf(text: string; prefix = ""): string =
+  ## The lines of `Sub Demo()` up to its `End Sub`, with `prefix` cut from each.
+  var inside = false
+  for line in text.splitLines:
+    var code = line
+    code.removePrefix(prefix)
+    if code == "Sub Demo()":
+      inside = true
+    if inside:
+      result.add code & "\n"
+      if code == "End Sub":
+        break
+
+block the_demo_is_one_text_and_calls_what_exists:
+  # The README, the example's README and the module doc show MyLib_Usage.bas's `Demo`.
+  # Saw fail first: with the old `Demo` in README.md; then, one at a time, without the
+  # usage module's `End Sub`, with an `If` left open, with `On Error GoTo 0` gone from the
+  # module doc, with another error line in a README, with `addInt` for `addInts`, with
+  # one argument to `addInts` and with `isIt` only declared (no call of it).
+  # `Evaluate` is VBA's own. Leaving it out of `vbaWords` failed with
+  # "Demo uses Evaluate, which MyLib.bas does not declare".
+  let root = currentSourcePath().parentDir.parentDir
+  let usage = readFile(root / "examples" / "mylib" / "MyLib_Usage.bas")
+  let demo = demoOf(usage)
+  doAssert demo.endsWith("End Sub\n"), "MyLib_Usage.bas has no whole Demo"
+  doAssert blockProblem(usage) == "", blockProblem(usage)
+  for (file, prefix) in [("README.md", ""), ("examples/mylib/README.md", ""),
+      ("src/nimvba.nim", "## ")]:
+    let text = readFile(root / file)
+    doAssert demoOf(text, prefix) == demo, file & ": its Demo is not that of MyLib_Usage.bas"
+    doAssert "Error 20003: greet: name is empty" in text, file & ": the error line is not shown"
+  # Every name that is not VBA's own is a Public procedure of the generated module.
+  const vbaWords = ["Sub", "Demo", "End", "Dim", "v", "As", "Variant", "Range", "Debug",
+    "ChrW", "On", "Error", "Resume", "Next", "GoTo", "Err", "Evaluate"]
+  let procs = publicProcs(readFile(goldenDir / "MyLib.bas"))
+  var names: seq[string]
+  for p in procs:
+    names.add p.name
+  let found = calls(usage, "MyLib", names)
+  for line in demo.splitLines:
+    let words = tokens(withoutComment(line))
+    for i, t in words:
+      if t.kind == tkWord and t.text notin vbaWords and (i == 0 or words[i - 1].text != "."):
+        doAssert t.text in names, "Demo uses " & t.text & ", which MyLib.bas does not declare"
+        doAssert found.anyIt(it.name == t.text), "no call of " & t.text & " was seen"
+  for call in found:
+    for p in procs:
+      if p.name == call.name:
+        doAssert call.args >= p.minArgs and call.args <= p.maxArgs,
+          call.name & " is called with " & $call.args & " arguments: " & p.text
 
 block block_check_finds_planted_faults:
   for (text, want) in [

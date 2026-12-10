@@ -40,41 +40,52 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 
 ## Quick Start
 
-[`examples/mylib/`](examples/mylib/) is a complete library with the VBA that calls it. The
-shortest one goes like this.
+[`examples/mylib/`](examples/mylib/) is a complete library with the VBA that calls it. These
+steps build it and run it.
 
-### 1 — Write your DLL source
+### 1 — The DLL source
+
+[`examples/mylib/mylib.nim`](examples/mylib/mylib.nim) holds ordinary Nim procs, each marked
+`{.vbaExport.}` or `{.vbaMap.}`. Two of them:
 
 ```nim
-# mylib.nim
 import nimvba
 
-proc nimAdd*(a, b: int32): int32 {.vbaExport.} =
+proc addInts*(a, b: int32): int32 {.vbaExport.} =
+  ## Adds two whole numbers.
   a + b
 
-func nimSquare*(x: float64): float64 {.vbaExport.} =
-  x * x
-
 proc greet*(name: string): string {.vbaExport.} =
-  ## Says hello.
+  ## Text in, text out.
   if name.len == 0: raise newException(ValueError, "name is empty")
   "hello, " & name
 ```
 
 ### 2 — Compile
 
+From the repository root. In a fresh clone, run `nim depsSync` once first (it needs Git and fetches winim into `deps/`).
+The `nim c` line is for building on Windows:
+
 ```bat
-nim c --app:lib -d:release -o:MyLib.dll mylib.nim
+nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
 ```
 
-This also writes `MyLib.bas` and `MyLib.json` beside the DLL (see
-[The generated files](#the-generated-files)).
+On Linux or macOS the same DLL is cross-built with `nim winRelease` (Zig and Bash; see
+[Development](#development)):
+
+```sh
+nim winRelease
+```
+
+Either command writes a Windows DLL to `bin/MyLib.dll`, and `bin/MyLib.bas` and
+`bin/MyLib.json` beside it (see [The generated files](#the-generated-files)).
 
 ### 3 — Import into Excel
 
 1. Open the VBA IDE (`Alt-F11`).
-2. `File → Import File…` → select `MyLib.bas`. To replace it, remove the module, then import again.
-3. Copy `MyLib.dll` into the **same folder** as your workbook.
+2. `File → Import File…` → select `bin/MyLib.bas` and `examples/mylib/MyLib_Usage.bas`. To
+   replace one, remove the module, then import again.
+3. Copy `bin/MyLib.dll` into the **same folder** as your workbook.
 4. Save the workbook, then type `?MyLib_SelfCheck` in the Immediate window (`Ctrl-G`).
 
 `ok, nimvba <version>` means the module found and loaded the DLL, and fixed values of each
@@ -84,15 +95,43 @@ A VBA error instead means that the DLL could not be loaded or called.
 
 ### 4 — Call from VBA
 
+Run `Demo` (`Alt-F8`) on an empty sheet. It works on the active sheet and overwrites
+`A1:D10`, `F1:I10` and `K1:L2`; it writes its own sample numbers first.
+
 ```vba
 Sub Demo()
-    Debug.Print nimAdd(3, 4)      ' → 7
-    Debug.Print greet("Jörg")     ' → hello, Jörg
-    Debug.Print greet("")         ' run-time error 20003: greet: name is empty
+    ' Works on the active sheet and overwrites A1:D10, F1:I10 and K1:L2.
+    Dim v As Variant
+    Range("A1:D10").Value2 = Evaluate("ROW(1:10)+COLUMN(A:D)")
+    Debug.Print addInts(3, 4)
+    Range("F1:I10").Value2 = scaleBy(Range("A1:D10").Value2, 3)
+    MyLib_Put Range("K1"), summarize(Range("A1:D10").Value2)
+    Debug.Print greet("J" & ChrW(246) & "rg")
+    v = Range("A1:D10").Value2: normalizeRows v: Range("A1:D10").Value2 = v
+    On Error Resume Next
+    Debug.Print greet("")
+    Debug.Print "Error " & Err.Number & ": " & Err.Description
+    On Error GoTo 0
 End Sub
 ```
 
-No start-up call is needed. The same functions can be used in a cell: `=nimAdd(A1,B1)`.
+In the sheet:
+
+- `A1:D10`: the sample numbers (row number plus column number), then rewritten by
+  `normalizeRows` so that each row sums to 1.
+- `F1:I10`: the sample numbers times 3, from 6 in `F1` to 42 in `I10`.
+- `K1:L2`: `numbers` 40 and `rows` 10.
+
+In the Immediate window, line by line (the last line is the error `greet` raises for an empty
+name, shown as text):
+
+```
+7
+hello, Jörg
+Error 20003: greet: name is empty
+```
+
+No start-up call is needed. The same functions can be used in a cell: `=addInts(A1,B1)`.
 
 ---
 
