@@ -91,7 +91,7 @@ No start-up call is needed. The same functions can be used in a cell: `=nimAdd(A
 
 ### Mixed worksheet cells in Nim
 
-Import `nimvba/cell` to use `Cell` in a pure Nim callback. Build values with
+`import nimvba` brings `Cell` (from `nimvba/cell`, which a pure Nim callback can import alone). Build values with
 `emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
 or `errorCell(2042)`. Use `case cell.kind` to select the corresponding field
 (`number`, `boolean`, `text`, or `errorCode`). `ckEmpty` has no payload.

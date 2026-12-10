@@ -11,6 +11,8 @@
 ## Prefixing a local with `nv_` (`freeName`) hides Declare `nv_r` inside Function r:
 ## `local_names_do_not_hide` fails with `r: local 'nv_r' hides 'nv_r'`.
 ## A module variable `nv_path` duplicates Declare `nv_path` when the export is `path`.
+## Recording a `Cell` element as `float64` gives `summarize` the symbol of a number table
+## (`the_design_file_builds_a_module_and_a_manifest`).
 
 import std/[assertions, json, os, osproc, strutils]
 import nimvba/[registry, types]
@@ -939,3 +941,60 @@ block vba_signature_is_the_joined_bas_line:
       if line == want:
         found = true
     doAssert found, e["name"].getStr & ": " & want
+
+block the_design_file_builds_a_module_and_a_manifest:
+  # The six procs of the design, built as a library: the module passes the block, `#Else`
+  # and name checks above, and each manifest entry is the proc's form, types, write-back
+  # and default, with the symbol of that signature.
+  let root = currentSourcePath().parentDir.parentDir
+  let dir = getTempDir() / "nimvba-tcodegen-design-" & $getCurrentProcessId()
+  createDir(dir)
+  let (log, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+    " c --compileOnly --app:lib --hints:off --warnings:off --path:" &
+    quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
+    " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(dir / "MyLib.dll") & " " &
+    quoteShell(root / "tests" / "windows" / "mylib.nim"))
+  doAssert code == 0, log
+  let bas = readFile(dir / "MyLib.bas")
+  doAssert blockProblem(bas) == "", blockProblem(bas)
+  doAssert elseProblem(bas) == "", elseProblem(bas)
+  assertClean("mylib.nim", bas)
+  let m = parseJson(readFile(dir / "MyLib.json"))
+  let entries = m["exports"]
+  doAssert entries.len == 6
+  proc entry(name: string; form: ExportForm; params: seq[ExportParam]; res = etFloat64;
+      shape = vsScalar; hasResult = true): ExportInfo =
+    result = ExportInfo(name: name, form: form, params: params, hasResult: hasResult,
+      resultKind: res, resultShape: shape)
+  let want = @[
+    entry("addInts", efFunction, @[param("a", etInt32), param("b", etInt32)], etInt32),
+    entry("scaleBy", efFunction, @[param("values", etFloat64, vsTable),
+      param("factor", etFloat64, default = "2")], etFloat64, vsTable),
+    entry("summarize", efFunction, @[param("cells", etCell, vsTable)], etCell, vsTable),
+    entry("greet", efFunction, @[param("name", etString, vsText)], etString, vsText),
+    entry("normalizeRows", efSub, @[param("values", etFloat64, vsTable, writeBack = true)],
+      hasResult = false),
+    entry("twice", efMap, @[param("c", etCell, vsCell)], etCell, vsCell)]
+  const nims = [@["int32", "int32"], @["seq[seq[float64]]", "float64"], @["seq[seq[Cell]]"],
+    @["string"], @["var seq[seq[float64]]"], @["Cell"]]
+  for i, w in want:
+    let e = entries[i]
+    doAssert e["name"].getStr == w.name
+    doAssert e["form"].getStr == $w.form, w.name
+    doAssert e["symbol"].getStr == symbolFor(w), w.name & ": " & e["symbol"].getStr
+    doAssert e["params"].len == w.params.len, w.name
+    for k, p in w.params:
+      let got = e["params"][k]
+      doAssert got["name"].getStr == p.name
+      doAssert got["nim"].getStr == nims[i][k], w.name & " " & got["nim"].getStr
+      let vba = if p.shape in {vsScalar, vsText} and not p.writeBack: vbaType(p.kind)
+        else: "Variant"
+      doAssert got["vba"].getStr == vba, w.name & " " & p.name
+      doAssert got["writeBack"].getBool == p.writeBack, w.name & " " & p.name
+      doAssert got["default"].getStr == p.default, w.name & " " & p.name
+    if w.hasResult:
+      let vba = if w.resultShape in {vsScalar, vsText}: vbaType(w.resultKind) else: "Variant"
+      doAssert e["result"]["vba"].getStr == vba, w.name
+    else:
+      doAssert e["result"].kind == JNull, w.name
+  removeDir(dir)
