@@ -17,7 +17,7 @@ type
     ekError          ## `got` is VBA error `number` from `source` with exactly `text`
     ekExcelError     ## `got` is Excel's error `number`; its text is localised and not compared
     ekRefusable      ## `cells`, or Excel's error `number`, which is reported as a fact
-    ekPlace          ## the DLL lies in the workbook's folder, or in a OneDrive folder
+    ekPlace          ## the DLL is the first build and lies in the workbook's or a OneDrive folder
     ekDigest         ## a digest of 200,000 x 96 numbers with no wrong cell
     ekVersion        ## `next`, from the DLL copied over the loaded one
     ekText           ## column 3 equals `cells`; where column 2 differs is a fact
@@ -387,6 +387,8 @@ func placeVerdict(got: seq[seq[Cell]]; folder: string; oneDrive: openArray[strin
       return Verdict(status: "FAIL", detail: "got " & show(c) & ", want text")
   if got[0][5].text == "next":
     return Verdict(status: "FAIL", detail: "this folder was used before: take a fresh copy")
+  if got[0][5].text != "first":
+    return Verdict(status: "FAIL", detail: "got version " & show(got[0][5]) & ", want \"first\"")
   let where = got[0][3].text
   let about = "Excel " & got[0][0].text & " on " & got[0][1].text & "; kit " & got[0][4].text
   let web = folder.toLowerAscii.startsWith("http://") or

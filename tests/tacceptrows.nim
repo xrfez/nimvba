@@ -213,7 +213,7 @@ block details:
     differs.detail
   doAssert verdict("g-special", @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
     @[n(1e308), err(numCode), e()]], folder, 0, 0).detail == ""
-  # Review item 3: the fact row never fails, whatever it got; the planted `got` shapes are
+  # The fact row never fails, whatever it got; the planted `got` shapes are
   # an error, a table of no rows, and one cell.
   doAssert verdict("z-special", @[], folder, 2, 0).status == "fact"
   doAssert verdict("z-special", @[@[n(1.0)]], folder, 2, 0).status == "fact"
@@ -223,7 +223,7 @@ block details:
     "ok, nimvba 0.2.0"
 
 block used_folder:
-  # Review item 4: a second run in a folder used before loads the `next` build (the unload
+  # A second run in a folder used before loads the `next` build (the unload
   # swap left it there), so a-place fails and says to take a fresh copy. Removing the
   # `next` check in placeVerdict (rows.nim) fails this block.
   var got = plants[0].good
@@ -232,6 +232,10 @@ block used_folder:
   doAssert v.status == "FAIL" and
     v.detail == "this folder was used before: take a fresh copy", v.detail
   doAssert verdict("a-place", plants[0].good, folder, 0, 0).status == "ok"
+  got[0][5] = t"second" # any text but `first` is a FAIL, not only `next`
+  let other = verdict("a-place", got, folder, 0, 0)
+  doAssert other.status == "FAIL" and other.detail == "got version \"second\", want \"first\"",
+    other.detail
 
 block refusals_are_facts:
   # A formula Excel refuses (`=r(1)` read as a reference) is a fact, not a FAIL.
@@ -270,7 +274,7 @@ func writesFormulaIntoS(vba: seq[string]): bool =
       return true
 
 block texts_are_values:
-  # Review item 1: S1:S14 is Text-formatted, and a formula written into a Text cell stays
+  # S1:S14 is Text-formatted, and a formula written into a Text cell stays
   # literal text, so the texts are written as values. Writing `Formula2 = "=texts()"` into
   # S1 again (rows.nim, f-text) fails this block. Removing `writesFormulaIntoS`'s check
   # (returns false) fails it too, on the planted line.
@@ -284,7 +288,7 @@ block texts_are_values:
   doAssert writesFormulaIntoS(@["work.Range(\"S1\").Formula2 = \"=texts()\""])
 
 block template_adds_the_sheet:
-  # Review item 2: on the fallback path a new workbook has one sheet, so the runner adds the
+  # On the fallback path a new workbook has one sheet, so the runner adds the
   # second before it binds `work`; `work` is `As Object`, so a property an older Excel lacks
   # fails one row, not the compile. Removing the add (kit.nim) fails the order check; putting
   # back `As Worksheet` fails the declaration check.
@@ -342,7 +346,7 @@ block order_and_budgets:
   doAssert kitRows.len == 47 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
 
 block specials_are_a_fact:
-  # Review item 3: the judged row only reads X3 (`#NUM!`); the writing of NaN and infinities
+  # The judged row only reads X3 (`#NUM!`); the writing of NaN and infinities
   # is the fact row z-special, a risky row before z-make, so it is saved before it runs.
   # Putting `Accept.specials()` back into g-special (rows.nim) fails the first check; with
   # z-special's `fact` status made `FAIL`, the planted check fails.
