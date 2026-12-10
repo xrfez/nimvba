@@ -497,25 +497,32 @@ extension to run it individually.
 nim test
 nim test tcodegen
 nim -d:release test tcodegen
-nim test -- --compile-only
+nim test all --compile-only
+nim test all --no-display
+nim test tcodegen --compile-only
 nim asan ttypes
+nimble test
 ```
 
 Put compiler options such as `-d:release` and `--cc:clang` before `test`. Nim
-also accepts task spellings such as `Test`. Put `--` before runner options when
-invoking a task without a test name. The runner carries the build mode and
-compiler through to each test, except `## Under Wine`, which always uses Zig.
-`nim asan` applies the caller's `--flags` and then
-the task's required Clang AddressSanitizer flags. Both tasks build the runner
-with a private executable and compiler cache. Each invocation has private build
-and log directories. Every test compile and run, including retries, gets a fresh
-temporary directory that the runner removes at the end and when it dies from an
-unhandled exception. On Linux, when the runner or its process group receives
-SIGTERM, SIGINT or SIGHUP (Ctrl-C and `timeout` signal the group), it kills every
-running compile and test, removes these directories and exits with status
-128 + the signal. A signal sent only to the `nim test` process is not forwarded
-to the runner, which runs on until its tests end. On Windows a stop does none of
-this.
+also accepts task spellings such as `Test`. Runner options follow the test
+names; without a name, write them after the word `all`, as in `nim test all
+--compile-only`. `nim test all` alone is `nim test`, and `nim asan` takes `all`
+the same way. `all` is reserved: both tasks stop when `tests/all.nim`,
+`tests/tall.nim` or either name under `tests/windows` exists. `nimble test` runs
+the whole suite and takes no arguments; give test names and options to `nim
+test`. The runner carries the build mode and compiler through to each test,
+except `## Under Wine`, which always uses Zig. `nim asan` applies the caller's
+`--flags` and then the task's required Clang AddressSanitizer flags. Both tasks
+build the runner with a private executable and compiler cache. Each invocation
+has private build and log directories. Every test compile and run, including
+retries, gets a fresh temporary directory that the runner removes at the end and
+when it dies from an unhandled exception. On Linux, when the runner or its
+process group receives SIGTERM, SIGINT or SIGHUP (Ctrl-C and `timeout` signal
+the group), it kills every running compile and test, removes these directories
+and exits with status 128 + the signal. A signal sent only to the `nim test`
+process is not forwarded to the runner, which runs on until its tests end. On
+Windows a stop does none of this.
 
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`; a test name must
 be unique across both. A file whose first comment lines include `## Under Wine` is

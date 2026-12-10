@@ -35,7 +35,7 @@ jobs:
         run: nim depsSync
       - run: nim depsCheck
       - name: Run native tests
-        run: nim test -- --no-display
+        run: nim test all --no-display
       - name: Build the basic DLL
         if: runner.os == 'Windows'
         run: nim c -d:dll -o:bin/NimBasic.dll examples/basic/basic.nim
