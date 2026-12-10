@@ -1,4 +1,4 @@
-## test_types.nim — unit tests for the Nim-to-VBA type mapping.
+## ttypes.nim — unit tests for the Nim-to-VBA type mapping.
 
 import nimvba/types
 

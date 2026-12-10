@@ -5,7 +5,7 @@ import nimvba/registry
 import nimvba/exports
 import nimvba/codegen
 
-# Set a fresh DLL name so these tests are independent of test_exports state.
+# Set a fresh DLL name so these tests are independent of texports state.
 setVbaDllName("codegen_test.dll")
 
 proc nimPow*(base, exp: int32): int32 {.vbaExport.} =
