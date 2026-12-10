@@ -1,6 +1,6 @@
 ## nimvba makes Nim procedures callable from Excel VBA through a Windows DLL.
 ##
-## `import nimvba` gives an author `{.vbaExport.}`, `{.vbaMap.}` and `Cell`, one worksheet
+## `import nimvba` gives an author `{.vbaExport.}`, `{.vbaFormula.}`, `{.vbaMap.}` and `Cell`, one worksheet
 ## value, with its kinds, constructors and `toNumber`. A complete library and the VBA that
 ## calls it are in `examples/mylib/`. An export is an ordinary proc:
 ##
@@ -61,9 +61,9 @@
 
 from nimvba/cell import Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell,
   stringCell, toNumber
-from nimvba/exports import vbaExport, vbaMap
+from nimvba/exports import vbaExport, vbaFormula, vbaMap
 
 # The rest of `nimvba/` is what the generated code and the generators use; a stub names it
 # through the macro, so an author's module does not see it.
 export Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell, stringCell, toNumber
-export vbaExport, vbaMap
+export vbaExport, vbaFormula, vbaMap

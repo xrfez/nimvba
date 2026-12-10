@@ -687,7 +687,7 @@ func renderManifest*(name: string; exports: openArray[ExportInfo]): string =
 # The compile-time hook of `{.vbaExport.}`
 # ---------------------------------------------------------------------------
 
-proc makeDir(dir: string; at: NimNode) {.compileTime.} =
+proc makeDir(dir: string; at: NimNode; pragma: string) {.compileTime.} =
   ## The compiler creates the output folder only when it links, after this module's files
   ## are written, and its VM has no `createDir`: the host's shell makes it.
   if dirExists(dir):
@@ -699,9 +699,9 @@ proc makeDir(dir: string; at: NimNode) {.compileTime.} =
     else: "mkdir -p " & quoteShellPosix(dir)
   let (output, code) = gorgeEx(command)
   if code != 0:
-    error("{.vbaExport.} could not create the output folder " & dir & ": " & output, at)
+    error(pragma & " could not create the output folder " & dir & ": " & output, at)
 
-proc writeOut(path, text: string; at: NimNode) {.compileTime.} =
+proc writeOut(path, text: string; at: NimNode; pragma: string) {.compileTime.} =
   ## A path that cannot be written is a compile error at `at`, naming the path and the
   ## reason. A POSIX host probes with the same open the write will do (`: > path`); a
   ## non-zero exit is that error, the shell's reason, or the exit code when the reason is
@@ -711,7 +711,7 @@ proc writeOut(path, text: string; at: NimNode) {.compileTime.} =
   let windowsHost = querySetting(SingleValueSetting.libPath).substr(1, 1) == ":"
   if windowsHost:
     if dirExists(path):
-      error("{.vbaExport.} could not write " & path & ": Is a directory", at)
+      error(pragma & " could not write " & path & ": Is a directory", at)
     else:
       writeFile(path, text)
   else:
@@ -720,12 +720,12 @@ proc writeOut(path, text: string; at: NimNode) {.compileTime.} =
       var reason = output.strip(leading = false, trailing = true)
       if reason.len == 0:
         reason = "exit " & $code
-      error("{.vbaExport.} could not write " & path & ": " & reason, at)
+      error(pragma & " could not write " & path & ": " & reason, at)
     else:
       writeFile(path, text)
 
-proc writeVbaFiles*(procDef: NimNode) {.compileTime.} =
-  ## Called by `{.vbaExport.}` once the proc is in the list. In a library build it refuses,
+proc writeVbaFiles*(procDef: NimNode; pragma = "{.vbaExport.}") {.compileTime.} =
+  ## Called by an export pragma, named `pragma` in errors, once the proc is in the list. In a library build it refuses,
   ## at the proc's line, a name the VBA module cannot hold, then writes `<Name>.bas` and
   ## `<Name>.json`, `<Name>` being the output file's base name, with every export so far.
   ## With no output name (`nim check` without `-o`) only the rules on `<Name>` itself, and
@@ -740,15 +740,15 @@ proc writeVbaFiles*(procDef: NimNode) {.compileTime.} =
   if why.len == 0:
     why = exportNameProblem(exports[^1], module)
   if why.len > 0:
-    error("{.vbaExport.} " & why, procDef)
+    error(pragma & " " & why, procDef)
   var bas, manifest = ""
   try:
     bas = renderBas(module, exports,
       querySetting(SingleValueSetting.projectFull).extractFilename)
     manifest = renderManifest(module, exports)
   except ValueError as e:
-    error("{.vbaExport.} " & e.msg, procDef)
+    error(pragma & " " & e.msg, procDef)
   let dir = querySetting(SingleValueSetting.outDir)
-  makeDir(dir, procDef)
-  writeOut(dir & "/" & module & ".bas", bas, procDef)
-  writeOut(dir & "/" & module & ".json", manifest, procDef)
+  makeDir(dir, procDef, pragma)
+  writeOut(dir & "/" & module & ".bas", bas, procDef, pragma)
+  writeOut(dir & "/" & module & ".json", manifest, procDef, pragma)

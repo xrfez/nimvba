@@ -1,9 +1,10 @@
-## `import nimvba` gives an author `vbaExport`, `vbaMap` and `Cell` with its kinds,
+## `import nimvba` gives an author `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
 ## constructors and `toNumber`, and nothing of the rest of the library. `publicsurface` (an
 ## author's module) and `publiccontrol` are compiled with `nim check`, natively and as a
 ## Windows library, so no Windows C compiler is needed.
 ## Saw fail first: with `nimvba` also exporting every module of the library, `publicsurface`
-## failed on each hidden name.
+## failed on each hidden name. Without `vbaFormula` in `nimvba`'s `export`, `publicsurface`
+## fails on its use of it.
 
 import std/[assertions, os, osproc]
 

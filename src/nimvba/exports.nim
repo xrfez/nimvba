@@ -93,11 +93,11 @@ proc realGeneric(procDef: NimNode): bool =
       inc openCount
   procDef[2].len != openCount
 
-proc refuse(procDef: NimNode; what, typ, reason: string) =
-  error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & typ & reason &
+proc refuse(procDef: NimNode; pragma, what, typ, reason: string) =
+  error(pragma & " " & $procDef.name & ": " & what & " has type " & typ & reason &
     "; supported: " & supportedTypes() & supportedForms, procDef)
 
-proc refuseUncaughtDefects(procDef: NimNode; pragma = "{.vbaExport.}") =
+proc refuseUncaughtDefects(procDef: NimNode; pragma: string) =
   ## In a DLL the stub turns a Defect into status 3. These three switches are global and
   ## make a Defect end the process before it reaches the stub. `--panics:on` defines
   ## `nimPanics`, so one test covers both.
@@ -109,7 +109,7 @@ proc refuseUncaughtDefects(procDef: NimNode; pragma = "{.vbaExport.}") =
 const guardedChecks = ["overflowChecks", "boundChecks", "rangeChecks", "objChecks",
   "fieldChecks", "assertions"] # the checks `-d:danger` removes
 
-proc checksGuard(procDef: NimNode; pragma = "{.vbaExport.}"): NimNode =
+proc checksGuard(procDef: NimNode; pragma: string): NimNode =
   ## In a DLL, a `when` emitted beside the stub: the first of `guardedChecks` that is off at
   ## the exported proc is a compile error at its line. The compiler evaluates
   ## `compileOption` there, so it sees the switches, the config files and every `{.push.}`
@@ -130,11 +130,11 @@ proc checksGuard(procDef: NimNode; pragma = "{.vbaExport.}"): NimNode =
 
 const exactWhole = 9007199254740992'i64 # 2^53: beyond it a VBA number literal is rounded
 
-proc vbaLiteral(procDef: NimNode; what: string; kind: ExportType; value: NimNode): string =
+proc vbaLiteral(procDef: NimNode; pragma, what: string; kind: ExportType; value: NimNode): string =
   ## The VBA literal of the literal default `value` of a `kind` parameter; anything else is
   ## a compile error at the proc's line.
   proc refuseDefault(why: string) =
-    error("{.vbaExport.} " & $procDef.name & ": " & what & " has the default " & value.repr &
+    error(pragma & " " & $procDef.name & ": " & what & " has the default " & value.repr &
       ": " & why, procDef)
   var n = value
   while n.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and n.len == 2:
@@ -175,7 +175,7 @@ proc vbaLiteral(procDef: NimNode; what: string; kind: ExportType; value: NimNode
   else:
     refuseDefault("a default must be a literal: a number, true, false or a string")
 
-proc parseParam(procDef: NimNode; sym, defs: NimNode): Param =
+proc parseParam(procDef: NimNode; pragma: string; sym, defs: NimNode): Param =
   ## One parameter, checked; a refusal stops the compile.
   let what = "parameter '" & $sym & "'"
   var t = sym.getTypeInst
@@ -185,38 +185,38 @@ proc parseParam(procDef: NimNode; sym, defs: NimNode): Param =
     t = t[0]
   let c = crossing(t)
   if c.isNone:
-    refuse(procDef, what, written, "")
+    refuse(procDef, pragma, what, written, "")
   if writeBack and c.get.shape notin {vsList, vsTable, vsCell}:
-    error("{.vbaExport.} " & $procDef.name & ": " & what & " has type " & written &
+    error(pragma & " " & $procDef.name & ": " & what & " has type " & written &
       ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
       "replaces the caller's Variant", procDef)
   var default = ""
   if defs[^1].kind != nnkEmpty:
     if writeBack or c.get.shape notin {vsScalar, vsText}:
-      error("{.vbaExport.} " & $procDef.name & ": " & what & " has a default value: a " &
+      error(pragma & " " & $procDef.name & ": " & what & " has a default value: a " &
         "default is supported only on a number, bool or string parameter", procDef)
-    default = vbaLiteral(procDef, what, c.get.kind, defs[^1])
+    default = vbaLiteral(procDef, pragma, what, c.get.kind, defs[^1])
   Param(name: $sym, written: written, typeNode: t, kind: c.get.kind, shape: c.get.shape,
     retype: c.get.retype, writeBack: writeBack, default: default)
 
-proc parseSignature(procDef: NimNode): Signature =
+proc parseSignature(procDef: NimNode; pragma: string): Signature =
   ## Reads and checks the exported proc's signature; a refusal stops the compile.
   if procDef.kind notin {nnkProcDef, nnkFuncDef}:
-    error("{.vbaExport.} applies to a proc or a func", procDef)
-  refuseUncaughtDefects(procDef)
+    error(pragma & " applies to a proc or a func", procDef)
+  refuseUncaughtDefects(procDef, pragma)
   result = Signature(name: $procDef.name)
   if realGeneric(procDef):
-    error("{.vbaExport.} " & result.name & ": a generic proc cannot be exported", procDef)
+    error(pragma & " " & result.name & ": a generic proc cannot be exported", procDef)
   let formals = procDef.params
   var optional = ""
   for i in 1 ..< formals.len:
     let defs = formals[i]
     for j in 0 ..< defs.len - 2:
-      let p = parseParam(procDef, defs[j], defs)
+      let p = parseParam(procDef, pragma, defs[j], defs)
       if p.default.len > 0:
         optional = p.name
       elif optional.len > 0:
-        error("{.vbaExport.} " & result.name & ": parameter '" & p.name & "' has no default " &
+        error(pragma & " " & result.name & ": parameter '" & p.name & "' has no default " &
           "value but follows '" & optional & "', which has one; VBA's Optional parameters " &
           "come last", procDef)
       result.params.add p
@@ -224,7 +224,7 @@ proc parseSignature(procDef: NimNode): Signature =
   if ret.kind != nnkEmpty and ret.typeKind != ntyVoid:
     let c = crossing(ret)
     if c.isNone:
-      refuse(procDef, "result", ret.repr, "")
+      refuse(procDef, pragma, "result", ret.repr, "")
     result.hasResult = true
     result.resultType = ret
     result.resultKind = c.get.kind
@@ -343,7 +343,7 @@ proc register(procDef: NimNode; info: ExportInfo; pragma: string) =
     error(pragma & " " & info.name & ": another export is already named " &
       vbaExports()[same].name & " (VBA names ignore case)", procDef)
   addVbaExport(info)
-  writeVbaFiles(procDef)
+  writeVbaFiles(procDef, pragma)
 
 proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
@@ -440,6 +440,13 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   else:
     result = newEmptyNode()
 
+proc exportProc(procDef: NimNode; pragma: string): NimNode =
+  ## What `{.vbaExport.}` and `{.vbaFormula.}` do, each under its own name in messages.
+  let sig = parseSignature(procDef, pragma)
+  let info = exportInfo(procDef, sig)
+  register(procDef, info, pragma)
+  result = newStmtList(procDef, checksGuard(procDef, pragma), stub(procDef, sig, info))
+
 macro vbaExport*(procDef: typed): untyped =
   ## Exports an ordinary Nim proc to VBA. The proc stays as written and callable from Nim; the
   ## macro adds a stub `<name>_<hash8>` with the C signature `int32 __stdcall (<arguments>,
@@ -480,10 +487,13 @@ macro vbaExport*(procDef: typed): untyped =
   ## body, are the author's: code compiled with a check off, and what Nim never checks (a
   ## nil dereference, a stack overflow, `quit()`, a `float` out of range converted to an
   ## integer), gives a wrong result or ends the process.
-  let sig = parseSignature(procDef)
-  let info = exportInfo(procDef, sig)
-  register(procDef, info, "{.vbaExport.}")
-  result = newStmtList(procDef, checksGuard(procDef), stub(procDef, sig, info))
+  exportProc(procDef, "{.vbaExport.}")
+
+macro vbaFormula*(procDef: typed): untyped =
+  ## Exports a proc to VBA as a function a worksheet formula may call, and VBA code too.
+  ## The proc, its stub, the signatures accepted, the refusals and the DLL rules are those
+  ## of `vbaExport`.
+  exportProc(procDef, "{.vbaFormula.}")
 
 proc mapSignature(procDef: NimNode): ExportInfo =
   ## The list entry of a `{.vbaMap.}` proc; any signature but the two accepted ones is a
