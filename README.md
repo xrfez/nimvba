@@ -288,7 +288,7 @@ against its manifest `<Name>.json`. Build it on Windows with
 ```sh
 nimvbacheck MyLib.dll [--manifest FILE]
 nimvbacheck MyLib.dll [--manifest FILE] call greet '["Jörg"]'
-nimvbacheck MyLib.dll [--manifest FILE] --bas MyLib.bas
+nimvbacheck MyLib.dll [--manifest FILE] --bas MyLib.bas [--usage Mine.bas]
 ```
 
 Every command prints one JSON object on standard output and exits with 0 when all is
@@ -321,6 +321,17 @@ ends and lines under 1,024 characters, its `Attribute VB_Name` is the DLL's base
 every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
 stale alias is reported with its line and export), and every manifest export has a
 `Declare`.
+
+`--usage Mine.bas` (with `--bas`) checks a hand-written module that calls the generated
+one: every call to a procedure the generated module declares `Public` passes an argument
+count its signature allows (`Optional` parameters counted), and every `MyLib.<name>` call,
+and every bare call that looks like the library's (`MyLib_...` or an export of the
+manifest) but is not declared, is reported with its line. The scan is not a VBA parser:
+it handles line continuations, comments, string literals, `:`-separated statements,
+single-line `If ... Then ... Else` and names hidden by a parameter or variable, but it
+cannot see calls inside `With` blocks (`.name`), late-bound calls (`Application.Run`,
+`CallByName`, calls through an object variable), `<Other>.<name>` for another module
+name, or which `#If` branch applies.
 
 The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
 `form` (`function`, `sub` or `map`), `doc`, `params` (each `name`, `nim`, `vba`,

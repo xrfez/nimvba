@@ -1,7 +1,7 @@
 ## nimvbacheck: checks a nimvba DLL without Excel. A 64-bit Windows console program; on
 ## Linux it runs under Wine.
 ##
-##   nimvbacheck <dll> [--manifest FILE] [--bas FILE]
+##   nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]]
 ##   nimvbacheck <dll> [--manifest FILE] call <export> ['<JSON array of arguments>']
 ##
 ## `<dll>` must be a 64-bit (x64, PE32+) DLL: the headers are read before any load, so a
@@ -13,6 +13,15 @@
 ## under 1,024 characters, its `Attribute VB_Name` is the DLL's base name, every `Alias`
 ## of a `Declare` from this DLL is a symbol of the DLL and of the manifest (a stale alias is
 ## reported with its export's name and line), and every manifest export has a `Declare`.
+##
+## `--usage FILE` (with `--bas`) checks a hand-written module that calls the generated one:
+## every call to a procedure the generated module declares `Public` passes an argument count
+## its signature allows (`Optional` parameters counted), and every `<Module>.<name>` call,
+## and every bare call to a name that looks like one of the library's (`<Module>_...`, or
+## an export of the manifest), that the module does not declare is reported with its line.
+## The scan is not a VBA parser: it handles line continuations, comments, string literals
+## and `:`-separated statements, but cannot see calls in `With` blocks or late-bound calls
+## (see `nimvbacheck/vbamodule` for the full list).
 ##
 ## `call` converts the arguments by the manifest's parameter types (see
 ## `nimvbacheck/variantjson`; a missing trailing argument takes the parameter's `default`),
@@ -31,7 +40,7 @@ import std/[json, options, os, strutils, widestrs]
 import winim/inc/[objbase, windef, winbase, winerror]
 import nimvbacheck/[manifest, pe, variantjson, vbamodule]
 
-const usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE] " &
+const usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]] " &
   "[call <export> ['<JSON array of arguments>']]"
 
 type
@@ -45,7 +54,7 @@ type
     file: string ## the file it could not read, "" for the command line
 
   Command = object
-    dll, manifest, bas: string
+    dll, manifest, bas, usage: string
     call: bool     ## `call`: the other fields below apply
     exportName: string
     args: JsonNode ## the call's arguments, a JSON array
@@ -93,10 +102,13 @@ proc parseCommand(params: seq[string]): Command =
       # --name FILE, --name=FILE or --name:FILE
       let cut = p.find({'=', ':'})
       let key = if cut < 0: p else: p[0 ..< cut]
-      if key notin ["--manifest", "--bas"]:
+      if key notin ["--manifest", "--bas", "--usage"]:
         usage("unknown option " & p)
       let file = if cut < 0: value(i, key) else: p[cut + 1 .. ^1]
-      if key == "--manifest": result.manifest = file else: result.bas = file
+      case key
+      of "--manifest": result.manifest = file
+      of "--bas": result.bas = file
+      else: result.usage = file
     else:
       positional.add p
     inc i
@@ -119,8 +131,10 @@ proc parseCommand(params: seq[string]): Command =
       usage("the arguments are not JSON (" & getCurrentExceptionMsg() & "): " & text)
     if result.args.kind != JArray:
       usage("the arguments are not a JSON array: " & text)
-  if result.call and result.bas.len > 0:
-    usage("call takes no --bas")
+  if result.call and (result.bas.len > 0 or result.usage.len > 0):
+    usage("call takes no --bas or --usage")
+  if result.usage.len > 0 and result.bas.len == 0:
+    usage("--usage needs --bas, the generated module it calls")
   if result.manifest.len == 0:
     result.manifest = result.dll.changeFileExt("json")
 
@@ -173,6 +187,43 @@ func exportOf(symbol: string): string =
   else:
     symbol
 
+func allowed(s: Signature): string =
+  ## "2", "4 to 5", "at least 1".
+  if s.maxArgs < 0: "at least " & $s.minArgs
+  elif s.minArgs == s.maxArgs: $s.minArgs
+  else: $s.minArgs & " to " & $s.maxArgs
+
+proc checkUsage(r: var Run; c: Command; m: Manifest; bas, module: string) =
+  ## Every call in the hand-written module to the generated one is declared there and
+  ## passes an argument count its signature allows.
+  let text = readText(c.usage, "usage module")
+  let procs = publicProcs(bas)
+  var watched: seq[string]
+  for p in procs:
+    watched.add p.name
+  for e in m.exports:
+    watched.add e.name
+  let found = calls(text, module, watched)
+  for call in found:
+    var k = -1
+    for i, p in procs:
+      if cmpIgnoreCase(p.name, call.name) == 0:
+        k = i
+    let written = (if call.qualified: module & "." else: "") & call.name
+    let at = c.usage & " line " & $call.line & ": "
+    if k < 0:
+      var message = at & written & " is not declared in " & c.bas
+      if m.find(call.name) >= 0:
+        message.add "; " & m.path & " lists export " & call.name &
+          ": import the generated " & c.dll.splitFile.name & ".bas again"
+      r.fail(c.usage, message, call.name, call.line)
+    elif call.args < procs[k].minArgs or (procs[k].maxArgs >= 0 and
+        call.args > procs[k].maxArgs):
+      r.fail(c.usage, at & written & " is called with " & $call.args & " argument" &
+        (if call.args == 1: "" else: "s") & "; " & c.bas & " line " & $procs[k].line &
+        " declares it with " & allowed(procs[k]) & ": " & procs[k].text, call.name, call.line)
+  r.output["usage"] = %*{"file": c.usage, "calls": found.len}
+
 proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
   ## The generated module's file rules, name and `Declare` aliases.
   let data = readText(c.bas, "VBA module")
@@ -212,6 +263,8 @@ proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
         " in " & m.path & "): import the generated " & base & ".bas again", e.name)
   r.output["bas"] = %*{"file": c.bas, "module": (if name.isSome: name.get[0] else: ""),
     "aliases": declared.len}
+  if c.usage.len > 0:
+    checkUsage(r, c, m, data, if name.isSome: name.get[0] else: base)
 
 func countText(e: Export): string =
   ## "takes 2 arguments (a, b)", "takes 4 to 5 arguments (...)", "takes no arguments".

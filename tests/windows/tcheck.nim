@@ -10,6 +10,10 @@
 ## Before `--bas` existed it was an unknown option; dropping one module check (ASCII, line
 ## length, LF, CR, VB_Name, alias, missing Declare, the `Lib` filter) misses its planted
 ## defect or reports kernel32's aliases.
+## Before `--usage` existed it was an unknown option; dropping one part of the call scan
+## (counts, Optional, ParamArray, `<Module>.`, `<Module>_`, manifest names, strings,
+## comments, continuations, `:`/`Then`/`Else`, declarations and shadowing names) misses a
+## planted call in CheckLib_Broken.bas or reports a good one in CheckLib_Usage.bas.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
 
 proc parent(path: string): string =
@@ -47,6 +51,8 @@ const
   checkDll = build("tests/windows/checkfixture.nim", "CheckLib.dll", "--app:lib")
   manifestText = staticRead(fixtures & "CheckLib.json")
   basText = staticRead(fixtures & "CheckLib.bas")
+  usageText = staticRead(fixtures & "CheckLib_Usage.bas")
+  brokenText = staticRead(fixtures & "CheckLib_Broken.bas")
 
 type Outcome = object
   code: int
@@ -306,5 +312,62 @@ proc main() =
     run(dll, "--bas", work / "None.bas").expectError(2, work / "None.bas" &
       ": cannot read the VBA module")
     run(dll, "--bas", bas, "call", "touch").expectError(2, "call takes no --bas")
+
+  let usage = dir / "CheckLib_Usage.bas"
+  writeFile(usage, usageText)
+  let broken = dir / "CheckLib_Broken.bas"
+  writeFile(broken, brokenText)
+
+  block usageGood:
+    let o = run(dll, "--bas", bas, "--usage", usage)
+    o.expectResultOk()
+    doAssert o.json["usage"]["calls"].getInt == 18, $o.json # not p.touch, o.greet, .Run, Show's greet
+
+  block usageBroken:
+    let o = run(dll, "--bas", bas, "--usage", broken)
+    o.expectError(1,
+      broken & " line 6: addInts is called with 3 arguments; " & bas & " line 36 declares " &
+        "it with 2: Public Function addInts(ByVal a As Long, ByVal b As Long) As Long",
+      broken & " line 8: CheckLib.nope is not declared in " & bas,
+      broken & " line 9: CheckLib_Reset is not declared in " & bas,
+      broken & " line 11: mix is called with 3 arguments; " & bas & " line 43 declares " &
+        "it with 4 to 5: Public Function mix(",
+      broken & " line 12: negate is called with 2 arguments; " & bas & " line 89 declares " &
+        "it with 1: Public Sub negate(ByRef values As Variant)",
+      broken & " line 12: negate is called with 3 arguments")
+    doAssert "twice" notin o.messages, "twice is no export of CheckLib.json"
+    var lines: seq[int]
+    for e in o.json["errors"]:
+      doAssert e["file"].getStr == broken, $e
+      lines.add e["line"].getInt
+    doAssert lines == @[6, 8, 9, 11, 12, 12], $lines
+
+  block usageParamArray:
+    let more = work / "More.bas"
+    writeFile(more, basText & "Public Sub CheckLib_Log(ByVal level As Long, ParamArray " &
+      "parts() As Variant)\r\nEnd Sub\r\n")
+    let calls = work / "Calls.bas"
+    writeFile(calls, "Sub Logs()\r\n    CheckLib_Log 1, \"a\", \"b\", \"c\"\r\n" &
+      "    CheckLib_Log 1\r\n    CheckLib_Log\r\nEnd Sub\r\n")
+    let o = run(dll, "--bas", more, "--usage", calls)
+    o.expectError(1, calls & " line 4: CheckLib_Log is called with 0 arguments; " & more &
+      " line 151 declares it with at least 1")
+    doAssert o.json["errors"].len == 1, $o.json
+
+  block usageUndeclaredExport:
+    # The manifest lists `twice`, the module does not declare it: a stale module.
+    var m = parseJson(manifestText)
+    var twice = m["exports"][1].copy
+    twice["name"] = %"twice"
+    twice["symbol"] = %"twice_558ab51c"
+    m["exports"].add twice
+    let manifest = work / "Twice.json"
+    writeFile(manifest, $m)
+    run(dll, "--manifest", manifest, "--bas", bas, "--usage", broken).expectError(1,
+      broken & " line 10: twice is not declared in " & bas & "; " & manifest &
+        " lists export twice: import the generated CheckLib.bas again")
+
+  block usageNeedsBas:
+    run(dll, "--usage", usage).expectError(2, "--usage needs --bas")
 
 main()
