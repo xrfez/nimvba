@@ -48,19 +48,26 @@ type
     params*: seq[Formal]
     returns*: string            ## the type after the parameter list; "" when the statement has none
 
+  SigParam* = object
+    ## One parameter of a public procedure, for matching `name:=` arguments.
+    name*: string
+    optional*: bool ## `Optional` or `ParamArray`: it may be left out
+
   Signature* = object
     ## A public `Function`, `Sub` or `Declare` and the argument counts it takes.
     line*: int
     name*, text*: string ## `text`: the declaration as one line
     minArgs*: int        ## the parameters before the first `Optional` or `ParamArray`
     maxArgs*: int        ## every parameter; -1 with a `ParamArray`
+    params*: seq[SigParam]
 
   Call* = object
     ## A call that names one of the watched procedures.
     line*: int
     name*: string
-    qualified*: bool ## written `<Module>.<name>`
+    qualified*: bool       ## written `<Module>.<name>`
     args*: int
+    argNames*: seq[string] ## one per argument; "" when it is positional
 
   Problem* = object
     line*: int
@@ -301,6 +308,38 @@ func formatProblems*(data, file: string): seq[Problem] =
     result.add Problem(line: firstCr, message: file & ": " & $loneCr &
       " CR(s) without LF, the first on line " & $firstCr & "; expected CRLF")
 
+func sigParam(s: seq[Token]; first, last: int): SigParam =
+  ## The parameter's name, and whether a call may omit it.
+  var i = first
+  if i < last and s[i].isWord("Optional"):
+    result.optional = true
+    inc i
+  if i < last and s[i].isWord("ParamArray"):
+    result.optional = true
+    inc i
+  if i < last and (s[i].isWord("ByVal") or s[i].isWord("ByRef")):
+    inc i
+  if i < last and s[i].kind == tkWord:
+    result.name = s[i].text
+
+func namedArg(s: seq[Token]; first, last: int): string =
+  ## The name before `:=` at parenthesis depth 0, or "" when the argument is positional.
+  var depth = 0
+  for i in first ..< last:
+    if s[i].kind != tkSymbol:
+      continue
+    if s[i].text == "(":
+      inc depth
+    elif s[i].text == ")":
+      dec depth
+    elif depth == 0 and s[i].text == ":=" and i > first and s[i - 1].kind == tkWord:
+      return s[i - 1].text
+
+func argumentNames(s: seq[Token]; first, last: int): seq[string] =
+  ## One entry per argument in `s[first ..< last]`; "" when that argument is positional.
+  for (a, b) in groups(s, first, last):
+    result.add namedArg(s, a, b)
+
 func signatureResult*(text: string): string =
   ## The type after the parameter list of a procedure header, or "" when it has none.
   let s = tokens(text)
@@ -336,6 +375,9 @@ func publicProcs*(data: string): seq[Signature] =
             inc sig.maxArgs
             if not s[first].isWord("Optional") and sig.minArgs == sig.maxArgs - 1:
               inc sig.minArgs
+          let p = sigParam(s, first, last)
+          if p.name.len > 0:
+            sig.params.add p
         result.add sig
 
 func isDeclaration(s: seq[Token]): bool =
@@ -387,13 +429,16 @@ func declaredNames(s: seq[Token]): seq[string] =
 
 func calls*(data, module: string; watched: openArray[string]): seq[Call] =
   ## The calls in `data` to a name in `watched`, to a name that starts with `<module>_`, or
-  ## written `<module>.<name>`, with the number of arguments each passes. Case does not
-  ## matter, as in VBA. A statement starts a line or follows `:`, `Then` or `Else`.
+  ## written `<module>.<name>`, with the arguments each passes (`""` in `argNames` is
+  ## positional, a name is `name:=`). Case does not matter, as in VBA. A statement starts a
+  ## line or follows `:`, `Then` or `Else`. A `Dim` or `ReDim` is still a declaration, but a
+  ## call in its bounds (`Dim x(addInts(1, 2))`) is checked.
   let prefix = module.toLowerAscii & "_"
   var moduleNames, localNames: seq[string] # declared here: they shadow the watched names
   var inProc = false # VBA puts module-level declarations before the first procedure
   for l in logicalLines(data):
     for s in statements(l.code):
+      let bounds = s.len > 0 and (s[0].isWord("Dim") or s[0].isWord("ReDim"))
       if isDeclaration(s):
         let names = declaredNames(s)
         if isHeader(s):
@@ -403,8 +448,13 @@ func calls*(data, module: string; watched: openArray[string]): seq[Call] =
           localNames.add names
         else:
           moduleNames.add names
-      else:
-        for i, t in s:
+      if isDeclaration(s) and not bounds:
+        continue
+      var depth = 0
+      for i, t in s:
+        if t.kind == tkSymbol and t.text == "(":
+          inc depth
+        if not bounds or depth > 0:
           var head = i # where the call's name starts, its module included
           var qualified = false
           var take = t.kind == tkWord
@@ -424,10 +474,13 @@ func calls*(data, module: string; watched: openArray[string]): seq[Call] =
             let bare = head == 0 or s[head - 1].isWord("Then") or s[head - 1].isWord("Else")
             var c = Call(line: l.line, name: t.text, qualified: qualified)
             if i + 1 < s.len and s[i + 1].text == "(" and not (bare and s[i + 1].spaced):
-              c.args = groups(s, i + 2, closing(s, i + 1)).len
+              c.argNames = argumentNames(s, i + 2, closing(s, i + 1))
             elif bare:
               var stop = i + 1
               while stop < s.len and not s[stop].isWord("Else"):
                 inc stop
-              c.args = groups(s, i + 1, stop).len
+              c.argNames = argumentNames(s, i + 1, stop)
+            c.args = c.argNames.len
             result.add c
+        if t.kind == tkSymbol and t.text == ")":
+          dec depth

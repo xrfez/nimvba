@@ -22,9 +22,12 @@
 ##
 ## `--usage FILE` (with `--bas`) checks a hand-written module that calls the generated one:
 ## every call to a procedure the generated module declares `Public` passes an argument count
-## its signature allows (`Optional` parameters counted), and every `<Module>.<name>` call,
-## and every bare call to a name that looks like one of the library's (`<Module>_...`, or
-## an export of the manifest), that the module does not declare is reported with its line.
+## its signature allows (`Optional` parameters counted). A `name:=` argument is matched by
+## name: an unknown name, a name given twice, a required parameter left out, and a positional
+## argument after a named one are each reported with the line. A call inside `Dim` or
+## `ReDim` bounds is checked too. So is every `<Module>.<name>` call, and every bare call to
+## a name that looks like one of the library's (`<Module>_...`, or an export of the
+## manifest), that the module does not declare.
 ## The scan is not a VBA parser: it handles line continuations, comments, string literals
 ## and `:`-separated statements, but cannot see calls in `With` blocks or late-bound calls
 ## (see `nimvbacheck/vbamodule` for the full list).
@@ -205,9 +208,48 @@ func allowed(s: Signature): string =
   elif s.minArgs == s.maxArgs: $s.minArgs
   else: $s.minArgs & " to " & $s.maxArgs
 
+proc checkNamed(r: var Run; c: Command; call: Call; sig: Signature; at, written: string) =
+  ## `name:=` arguments against the signature. A purely positional call is left to the count.
+  var anyNamed = false
+  for n in call.argNames:
+    if n.len > 0:
+      anyNamed = true
+  if not anyNamed:
+    return
+  var seen = newSeq[bool](sig.params.len)
+  var named = false
+  var positional = 0
+  for name in call.argNames:
+    if name.len == 0:
+      if named:
+        r.fail(c.usage, at & written & " passes a positional argument after a named one",
+          call.name, call.line)
+      elif positional < sig.params.len:
+        if seen[positional]:
+          r.fail(c.usage, at & written & " gives parameter " & sig.params[positional].name &
+            " twice", call.name, call.line)
+        seen[positional] = true
+        inc positional
+    else:
+      named = true
+      var k = -1
+      for j, p in sig.params:
+        if cmpIgnoreCase(p.name, name) == 0:
+          k = j
+      if k < 0:
+        r.fail(c.usage, at & written & " has no parameter " & name, call.name, call.line)
+      elif seen[k]:
+        r.fail(c.usage, at & written & " gives parameter " & sig.params[k].name & " twice",
+          call.name, call.line)
+      else:
+        seen[k] = true
+  for j, p in sig.params:
+    if not seen[j] and not p.optional:
+      r.fail(c.usage, at & written & " leaves out parameter " & p.name, call.name, call.line)
+
 proc checkUsage(r: var Run; c: Command; m: Manifest; bas, module: string) =
   ## Every call in the hand-written module to the generated one is declared there and
-  ## passes an argument count its signature allows.
+  ## passes an argument count its signature allows. Named arguments are matched by name.
   let text = readText(c.usage, "usage module")
   let procs = publicProcs(bas)
   var watched: seq[string]
@@ -234,6 +276,8 @@ proc checkUsage(r: var Run; c: Command; m: Manifest; bas, module: string) =
       r.fail(c.usage, at & written & " is called with " & $call.args & " argument" &
         (if call.args == 1: "" else: "s") & "; " & c.bas & " line " & $procs[k].line &
         " declares it with " & allowed(procs[k]) & ": " & procs[k].text, call.name, call.line)
+    if k >= 0:
+      r.checkNamed(c, call, procs[k], at, written)
   r.output["usage"] = %*{"file": c.usage, "calls": found.len}
 
 proc checkStub(r: var Run; c: Command; e: Export; d: Declare) =

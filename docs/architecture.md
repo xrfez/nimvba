@@ -177,8 +177,9 @@ Variant the tool made, and whatever the stub left in them, is cleared before it 
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
 `Declare` statements (each parameter and the return type), `Attribute VB_Name` and the
 file rules (ASCII, CRLF, lines of at most 1,023 characters), the public procedures with
-their argument counts, and the calls a hand-written module makes to them (`--usage`; what
-that scan cannot see is listed in the module's doc comment). `--bas` compares each
+their argument counts and parameter names, and the calls a hand-written module makes to
+them (`--usage`, including `name:=` and a call in `Dim`/`ReDim` bounds; what that scan
+cannot see is listed in the module's doc comment). `--bas` compares each
 this-DLL `Declare` with the stub shape derived from the manifest (text as `ByVal
 LongPtr`, a Boolean as `Long`, `writeBack` as `ByRef`, then `ByRef result As Variant`
 and `As Long`) and each `Public` wrapper with `vbaSignature` and `result`.

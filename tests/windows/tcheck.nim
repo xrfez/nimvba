@@ -14,8 +14,9 @@
 ## planted defect or reports kernel32's aliases.
 ## Before `--usage` existed it was an unknown option; dropping one part of the call scan
 ## (counts, Optional, ParamArray, `<Module>.`, `<Module>_`, manifest names, strings,
-## comments, continuations, `:`/`Then`/`Else`, declarations and shadowing names) misses a
-## planted call in CheckLib_Broken.bas or reports a good one in CheckLib_Usage.bas.
+## comments, continuations, `:`/`Then`/`Else`, declarations and shadowing names, named
+## arguments, a call in `Dim`/`ReDim` bounds) misses a planted call in CheckLib_Broken.bas
+## or reports a good one in CheckLib_Usage.bas.
 import std/[assertions, compilesettings, json, os, osproc, strutils]
 
 proc parent(path: string): string =
@@ -435,6 +436,20 @@ proc main() =
       doAssert e["file"].getStr == broken, $e
       lines.add e["line"].getInt
     doAssert lines == @[6, 8, 9, 11, 12, 12], $lines
+
+  block usageNamed:
+    let calls = work / "Named.bas"
+    writeFile(calls, "Sub N()\r\n    mix b:=1, c:=2, d:=3, e:=4\r\n" &
+      "    mix z:=1, a:=1, b:=2, c:=3, d:=4\r\n    mix a:=1, a:=2, b:=2, c:=3, d:=4\r\n" &
+      "    mix a:=1, 2, 3, 4\r\n    Dim x(addInts(1))\r\n    ReDim y(addInts(1, 2))\r\nEnd Sub\r\n")
+    let o = run(dll, "--bas", bas, "--usage", calls)
+    o.expectError(1,
+      calls & " line 2: mix leaves out parameter a",
+      calls & " line 3: mix has no parameter z",
+      calls & " line 4: mix gives parameter a twice",
+      calls & " line 5: mix passes a positional argument after a named one",
+      calls & " line 6: addInts is called with 1 argument")
+    doAssert "line 7:" notin o.messages, "ReDim bound with the right count:\n" & o.messages
 
   block usageParamArray:
     let more = work / "More.bas"

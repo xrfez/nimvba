@@ -333,9 +333,12 @@ present.
 
 `--usage Mine.bas` (with `--bas`) checks a hand-written module that calls the generated
 one: every call to a procedure the generated module declares `Public` passes an argument
-count its signature allows (`Optional` parameters counted), and every `MyLib.<name>` call,
-and every bare call that looks like the library's (`MyLib_...` or an export of the
-manifest) but is not declared, is reported with its line. The scan is not a VBA parser:
+count its signature allows (`Optional` parameters counted). A `name:=` argument is matched
+by name: an unknown name, a name given twice, a required parameter left out, and a
+positional argument after a named one are each reported with the line. A call inside
+`Dim` or `ReDim` bounds is checked too. So is every `MyLib.<name>` call, and every bare
+call that looks like the library's (`MyLib_...` or an export of the manifest) but is not
+declared, reported with its line. The scan is not a VBA parser:
 it handles line continuations, comments, string literals, `:`-separated statements,
 single-line `If ... Then ... Else` and names hidden by a parameter or variable, but it
 cannot see calls inside `With` blocks (`.name`), late-bound calls (`Application.Run`,
