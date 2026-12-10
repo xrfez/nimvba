@@ -915,6 +915,24 @@ block refusals_at_the_proc_line:
   doAssert code == 0, output
   removeDir(dir)
 
+block base_names_a_proc_and_a_parameter:
+  # `base` is a keyword only in `Option Base`. Saw fail first: with `base` in
+  # `vbanames.Keywords`, both fixtures were refused as a VBA keyword.
+  let dir = getTempDir() / "nimvba-tcodegen-base-" & $getCurrentProcessId()
+  createDir(dir)
+  for (name, source, declaration) in [
+      ("baseProc", "proc base(a: int32) {.vbaExport.} = discard\n",
+        "Public Sub base(ByVal a As Long)"),
+      ("baseParam", "proc total(base: int32) {.vbaExport.} = discard\n",
+        "Public Sub total(ByVal base As Long)")]:
+    # A compile, not a check, which writes no module.
+    let (output, code) = nimCheck(dir, name, source,
+      "--app:lib -o:" & quoteShell(dir / "Kit.dll"), command = "c --compileOnly")
+    doAssert code == 0, name & " refused:\n" & output
+    let bas = readFile(dir / "Kit.bas")
+    doAssert declaration in bas, name & ":\n" & bas
+  removeDir(dir)
+
 block module_is_ascii_with_crlf_and_short_lines:
   let long = "J\u00F6rg \u{1F600} " & repeat("word ", 400) & repeat('z', 2000)
   var params: seq[ExportParam]

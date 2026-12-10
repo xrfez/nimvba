@@ -15,7 +15,7 @@ const
   # compile (`rnd`, `spc`, `tab` and the rest of the math functions beside `abs`).
   Keywords = [
     "abs", "addressof", "alias", "and", "any", "append", "array", "as", "atn", "attribute",
-    "base", "binary", "boolean", "byref", "byte", "byval", "call", "case", "cbool", "cbyte",
+    "binary", "boolean", "byref", "byte", "byval", "call", "case", "cbool", "cbyte",
     "ccur", "cdate", "cdbl", "cdec", "cdecl", "cint", "circle", "clng", "clnglng", "clngptr",
     "close", "const", "cos", "csng", "cstr", "currency", "cvar", "cverr", "date", "debug",
     "decimal", "declare", "defbool", "defbyte", "defcur", "defdate", "defdbl", "defdec",
