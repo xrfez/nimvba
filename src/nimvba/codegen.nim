@@ -1,21 +1,314 @@
-## nimvba/codegen — emit the accumulated VBA module to a ``.bas`` file.
+## nimvba/codegen — the files generated from the compile-time list of `nimvba/registry`.
 ##
-## Call ``generateVbaModule`` once at the end of your DLL source to write a
-## ready-to-import VBA module containing all ``Declare PtrSafe`` statements
-## registered by ``{.vbaExport.}``.
+## `renderBas` gives the whole text of the VBA module of a DLL: private `Declare`s of the
+## stubs, one public `Function` or `Sub` per export, and the private helpers they share.
+## It is a pure function of the export list, so it runs at compile time and in tests.
 ##
-## Example::
+## The older `generateVbaModule` writes only `Declare` lines. Example::
 ##
 ##   generateVbaModule("MyLib.bas", dllName = "MyLib.dll")
 
-import std/strutils
-import nimvba/registry
+import std/[sequtils, strutils]
+import nimvba/[registry, types]
+
+const
+  NimvbaVersion* = "0.2.0" ## the version the generated files name
+  PassResultVariable* = false
+    ## How a wrapper gets a Variant result: false (always valid VBA) lets the stub fill a
+    ## local that is then assigned to the function's result, at the cost of one copy of an
+    ## array; true passes the function's own result variable to the `Declare`.
+
+  WrapWidth = 100 # preferred length of a generated line
+  MaxLineLen = 1023 # VBA's limit
+  MaxContinuations = 24 # VBA's limit for one logical line
+
+# ---------------------------------------------------------------------------
+# Lines
+# ---------------------------------------------------------------------------
+
+func layout(head: string; items: openArray[string]; tail: string; width: int;
+    breakFirst: bool): seq[string] =
+  ## `head & items.join(", ") & tail` on lines of about `width` characters, continued
+  ## with ` _`.
+  let indent = repeat(' ', head.len - head.strip(trailing = false).len + 4)
+  var line = head
+  if breakFirst:
+    result.add line & " _"
+    line = indent
+  for i, item in items:
+    let piece = if i < items.high: item & "," else: item & tail
+    if line.len + piece.len + 3 > width and line.strip.len > 0 and (i > 0 or not breakFirst):
+      result.add line.strip(leading = false) & " _"
+      line = indent
+    if line.len > 0 and line[^1] notin {' ', '('}:
+      line.add ' '
+    line.add piece
+  if items.len == 0:
+    line.add tail
+  result.add line
+
+func statement(head: string; items: openArray[string]; tail: string;
+    breakFirst = false): seq[string] {.raises: [ValueError].} =
+  ## `layout` at `WrapWidth`, or with longer lines when VBA's continuation limit requires.
+  for width in [WrapWidth, MaxLineLen]:
+    result = layout(head, items, tail, width, breakFirst)
+    if result.len - 1 <= MaxContinuations and result.allIt(it.len <= MaxLineLen):
+      return
+  raise newException(ValueError, "the VBA line starting '" & head &
+    "' is too long: VBA allows " & $MaxLineLen & " characters on a line and " &
+    $MaxContinuations & " continuations")
+
+func asciiLine(s: string): string =
+  ## `s` for a VBA source line: one `?` for each character outside printable ASCII.
+  for c in s:
+    if c == '\t' or c in {' ' .. '~'}:
+      result.add c
+    elif (c.uint8 and 0xC0) != 0x80: # not a UTF-8 continuation byte
+      result.add '?'
+
+func commentLines(doc: string): seq[string] =
+  ## `doc` as `'` lines. A line is cut to VBA's limit, and one that ends in ` _` gets a
+  ## `.`: VBA would continue the comment onto the next line of code.
+  if doc.len == 0:
+    return
+  for docLine in doc.splitLines:
+    var rest = asciiLine(docLine).strip(leading = false)
+    while true:
+      var cut = rest
+      if rest.len > MaxLineLen - 3:
+        let space = rest.rfind(' ', 0, MaxLineLen - 3)
+        cut = rest.substr(0, if space > 0: space - 1 else: MaxLineLen - 4)
+      rest = rest.substr(cut.len).strip(trailing = false)
+      cut = cut.strip(leading = false)
+      if cut == "_" or cut.endsWith(" _"):
+        cut.add '.'
+      result.add (if cut.len == 0: "'" else: "' " & cut)
+      if rest.len == 0:
+        break
+
+# ---------------------------------------------------------------------------
+# One export
+# ---------------------------------------------------------------------------
+
+func isVariant(p: ExportParam): bool =
+  ## Whether the parameter crosses as a `Variant`: a list, table, cell or write-back one.
+  p.writeBack or p.shape in {vsList, vsTable, vsCell}
+
+func resultType(e: ExportInfo): string =
+  if e.resultShape in {vsScalar, vsText}: vbaType(e.resultKind) else: "Variant"
+
+func declParam(p: ExportParam): string =
+  if p.isVariant:
+    "ByRef " & p.name & " As Variant"
+  else:
+    "ByVal " & p.name & " As " & ExportTypes[p.kind].declareType
+
+func wrapperParam(p: ExportParam): string =
+  if p.isVariant:
+    return "ByRef " & p.name & " As Variant"
+  result = "ByVal " & p.name & " As " & vbaType(p.kind)
+  if p.default.len > 0:
+    result = "Optional " & result & " = " & p.default
+
+func freeName(e: ExportInfo; name: string): string =
+  ## `name` for a local or a stub argument, prefixed when a parameter or the export uses it.
+  if cmpIgnoreCase(name, e.name) == 0 or
+      e.params.anyIt(cmpIgnoreCase(it.name, name) == 0):
+    "nv_" & name
+  else:
+    name
+
+func vbaSignature*(e: ExportInfo): string =
+  ## The first line of the export's wrapper, unwrapped.
+  var params: seq[string]
+  for p in e.params:
+    params.add wrapperParam(p)
+  let kind = if e.form == efSub: "Sub" else: "Function"
+  result = "Public " & kind & " " & e.name & "(" & params.join(", ") & ")"
+  if e.form != efSub:
+    result.add " As " & resultType(e)
+
+func declareLines(e: ExportInfo; dll: string): seq[string] {.raises: [ValueError].} =
+  var params: seq[string]
+  for p in e.params:
+    params.add declParam(p)
+  params.add "ByRef " & freeName(e, "result") & " As Variant"
+  statement("Private Declare PtrSafe Function nv_" & e.name & " Lib \"" & dll &
+    "\" Alias \"" & e.symbol & "\" (", params, ") As Long", breakFirst = true)
+
+func callArgs(e: ExportInfo; names: openArray[string]; res: string): seq[string] =
+  for i, p in e.params:
+    if p.shape == vsText and not p.writeBack:
+      result.add "StrPtr(" & names[i] & ")"
+    else:
+      result.add names[i]
+  result.add res
+
+func failCall(e: ExportInfo; res: string): string =
+  "Fail \"" & e.name & "\", " & res
+
+func checkedCall(e: ExportInfo; indent, keyword: string; names: openArray[string];
+    res: string): seq[string] {.raises: [ValueError].} =
+  statement(indent & keyword & " nv_" & e.name & "(", callArgs(e, names, res),
+    ") <> 0 Then " & failCall(e, res))
+
+func checkedBlock(e: ExportInfo; keyword: string; names: openArray[string];
+    res: string): seq[string] {.raises: [ValueError].} =
+  ## `If`/`ElseIf` with the call, the `Fail` on the following line.
+  result = statement("    " & keyword & " nv_" & e.name & "(", callArgs(e, names, res),
+    ") <> 0 Then")
+  result.add "        " & failCall(e, res)
+
+func rangeRead(e: ExportInfo; p: ExportParam): string =
+  "RangeValues(" & p.name & ", \"" & e.name & "\", \"" & p.name & "\")"
+
+func variantHelper(e: ExportInfo; res: string): seq[string] {.raises: [ValueError].} =
+  ## For two or more `Variant` parameters: a private function that replaces one object by
+  ## its values at a time and calls itself, so no array argument is copied.
+  var params, names: seq[string]
+  for p in e.params:
+    params.add (if p.isVariant: "ByRef " & p.name & " As Variant" else:
+      "ByVal " & p.name & " As " & vbaType(p.kind))
+    names.add p.name
+  params.add "ByRef " & res & " As Variant"
+  let self = "nvc_" & e.name
+  let held = freeName(e, "held")
+  result = statement("Private Function " & self & "(", params, ") As Long")
+  result.add "    Dim " & held & " As Variant"
+  for i, p in e.params:
+    if p.isVariant and not p.writeBack:
+      var inner = names
+      inner[i] = held
+      inner.add res
+      result.add "    If IsObject(" & p.name & ") Then"
+      result.add "        " & held & " = " & rangeRead(e, p)
+      result.add statement("        " & self & " = " & self & "(", inner, ")")
+      result.add "        Exit Function"
+      result.add "    End If"
+  result.add statement("    " & self & " = nv_" & e.name & "(", callArgs(e, names, res), ")")
+  result.add "End Function"
+
+func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [ValueError].} =
+  var params, names, objects: seq[string]
+  var variants: seq[int]
+  for i, p in e.params:
+    params.add wrapperParam(p)
+    names.add p.name
+    if p.isVariant:
+      variants.add i
+  let kind = if e.form == efSub: "Sub" else: "Function"
+  let tail = if e.form == efSub: ")" else: ") As " & resultType(e)
+  let reads = variants.filterIt(not e.params[it].writeBack)
+  let direct = passResult and e.form != efSub and resultType(e) == "Variant"
+  let res = if direct: e.name else: freeName(e, "r")
+  let held = freeName(e, "held")
+
+  result = commentLines(e.doc)
+  result.add statement("Public " & kind & " " & e.name & "(", params, tail)
+  if reads.len == 1 and variants.len == 1:
+    result.add "    Dim " & held & " As Variant"
+  if not direct:
+    result.add "    Dim " & res & " As Variant"
+  result.add "    If Not ready Then Bind"
+  for i in variants:
+    let p = e.params[i]
+    if p.writeBack:
+      result.add "    If IsObject(" & p.name & ") Then NeedsVariable \"" & e.name &
+        "\", \"" & p.name & "\""
+  if variants.len == 1 and reads.len == 1:
+    let p = e.params[reads[0]]
+    var read = names
+    read[reads[0]] = held
+    result.add "    If IsObject(" & p.name & ") Then"
+    result.add "        " & held & " = " & rangeRead(e, p)
+    result.add checkedCall(e, "        ", "If", read, res)
+    result.add checkedBlock(e, "ElseIf", names, res)
+    result.add "    End If"
+  elif reads.len > 0:
+    var args = names
+    args.add res
+    result.add statement("    If nvc_" & e.name & "(", args, ") <> 0 Then " & failCall(e, res))
+  else:
+    result.add checkedCall(e, "    ", "If", names, res)
+  if e.form != efSub and not direct:
+    result.add "    " & e.name & " = " & res
+  result.add "End " & kind
+  if reads.len > 0 and variants.len > 1:
+    result.add variantHelper(e, freeName(e, "r"))
+
+# ---------------------------------------------------------------------------
+# The module
+# ---------------------------------------------------------------------------
+
+func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
+  result = @[
+    "Private Sub Bind()",
+    "    Dim path As String, dll As LongPtr",
+    "    path = ThisWorkbook.Path & \"\\" & module & ".dll\"",
+    "    dll = LoadLibraryW(StrPtr(path))",
+    "    If dll = 0 Then Err.Raise 20001, \"" & module & "\", \"" & module & ".dll\""]
+  for e in exports:
+    result.add "    If GetProcAddress(dll, \"" & e.symbol & "\") = 0 Then Err.Raise 20002, \"" &
+      module & "\", \"" & e.name & "\""
+  result.add ["    ready = True", "End Sub"]
+
+func helperLines(module: string): seq[string] =
+  let m = "\"" & module & "\""
+  @[
+    "Private Sub Fail(ByVal name As String, ByRef message As Variant)",
+    "    Dim text As String",
+    "    text = message",
+    "    If Left$(text, Len(name) + 2) <> name & \": \" Then text = name & \": \" & text",
+    "    message = Empty",
+    "    Err.Raise 20003, " & m & ", text",
+    "End Sub",
+    "Private Function RangeValues(ByRef source As Variant, ByVal name As String, _",
+    "    ByVal param As String) As Variant",
+    "    If TypeName(source) <> \"Range\" Then",
+    "        Err.Raise 20003, " & m & ", name & \": \" & param & \": a \" & TypeName(source) & _",
+    "            \" is not a value or a Range\"",
+    "    End If",
+    "    RangeValues = source.Value2",
+    "End Function",
+    "Private Sub NeedsVariable(ByVal name As String, ByVal param As String)",
+    "    Err.Raise 20003, " & m & ", name & \": \" & param & _",
+    "        \": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)\"",
+    "End Sub"]
+
+func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
+    passResult = PassResultVariable): string {.raises: [ValueError].} =
+  ## The text of the VBA module `<name>` for `<name>.dll`, ASCII with CRLF line ends.
+  ## `source` is the Nim file named in the header, when given. A character of a doc comment
+  ## outside ASCII is written as `?`. Raises `ValueError` for a line VBA cannot hold.
+  let dll = name & ".dll"
+  let origin = if source.len > 0: " from " & asciiLine(source) else: ""
+  var lines = @[
+    "Attribute VB_Name = \"" & name & "\"",
+    "' Generated by nimvba " & NimvbaVersion & origin & " for " & dll &
+      ". Do not edit: rebuild, then import again.",
+    "Option Explicit",
+    "Private Declare PtrSafe Function LoadLibraryW Lib \"kernel32\" (ByVal path As LongPtr) As LongPtr",
+    "Private Declare PtrSafe Function GetModuleHandleW Lib \"kernel32\" (ByVal name As LongPtr) As LongPtr",
+    "Private Declare PtrSafe Function GetProcAddress Lib \"kernel32\" (ByVal dll As LongPtr, " &
+      "ByVal name As String) As LongPtr"]
+  for e in exports:
+    lines.add declareLines(e, dll)
+  lines.add "Private ready As Boolean"
+  for e in exports:
+    lines.add wrapperLines(e, passResult)
+  lines.add bindLines(name, exports)
+  lines.add helperLines(name)
+  for line in lines:
+    if line.len > MaxLineLen:
+      raise newException(ValueError, "a generated VBA line is longer than " & $MaxLineLen &
+        " characters: " & line.substr(0, 60))
+  lines.join("\r\n") & "\r\n"
 
 # ---------------------------------------------------------------------------
 # Pure content builder (callable at any time, takes decls as argument)
 # ---------------------------------------------------------------------------
 
-func buildModuleContent*(dllName: string, decls: seq[string]): string =
+func buildModuleContent*(dllName: string; decls: seq[string]): string =
   ## Render the full text of a VBA ``.bas`` module from *decls*.
   ## This func is pure so it can also be called directly in tests.
   var lines: seq[string]
@@ -44,7 +337,7 @@ func buildModuleContent*(dllName: string, decls: seq[string]): string =
 # Compile-time wrapper — reads the file channel then writes the .bas file
 # ---------------------------------------------------------------------------
 
-template generateVbaModule*(filename: static[string], dllName: static[string] = "") =
+template generateVbaModule*(filename: static[string]; dllName: static[string] = "") =
   ## Write a VBA ``.bas`` file.  Call once after all ``{.vbaExport.}`` procs.
   static:
     var effectiveDll = vbaModuleDllName

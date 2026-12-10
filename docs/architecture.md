@@ -47,7 +47,10 @@ needed to call them.
   compiler holds it for the whole compilation, so exports of every module are in it, and
   nothing is written to disk while it fills. `readVbaDecls` renders each stub's `Declare`
   from it for `generateVbaModule`; `setVbaDllName` names the DLL in those lines.
-- `src/nimvba/codegen.nim`: `generateVbaModule`, writes the `.bas` file.
+- `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
+  DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export and
+  their private helpers, ASCII with CRLF line ends. `generateVbaModule` writes the older
+  `Declare`-only module.
 - `src/nimvba/init.nim`: `nimvbaSetup`, which emits the older VBA lifecycle exports, which
   `{.vbaExport.}` stubs do not need; a `nimvbaInit` after a stub started the runtime starts
   it again. The movable Basic demo, which predates the new export shape and does not work with

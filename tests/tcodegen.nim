@@ -1,7 +1,13 @@
+## `renderBas` against golden files in tests/golden, built from `ExportInfo` values by hand,
+## compared byte for byte. To regenerate them after an intended change, run
+## `NIMVBA_UPDATE_GOLDEN=1 nim test tcodegen` and read the diff.
+##
 ## Checking runtime TMPDIR instead of basPath misses the generated .bas file when TMPDIR differs.
+## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
+## export, changes the golden text.
 
-import std/[math, os, strutils]
-import nimvba/registry
+import std/[assertions, math, os, strutils]
+import nimvba/[registry, types]
 import nimvba/exports
 import nimvba/codegen
 
@@ -50,3 +56,91 @@ block nimSqrt_appears_as_function_returning_double:
 
 block dll_name_is_embedded:
   doAssert "codegen_test.dll" in basContent
+
+# ---------------------------------------------------------------------------
+# Golden files
+# ---------------------------------------------------------------------------
+
+func param(name: string; kind: ExportType; shape = vsScalar; writeBack = false;
+    default = ""; nimType = ""): ExportParam =
+  ExportParam(name: name, nimType: if nimType.len > 0: nimType else: $kind, kind: kind,
+    shape: shape, writeBack: writeBack, default: default)
+
+func anExport(name: string; params: seq[ExportParam]; form = efFunction; doc = "";
+    res = etFloat64; shape = vsScalar; nimType = ""): ExportInfo =
+  var info = ExportInfo(name: name, doc: doc, form: form, params: params,
+    hasResult: form != efSub)
+  if info.hasResult:
+    info.resultKind = res
+    info.resultShape = shape
+    info.resultNimType = if nimType.len > 0: nimType else: $res
+  info.symbol = name & "_0123abcd"
+  info
+
+func goldenExports(): seq[ExportInfo] =
+  @[
+    anExport("addInts", @[param("a", etInt32), param("b", etInt32)], res = etInt32,
+      doc = "Adds two whole numbers."),
+    anExport("scaleBy", @[param("values", etFloat64, vsTable, nimType = "seq[seq[float64]]"),
+      param("factor", etFloat64, default = "2")], res = etFloat64, shape = vsTable,
+      doc = "Multiplies every number."),
+    anExport("summarize", @[param("cells", etFloat64, vsTable, nimType = "seq[seq[Cell]]")],
+      shape = vsTable, doc = "Counts the numbers; the answer has its own shape."),
+    anExport("greet", @[param("name", etString, vsText)], res = etString, shape = vsText,
+      doc = "Text in, text out.\nSecond line, ends _"),
+    anExport("normalizeRows", @[param("values", etFloat64, vsTable, writeBack = true)],
+      form = efSub, doc = "Rewrites the caller's variable."),
+    anExport("twice", @[param("c", etFloat64, vsCell, nimType = "Cell")], form = efMap,
+      shape = vsCell),
+    anExport("typed", @[param("i", etInt16), param("l", etInt64), param("n", etInt),
+      param("u", etUInt8), param("s", etFloat32), param("flag", etBool),
+      param("label", etString, vsText, default = "\"x\"")], res = etInt64),
+    anExport("isIt", @[], res = etBool),
+    anExport("combine", @[param("first", etString, vsList, nimType = "seq[string]"),
+      param("second", etFloat64, vsList, nimType = "seq[float64]"),
+      param("into", etFloat64, vsList, writeBack = true), param("sep", etString, vsText)],
+      res = etString, shape = vsList),
+    anExport("r", @[param("held", etFloat64, vsTable), param("result", etFloat64)],
+      res = etFloat32),
+    anExport("longNames", @[
+      param("theFirstParameterWithAVeryLongName", etFloat64),
+      param("theSecondParameterWithAVeryLongName", etFloat64),
+      param("theThirdParameterWithAVeryLongName", etFloat64),
+      param("theFourthParameterWithAVeryLongName", etFloat64)], form = efSub)]
+
+const goldenDir = currentSourcePath().parentDir / "golden"
+
+proc checkGolden(file, text: string) =
+  let path = goldenDir / file
+  if existsEnv("NIMVBA_UPDATE_GOLDEN"):
+    writeFile(path, text)
+  let want = readFile(path)
+  if text != want:
+    let got = text.splitLines
+    let lines = want.splitLines
+    for i in 0 ..< max(got.len, lines.len):
+      let a = if i < got.len: got[i] else: "<end>"
+      let b = if i < lines.len: lines[i] else: "<end>"
+      doAssert a == b, file & " line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
+    doAssert false, file & " differs in line ends"
+
+block golden_module:
+  checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
+
+block passing_the_result_variable:
+  let direct = renderBas("MyLib", goldenExports(), "mylib.nim", passResult = true)
+  checkGolden("MyLibDirect.bas", direct)
+
+block every_export_has_declare_wrapper_and_bind_line:
+  let text = renderBas("MyLib", goldenExports())
+  for e in goldenExports():
+    doAssert ("Lib \"MyLib.dll\" Alias \"" & e.symbol & "\"") in text, e.name
+    doAssert ("Public " & (if e.form == efSub: "Sub " else: "Function ") & e.name & "(") in text, e.name
+    doAssert ("GetProcAddress(dll, \"" & e.symbol & "\")") in text, e.name
+
+block continuation_limit:
+  var params: seq[ExportParam]
+  for i in 1 .. 900:
+    params.add param("parameterNumber" & $i, etFloat64)
+  doAssertRaises ValueError:
+    discard renderBas("MyLib", [anExport("many", params)])
