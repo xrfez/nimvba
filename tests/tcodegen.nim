@@ -283,6 +283,18 @@ func nameProblem(text: string): string =
       for name in body.locals:
         if sameName(name, call):
           return body.name & ": " & call & "( hides Declare"
+  var i = 0
+  while i < text.len:
+    let at = text.find("StrPtr(", i)
+    if at < 0:
+      break
+    var j = at + 7
+    if j < text.len and text[j] in Letters:
+      discard identAt(text, j)
+      if j < text.len and text[j] == ')':
+        i = j + 1
+        continue
+    return "StrPtr( is not a plain variable name"
   ""
 
 proc assertClean(label, text: string) =
@@ -412,6 +424,21 @@ block golden_module:
 block passing_the_result_variable:
   let direct = renderBas("MyLib", goldenExports(), "mylib.nim", passResult = true)
   checkGolden("MyLibDirect.bas", direct)
+
+block another_copy_is_the_bound_file:
+  let text = renderBas("MyLib", goldenExports())
+  doAssert "nvl_bound <> nvl_dll" notin text
+  doAssert "StrPtr(\"MyLib.dll\")" notin text
+  let before = text.find("If Not SameFile(nvl_bound, nvl_path)")
+  let load = text.find("nvl_dll = LoadLibraryW(StrPtr(nvl_path))")
+  let after = text.find("If nvl_bound = 0 Or Not SameFile(nvl_bound, nvl_path)")
+  doAssert before >= 0 and load > before and after > load
+  for needle in [
+      "Private Declare PtrSafe Function GetLongPathNameW Lib \"kernel32\"",
+      "GetLongPathNameW(StrPtr(nvl_loaded), StrPtr(nvl_buffer), 32767)",
+      "StrComp(nvl_loaded, nvl_wanted, vbTextCompare) = 0",
+      "nvl_bare = \"MyLib.dll\"", "GetModuleHandleW(StrPtr(nvl_bare))"]:
+    doAssert needle in text, needle
 
 block bind_messages_are_the_failure_table:
   let text = renderBas("MyLib", goldenExports())

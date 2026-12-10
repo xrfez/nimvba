@@ -243,12 +243,14 @@ func wrapperLines(e: ExportInfo; passResult: bool): seq[string] {.raises: [Value
 
 func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
   ## `Bind`: finds the DLL beside the workbook, loads it, refuses another copy already
-  ## loaded and checks that every export resolves.
+  ## bound to the bare DLL name and checks that every export resolves. The copy check
+  ## compares file paths, not the handles `LoadLibraryW` returns.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   result = @[
     "Private Sub Bind()",
     "    Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String",
+    "    Dim nvl_bare As String",
     "    nvl_path = ThisWorkbook.Path",
     "    If LCase$(nvl_path) Like \"http://*\" Or LCase$(nvl_path) Like \"https://*\" Then",
     "        nvl_path = OneDriveDll(nvl_path)",
@@ -260,11 +262,17 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "    nvl_file = nvl_path",
     "    If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, " & m &
     ", MissingText(nvl_path)",
-    "    ' what a bare Lib name is already bound to, if anything",
-    "    nvl_bound = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
+    "    ' the file a bare Lib name is already bound to, if anything",
+    "    nvl_bare = \"" & dll & "\"",
+    "    nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))",
+    "    If nvl_bound <> 0 Then",
+    "        If Not SameFile(nvl_bound, nvl_path) Then Err.Raise 20001, " & m &
+    ", OtherCopyText(nvl_bound)",
+    "    End If",
     "    nvl_dll = LoadLibraryW(StrPtr(nvl_path))",
     "    If nvl_dll = 0 Then Err.Raise 20001, " & m & ", LoadText(nvl_path, Err.LastDllError)",
-    "    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, " & m &
+    "    nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))",
+    "    If nvl_bound = 0 Or Not SameFile(nvl_bound, nvl_path) Then Err.Raise 20001, " & m &
     ", OtherCopyText(nvl_bound)"]
   for e in exports:
     result.add "    If GetProcAddress(nvl_dll, \"" & e.symbol &
@@ -275,9 +283,27 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "End Sub"]
 
 func messageLines(module: string): seq[string] =
-  ## The texts of `Bind`'s errors.
+  ## The texts of `Bind`'s errors, and the path comparison that detects another copy.
   let dll = module & ".dll"
   @[
+    "Private Function SameFile(ByVal handle As LongPtr, ByVal path As String) As Boolean",
+    "    Dim nvl_buffer As String, nvl_loaded As String, nvl_wanted As String, nvl_len As Long",
+    "    nvl_buffer = String$(32767, vbNullChar)",
+    "    nvl_len = GetModuleFileNameW(handle, StrPtr(nvl_buffer), 32767)",
+    "    If nvl_len = 0 Then Exit Function",
+    "    nvl_loaded = Left$(nvl_buffer, nvl_len)",
+    "    nvl_buffer = String$(32767, vbNullChar)",
+    "    nvl_len = GetLongPathNameW(StrPtr(nvl_loaded), StrPtr(nvl_buffer), 32767)",
+    "    If nvl_len > 0 And nvl_len < 32767 Then nvl_loaded = Left$(nvl_buffer, nvl_len)",
+    "    nvl_buffer = String$(32767, vbNullChar)",
+    "    nvl_len = GetLongPathNameW(StrPtr(path), StrPtr(nvl_buffer), 32767)",
+    "    If nvl_len > 0 And nvl_len < 32767 Then",
+    "        nvl_wanted = Left$(nvl_buffer, nvl_len)",
+    "    Else",
+    "        nvl_wanted = path",
+    "    End If",
+    "    SameFile = StrComp(nvl_loaded, nvl_wanted, vbTextCompare) = 0",
+    "End Function",
     "Private Function LocationText(ByVal path As String) As String",
     "    LocationText = \"" & dll & " cannot be located: save this workbook beside it in a local folder (\" & _",
     "        path & \").\"",
@@ -469,10 +495,11 @@ func toolLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "End Sub",
     "' Frees the DLL so that it can be rebuilt; the next call loads it again.",
     "Public Sub " & module & "_Unload()",
-    "    Dim nvl_dll As LongPtr, nvl_i As Long",
+    "    Dim nvl_dll As LongPtr, nvl_i As Long, nvl_bare As String",
+    "    nvl_bare = \"" & dll & "\"",
     "    ready = False",
     "    For nvl_i = 1 To 1000",
-    "        nvl_dll = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
+    "        nvl_dll = GetModuleHandleW(StrPtr(nvl_bare))",
     "        If nvl_dll = 0 Then Exit Sub",
     "        If FreeLibrary(nvl_dll) = 0 Then Exit For",
     "    Next nvl_i",
@@ -529,6 +556,7 @@ func toolLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "Public Sub " & module & "_SelfCheck()",
     "    Dim nvl_report(0 To 5) As String, nvl_failure As String, nvl_problem As String",
     "    Dim nvl_bound As String, nvl_missing As String, nvl_about As Variant, nvl_dll As LongPtr",
+    "    Dim nvl_bare As String",
     "    nvl_report(0) = \"" & module & " self-check: Excel \" & Application.Version & " &
       "\" 64-bit\" & _",
     "        \"; workbook \" & ThisWorkbook.FullName",
@@ -537,7 +565,8 @@ func toolLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "    Bind",
     "    If Err.Number <> 0 Then nvl_failure = Err.Description",
     "    On Error GoTo 0",
-    "    nvl_dll = GetModuleHandleW(StrPtr(\"" & dll & "\"))",
+    "    nvl_bare = \"" & dll & "\"",
+    "    nvl_dll = GetModuleHandleW(StrPtr(nvl_bare))",
     "    If nvl_dll = 0 Then",
     "        nvl_report(1) = \"DLL    \" & nvl_file & \" not loaded\"",
     "        nvl_report(2) = \"ABOUT  skipped\"",
@@ -636,6 +665,8 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     "Private Declare PtrSafe Function GetFileAttributesW Lib \"kernel32\" (ByVal path As LongPtr) As Long",
     "Private Declare PtrSafe Function GetModuleFileNameW Lib \"kernel32\" (ByVal dll As LongPtr, " &
       "ByVal name As LongPtr, ByVal size As Long) As Long",
+    "Private Declare PtrSafe Function GetLongPathNameW Lib \"kernel32\" ( _",
+    "    ByVal shortPath As LongPtr, ByVal longPath As LongPtr, ByVal size As Long) As Long",
     "Private Declare PtrSafe Function FreeLibrary Lib \"kernel32\" (ByVal dll As LongPtr) As Long"]
   for e in exports:
     lines.add declareLines(e, dll)

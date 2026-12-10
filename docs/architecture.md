@@ -53,7 +53,11 @@ calls them.
   which an export or a parameter cannot start with, so a local cannot hide a Declare or
   another name in the module. Declares, helpers and the real procedures are under
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise
-  20001, so 32-bit Excel compiles. `renderManifest` gives the JSON manifest
+  20001, so 32-bit Excel compiles. `Bind` asks Windows which file the bare DLL name is
+  bound to, before and after `LoadLibraryW`, and raises 20001 when that file is not the
+  workbook's DLL. The two paths are compared case-insensitively after `GetLongPathNameW`;
+  a path Windows cannot expand is compared as returned. Module handles are not compared.
+  `renderManifest` gives the JSON manifest
   of the same list. In a library build the macro writes both beside the output file, named
   after it, whole, once per export; the output folder is made with the host's shell, since
   the compiler creates it only when it links.
