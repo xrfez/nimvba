@@ -874,8 +874,11 @@ proc refuseFixed(sa: ptr SAFEARRAY) =
       "a fixed-size array cannot be replaced; declare it without bounds or As Variant")
 
 proc refuseLocked(sa: ptr SAFEARRAY) =
+  # `replace` does not know our own borrow's lock: a lock here is VBA's, or
+  # a stub that calls `replace` inside the `withBorrow` block of its argument.
   if sa.cLocks > 0:
-    raise newException(MarshalError, "the array is locked")
+    raise newException(MarshalError, "the array is locked, by VBA or by a withBorrow " &
+      "block still open; replace runs after the withBorrow block of its argument has ended")
 
 proc refuseTyped(have, need: VARTYPE) =
   if have != need:
@@ -951,7 +954,18 @@ proc replace*[T](dest: ptr VARIANT; value: T) =
   ## static, embedded or automatic, as from `Dim a(1 To 3) As Double`) is an
   ## error and is left untouched, on either path. A locked array is an error
   ## and is not freed.
-  ## Call it as `replace[seq[float64]](dest, value)`.
+  ##
+  ## Call `replace` after the `withBorrow` block of the same argument has
+  ## ended: read a copy inside the block, change it, then replace. Inside the
+  ## block the borrowed array is locked, and `replace` refuses it with a
+  ## message saying so. Call it as `replace[seq[float64]](dest, value)`.
+  ##
+  ## .. code-block:: nim
+  ##   var rows: seq[seq[float64]] = @[]
+  ##   withBorrow(arg, view):
+  ##     rows = read[seq[seq[float64]]](view)
+  ##   rows.add @[0.0, 0.0]
+  ##   replace[seq[seq[float64]]](arg, rows)
   if dest == nil:
     raise newException(MarshalError, "missing worksheet value")
   var built: VARIANT

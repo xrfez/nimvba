@@ -5,7 +5,8 @@
 ## (direct or by reference) fails replacePlainVariant. Dropping the
 ## fixed-size refusal on either swap path fails replaceFixed, and dropping
 ## the element-type check for a never-dimensioned array fails
-## replaceNeverDimensioned.
+## replaceNeverDimensioned. Dropping the lock check on either swap path
+## fails replaceRejected and replaceAfterBorrow with the wrong message.
 
 import std/[times, assertions]
 import winim/inc/[objbase, windef]
@@ -617,6 +618,8 @@ block replacePlainVariant:
       doAssert read[seq[seq[Cell]]](view).len == 2
     clear(slot)
 
+const lockedMsg = "the array is locked, by VBA or by a withBorrow block still open; " &
+  "replace runs after the withBorrow block of its argument has ended"
 const typedMsg = "a typed array cannot hold this value; declare the variable As Variant"
 
 block replaceRejected:
@@ -644,7 +647,7 @@ block replaceRejected:
   keeps(byref, "locked array"):
     let msg = caughtBlock:
       replace[seq[float64]](addr byref, @[9.0])
-    doAssert msg == "the array is locked", msg
+    doAssert msg == lockedMsg, msg
   dec owned.parray.cLocks
   doAssert owned.parray.cLocks == 0
   clear(owned)
@@ -696,6 +699,59 @@ block replaceNeverDimensioned:
   doAssert int(SafeArrayGetDim(never)) == 2
   doAssert doublesOf(never, 4) == @[1.0, 3.0, 2.0, 4.0]
   doAssert SafeArrayDestroy(never) == 0
+
+block replaceAfterBorrow:
+  # The stub order: read a copy inside withBorrow, change it, replace after
+  # the block. Inside the block our own lock refuses the swap untouched.
+  var owned: VARIANT
+  write[seq[float64]](addr owned, @[1.0, 2.0])
+  var byref: VARIANT
+  byref.vt = VT_BYREF or VT_ARRAY or VT_R8
+  byref.pparray = addr owned.parray
+  var list: seq[float64] = @[]
+  withBorrow(addr byref, view):
+    list = read[seq[float64]](view)
+    keeps(byref, "list replaced inside its block"):
+      let msg = refusal("list replaced inside its block"):
+        replace[seq[float64]](addr byref, list)
+      doAssert msg == lockedMsg, msg
+  list.add 3.0
+  replace[seq[float64]](addr byref, list)
+  doAssert doublesOf(owned.parray, 3) == @[1.0, 2.0, 3.0]
+  doAssert owned.parray.cLocks == 0
+  clear(owned)
+
+  var slot: VARIANT
+  write[seq[seq[Cell]]](addr slot, @[@[Cell(kind: ckNumber, number: 1.0)],
+    @[Cell(kind: ckString, text: "b")]])
+  var table: seq[seq[Cell]] = @[]
+  withBorrow(addr slot, view):
+    table = read[seq[seq[Cell]]](view)
+    keeps(slot, "table replaced inside its block"):
+      let msg = refusal("table replaced inside its block"):
+        replace[seq[seq[Cell]]](addr slot, table)
+      doAssert msg == lockedMsg, msg
+  table.add @[Cell(kind: ckBoolean, boolean: true)]
+  replace[seq[seq[Cell]]](addr slot, table)
+  doAssert axis(slot.parray, 1) == (lo: 1, hi: 3)
+  withBorrow(addr slot, view):
+    doAssert sameCell(cellAt(view, 1, 0), Cell(kind: ckString, text: "b"))
+    doAssert sameCell(cellAt(view, 2, 0), Cell(kind: ckBoolean, boolean: true))
+  clear(slot)
+
+  var inner: VARIANT
+  inner.vt = VT_R8
+  inner.dblVal = 2.5
+  var outer = boxed(inner)
+  var cell = Cell(kind: ckEmpty)
+  withBorrow(addr outer, view):
+    cell = read[Cell](view)
+  cell = Cell(kind: ckString, text: $(cell.number * 2))
+  replace[Cell](addr outer, cell)
+  doAssert inner.vt == VT_BSTR
+  withBorrow(addr outer, view):
+    doAssert textAt(view, 0, 0) == "5.0"
+  clear(inner)
 
 block measureReplace:
   var table = newSeq[seq[float64]](200_000)

@@ -67,7 +67,10 @@ that was never dimensioned takes an array of its own element type. An array
 VBA frees itself (`FADF_FIXEDSIZE`, `FADF_STATIC`, `FADF_EMBEDDED` or
 `FADF_AUTO`, as from `Dim a(1 To 3) As Double`) is refused untouched on both
 paths: "a fixed-size array cannot be replaced; declare it without bounds or As
-Variant". A locked array is an error and is not freed.
+Variant". A locked array is an error and is not freed. `replace` runs after
+the `withBorrow` block of the same argument has ended: the stub reads a copy
+inside the block, runs the proc, then replaces. Inside the block the array is
+still locked, and `replace` refuses it with a message saying so.
 
 On Windows x64, `mapWorksheetCells` in `nimvba/worksheet` accepts a borrowed `ptr VARIANT`.
 It decodes each supported scalar tag into a `Cell`, calls the transform, and writes the
