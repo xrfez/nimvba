@@ -11,10 +11,12 @@ Private Const ProbeStatusFail As Long = 2
 Private report As Worksheet
 Private rowCount As Long
 Private writeFailure As String
+Private dllPath As String
 
 Private Declare PtrSafe Function LoadLibraryW Lib "kernel32" (ByVal lpLibFileName As LongPtr) As LongPtr
 Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal lpModuleName As LongPtr) As LongPtr
 Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal hLibModule As LongPtr) As Long
+Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal lpFileName As LongPtr) As Long
 Private Declare PtrSafe Function probePing Lib "NimProbe.dll" (ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeText Lib "NimProbe.dll" (ByVal text As LongPtr, ByRef result As Variant) As Long
 Private Declare PtrSafe Function probeTextOut Lib "NimProbe.dll" (ByRef result As Variant) As Long
@@ -37,6 +39,7 @@ Public Sub RunProbes()
     On Error GoTo Boom
     Set report = ActiveSheet
     Application.ScreenUpdating = False
+    dllPath = ThisWorkbook.Path & "\" & ProbeDll
     StartTable
     GroupA
     GroupB
@@ -69,8 +72,8 @@ End Sub
 Private Function RowNames() As String
     Dim names As String
     names = "A excel-version|A excel-bitness|A workbook-path|A workbook-fullname|"
-    names = names & "A onedrive|A onedrive-commercial|A onedrive-consumer|A dll-at-path|"
-    names = names & "A dll-at-onedrive|A dll-at-onedrive-commercial|A dll-at-onedrive-consumer|"
+    names = names & "A dll-at-path|A web-address|A onedrive|A onedrive-commercial|"
+    names = names & "A onedrive-consumer|A dll-found|A dll-ambiguous|"
     names = names & "B load-absolute|B bare-declare|B missing-dll|B missing-export|"
     names = names & "C result-byref|C local-variant|"
     names = names & "D text-hello|D text-jorg|D text-surrogate|D text-nul|D text-empty|"
@@ -157,51 +160,183 @@ Private Function SecondsSince(ByVal start As Double) As Double
     If SecondsSince < 0 Then SecondsSince = SecondsSince + 86400
 End Function
 
-Private Function LastSegment(ByVal path As String) As String
-    Dim norm As String
-    Dim i As Long
-    norm = Replace(path, "/", "\")
-    If Len(norm) > 0 Then
-        If Right$(norm, 1) = "\" Then norm = Left$(norm, Len(norm) - 1)
-    End If
-    i = InStrRev(norm, "\")
-    If i = 0 Then
-        LastSegment = norm
-    Else
-        LastSegment = Mid$(norm, i + 1)
-    End If
-End Function
-
 Private Function FileExists(ByVal path As String) As Boolean
-    On Error GoTo Boom
-    If Len(path) = 0 Then
-        FileExists = False
-        Exit Function
-    End If
-    FileExists = (Len(Dir(path, vbNormal)) > 0)
-    Exit Function
-Boom:
-    FileExists = False
+    Dim attributes As Long
+    If Len(path) = 0 Then Exit Function
+    attributes = GetFileAttributesW(StrPtr(path))
+    If attributes = -1 Then Exit Function
+    FileExists = ((attributes And vbDirectory) = 0)
 End Function
 
-Private Function JoinRoot(ByVal root As String, ByVal tail As String) As String
+Private Function IsWebAddress(ByVal path As String) As Boolean
+    IsWebAddress = (LCase$(path) Like "http://*") Or (LCase$(path) Like "https://*")
+End Function
+
+Private Function HexByte(ByVal text As String, ByVal at As Long) As Long
+    HexByte = -1
+    If Mid$(text, at, 1) <> "%" Then Exit Function
+    If Not (Mid$(text, at + 1, 2) Like "[0-9A-Fa-f][0-9A-Fa-f]") Then Exit Function
+    HexByte = CLng("&H" & Mid$(text, at + 1, 2))
+End Function
+
+' %XX escapes are UTF-8 bytes. Anything else passes through.
+Private Function UrlDecode(ByVal text As String) As String
+    Dim i As Long
+    Dim first As Long
+    Dim nextByte As Long
+    Dim code As Long
+    Dim more As Long
+    Dim decoded As String
+    i = 1
+    Do While i <= Len(text)
+        first = HexByte(text, i)
+        If first < 0 Then
+            decoded = decoded & Mid$(text, i, 1)
+            i = i + 1
+        Else
+            i = i + 3
+            If first >= &HF0 Then
+                code = first And &H7
+                more = 3
+            ElseIf first >= &HE0 Then
+                code = first And &HF
+                more = 2
+            ElseIf first >= &HC0 Then
+                code = first And &H1F
+                more = 1
+            Else
+                code = first
+                more = 0
+            End If
+            Do While more > 0
+                nextByte = HexByte(text, i)
+                If nextByte < 0 Then Exit Do
+                code = code * 64 + (nextByte And &H3F)
+                i = i + 3
+                more = more - 1
+            Loop
+            If code < &H10000 Then
+                decoded = decoded & ChrW(code)
+            Else
+                code = code - &H10000
+                decoded = decoded & ChrW(&HD800& + code \ &H400) & ChrW(&HDC00& + (code And &H3FF))
+            End If
+        End If
+    Loop
+    UrlDecode = decoded
+End Function
+
+' The decoded folder names of a web address, without scheme and host, joined by "\".
+Private Function WebFolders(ByVal address As String) As String
+    Dim parts() As String
+    Dim i As Long
+    Dim folders As String
+    parts = Split(Mid$(address, InStr(address, "://") + 3), "/")
+    For i = 1 To UBound(parts)
+        If Len(parts(i)) > 0 Then
+            If Len(folders) > 0 Then folders = folders & "\"
+            folders = folders & UrlDecode(parts(i))
+        End If
+    Next i
+    WebFolders = folders
+End Function
+
+' The last count folders, then the DLL name, below root.
+Private Function Candidate(ByVal root As String, ByRef folders() As String, _
+        ByVal count As Long) As String
+    Dim i As Long
     Dim joined As String
-    If Len(root) = 0 Then
-        JoinRoot = ""
-        Exit Function
-    End If
     joined = root
     If Right$(joined, 1) <> "\" Then joined = joined & "\"
-    If Len(tail) > 0 Then joined = joined & tail & "\"
-    JoinRoot = joined & ProbeDll
+    For i = UBound(folders) - count + 1 To UBound(folders)
+        joined = joined & folders(i) & "\"
+    Next i
+    Candidate = joined & ProbeDll
 End Function
+
+' Try every tail of the web address under every OneDrive root, longest first.
+Private Sub LocateDll()
+    Dim variables() As String
+    Dim roots(0 To 2) As String
+    Dim best(0 To 2) As String
+    Dim details(0 To 2) As String
+    Dim skipped(0 To 2) As Boolean
+    Dim folders() As String
+    Dim address As String
+    Dim tail As String
+    Dim at As String
+    Dim first As String
+    Dim found As String
+    Dim clash As String
+    Dim count As Long
+    Dim foundCount As Long
+    Dim i As Long
+    Dim j As Long
+    Dim web As Boolean
+    variables = Split("OneDrive|OneDriveCommercial|OneDriveConsumer", "|")
+    address = ThisWorkbook.Path
+    web = IsWebAddress(address)
+    For i = 0 To 2
+        roots(i) = Environ(variables(i))
+        If Right$(roots(i), 1) = "\" Then roots(i) = Left$(roots(i), Len(roots(i)) - 1)
+        skipped(i) = (Len(roots(i)) = 0)
+        For j = 0 To i - 1
+            If LCase$(roots(i)) = LCase$(roots(j)) Then skipped(i) = True
+        Next j
+    Next i
+    If web Then
+        tail = WebFolders(address)
+        folders = Split(tail, "\")
+        Note "A web-address", "yes", "address=" & address & "; folders=" & tail
+        For count = UBound(folders) + 1 To 0 Step -1
+            first = ""
+            For i = 0 To 2
+                If Not skipped(i) Then
+                    at = Candidate(roots(i), folders, count)
+                    If FileExists(at) Then
+                        If Len(best(i)) = 0 Then best(i) = at
+                        If Len(first) = 0 Then
+                            first = at
+                        ElseIf LCase$(first) <> LCase$(at) And Len(clash) = 0 Then
+                            clash = "tail of " & CStr(count) & " folders: " & first & " and " & at
+                        End If
+                    End If
+                End If
+            Next i
+            If Len(found) = 0 And Len(first) > 0 Then
+                found = first
+                foundCount = count
+            End If
+        Next count
+    Else
+        Note "A web-address", "no", "address=" & address & "; OneDrive folders are not searched"
+    End If
+    For i = 0 To 2
+        at = "none"
+        If Len(best(i)) > 0 Then at = best(i)
+        If Not web Then at = "not searched"
+        If skipped(i) And Len(roots(i)) > 0 Then at = "same root as above"
+        details(i) = variables(i) & "; candidate=" & at
+        If Len(roots(i)) = 0 Then roots(i) = "(empty)"
+    Next i
+    Note "A onedrive", roots(0), details(0)
+    Note "A onedrive-commercial", roots(1), details(1)
+    Note "A onedrive-consumer", roots(2), details(2)
+    If Len(found) > 0 Then
+        dllPath = found
+        Note "A dll-found", "found", "tail of " & CStr(foundCount) & " folders: " & found
+    ElseIf web Then
+        Note "A dll-found", "none", "no candidate exists; the rows below use " & dllPath
+    Else
+        Note "A dll-found", ExistsText(dllPath), "beside the workbook: " & dllPath
+    End If
+    Note "A dll-ambiguous", IIf(Len(clash) > 0, "yes", "no"), _
+        IIf(Len(clash) > 0, clash, "no two different candidates at one tail length")
+End Sub
 
 Private Sub GroupA()
     On Error GoTo Boom
     Dim bits As String
-    Dim tail As String
-    Dim root As String
-    Dim joined As String
     #If Win64 Then
         bits = "64-bit"
     #Else
@@ -212,23 +347,9 @@ Private Sub GroupA()
     Note "A excel-bitness", bits, "VBA Win64 constant says " & bits
     Note "A workbook-path", "ok", "ThisWorkbook.Path=" & ThisWorkbook.Path
     Note "A workbook-fullname", "ok", "ThisWorkbook.FullName=" & ThisWorkbook.FullName
-    tail = LastSegment(ThisWorkbook.Path)
-    Note "A onedrive", Environ("OneDrive"), "Environ(OneDrive); tail=" & tail
-    Note "A onedrive-commercial", Environ("OneDriveCommercial"), "Environ(OneDriveCommercial)"
-    Note "A onedrive-consumer", Environ("OneDriveConsumer"), "Environ(OneDriveConsumer)"
     Note "A dll-at-path", ExistsText(ThisWorkbook.Path & "\" & ProbeDll), _
         "direct join of ThisWorkbook.Path and NimProbe.dll"
-    root = Environ("OneDrive")
-    joined = JoinRoot(root, tail)
-    Note "A dll-at-onedrive", ExistsText(joined), "OneDrive\tail\NimProbe.dll=" & joined
-    root = Environ("OneDriveCommercial")
-    joined = JoinRoot(root, tail)
-    Note "A dll-at-onedrive-commercial", ExistsText(joined), _
-        "OneDriveCommercial\tail\NimProbe.dll=" & joined
-    root = Environ("OneDriveConsumer")
-    joined = JoinRoot(root, tail)
-    Note "A dll-at-onedrive-consumer", ExistsText(joined), _
-        "OneDriveConsumer\tail\NimProbe.dll=" & joined
+    LocateDll
     Exit Sub
 Boom:
     NotRun "A ", "group A raised: " & ErrorText()
@@ -242,29 +363,6 @@ Private Function ExistsText(ByVal path As String) As String
     Else
         ExistsText = "missing"
     End If
-End Function
-
-Private Function ResolveDll() As String
-    Dim direct As String
-    Dim joined As String
-    Dim roots(1 To 3) As String
-    Dim i As Long
-    direct = ThisWorkbook.Path & "\" & ProbeDll
-    If FileExists(direct) Then
-        ResolveDll = direct
-        Exit Function
-    End If
-    roots(1) = Environ("OneDrive")
-    roots(2) = Environ("OneDriveCommercial")
-    roots(3) = Environ("OneDriveConsumer")
-    For i = 1 To 3
-        joined = JoinRoot(roots(i), LastSegment(ThisWorkbook.Path))
-        If FileExists(joined) Then
-            ResolveDll = joined
-            Exit Function
-        End If
-    Next i
-    ResolveDll = direct
 End Function
 
 Private Sub GroupB()
@@ -281,7 +379,7 @@ Private Sub ProbeLoad()
     Dim before As LongPtr
     Dim dllErr As Long
     Dim dllName As String
-    path = ResolveDll()
+    path = dllPath
     dllName = ProbeDll
     before = GetModuleHandleW(StrPtr(dllName))
     handle = LoadLibraryW(StrPtr(path))
