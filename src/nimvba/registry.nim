@@ -1,9 +1,10 @@
 ## nimvba/registry — the compile-time list of every exported proc (`{.vbaExport.}`,
 ## `{.vbaFormula.}`, `{.vbaMap.}`).
 ##
-## Each `{.vbaExport.}` adds one `ExportInfo` (name, symbol, doc comment, parameters with
-## their Nim and VBA types, result) to one list held in the compiler for the whole
-## compilation, so exports from every module of a DLL are in it. Generators read it with
+## Each `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` adds one `ExportInfo` (name,
+## symbol, doc comment, parameters with their Nim and VBA types, result) to one list held
+## in the compiler for the whole compilation, so exports from every module of a DLL are in
+## it. Generators read it with
 ## `vbaExports()`; nothing is written to disk while exports are collected.
 
 import std/strutils
@@ -103,5 +104,6 @@ proc findVbaExport*(name: string): int {.compileTime.} =
   -1
 
 proc addVbaExport*(e: ExportInfo) {.compileTime.} =
-  ## Adds `e` to the list. `{.vbaExport.}` calls this after refusing a duplicate name.
+  ## Adds `e` to the list. `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` call this
+  ## after refusing a duplicate name.
   exportList.add e
