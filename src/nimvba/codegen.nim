@@ -674,7 +674,7 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo]): seq[string]
   result.add publicStub(module, "Sub", module & "_SelfCheck", [])
 
 func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
-    passResult = PassResultVariable): string {.raises: [ValueError].} =
+    passResult = PassResultVariable): string =
   ## The text of the VBA module `<name>` for `<name>.dll`, ASCII with CRLF line ends.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
   ## outside ASCII is written as `?`. Raises `ValueError` for a line VBA cannot hold.
