@@ -39,13 +39,12 @@ const
 
   # The rest of the module's own procedures and the VBA and Excel names they use: an
   # export of the same name would hide them from the module.
-  ModuleNames = ["application", "chr", "chrw", "cstr", "echoproblem", "environ",
-    "freelibrary", "getfileattributesw", "getmodulefilenamew",
-    "getmodulehandlew", "getprocaddress", "instr", "instrrev", "isarray", "islist", "join",
-    "lcase", "left", "loadlibraryw", "loadtext", "locationtext", "missingtext", "msgbox",
-    "onedrivedll", "othercopytext", "range", "right", "sametable", "split",
-    "staletext", "strcomp", "thisworkbook", "toolongtext", "typename", "urldecode", "vartype",
-    "vbbinarycompare", "vbcrlf", "vbinformation", "vbnullchar", "vbstring", "vbtextcompare"]
+  ModuleNames = ["chr", "chrw", "cstr", "environ", "freelibrary", "getfileattributesw",
+    "getmodulefilenamew", "getmodulehandlew", "getprocaddress", "instr", "instrrev",
+    "isarray", "islist", "lcase", "left", "loadlibraryw", "loadtext", "locationtext",
+    "missingtext", "onedrivedll", "othercopytext", "range", "right", "split", "staletext",
+    "strcomp", "thisworkbook", "toolongtext", "typename", "urldecode", "vbnullchar",
+    "vbtextcompare"]
 
 func isIdentifier(s: string): bool =
   s.len > 0 and s[0] in Letters and s.allCharsInSet(IdentChars)
@@ -88,8 +87,7 @@ func problem(name, module: string): string =
     "starts like a name the generated module declares"
   elif cmpIgnoreCase(name, module) == 0:
     "is the name of the module itself"
-  elif lower in [module.toLowerAscii & "_put", module.toLowerAscii & "_unload",
-      module.toLowerAscii & "_selfcheck"]:
+  elif lower in [module.toLowerAscii & "_put", module.toLowerAscii & "_unload"]:
     "is the name of a procedure the module generates"
   else:
     ""

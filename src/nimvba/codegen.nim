@@ -449,13 +449,8 @@ func helperLines(module: string): seq[string] =
     "        \": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)\"",
     "End Sub"]
 
-func toolLines(module: string; exports: openArray[ExportInfo]): seq[string] =
-  ## `<module>_Put`, `<module>_Unload` and `<module>_SelfCheck`. The last calls two exports
-  ## every nimvba DLL has, in the stub shape:
-  ## `int32 __stdcall nimvba_about(VARIANT *result)`, `result` holding the text
-  ## `built <date> <time>, nimvba <version>, Nim <version>, <build mode>`, and
-  ## `int32 __stdcall nimvba_echo(VARIANT *value, VARIANT *result)`, `result` a copy of
-  ## `value`.
+func toolLines(module: string): seq[string] =
+  ## `<module>_Put` and `<module>_Unload`.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   result = @[
@@ -493,129 +488,6 @@ func toolLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "        If FreeLibrary(nvl_dll) = 0 Then Exit For",
     "    Next nvl_i",
     "    Err.Raise 20001, " & m & ", \"" & dll & " is still loaded. Close Excel to free it.\"",
-    "End Sub",
-    "Private Function SameTable(ByRef a As Variant, ByRef b As Variant) As Boolean",
-    "    Dim nvl_i As Long, nvl_j As Long",
-    "    If Not IsArray(b) Then Exit Function",
-    "    If LBound(a, 1) <> LBound(b, 1) Or UBound(a, 1) <> UBound(b, 1) Then Exit Function",
-    "    If LBound(a, 2) <> LBound(b, 2) Or UBound(a, 2) <> UBound(b, 2) Then Exit Function",
-    "    For nvl_i = LBound(a, 1) To UBound(a, 1)",
-    "        For nvl_j = LBound(a, 2) To UBound(a, 2)",
-    "            If VarType(a(nvl_i, nvl_j)) <> VarType(b(nvl_i, nvl_j)) Then Exit Function",
-    "            If a(nvl_i, nvl_j) <> b(nvl_i, nvl_j) Then Exit Function",
-    "        Next nvl_j",
-    "    Next nvl_i",
-    "    SameTable = True",
-    "End Function",
-    "' Empty when text and a 2 x 3 table come back from the DLL as they went.",
-    "Private Function EchoProblem() As String",
-    "    Dim nvl_text As Variant, nvl_table(1 To 2, 1 To 3) As Variant",
-    "    Dim nvl_sent As Variant, nvl_back As Variant",
-    "    On Error GoTo failed",
-    "    nvl_text = \"J\" & ChrW$(246) & \"rg\"",
-    "    If nvs_echo(nvl_text, nvl_back) <> 0 Then",
-    "        EchoProblem = nvl_back",
-    "        Exit Function",
-    "    End If",
-    "    If VarType(nvl_back) <> vbString Then",
-    "        EchoProblem = \"text did not come back as text\"",
-    "        Exit Function",
-    "    End If",
-    "    If StrComp(nvl_back, nvl_text, vbBinaryCompare) <> 0 Then",
-    "        EchoProblem = \"text came back changed\"",
-    "        Exit Function",
-    "    End If",
-    "    nvl_table(1, 1) = 1.5",
-    "    nvl_table(1, 2) = nvl_text",
-    "    nvl_table(1, 3) = True",
-    "    nvl_table(2, 1) = -3#",
-    "    nvl_table(2, 2) = Empty",
-    "    nvl_table(2, 3) = \"\"",
-    "    nvl_sent = nvl_table",
-    "    nvl_back = Empty",
-    "    If nvs_echo(nvl_sent, nvl_back) <> 0 Then",
-    "        EchoProblem = nvl_back",
-    "    ElseIf Not SameTable(nvl_sent, nvl_back) Then",
-    "        EchoProblem = \"the table came back changed\"",
-    "    End If",
-    "    Exit Function",
-    "failed:",
-    "    EchoProblem = Err.Description",
-    "End Function",
-    "Public Sub " & module & "_SelfCheck()",
-    "    Dim nvl_report(0 To 5) As String, nvl_failure As String, nvl_problem As String",
-    "    Dim nvl_bound As String, nvl_missing As String, nvl_about As Variant, nvl_dll As LongPtr",
-    "    Dim nvl_bare As String, nvl_saved As Long, nvl_context As Long",
-    "    Dim nvl_text As String, nvl_source As String, nvl_help As String",
-    "    nvl_saved = Err.Number",
-    "    nvl_text = Err.Description",
-    "    nvl_source = Err.Source",
-    "    nvl_help = Err.HelpFile",
-    "    nvl_context = Err.HelpContext",
-    "    nvl_report(0) = \"" & module & " self-check: Excel \" & Application.Version & " &
-      "\" 64-bit\" & _",
-    "        \"; workbook \" & ThisWorkbook.FullName",
-    "    ready = False",
-    "    On Error Resume Next",
-    "    Err.Clear",
-    "    Bind",
-    "    If Err.Number <> 0 Then nvl_failure = Err.Description",
-    "    On Error GoTo 0",
-    "    nvl_bare = \"" & dll & "\"",
-    "    nvl_dll = GetModuleHandleW(StrPtr(nvl_bare))",
-    "    If nvl_dll = 0 Then",
-    "        nvl_report(1) = \"DLL    \" & nvl_file & \" not loaded\"",
-    "        nvl_report(2) = \"ABOUT  skipped\"",
-    "        nvl_report(3) = \"BOUND  skipped\"",
-    "        nvl_report(4) = \"ECHO   skipped\"",
-    "    Else",
-    "        nvl_report(1) = \"DLL    \" & nvl_file & \" found, loaded\"",
-        "        On Error Resume Next",
-        "        Err.Clear",
-        "        If nvs_about(nvl_about) <> 0 Then nvl_problem = nvl_about",
-        "        If Err.Number <> 0 Then nvl_problem = Err.Description",
-        "        On Error GoTo 0",
-    "        If Len(nvl_problem) = 0 Then",
-    "            nvl_report(2) = \"ABOUT  " & dll & " \" & nvl_about",
-    "        Else",
-    "            nvl_report(2) = \"ABOUT  failed: \" & nvl_problem",
-    "            If Len(nvl_failure) = 0 Then nvl_failure = nvl_problem",
-    "        End If"]
-  for e in exports:
-    result.add "        If GetProcAddress(nvl_dll, \"" & e.symbol & "\") = 0 Then"
-    result.add "            nvl_missing = nvl_missing & \" " & e.name & "\""
-    result.add "        Else"
-    result.add "            nvl_bound = nvl_bound & \" " & e.name & "\""
-    result.add "        End If"
-  result.add [
-    "        If Len(nvl_missing) = 0 Then",
-    "            nvl_report(3) = \"BOUND \" & nvl_bound",
-    "        Else",
-    "            nvl_report(3) = \"MISSING\" & nvl_missing",
-    "            If Len(nvl_failure) = 0 Then nvl_failure = \"missing\" & nvl_missing",
-    "        End If",
-    "        nvl_problem = EchoProblem()",
-    "        If Len(nvl_problem) = 0 Then",
-    "            nvl_report(4) = \"ECHO   text and a 2 x 3 table went to the DLL and came back equal\"",
-    "        Else",
-    "            nvl_report(4) = \"ECHO   failed: \" & nvl_problem",
-    "            If Len(nvl_failure) = 0 Then nvl_failure = nvl_problem",
-    "        End If",
-    "    End If",
-    "    If Len(nvl_failure) = 0 Then",
-    "        nvl_report(5) = \"RESULT ok\"",
-    "    Else",
-    "        nvl_report(5) = \"RESULT \" & nvl_failure",
-    "    End If",
-    "    Debug.Print Join(nvl_report, vbCrLf)",
-    "    MsgBox Join(nvl_report, vbCrLf), vbInformation, \"" & module & " self-check\"",
-    "    If nvl_saved <> 0 Then",
-    "        Err.Number = nvl_saved",
-    "        Err.Description = nvl_text",
-    "        Err.Source = nvl_source",
-    "        Err.HelpFile = nvl_help",
-    "        Err.HelpContext = nvl_context",
-    "    End If",
     "End Sub"]
 
 func stubParam(p: ExportParam): string =
@@ -645,7 +517,6 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo]): seq[string]
   result.add publicStub(module, "Sub", module & "_Put",
     ["ByRef anchor As Variant", "ByRef value As Variant"])
   result.add publicStub(module, "Sub", module & "_Unload", [])
-  result.add publicStub(module, "Sub", module & "_SelfCheck", [])
 
 func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     passResult = PassResultVariable): string =
@@ -673,10 +544,6 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   for e in exports:
     lines.add declareLines(e, dll)
   lines.add [
-    "Private Declare PtrSafe Function nvs_about Lib \"" & dll & "\" Alias \"nimvba_about\" ( _",
-    "    ByRef result As Variant) As Long",
-    "Private Declare PtrSafe Function nvs_echo Lib \"" & dll & "\" Alias \"nimvba_echo\" ( _",
-    "    ByRef value As Variant, ByRef result As Variant) As Long",
     "Private ready As Boolean",
     "Private nvl_file As String"]
   for e in exports:
@@ -685,7 +552,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   lines.add messageLines(name)
   lines.add oneDriveLines(name)
   lines.add helperLines(name)
-  lines.add toolLines(name, exports)
+  lines.add toolLines(name)
   lines.add "#Else"
   lines.add bitnessStubs(name, exports)
   lines.add "#End If"

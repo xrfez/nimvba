@@ -4,7 +4,7 @@
 ## A build of a fixture library checks that the files appear beside `-o`: not creating the
 ## output folder fails it, and so does writing for an executable.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
-## export, changes the golden text; so does a changed or missing Bind message, OneDrive search, `_Put`, `_Unload` or `_SelfCheck`.
+## export, changes the golden text; so does a changed or missing Bind message, OneDrive search, `_Put` or `_Unload`.
 ## Dropping the `\\u` escaping or the UTF-8 repair fails `manifest_is_valid_ascii_json_for_any_doc`. Skipping the keyword check lets
 ## `keyword.nim` compile.
 ## Prefixing a local with `nv_` (`freeName`) hides Declare `nv_r` inside Function r:
@@ -531,19 +531,21 @@ block web_address_is_looked_up_in_the_onedrive_folders:
       "was found in two OneDrive folders"]:
     doAssert needle in text, needle
 
-block put_unload_and_self_check:
+block put_and_unload_stay_self_check_goes:
+  ## Saw fail first: a `_SelfCheck` procedure without its 32-bit stub fails with
+  ## `public names differ: 13 stubs, 14 procedures`.
   let text = renderBas("MyLib", goldenExports())
   for needle in [
       "Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)",
       "    anchor.Resize(nvl_rows, nvl_columns).Value2 = value\r\nEnd Sub",
       "Public Sub MyLib_Unload()", "If FreeLibrary(nvl_dll) = 0 Then Exit For",
-      "    ready = False\r\n    For nvl_i = 1 To 1000",
-      "Alias \"nimvba_about\"", "Alias \"nimvba_echo\"",
-      "Public Sub MyLib_SelfCheck()", "nvl_report(5) = \"RESULT ok\"",
-      "nvl_report(3) = \"BOUND \" & nvl_bound", "nvl_report(3) = \"MISSING\" & nvl_missing",
-      "text and a 2 x 3 table went to the DLL and came back equal",
-      "MsgBox Join(nvl_report, vbCrLf)", "Debug.Print Join(nvl_report, vbCrLf)"]:
+      "    ready = False\r\n    For nvl_i = 1 To 1000"]:
     doAssert needle in text, needle
+  for gone in ["Public Sub MyLib_SelfCheck()", "SameTable", "EchoProblem",
+      "nimvba_about", "nimvba_echo", "nvs_about", "nvs_echo", "MsgBox"]:
+    doAssert gone notin text, gone
+  for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Application", "MyLib_SelfCheck"]:
+    doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
 
 block golden_manifest:
   checkGolden("MyLib.json", renderManifest("MyLib", goldenExports()))
@@ -580,7 +582,7 @@ block continuation_limit:
 
 block cell_references_keywords_and_module_names:
   for name in ["a1", "A1", "XFD1048576", "r1c1", "RC2", "R2C", "Double", "select", "Bind",
-      "ready", "MyLib", "mylib_put", "MyLib_Unload", "MyLib_SelfCheck", "nv_x", "nvl_x",
+      "ready", "MyLib", "mylib_put", "MyLib_Unload", "nv_x", "nvl_x",
       "Environ",
       "caf\u00e9", "x" & repeat('y', 260)]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib").len > 0, name

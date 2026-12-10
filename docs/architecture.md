@@ -59,8 +59,7 @@ calls them.
   more, beside the workbook or under a OneDrive folder, raises 20001 with its length
   and is not skipped for a shorter candidate.
   Each `On Error Resume Next` clears `Err` before the probed statement and reads only that
-  result. `IsList` does not save or restore the caller's `Err`. `_SelfCheck` still writes
-  it back after its probes.
+  result. The caller's `Err` is not saved or restored.
   `renderManifest` gives the JSON manifest
   of the same list. In a library build the macro writes both beside the output file, named
   after it, whole, once per export; the output folder is made with the host's shell, since

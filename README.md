@@ -470,8 +470,8 @@ a doc comment is `?` in the module and a `\uXXXX` escape in the manifest.
 
 `MyLib.bas` is a VBA module named `MyLib`: private `Declare`s of the stubs and a public
 `Function` or `Sub` per export, carrying its doc comment. Those, and the helpers, are
-under `#If Win64`. The `#Else` repeats each public name, including `MyLib_Put`,
-`MyLib_Unload` and `MyLib_SelfCheck`, as a `Variant` stub that only raises 20001, so
+under `#If Win64`. The `#Else` repeats each public name, including `MyLib_Put` and
+`MyLib_Unload`, as a `Variant` stub that only raises 20001, so
 32-bit Excel compiles the module and every public call fails with the text below. On
 first use the 64-bit procedures load
 `MyLib.dll` from the workbook's folder; for a workbook opened from OneDrive or SharePoint
@@ -485,9 +485,7 @@ It raises these VBA errors, with source `MyLib`:
 | 20003 | the proc failed, or an argument was wrong |
 
 It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a table with
-`Value2`), `MyLib_Unload` (frees the DLL so it can be rebuilt) and `MyLib_SelfCheck`,
-which calls the exports `nimvba_about` and `nimvba_echo`. This version of the library
-does not export those two yet, so the self-check reports them as missing.
+`Value2`) and `MyLib_Unload` (frees the DLL so it can be rebuilt).
 
 `MyLib.json` lists `dll`, `module`, the `nimvba` version and per export its name, symbol,
 form, doc comment, parameters (Nim and VBA type, write-back, default), result and the
