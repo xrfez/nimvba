@@ -42,8 +42,9 @@ calls them.
   another thread is not supported beyond not corrupting the start. Also strict
   UTF-16/UTF-8 text conversion and the raw VARIANT writes of results and messages.
 - `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
-  symbol `<name>_<hash8>` (FNV-1a of the resolved signature: name, parameter names and
-  types, result type), doc comment, parameters with their Nim and VBA types, result. The
+  symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
+  name, resolved type, shape, write-back and default, and the result's type and shape),
+  doc comment, parameters with their Nim and VBA types, result. The
   compiler holds it for the whole compilation, so exports of every module are in it, and
   nothing is written to disk while it fills.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a

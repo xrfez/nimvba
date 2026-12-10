@@ -49,15 +49,24 @@ type
     resultShape*: ValueShape ## meaningful when `hasResult`
 
 func signature*(e: ExportInfo): string =
-  ## The resolved signature the symbol hash covers, e.g. `addInts(a: int32, b: int32): int32`.
-  result = e.name & "("
+  ## The resolved signature the symbol hash covers: the form, the name, each parameter's
+  ## name, resolved type, shape, write-back and default, and, when there is a result, its
+  ## type and shape. An alias of the same base type is not part of it. For example
+  ## `function addInts(a: int32 scalar byval, b: int32 scalar byval): int32 scalar`.
+  result = $e.form & " " & e.name & "("
   for i, p in e.params:
     if i > 0:
       result.add ", "
-    result.add p.name & ": " & $p.kind
+    result.add p.name & ": " & $p.kind & " " & $p.shape
+    if p.writeBack:
+      result.add " var"
+    else:
+      result.add " byval"
+    if p.default.len > 0:
+      result.add " = " & p.default
   result.add ")"
   if e.hasResult:
-    result.add ": " & $e.resultKind
+    result.add ": " & $e.resultKind & " " & $e.resultShape
 
 func fnv1a32(s: string): uint32 =
   result = 2166136261'u32
@@ -65,9 +74,9 @@ func fnv1a32(s: string): uint32 =
     result = (result xor uint32(c)) * 16777619'u32
 
 func symbolFor*(e: ExportInfo): string =
-  ## `<name>_<hash8>`: the FNV-1a hash of the resolved signature, 8 lower-case hex digits.
-  ## Changing a parameter's name or resolved type, or the result type, changes the symbol;
-  ## an alias of the same base type does not.
+  ## `<name>_<hash8>`: the FNV-1a hash of `signature`, 8 lower-case hex digits. Changing
+  ## the form, a parameter's name, resolved type, shape, write-back or default, or the
+  ## result's type or shape, changes the symbol; an alias of the same base type does not.
   e.name & "_" & toHex(fnv1a32(signature(e)), 8).toLowerAscii
 
 # ---------------------------------------------------------------------------

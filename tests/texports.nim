@@ -6,6 +6,9 @@
 ## Making `vbaExports` an argument-less compile-time proc folds it to the list as it was where
 ## `listedLater` is defined (1 entry). Filling every export's `form` as a function, or every
 ## `shape` as a scalar, fails the static assertions on them.
+## Hashing name and ExportType only (`signature` without shape, write-back, default, result
+## shape or form) keeps one symbol for a scalar and a list, for `var` and by-value, for two
+## defaults, and for a function and a map (`symbol_covers_every_part_of_the_signature`).
 
 import std/[macros, os, osproc, strutils]
 import nimvba/types
@@ -81,7 +84,7 @@ static:
 block symbol_follows_the_resolved_signature:
   let base = ExportInfo(name: "f", params: @[ExportParam(name: "a", kind: etInt32)],
     hasResult: true, resultKind: etInt32)
-  doAssert signature(base) == "f(a: int32): int32"
+  doAssert signature(base) == "function f(a: int32 scalar byval): int32 scalar"
   var retyped = base
   retyped.params[0].kind = etInt64
   var renamed = base
@@ -95,6 +98,28 @@ block symbol_follows_the_resolved_signature:
   doAssert symbolFor(noResult) != symbolFor(base)
   doAssert symbolFor(aliased) == symbolFor(base), "an alias of the same type keeps the symbol"
   doAssert symbolFor(base) == "f_" & symbolFor(base)[2 .. ^1].toLowerAscii
+
+block symbol_covers_every_part_of_the_signature:
+  # Removing shape, write-back, default, result shape or form from `signature` makes two
+  # of these share a symbol.
+  let scalar = ExportInfo(name: "f", form: efFunction,
+    params: @[ExportParam(name: "x", kind: etFloat64, shape: vsScalar)],
+    hasResult: true, resultKind: etFloat64, resultShape: vsScalar)
+  var asList = scalar
+  asList.params[0].shape = vsList
+  var asVar = scalar
+  asVar.params[0].writeBack = true
+  var withDefault = scalar
+  withDefault.params[0].default = "1"
+  var otherDefault = withDefault
+  otherDefault.params[0].default = "2"
+  var asMap = scalar
+  asMap.form = efMap
+  doAssert symbolFor(scalar) != symbolFor(asList), "scalar and list"
+  doAssert symbolFor(scalar) != symbolFor(asVar), "var and by-value"
+  doAssert symbolFor(scalar) != symbolFor(withDefault), "a default"
+  doAssert symbolFor(withDefault) != symbolFor(otherDefault), "a changed default"
+  doAssert symbolFor(scalar) != symbolFor(asMap), "function and map"
 
 proc nimCheck(dir, file: string; flags = ""): (string, int) =
   ## Compiles to C without linking: `nim check` skips compile-time file writes.

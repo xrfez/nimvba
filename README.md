@@ -450,9 +450,10 @@ is starting (top-level code that calls back into the DLL) returns status 3 with 
 the start and then runs normally. Built without `--noMain`, Windows starts the runtime when
 the DLL is loaded and such a call runs normally.
 
-`<hash8>` is the FNV-1a hash of the resolved signature (name, parameter names and
-types, result type) in eight hex digits, so changing a parameter's type changes the
-symbol and a declaration written for the old signature no longer binds.
+`<hash8>` is the FNV-1a hash of the resolved signature in eight hex digits: the form,
+the name, each parameter's name, resolved type, shape, write-back and default, and the
+result's type and shape. Changing any of those changes the symbol, so a declaration
+written for the old signature no longer binds. An alias of the same base type does not.
 
 ### The generated files
 
