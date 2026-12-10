@@ -610,6 +610,55 @@ block typedElements:
   doAssert input.parray.cLocks == 0
   clear(input)
 
+block strictFallback:
+  # Fails when the Variant fast path in readTable reads a non-Double cell as
+  # 0.0 instead of calling numberAt (seen with numberAt replaced by 0.0).
+  # A typed Double() array cannot hold text or Empty, so its fast path has
+  # no such cell to refuse.
+  var bstr = 0x0041'u16
+  for (vt, kind) in [(VT_BSTR, "text"), (VT_EMPTY, "Empty")]:
+    var grid = rectangle(3, 2, 1, 1)
+    for r in 1 .. 3:
+      for c in 1 .. 2:
+        putNumber(grid, LONG(r), LONG(c), float64(r * 10 + c))
+    let odd = at(grid, 2, 1)
+    odd[].vt = VARTYPE(vt)
+    if vt == VT_BSTR:
+      odd[].bstrVal = SysAllocStringLen(addr bstr, UINT(1))
+    keeps(grid, kind & " in a table"):
+      var view = borrow(addr grid)
+      let msg = caught(read[seq[seq[float64]]](view))
+      doAssert msg == "row 2, column 1 holds " & kind & ", expected a number", msg
+    clear(grid)
+    var column = rectangle(3, 1, 1, 1)
+    for r in 1 .. 3:
+      putNumber(column, LONG(r), 1, float64(r))
+    let low = at(column, 3, 1)
+    low[].vt = VARTYPE(vt)
+    if vt == VT_BSTR:
+      low[].bstrVal = SysAllocStringLen(addr bstr, UINT(1))
+    keeps(column, kind & " in a column"):
+      var view = borrow(addr column)
+      let msg = caught(read[seq[float64]](view))
+      doAssert msg == "row 3, column 1 holds " & kind & ", expected a number", msg
+      let table = caught(read[seq[seq[float64]]](view))
+      doAssert table == "row 3, column 1 holds " & kind & ", expected a number", table
+    clear(column)
+    var line = vector(3, 0)
+    for i in 0 .. 2:
+      put1(line, LONG(i), float64(i))
+    let mid = at1(line, 1)
+    mid[].vt = VARTYPE(vt)
+    if vt == VT_BSTR:
+      mid[].bstrVal = SysAllocStringLen(addr bstr, UINT(1))
+    keeps(line, kind & " in a 1-D array"):
+      var view = borrow(addr line)
+      let msg = caught(read[seq[float64]](view))
+      doAssert msg == "row 1, column 2 holds " & kind & ", expected a number", msg
+      let table = caught(read[seq[seq[float64]]](view))
+      doAssert table == "row 1, column 2 holds " & kind & ", expected a number", table
+    clear(line)
+
 block wideGrid:
   const rows = 200_000
   const cols = 96
