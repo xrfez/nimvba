@@ -26,7 +26,7 @@ proc countingCreate(vt: VARTYPE; dims: UINT; bounds: ptr SAFEARRAYBOUND): ptr SA
 block seam:
   # The chosen use fails and never reaches the slot; the uses before and after do.
   resetFaults()
-  oleCalls.safeArrayCreate = countingCreate
+  calls.safeArrayCreate = countingCreate
   failOn(ocSafeArrayCreate, 2)
   var outcomes: seq[bool] = @[]
   for i in 1..3:
@@ -43,7 +43,7 @@ block seam:
   doAssert uses(ocSafeArrayCreate) == 3, "uses " & $uses(ocSafeArrayCreate)
   doAssert slotCreates == 2, "the failed use never reaches the slot: " & $slotCreates
   resetFaults()
-  oleCalls = realCalls()
+  calls = realCalls()
 
 # ---------------------------------------------------------------------------
 # The ledger: every BSTR and array made through the seam, and every release
@@ -447,10 +447,10 @@ proc same(a, b: seq[pointer]): bool =
     if p notin b: return false
   true
 
-oleCalls.sysAllocStringLen = ledgerAlloc
-oleCalls.safeArrayCreate = ledgerCreate
-oleCalls.variantClear = ledgerClear
-oleCalls.safeArrayDestroy = ledgerDestroy
+calls.sysAllocStringLen = ledgerAlloc
+calls.safeArrayCreate = ledgerCreate
+calls.variantClear = ledgerClear
+calls.safeArrayDestroy = ledgerDestroy
 
 const messages: array[OleCall, seq[string]] = [
   ocSysAllocStringLen: @["the result could not be allocated",

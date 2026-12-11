@@ -4,7 +4,7 @@
 ## Built with the define, `nimvba/marshal` and `nimvba/abi` include `nimvba/faultcalls`,
 ## whose procs take the names of the OleAut calls those modules make. Each such call counts
 ## a use here, fails when it is the use `failOn` chose, and otherwise goes to its slot in
-## `oleCalls`: the real call, unless a test put its own there to watch what is made and
+## `calls`: the real call, unless a test put its own there to watch what is made and
 ## freed. Without the define nothing includes or imports this module, and the calls are
 ## the direct imports of winim.
 ##
@@ -62,12 +62,12 @@ proc realCalls*(): OleCalls =
     safeArrayGetUBound: SafeArrayGetUBound)
 
 var
-  oleCalls* = realCalls() ## Where each call goes when it does not fail.
+  calls* = realCalls() ## Where each call goes when it does not fail.
   used: array[OleCall, int]
   chosen: array[OleCall, int]
 
 proc resetFaults*() {.raises: [].} =
-  ## Chooses no failure and starts every count of uses again from 0. `oleCalls` is kept.
+  ## Chooses no failure and starts every count of uses again from 0. `calls` is kept.
   used = default(array[OleCall, int])
   chosen = default(array[OleCall, int])
 
