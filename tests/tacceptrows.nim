@@ -150,6 +150,8 @@ let
     Plant(id: "g-special", good: @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
       @[n(1e308), err(numCode), e()]], bad: @[@[n(NaN), n(Inf), n(NegInf)], @[e(), e(), e()],
       @[n(1e308), n(1), e()]], says: "row 3, column 2: got 1, want #NUM!"),
+    Plant(id: "g-err", fact: true, good: @[@[n(0)]], bad: @[@[n(11)]],
+      says: "Err.Number after a library call that followed error 11: 11; Err was kept"),
     Plant(id: "h-selfcheck", good: @[@[t("ok, nimvba " & NimvbaVersion)]],
       bad: @[@[t"element 1: nimvba_about failed"]],
       says: "got \"element 1: nimvba_about failed\", want text starting with \"ok\""),
@@ -368,7 +370,7 @@ block readme_tells_the_new_rows:
   # removed from README.md, this block fails.
   let readme = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/README.md")
   for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names", "b-words",
-      "c-step", "c-build", "z-swap-first", "z-swap-cell", "z-freed"]:
+      "c-step", "c-build", "z-swap-first", "z-swap-cell", "z-freed", "g-err"]:
     var row = false
     for r in kitRows:
       if r.id == id: row = true
@@ -492,7 +494,7 @@ block order_and_budgets:
   for row in kitRows[^4 .. ^1]: last.add row.id
   doAssert last == @["z-swap-first", "z-swap-cell", "z-freed", "z-swap"], last.join(", ")
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 53 and kitRows[41].id == "z-special" and kitRows[42].id == "z-make"
+  doAssert kitRows.len == 54 and kitRows[42].id == "z-special" and kitRows[43].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -506,25 +508,42 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[41]
+  let row = kitRows[42]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
     "got = work.Range(\"W1:Y2\").Value2"], row.vba.join("; ")
-
-const nameTrap = ["For k = LBound(v) To UBound(v)", "work.Range(\"Z1\").ClearContents",
-    "res = \"\"", "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
-    "res = CStr(work.Range(\"Z1\").Value2)", "If res = \"Error 2029\" Then",
-    "unknownCount = unknownCount + 1", "unknownNames = unknownNames & \" \" & v(k)",
-    "End If", "Next"]
-  ## The one place a row may trap an error: the loop of the names row, between the two
-  ## error statements.
 
 func rowNamed(id: string): Row =
   for row in kitRows:
     if row.id == id:
       return row
   doAssert false, "no row " & id
+
+const nameTrap = ["For k = LBound(v) To UBound(v)", "work.Range(\"Z1\").ClearContents",
+    "res = \"\"", "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
+    "res = CStr(work.Range(\"Z1\").Value2)", "If res = \"Error 2029\" Then",
+    "unknownCount = unknownCount + 1", "unknownNames = unknownNames & \" \" & v(k)",
+    "End If", "Next"]
+  ## One place a row may trap an error: the loop of the names row, between the two error
+  ## statements.
+
+const errTrap = ["On Error Resume Next", "v = 1 / k", "v = Accept.addLongs(1, 2)",
+    "got = Err.Number", "Err.Clear", "On Error GoTo Failed"]
+  ## The other place: g-err's division by zero and the library call after it.
+
+block err_after_a_call_is_a_fact:
+  # g-err divides by zero under `On Error Resume Next`, calls a kit export and records
+  # `Err.Number`: a fact whatever it is, and its detail says which. Saw fail first: with
+  # g-err's verdict made `ok` on 0 and `FAIL` otherwise (rows.nim), the good plant read `ok`.
+  doAssert rowNamed("g-err").vba == @["k = 0"] & @errTrap, rowNamed("g-err").vba.join("; ")
+  doAssert rowNamed("g-err").kind == rkCheck
+  for (got, says) in [(@[@[n(0)]],
+      "Err.Number after a library call that followed error 11: 0; the call cleared Err"),
+      (@[@[t"ERROR 13 VBAProject: Type mismatch"]], "ERROR 13 VBAProject: Type mismatch"),
+      (@[@[t"0"]], "got \"0\", want Err.Number")]:
+    let v = verdict("g-err", got, folder, 0, 0)
+    doAssert v.status == "fact" and v.detail == says, v.status & " " & v.detail
 
 block swap_rows:
   # z-swap-first unloads, copies AcceptNext.dll over Accept.dll and judges the first call:
@@ -718,11 +737,15 @@ func basProblems(text: string): seq[string] =
     else: cont = 0
 
 func untrapped(lines: seq[string]): seq[string] =
-  ## `lines` without the error statements of the one allowed trap, around `nameTrap`.
+  ## `lines` without the error statements of the two allowed traps, `errTrap` and the one
+  ## around `nameTrap`.
   let names = @["On Error Resume Next"] & @nameTrap & @["On Error GoTo Failed"]
   var i = 0
   while i < lines.len:
-    if i + names.len <= lines.len and lines[i ..< i + names.len] == names:
+    if i + errTrap.len <= lines.len and lines[i ..< i + errTrap.len] == errTrap:
+      result.add lines[i + 1 .. i + errTrap.len - 3]
+      i += errTrap.len
+    elif i + names.len <= lines.len and lines[i ..< i + names.len] == names:
       result.add nameTrap
       i += names.len
     else:

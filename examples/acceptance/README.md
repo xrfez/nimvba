@@ -51,6 +51,9 @@ by another of the five, called from the macro; c-step types step into a cell.
 c-build: =build() typed into a cell shows "first", the build loaded before the swap;
 z-swap-cell recalculates the same cell after it.
 
+g-err: Err.Number after a division by zero under On Error Resume Next and then a call of
+a library function; a library call is expected to clear Err, so read Err before the next call.
+
 j-time-vba: the seconds 100,000 calls from the macro of a vbaExport function take; each such
 call asks Excel whether the caller is a cell.
 

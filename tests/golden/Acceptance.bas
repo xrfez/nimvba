@@ -20,9 +20,9 @@ Private unknownNames As String
 Private dllName As String
 Private handle As LongPtr
 Private frees As Long
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|c-step|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap-cell|z-freed|z-swap"
-Private Const RowCount As Long = 53
-Private Const FirstRisky As Long = 41
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|c-step|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap-cell|z-freed|z-swap"
+Private Const RowCount As Long = 54
+Private Const FirstRisky As Long = 42
 
 Public Sub RunAcceptance()
     If ThisWorkbook.Path = "" Then
@@ -170,32 +170,40 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             work.Range("X3").Formula2 = "=acceptTwice(W3)"
             got = work.Range("W1:Y3").Value2
         Case 33
-            got = MyLib_SelfCheck()
+            k = 0
+            On Error Resume Next
+            v = 1 / k
+            v = Accept.addLongs(1, 2)
+            got = Err.Number
+            Err.Clear
+            On Error GoTo Failed
         Case 34
-            got = Gone.ping()
+            got = MyLib_SelfCheck()
         Case 35
             got = Gone.ping()
         Case 36
-            got = Bits.ping()
+            got = Gone.ping()
         Case 37
-            got = Stale.ping(1)
+            got = Bits.ping()
         Case 38
-            got = MyLib.addInts(1, 2)
+            got = Stale.ping(1)
         Case 39
+            got = MyLib.addInts(1, 2)
+        Case 40
             mark = Timer
             For k = 1 To 100000
             v = Accept.addLongs(k, 1)
             Next
             mark = Timer - mark
             got = v
-        Case 40
+        Case 41
             mark = Timer
             For k = 1 To 100000
             v = MyLib.addInts(k, 1)
             Next
             mark = Timer - mark
             got = v
-        Case 41
+        Case 42
             v = Accept.excelNames()
             unknownCount = 0
             unknownNames = ""
@@ -213,57 +221,57 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             On Error GoTo Failed
             work.Range("Z1").ClearContents
             got = Array(unknownCount, UBound(v) - LBound(v) + 1, unknownNames)
-        Case 42
+        Case 43
             MyLib_Put work.Range("W1"), Accept.specials()
             work.Range("W2").Formula2 = "=specials()"
             got = work.Range("W1:Y2").Value2
-        Case 43
+        Case 44
             Set bigBook = Workbooks.Add
             Set bigSheet = bigBook.Worksheets(1)
             bigData = Accept.big(200000, 96)
             got = Array(UBound(bigData, 1), UBound(bigData, 2))
-        Case 44
+        Case 45
             mark = Timer
             MyLib_Put bigSheet.Range("A1"), bigData
             mark = Timer - mark
             bigData = Empty
             got = Array(bigSheet.Range("A1").Value2, bigSheet.Range("CR200000").Value2, bigSheet.Range("A200001").Value2)
-        Case 45
+        Case 46
             mark = Timer
             v = bigSheet.Range("A1:CR200000").Value2
             mark = Timer - mark
             got = Accept.digest("z-read", v)
-        Case 46
+        Case 47
             mark = Timer
             res = MyLib.scaleBy(v, 3)
             mark = Timer - mark
             got = Accept.digest("z-return", res)
-        Case 47
+        Case 48
             mark = Timer
             res = MyLib.twice(v)
             mark = Timer - mark
             got = Accept.digest("z-twice", res)
-        Case 48
+        Case 49
             mark = Timer
             MyLib.normalizeRows v
             mark = Timer - mark
             got = Accept.digest("z-writeback", v)
-        Case 49
+        Case 50
             bigBook.Close False
             Set bigSheet = Nothing
             Set bigBook = Nothing
             v = Empty
             res = Empty
             got = "closed"
-        Case 50
+        Case 51
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
             got = Accept.version()
-        Case 51
+        Case 52
             v = work.Range("AA1").Value2
             Application.CalculateFull
             got = Array(v, work.Range("AA1").Value2)
-        Case 52
+        Case 53
             dllName = "Accept.dll"
             frees = 0
             For k = 1 To 1000
@@ -277,7 +285,7 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             handle = GetModuleHandleW(StrPtr(dllName))
             v = Accept.version()
             got = Array(frees, handle = 0, v)
-        Case 53
+        Case 54
             got = Accept.version()
     End Select
     Exit Sub

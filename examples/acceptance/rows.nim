@@ -26,6 +26,7 @@ type
     ekFreed          ## the frees, whether the DLL is gone, then `version`, which must be `next`
     ekSeconds        ## the marked seconds of `TimedCalls` calls; never a FAIL
     ekUnknownNames   ## the count, the total and the names Excel does not know; never a FAIL
+    ekErrAfterCall   ## `Err.Number` after a library call that followed an error; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
     bfPlain       ## `bigValue(r, c)`
@@ -256,6 +257,10 @@ const
       "work.Range(\"W3\").Value2 = 1E+308",
       "work.Range(\"X3\").Formula2 = \"=acceptTwice(W3)\"",
       "got = work.Range(\"W1:Y3\").Value2"], expect: Expect(kind: ekSpecial)),
+    # Whether a library call clears an error VBA's `On Error Resume Next` let pass before it.
+    Row(id: "g-err", vba: @["k = 0", "On Error Resume Next", "v = 1 / k",
+      "v = Accept.addLongs(1, 2)", "got = Err.Number", "Err.Clear", "On Error GoTo Failed"],
+      expect: Expect(kind: ekErrAfterCall)),
     Row(id: "h-selfcheck", vba: @["got = MyLib_SelfCheck()"],
       expect: Expect(kind: ekPrefix, text: "ok")),
     Row(id: "i-missing", vba: @["got = Gone.ping()"], expect: vbaError(20001, "Gone",
@@ -593,6 +598,17 @@ func namesVerdict(got: seq[seq[Cell]]): Verdict =
       detail = "got " & show(got) & ", want the unknown names"
   Verdict(status: "fact", detail: detail)
 
+func errAfterCallVerdict(got: seq[seq[Cell]]): Verdict =
+  # got: `Err.Number` after the call that followed a division by zero (error 11).
+  var detail = errorText(got)
+  if detail.len == 0:
+    if got.len == 1 and got[0].len == 1 and got[0][0].kind == ckNumber:
+      detail = "Err.Number after a library call that followed error 11: " & show(got[0][0])
+      detail.add(if got[0][0].number == 0: "; the call cleared Err" else: "; Err was kept")
+    else:
+      detail = "got " & show(got) & ", want Err.Number"
+  Verdict(status: "fact", detail: detail)
+
 func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
   let want = "text starting with \"" & prefix & "\""
   if got.len == 1 and got[0].len == 1 and got[0][0].kind == ckString and
@@ -652,6 +668,8 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
     result = secondsVerdict(got, markSeconds)
   of ekUnknownNames:
     result = namesVerdict(got)
+  of ekErrAfterCall:
+    result = errAfterCallVerdict(got)
   if e.timed:
     let s = seconds(markSeconds)
     if e.limit > 0 and s > e.limit and result.status == "ok":
