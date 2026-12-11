@@ -602,6 +602,22 @@ proc main() =
       " line 151 declares it with at least 1")
     doAssert o.json["errors"].len == 1, $o.json
 
+  block usageSyntaxWords:
+    # Exports named like words of VBA's syntax. Saw fail first: `On Error` and `Step 2`
+    # were reported as calls with 0 arguments.
+    let more = work / "Words.bas"
+    var procs = ""
+    for name in ["alias", "error", "lib", "ptrsafe", "step"]:
+      procs.add "Public Sub " & name & "(ByVal a As Long, ByVal b As Long)\r\nEnd Sub\r\n"
+    writeFile(more, basText & procs)
+    let calls = work / "Syntax.bas"
+    writeFile(calls, "Private Declare PtrSafe Sub S Lib \"k\" Alias \"T\" ()\r\n" &
+      "Sub W()\r\n    On Error GoTo x\r\n    On Error Resume Next\r\n" &
+      "    For i = 1 To 9 Step 2\r\n    Next i\r\n    Error 5\r\nx:\r\nEnd Sub\r\n")
+    let o = run(dll, "--bas", more, "--usage", calls)
+    o.expectResultOk()
+    doAssert o.json["usage"]["calls"].getInt == 0, $o.json
+
   block usageUndeclaredExport:
     # The manifest lists `twice`, the module does not declare it: a stale module.
     var m = parseJson(manifestText)

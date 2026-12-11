@@ -35,7 +35,8 @@
 ## argument after a named one are each reported with the line. A call inside `Dim` or
 ## `ReDim` bounds is checked too. So is every `<Module>.<name>` call, and every bare call to
 ## a name that looks like one of the library's (`<Module>_...`, or an export of the
-## manifest), that the module does not declare.
+## manifest), that the module does not declare. A name used as VBA's own syntax is not a
+## call, nor is a one-argument `Error` statement (`calls` in `nimvbacheck/vbamodule`).
 ## The scan is not a VBA parser: it handles line continuations, comments, string literals
 ## and `:`-separated statements, but cannot see calls in `With` blocks or late-bound calls
 ## (see `nimvbacheck/vbamodule` for the full list).

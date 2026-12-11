@@ -587,12 +587,18 @@ by name: an unknown name, a name given twice, a required parameter left out, and
 positional argument after a named one are each reported with the line. A call inside
 `Dim` or `ReDim` bounds is checked too. So is every `MyLib.<name>` call, and every bare
 call that looks like the library's (`MyLib_...` or an export of the manifest) but is not
-declared, reported with its line. The scan is not a VBA parser:
+declared, reported with its line. An export may share its name with a word of VBA's syntax
+(`error`, `step`, `lib`, `alias`, `ptrsafe`): `On Error`, the `Step` of a `For ... To` line
+and the words of a `Declare` are not calls. A statement `Error` with one argument
+(`Error 5`) is taken for VBA's own `Error` statement and its count is not checked; write
+`Call error(5)` or `MyLib.error 5` to have it checked. The scan is not a VBA parser:
 it handles line continuations, comments, string literals, `:`-separated statements,
 single-line `If ... Then ... Else` and names hidden by a parameter or variable, but it
 cannot see calls inside `With` blocks (`.name`), late-bound calls (`Application.Run`,
 `CallByName`, calls through an object variable), `<Other>.<name>` for another module
-name, or which `#If` branch applies.
+name, or which `#If` branch applies. A line label that has the name of an export, and
+a jump to it, is read as a call of that export with no arguments; give the label
+another name.
 
 The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
 `form` (`function`, `sub` or `map`), `cell` (a Boolean: whether a worksheet cell may use

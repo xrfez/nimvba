@@ -546,6 +546,82 @@ block the_demo_is_one_text_and_calls_what_exists:
         doAssert call.args >= p.minArgs and call.args <= p.maxArgs,
           call.name & " is called with " & $call.args & " arguments: " & p.text
 
+block exports_named_like_vba_syntax_are_not_called_by_that_syntax:
+  # A library may export `alias`, `error`, `lib`, `ptrsafe` and `step`.
+  # Saw fail first: before `calls` knew these uses, the first assertion listed `Error` of
+  # `On Error` and `Step` of the `For` headers as calls. A `Declare` was already skipped
+  # as a declaration; without "Declare" among the heads, `Lib` and `Alias` are listed.
+  # Then, one at a time: without the `On` or `On Local` test, without `forStep`, or with
+  # its keyword accepted after any token, an operator word, a spaced suffix or a member's
+  # `!`, or with `To` counted outside a `For`; without the `Error` statement's exception,
+  # or with it taken anywhere, for any count or for `MyLib.error`; and without a line
+  # number counting as a statement's start.
+  var bas = ""
+  for name in ["alias", "error", "lib", "ptrsafe", "step"]:
+    bas.add "Public Function " & name & "(ByVal a As Long) As Long\nEnd Function\n"
+  var names: seq[string]
+  for p in publicProcs(bas):
+    names.add p.name
+  const syntax = """
+#If VBA7 Then
+Private Declare PtrSafe Function F Lib "k" Alias "G" (ByVal a As Long) As Long
+Public Declare PtrSafe Sub S Lib "k" Alias "T" ()
+#Else
+Declare Sub U Lib "k" Alias "V" ()
+#End If
+Sub Syntax()
+    On Error GoTo failed
+    On Error Resume Next
+    On Local Error GoTo 0
+    If a Then On Error GoTo 0
+    For i = 1 To 9 Step 2
+    For i = 9 To 1 Step -1: Next
+    For i = f(1) To (n) step (2)
+    For i = a(1) To 9& Step 1
+    For i = 1# To 2! Step .5
+    For i = 1 To rs!n Step 2
+    For i = &H1 To &HF& Step n
+    If a Then For i = 1 To 3 Step 1: Next
+10  For i = 1 To "9" Step 2
+    Error 5
+    Error (vbObjectError + 1)
+    Error(5)
+    If a Then Error 5 Else Error 6
+20  Error 5
+    msg = Error$(5)
+End Sub
+"""
+  let none = calls(syntax, "MyLib", names)
+  doAssert none.len == 0, $none
+  const real = """
+Sub Real()
+    x = MyLib.step(2)
+    MyLib.error 1
+    Call error(1)
+    error 1, 2
+    error number:=1
+    x = error(1)
+    error
+    x = alias(1) + lib(1, 2) + ptrsafe()
+    step 2
+    For i = step To step(3)
+    For i = 1 To step Step step(1, 2)
+    For i = 1 To a + step(1) Step 2
+    For i = 1 To rs!step Step 2
+    For i = 1 To n & step(1)
+    For i = 1 To f(a, step(1)) Step 2
+    If a Then error 1, 2 Else alias 1
+30  step 1, 2
+    Debug.Print m.To n step
+End Sub
+"""
+  let found = calls(real, "MyLib", names).mapIt((it.line, it.name, it.args))
+  doAssert found == @[(2, "step", 1), (3, "error", 1), (4, "error", 1), (5, "error", 2),
+    (6, "error", 1), (7, "error", 1), (8, "error", 0), (9, "alias", 1), (9, "lib", 2),
+    (9, "ptrsafe", 0), (10, "step", 1), (11, "step", 0), (11, "step", 1), (12, "step", 0),
+    (12, "step", 2), (13, "step", 1), (14, "step", 0), (15, "step", 1), (16, "step", 1),
+    (17, "error", 2), (17, "alias", 1), (18, "step", 2), (19, "step", 0)], $found
+
 block block_check_finds_planted_faults:
   for (text, want) in [
       ("Sub S()\n    If a Then\nEnd Sub", "S: 'End Sub' while if is open"),
