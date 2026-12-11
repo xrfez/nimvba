@@ -17,12 +17,12 @@
 ## fresh 1-based array: numbers are doubles, and bool, text and Cell are
 ## Variants. A failure frees every BSTR and array already made and leaves that
 ## Variant as it arrived. ``replace`` builds a replacement completely, and only
-## then clears the caller's value and moves the new one in; ``prepare`` and
+## then moves the new one in and frees the caller's old value; ``prepare`` and
 ## ``commit`` are its two halves, for several write-back arguments at once.
 
-import winim/inc/[objbase, windef, winerror]
+when defined(nimvbaFaults): include nimvba/faultcalls
+else: import winim/inc/[objbase, windef, winerror]
 import nimvba/cell
-
 type
   MarshalError* = object of ValueError ## A worksheet value could not be read or written.
   Borrow* = object ## A view of one borrowed worksheet value, valid inside its `withBorrow`.
@@ -60,22 +60,32 @@ proc `=sink`*(dest: var Borrow; src: Borrow) {.error.}
 type Replacement* = object
   ## A value built for a caller's Variant by `prepare` and checked against it, not yet
   ## swapped in: `commit` does that. It cannot be copied; one dropped without `commit`
-  ## frees what it built and leaves the caller's Variant as it was.
+  ## frees what it built and leaves the caller's Variant as it was. After `commit` it
+  ## holds the caller's old value and frees that when it is destroyed.
   dest: ptr VARIANT
   built: VARIANT
   ready: bool ## built and not swapped in: `built` is owned here
+  old: VARIANT ## after `commit`: the caller's old value, owned here
+  oldArray: ptr SAFEARRAY ## after `commit` into a typed array: its old array, owned here
 
 proc `=destroy`*(r: Replacement) =
-  ## Frees the value `prepare` built, with its text and array, when it was not committed.
-  ## After `commit`, or with nothing built, it frees nothing. It never touches the
-  ## caller's Variant.
+  ## Frees what the replacement still owns: the value `prepare` built when it was not
+  ## committed, or, after `commit`, the old value it took out of the caller's Variant. It
+  ## never touches the caller's Variant. If Windows refuses to free a value, nothing safe
+  ## is left to do and that value is leaked.
   if r.ready:
     discard VariantClear(addr r.built)
+  if r.oldArray != nil:
+    discard SafeArrayDestroy(r.oldArray)
+  elif r.old.vt != VT_EMPTY:
+    discard VariantClear(addr r.old)
 
 proc `=wasMoved`*(r: var Replacement) =
   ## Marks a moved-from replacement as owning nothing, so only the destination of the move
   ## frees the built value. `commit` of the moved-from one is refused.
   r.ready = false
+  r.oldArray = nil
+  r.old.vt = VT_EMPTY
 
 proc `=copy`*(dest: var Replacement; src: Replacement) {.error.}
   ## A replacement cannot be copied: two would own, and free, one built value. Move it.
@@ -273,9 +283,10 @@ proc attach(view: var Borrow; src: ptr VARIANT): ptr SAFEARRAY =
   else:
     acceptScalar(found, view)
 
-proc release(locked: ptr SAFEARRAY) =
-  if locked != nil:
-    discard SafeArrayUnaccessData(locked)
+proc release(locked: ptr SAFEARRAY; report: bool) =
+  # A failed unlock fails the read, unless the read has already failed for another reason.
+  if locked != nil and SafeArrayUnaccessData(locked) < 0 and report:
+    raise newException(MarshalError, "the worksheet array could not be unlocked")
 
 template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   ## Borrows the Variant VBA passed by reference and runs `body` with `name`
@@ -286,7 +297,9 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   ## missing optional argument raises `MarshalError` before `body` runs. Copying,
   ## moving or returning the view is a compile error. `addr`, `swap`, a
   ## `{.cursor.}` variable and a closure are not prevented and leave a dangling
-  ## view. The array is unlocked in every case. The view's name is undeclared after this statement.
+  ## view. The array is unlocked in every case. When Windows reports that the unlock
+  ## failed after `body` ran to its end, `MarshalError` is raised; after a raise, `return`
+  ## or `break` in `body` it is not. The view's name is undeclared after this statement.
   ##
   ## .. code-block:: nim
   ##   withBorrow(arg, view):
@@ -295,6 +308,7 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
   # is undeclared after this statement. locked is set before the body, so a
   # raise from attach leaves it nil (Nim #26725).
   var locked: ptr SAFEARRAY = nil
+  var finished = false
   try:
     var viewStorage = default(Borrow)
     locked = attach(viewStorage, src)
@@ -303,8 +317,9 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
     let viewAddr = addr viewStorage
     template name(): var Borrow {.used.} = viewAddr[]
     body
+    finished = true
   finally:
-    release(locked)
+    release(locked, finished)
 
 proc openVariant(start: ptr VARIANT; where: string): Elem =
   if start == nil:
@@ -869,6 +884,12 @@ proc lockData(sa: ptr SAFEARRAY): pointer =
   if SafeArrayAccessData(sa, addr result) < 0 or result == nil:
     raise newException(MarshalError, "the result could not be allocated")
 
+proc unlockData(sa: ptr SAFEARRAY; report: bool) =
+  # A result handed over still locked could never be freed: a failed unlock fails the write,
+  # unless the write has already failed for another reason.
+  if SafeArrayUnaccessData(sa) < 0 and report:
+    raise newException(MarshalError, "the result could not be unlocked")
+
 proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
   when E is int64 or E is int:
     for c in 0 ..< values.len:
@@ -880,6 +901,7 @@ proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
   if n == 0:
     return
   let data = lockData(sa)
+  var filled = false
   try:
     when E is bool or E is string or E is Cell:
       let slots = cast[ptr UncheckedArray[VARIANT]](data)
@@ -889,8 +911,9 @@ proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
       let nums = cast[ptr UncheckedArray[float64]](data)
       for c in 0 ..< n:
         nums[c] = float64(values[c])
+    filled = true
   finally:
-    discard SafeArrayUnaccessData(sa)
+    unlockData(sa, filled)
 
 proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
   let cols = columnCount(rows)
@@ -907,6 +930,7 @@ proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
   let data = lockData(sa)
   # Rows outer: each row is read once, in order, and its cells go to `cols`
   # sequential streams of the column-major array, one per column.
+  var filled = false
   try:
     when E is bool or E is string or E is Cell:
       let slots = cast[ptr UncheckedArray[VARIANT]](data)
@@ -922,8 +946,9 @@ proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
         for value in rows[r]:
           nums[at] = float64(value)
           at += n
+    filled = true
   finally:
-    discard SafeArrayUnaccessData(sa)
+    unlockData(sa, filled)
 
 proc emit[T](dest: ptr VARIANT; value: T) =
   when T is int16:
@@ -1033,6 +1058,14 @@ proc numberStep(fn: proc (x: float64): float64 {.nimcall.}; c: Cell): Cell {.inl
   let y = fn(x)
   if y != y or y == Inf or y == NegInf: errorCell(ExcelNumError) else: numberCell(y)
 
+template delivering(body: untyped): untyped =
+  # A result that cannot be built or handed over is the call's failure (status 2), not an
+  # argument's: MarshalError means an argument here.
+  try:
+    body
+  except MarshalError as e:
+    raise newException(ValueError, e.msg)
+
 template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
   ## Calls `step` (an expression of the cell `c`) once per cell of `src` and writes a
   ## fresh value of the same shape into the empty `dest`.
@@ -1042,8 +1075,8 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
     raise newException(MarshalError, "the result is not empty")
   var original: array[sizeof(VARIANT), byte]
   copyMem(addr original[0], dest, sizeof(VARIANT))
-  withBorrow(src, view):
-    try:
+  try:
+    withBorrow(src, view):
       if view.rank == 0:
         let c = mapAt(view, 0, 0)
         let made =
@@ -1051,17 +1084,15 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
           except Exception as e:
             e.msg = "the value: " & e.msg
             raise
-        try:
-          putCell(dest, made, 0, 0, false)
-        except MarshalError as e:
-          raise newException(ValueError, e.msg)
+        delivering(putCell(dest, made, 0, 0, false))
       else:
         let rows = if view.rank == 1: 1 else: view.rows
         let cols = view.cols
-        let sa = freshArray(VT_VARIANT, view.rank, rows, cols)
+        let sa = delivering(freshArray(VT_VARIANT, view.rank, rows, cols))
         attachArray(dest, VT_VARIANT, sa)
         if rows > 0 and cols > 0:
-          let slots = cast[ptr UncheckedArray[VARIANT]](lockData(sa))
+          let slots = cast[ptr UncheckedArray[VARIANT]](delivering(lockData(sa)))
+          var filled = false
           try:
             for col in 0 ..< cols:
               for row in 0 ..< rows:
@@ -1071,15 +1102,13 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
                   except Exception as e:
                     e.msg = place(row, col) & ": " & e.msg
                     raise
-                try:
-                  putCell(addr slots[col * rows + row], made, row, col, true)
-                except MarshalError as e:
-                  raise newException(ValueError, e.msg)
+                delivering(putCell(addr slots[col * rows + row], made, row, col, true))
+            filled = true
           finally:
-            discard SafeArrayUnaccessData(sa)
-    except Exception:
-      cleanupResult(dest, original)
-      raise
+            delivering(unlockData(sa, filled))
+  except Exception:
+    cleanupResult(dest, original)
+    raise
 
 proc mapCells*(src, dest: ptr VARIANT; fn: proc (c: Cell): Cell {.nimcall.}) =
   ## Calls `fn` once per cell of the Variant VBA passed (borrowed as by `withBorrow`: a
@@ -1090,8 +1119,9 @@ proc mapCells*(src, dest: ptr VARIANT; fn: proc (c: Cell): Cell {.nimcall.}) =
   ## a `Cell` raises `MarshalError` naming it (an argument error). What `fn` raises,
   ## Defects included, propagates with `row R, column C: ` (or `the value: `) put in
   ## front of its message; a returned cell that cannot be written (text that is not
-  ## valid UTF-8) raises `ValueError` naming the cell. Either way `dest` is left as it
-  ## arrived and the input is unlocked.
+  ## valid UTF-8) raises `ValueError` naming the cell, and so does a result Windows cannot
+  ## allocate, lock or unlock. Either way `dest` is left as it arrived and the input is
+  ## unlocked; an input whose unlock fails raises `MarshalError`.
   mapInto(src, dest, c, fn(c))
 
 proc mapNumbers*(src, dest: ptr VARIANT; fn: proc (x: float64): float64 {.nimcall.}) =
@@ -1150,8 +1180,10 @@ proc target(dest: ptr VARIANT): ptr VARIANT =
   if result == nil:
     raise newException(MarshalError, "missing worksheet value")
 
-proc checkTarget(cur: ptr VARIANT; built: VARIANT) =
-  ## Raises unless `built` can replace what `cur` holds; changes nothing.
+proc checkTarget(cur: ptr VARIANT; built: VARIANT; readKind: bool) =
+  ## Raises unless `built` can replace what `cur` holds; changes nothing. A typed array's
+  ## element type is the variable's declared one; with `readKind` it is also read through
+  ## Windows and must match. Without `readKind` it calls nothing of Windows.
   let vt = cur[].vt
   if isArrayTag(vt) and hasByRef(vt):
     if cur[].pparray == nil:
@@ -1163,7 +1195,8 @@ proc checkTarget(cur: ptr VARIANT; built: VARIANT) =
     else:
       refuseFixed(sa)
       refuseLocked(sa)
-      refuseTyped(arrayKind(sa, baseType(vt)), builtElement(built))
+      let have = if readKind: arrayKind(sa, baseType(vt)) else: baseType(vt)
+      refuseTyped(have, builtElement(built))
   elif hasByRef(vt):
     raise newException(MarshalError, "the worksheet value is not a supported type")
   elif vt == VT_DISPATCH or vt == VT_UNKNOWN:
@@ -1175,18 +1208,16 @@ proc checkTarget(cur: ptr VARIANT; built: VARIANT) =
     refuseFixed(cur[].parray)
     refuseLocked(cur[].parray)
 
-proc swapIn(cur: ptr VARIANT; built: var VARIANT) =
-  ## Frees what `cur` holds and moves `built` in; `checkTarget` has passed.
+proc swapIn(cur: ptr VARIANT; r: var Replacement) =
+  ## Moves `r.built` into `cur` and keeps what `cur` held in `r`, which frees it when it is
+  ## destroyed; `checkTarget` has passed. Makes no Windows call, so it cannot fail.
   if isArrayTag(cur[].vt) and hasByRef(cur[].vt):
-    let sa = cur[].pparray[]
-    if sa != nil and SafeArrayDestroy(sa) != 0:
-      raise newException(MarshalError, "the worksheet array could not be replaced")
-    cur[].pparray[] = built.parray
+    r.oldArray = cur[].pparray[]
+    cur[].pparray[] = r.built.parray
   else:
-    if VariantClear(cur) != 0:
-      raise newException(MarshalError, "the worksheet array could not be replaced")
-    copyMem(cur, addr built, sizeof(VARIANT))
-  zeroMem(addr built, sizeof(VARIANT))
+    copyMem(addr r.old, cur, sizeof(VARIANT))
+    copyMem(cur, addr r.built, sizeof(VARIANT))
+  zeroMem(addr r.built, sizeof(VARIANT))
 
 proc prepare*[T](dest: ptr VARIANT; value: T): Replacement =
   ## Builds `value` for the caller's Variant `dest` and checks that `dest` can take it,
@@ -1203,25 +1234,31 @@ proc prepare*[T](dest: ptr VARIANT; value: T): Replacement =
   result = Replacement(dest: dest)
   write[T](addr result.built, value)
   result.ready = true
-  checkTarget(target(dest), result.built)
+  checkTarget(target(dest), result.built, readKind = true)
 
 proc commit*(r: var Replacement) =
-  ## Frees the caller's old value and moves the prepared one in. It checks the caller's
-  ## Variant again first, so a change since `prepare` (another replacement of the same
-  ## variable) is refused, not freed by force; after a `prepare` of each with nothing
-  ## between, it does not fail. A second `commit` of the same replacement is refused.
+  ## Moves the prepared value into the caller's Variant. The caller's old value is kept in
+  ## `r` and freed when `r` is destroyed, after every write-back of the call is in: if
+  ## Windows refuses to free it, it is leaked and nothing else changes. It checks the
+  ## caller's Variant again first, so a change since `prepare` that the prepared value no
+  ## longer fits is refused, not freed by force; when the same variable was replaced by
+  ## another compatible replacement of the call, the last one committed wins. That
+  ## re-check compares a typed array's declared element type with the prepared value's,
+  ## and `commit` makes no Windows call: after a successful `prepare` it fails only for a
+  ## second `commit` of the same replacement, which is refused, and for a variable the
+  ## prepared value no longer fits.
   if not r.ready:
     raise newException(MarshalError, "the replacement was already committed")
   let cur = target(r.dest)
-  checkTarget(cur, r.built)
-  swapIn(cur, r.built)
+  checkTarget(cur, r.built, readKind = false)
+  swapIn(cur, r)
   r.ready = false
 
 proc replace*[T](dest: ptr VARIANT; value: T) =
   ## Replaces the caller's Variant with `value` after the replacement is built.
   ## `T` is the same closed list as `write`. A by-reference Variant is followed.
-  ## The new value is built completely first. Only then is the caller's value
-  ## cleared and the new one moved in. A failure before that swap leaves the
+  ## The new value is built completely first. Only then is the new one moved in
+  ## and the caller's old value freed. A failure before that swap leaves the
   ## caller's Variant, its array pointer and its bytes unchanged. A plain
   ## Variant, direct or by reference, takes any new value, whatever array or
   ## value it holds. A typed VBA array (`VT_BYREF or VT_ARRAY or VT_R8`, from

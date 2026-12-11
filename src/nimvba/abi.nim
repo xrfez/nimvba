@@ -22,8 +22,8 @@
 ## dereference or a stack overflow in the proc: they give a wrong result or end the process.
 
 when defined(windows):
-  import winim/inc/[objbase, windef]
-  import nimvba/marshal
+  import winim/inc/[objbase, windef], nimvba/marshal
+  when defined(nimvbaFaults): include nimvba/faultcalls
 
   const
     StatusOk* = 0'i32          ## `result` holds the value (Empty for a proc with no result)
