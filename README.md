@@ -275,6 +275,9 @@ functions (`SUM`, `LOG`, `LEFT`, `MAX`, ..., case ignored): in a cell Excel woul
 The list is Microsoft's as read in December 2026, so a function a later Excel adds is refused
 only once the list is updated. A `{.vbaExport.}` proc may use such a name.
 
+Nor may a `{.vbaFormula.}` or `{.vbaMap.}` proc be named `r`, `c` or `rc` in any letter case: the
+name is a cell reference in Excel. A parameter, or a `{.vbaExport.}` proc, may carry these names.
+
 The pragma alone decides: `proc` or `func`, and the `*` marker, play no part, and a proc with
 none of the three pragmas is not exported.
 

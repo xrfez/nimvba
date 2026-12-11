@@ -909,8 +909,9 @@ block cell_references_keywords_and_module_names:
       "caf\u00e9", "x" & repeat('y', 260)]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib").len > 0, name
   for name in ["a", "XFE1", "A0", "A1048577", "AAAA1", "X1Y", "XFD1048577", "rc", "total1x",
-      "name", "text", "c"]:
+      "name", "text", "c", "r", "rb", "cr", "rcx", "r_"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
+    doAssert exportNameProblem(anExport("f", @[param(name, etInt32)]), "MyLib") == "", name
   doAssert exportNameProblem(anExport("ABC1", @[]), "MyLib").len > 0
   for module in ["", "1lib", "my-lib", "my.lib", "Double", "VB_Kit", repeat('m', 32)]:
     doAssert moduleNameProblem(module).len > 0, module

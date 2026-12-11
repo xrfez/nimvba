@@ -59,18 +59,6 @@ proc pair*(a, b: var seq[seq[float64]]) {.vbaExport.} =
   for line in b.mitems:
     for x in line.mitems: x *= 10
 
-proc r*(x: float64): float64 {.vbaFormula.} =
-  ## `x + 1`: a worksheet function named like a reference.
-  x + 1
-
-proc c*(x: float64): float64 {.vbaFormula.} =
-  ## `x + 2`: a worksheet function named like a reference.
-  x + 2
-
-proc rc*(x: float64): float64 {.vbaFormula.} =
-  ## `x + 3`: a worksheet function named like a reference.
-  x + 3
-
 proc addLongs*(a, b: int32): int32 {.vbaExport.} =
   ## Adds two whole numbers: `MyLib`'s `addInts` as a VBA-only function, which the kit
   ## times against it.
