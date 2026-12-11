@@ -7,6 +7,7 @@ short modules. Each planted defect must fail the check with its own message.
 
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -175,9 +176,10 @@ class KitTest(unittest.TestCase):
         self.assertProblem("README.txt has a line not ending in CRLF")
 
     def test_readme_limits_follow_rows(self):
-        """The staged README's time table comes from the risky rows' budgets.
-        Seen to fail when README.txt was a copy of the hand-written table: z-special
-        was absent."""
+        """The staged README's time table comes from the risky rows' budgets: each risky
+        row's id and limit stand on one line. Seen to fail when README.txt was a copy of
+        the hand-written table: z-special was absent; and with the table's last entry
+        left out, z-swap's line was missing, though the README's text names z-swap."""
         self.make()
         staged = (self.folder / "README.txt").read_text(encoding="ascii")
         self.assertNotIn("@risky-limits@", staged)
@@ -189,9 +191,14 @@ class KitTest(unittest.TestCase):
             row_id = line.split('id: "', 1)[1].split('"', 1)[0]
             budget = int(line.split("budget:", 1)[1].split(",", 1)[0].strip())
             risky.append((row_id, budget))
-        self.assertIn("z-special", [row_id for row_id, _ in risky])
-        for row_id, _ in risky:
-            self.assertIn(row_id, staged, staged)
+        ids = [row_id for row_id, _ in risky]
+        for row_id in ["z-special", "z-swap-first", "z-swap-cell", "z-freed", "z-swap"]:
+            self.assertIn(row_id, ids)
+        for row_id, budget in risky:
+            entry = re.compile(r"(^|\s)" + re.escape(row_id) + r"\s+" +
+                               re.escape(zipkit.limit_words(budget)) + r"(\s|$)")
+            self.assertTrue(any(entry.search(line) for line in staged.splitlines()),
+                            row_id + " has no line with its limit:\n" + staged)
         scratch = self.tmp / "rows.nim"
         old = 'id: "z-put", kind: rkRisky, budget: 300'
         self.assertIn(old, source)

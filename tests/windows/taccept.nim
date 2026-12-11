@@ -2,7 +2,9 @@
 ## produce and digests 200,000 x 96 numbers in time; the same Variant passed twice to `pair`
 ## ends as the second replacement, as does one typed `Double()` array; `AcceptNext.dll` answers
 ## `next` with the same symbols; `Bits.dll` is a 32-bit library Windows refuses with error 193;
-## `Stale.bas` names a symbol `Stale.dll` lacks; `Gone.dll` is left out.
+## `Stale.bas` names a symbol `Stale.dll` lacks; `Gone.dll` is left out. The exports named
+## alias, error, lib, ptrsafe and step answer row b-words' values, and a copy of Accept.dll
+## freed until gone and overwritten by AcceptNext.dll answers `next` from `version` and `build`.
 ## Saw fail first: with `AcceptNext` built without `-d:acceptNext`, `next_version` failed;
 ## with `Stale.bas` built without `-d:sideNew`, `stale_and_gone` failed. With `acceptTwice`
 ## returning `x`, `doubled_texts` failed `sameCells`; with `texts` writing `"no"`, `makers`
