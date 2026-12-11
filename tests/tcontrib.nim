@@ -1,16 +1,21 @@
 ## Guard test for `contrib/devcontainer/`, read as text, without Docker: the folder holds its
 ## three files; the Dockerfile downloads the Nim and Zig versions that the Linux job of
 ## `.github/workflows/ci.yml` uses and installs every program the suite starts by name that
-## the image must provide, and no Clang; `devcontainer.json` is JSON and names the Dockerfile;
-## and the folder's README gives a `docker build` command for the folder, lists no Clang and
-## says that `nim asan` needs Clang, which the image leaves out.
+## the image must provide, and 64-bit Wine, and no Clang; the workflow's `container` job builds
+## the image from the folder and runs `nim test all` and `nim winRelease` in it;
+## `devcontainer.json` is JSON and names the Dockerfile; and the folder's README gives a
+## `docker build` command for the folder, lists no Clang and says that `nim asan` needs Clang,
+## which the image leaves out.
 ## Saw fail first: without the folder, "contrib/devcontainer holds @[]". Then, one at a time:
 ## a fourth file in the folder; the Dockerfile's `NIM_VERSION`, its `ZIG_VERSION` and each of
 ## the two versions in ci.yml changed alone; a version written into a download address;
 ## `"dockerfile"` naming another file; a comma too many in the JSON; the build command
 ## without the folder's name; `clang` added back to the apt line ("the Dockerfile installs
 ## clang"); the README's sentence on `nim asan` removed ("the README does not say ...");
-## and the README's list naming Clang again ("the README lists Clang ...").
+## the README's list naming Clang again ("the README lists Clang ..."); `wine64` removed from
+## the apt line ("the Dockerfile does not install wine64"); and in the `container` job, each of
+## its build line, its `nim test all` line and its `nim winRelease` line deleted alone ("ci.yml's
+## container job does not ...").
 
 import std/[assertions, json, os, sequtils, strutils]
 
@@ -47,8 +52,9 @@ doAssert held.len == 3 and "Dockerfile" in held and "devcontainer.json" in held 
 
 let
   dockerfile = readFile(dir / "Dockerfile")
-  linux = readFile(root / ".github" / "workflows" / "ci.yml").between("\n  linux:\n",
-    "\n  container:\n")
+  workflow = readFile(root / ".github" / "workflows" / "ci.yml")
+  linux = workflow.between("\n  linux:\n", "\n  container:\n")
+  container = workflow.between("\n  container:\n", "\n  windows:\n")
 
 for (arg, ci, address) in [
     ("NIM_VERSION", linux.between("nim-version: '", "'"),
@@ -75,11 +81,21 @@ let listed = readme.between("## What the image contains\n", "\n## ").splitLines
 doAssert not listed.anyIt(it.startsWith("- ") and "clang" in it.toLowerAscii),
   "the README lists Clang among the image's contents"
 
-const suitePrograms = ["gcc", "git", "nim", "nimble", "nimpretty", "python3", "wine", "zig"]
+# The programs the suite starts by name, and `wine64`, without which Wine runs no 64-bit program.
+const needed = ["gcc", "git", "nim", "nimble", "nimpretty", "python3", "wine", "wine64", "zig"]
 var missing: seq[string]
 let have = installedPrograms(dockerfile)
 doAssert "clang" notin have, "the Dockerfile installs clang"
-for name in suitePrograms:
+for name in needed:
   if name notin have:
     missing.add name
 doAssert missing.len == 0, "the Dockerfile does not install " & missing.join(", ")
+
+# The commands of the container job's `run:` lines, so a line commented out does not count.
+let runs = container.splitLines.mapIt(it.strip).filterIt(it.startsWith("run: ")).mapIt(
+  it.substr("run: ".len))
+doAssert runs.anyIt(it.startsWith("docker build ") and it.endsWith(" " & folder)),
+  "ci.yml's container job does not build the image from " & folder
+for command in ["nim test all", "nim winRelease"]:
+  doAssert runs.anyIt((it & " ").startsWith("docker exec dev " & command & " ")),
+    "ci.yml's container job does not run `" & command & "` in the image"
