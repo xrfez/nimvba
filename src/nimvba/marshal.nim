@@ -70,7 +70,10 @@ type Replacement* = object
   oldArray: ptr SAFEARRAY ## after `commit` into a typed array: its old array, owned here
 
 proc `=destroy`*(r: Replacement) =
-  # Windows refusing to free leaves nothing safe to do: that value is leaked.
+  ## Frees what the replacement still owns: the value `prepare` built when it was not
+  ## committed, or, after `commit`, the old value it took out of the caller's Variant. It
+  ## never touches the caller's Variant. If Windows refuses to free a value, nothing safe
+  ## is left to do and that value is leaked.
   if r.ready:
     discard VariantClear(addr r.built)
   if r.oldArray != nil:
@@ -79,12 +82,16 @@ proc `=destroy`*(r: Replacement) =
     discard VariantClear(addr r.old)
 
 proc `=wasMoved`*(r: var Replacement) =
+  ## Marks a moved-from replacement as owning nothing, so only the destination of the move
+  ## frees the built value. `commit` of the moved-from one is refused.
   r.ready = false
   r.oldArray = nil
   r.old.vt = VT_EMPTY
 
 proc `=copy`*(dest: var Replacement; src: Replacement) {.error.}
+  ## A replacement cannot be copied: two would own, and free, one built value. Move it.
 proc `=dup`*(src: Replacement): Replacement {.error.}
+  ## A replacement cannot be duplicated, for the same reason as `=copy`. Move it.
 
 const ExactIntLimit = 9007199254740992.0
 

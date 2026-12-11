@@ -191,12 +191,62 @@ task asan, "Run the tests under AddressSanitizer (clang; names narrow it, or all
 task fmt, "Format every Nim file with nimpretty":
   exec "find src tests tools -name '*.nim' -exec nimpretty --indent:2 --maxLineLen:100 {} +"
 
-task docs, "HTML documentation into htmldocs/":
-  selfExec "doc --outdir:htmldocs " & main
-  # The pages `main` links to for what it re-exports, and marshal.nim, which can be
-  # imported on its own. Documented as on Windows, the platform they are built for.
-  for module in ["src/nimvba/cell.nim", "src/nimvba/exports.nim", "src/nimvba/marshal.nim"]:
-    selfExec "doc --os:windows --outdir:htmldocs " & module
+proc docsOutKind(path: string): string =
+  ## "absent", "dir", "symlink" or "other", without following a symlink.
+  let cmd =
+    when hostOS == "windows":
+      let script = "$i = Get-Item -LiteralPath " & ("'" & path.replace("'", "''") & "'") &
+        " -Force -ErrorAction SilentlyContinue; " &
+        "if ($null -eq $i) { 'absent' } " &
+        "elseif ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { 'symlink' } " &
+        "elseif ($i.PSIsContainer) { 'dir' } else { 'other' }"
+      "powershell -NoProfile -NonInteractive -Command " & quoteShell(script)
+    else:
+      "if [ -L " & quoteShell(path) & " ]; then echo symlink; " &
+        "elif [ -d " & quoteShell(path) & " ]; then echo dir; " &
+        "elif [ -e " & quoteShell(path) & " ]; then echo other; " &
+        "else echo absent; fi"
+  gorgeEx(cmd).output.strip
+
+proc refuseDocs(path, why: string) =
+  ## One line naming `path`, then a non-zero exit. Deletes nothing.
+  hint("QuitCalled", false)
+  quit "nim docs: " & path & " " & why, 1
+
+task docs, "Empty htmldocs/ beside this file, then write HTML docs; fails on a dead link":
+  # Beside this file, not the working directory. A page left by an earlier run would hide
+  # a link to a page this run no longer writes. A symlink is not followed.
+  let outDir = thisDir() / "htmldocs"
+  let root = thisDir()
+  let kind = docsOutKind(outDir)
+  if kind == "symlink":
+    refuseDocs(outDir, "is a symlink")
+  elif kind != "absent" and kind != "dir":
+    refuseDocs(outDir, "is not a folder")
+  elif kind == "dir":
+    rmDir(outDir)
+  let doc = "doc --index:on --outdir:" & quoteShell(outDir) & " "
+  selfExec doc & quoteShell(root / main)
+  # Every module of the library: a page links to each module it imports. All but `main` are
+  # documented as on Windows, the platform they are built for.
+  for module in listFiles(root / "src" / "nimvba"):
+    if module.endsWith(".nim"): selfExec doc & "--os:windows " & quoteShell(module)
+  # `nim doc` indexes an enum value as `page.html#value` and writes no such anchor: point the
+  # entry at the enum. A line is: kind, name, link, `Enum.value`, ...
+  for file in listFiles(outDir):
+    if file.endsWith(".idx"):
+      var lines = readFile(file).split('\n')
+      for line in lines.mitems:
+        var fields = line.split('\t')
+        if fields.len > 3 and fields[3].endsWith("." & fields[1]):
+          let enumName = fields[3][0 ..< fields[3].len - fields[1].len - 1]
+          fields[2] = fields[2].split('#')[0] & "#" & enumName
+          line = fields.join("\t")
+      writeFile(file, lines.join("\n"))
+  # theindex.html, which every page links to.
+  selfExec "buildIndex -o:" & quoteShell(outDir / "theindex.html") & " " & quoteShell(outDir)
+  selfExec "r --hints:off --warnings:off " & quoteShell(root / "tools" / "doclinks.nim") &
+    " " & quoteShell(outDir)
 
 task depsStatus, "Each locked dependency: locked vs checked-out commit, mounts, local changes":
   selfExec "r --hints:off --warnings:off tools/deps.nim status"

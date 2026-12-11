@@ -1,7 +1,7 @@
 {
   "dll": "MyLib.dll",
   "module": "MyLib",
-  "nimvba": "0.2.0",
+  "nimvba": "1.0.0",
   "exports": [
     {
       "name": "addInts",
