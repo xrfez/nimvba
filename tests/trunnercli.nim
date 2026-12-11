@@ -128,6 +128,8 @@ when defined(expectClang):
     let taskTests = root / "tests"
     createDir(taskTests)
     copyFile(testDir.parentDir / "config.nims", root / "config.nims")
+    createDir(root / "tools") # config.nims imports it
+    copyFile(testDir.parentDir / "tools" / "zigcommand.nim", root / "tools" / "zigcommand.nim")
     copyFile(source, taskTests / "tester.nim")
     copyFile(root / "tModeProbe.nim", taskTests / "tModeProbe.nim")
     for (taskName, mode) in [("Test", "release"), ("te_ST", "danger")]:

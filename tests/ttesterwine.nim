@@ -60,6 +60,7 @@ proc main() =
   copyFile(testDir / "tester.nim", tests / "tester.nim")
   # The runner reads the cross flags from config.nims (`nim winFlags`), which names tools/zigcc.
   copyFile(testDir.parentDir / "config.nims", fx / "config.nims")
+  copyFile(testDir.parentDir / "tools" / "zigcommand.nim", fx / "tools" / "zigcommand.nim")
   copyFileWithPermissions(testDir.parentDir / "tools" / "zigcc", fx / "tools" / "zigcc")
   writeFile(windows / "twpass.nim", """
 ## Under Wine: fixture

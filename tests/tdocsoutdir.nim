@@ -26,6 +26,7 @@ proc main() =
   createDir(proj / "src" / "nimvba")
   createDir(proj / "tools")
   copyFile(root / "config.nims", proj / "config.nims")
+  copyFile(root / "tools" / "zigcommand.nim", proj / "tools" / "zigcommand.nim")
   writeFile(proj / "src" / "nimvba.nim", "## Probe.\nproc hello*() = discard\n")
   writeFile(proj / "src" / "nimvba" / "piece.nim", "## Probe piece.\nproc piece*() = discard\n")
   writeFile(proj / "tools" / "doclinks.nim", "quit 0\n")

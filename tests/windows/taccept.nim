@@ -15,10 +15,11 @@ import formhelp
 import ../../examples/acceptance/kit
 import ../../examples/acceptance/rows
 import ../../tools/nimvbacheck/vbamodule
+import ../../tools/zigcommand
 
 proc compileC(source, dll, target: string): string {.compileTime.} =
   ## Builds the C file `source` as the Windows library `<outDir>/<dll>` with Zig.
-  let cmd = quoteShell(root & "/tools/zigcc") & " -target " & target & " -shared -o " &
+  let cmd = zigCc(root, not crossBuild) & " -target " & target & " -shared -o " &
     quoteShell(outDir & "/" & dll) & " " & quoteShell(root & "/" & source)
   let (output, code) = gorgeEx(cmd)
   doAssert code == 0, "build failed:\n" & cmd & "\n" & output

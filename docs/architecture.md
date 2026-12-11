@@ -317,7 +317,7 @@ what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
 folder (`tdocsoutdir`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`), the checker's UTF-8 handling (`tutf8`) and
-retried child start (`tretry`), the Excel acceptance kit's rows (`tacceptrows`), kit check
+retried child start (`tretry`), the command that runs `zig cc` (`tzigcommand`), the Excel acceptance kit's rows (`tacceptrows`), kit check
 (`tkitcheck`), workbook writer and reader (`tworkbook`) and result reader (`tacceptread`) and,
 under Wine, the export forms (`tforms`), the example built as a DLL (`tmylib`), the
 self-check export (`tselfcheck`), the checker on a fixture DLL (`tcheck`) and on the example

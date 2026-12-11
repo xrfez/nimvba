@@ -1,6 +1,7 @@
 # Library configuration and development tasks. Run tasks as `nim <task>`.
 
 import std/[os, strutils]
+import "tools/zigcommand"
 
 switch("path", thisDir() & "/src")
 switch("mm", "orc")
@@ -105,7 +106,7 @@ task acceptanceKit, "Build the Excel acceptance kit into dist/ (or NIMVBA_KIT_OU
   # Stale.bas names the newer `ping`, which Stale.dll lacks.
   buildKitDll(build / "sidenew", "Stale", "examples/acceptance/side.nim", "--noMain -d:sideNew")
   # Bits.bas stays from side.nim; Bits.dll becomes a 32-bit library.
-  exec quoteShell(thisDir() / "tools" / "zigcc") & " -target x86-windows-gnu -shared -o " &
+  exec zigCc(thisDir(), hostOS == "windows") & " -target x86-windows-gnu -shared -o " &
     quoteShell(build / "Bits.dll") & " " & quoteShell(thisDir() / "examples/acceptance/bits32.c")
   selfExec "c -r --hints:off --warnings:off --nimcache:" & quoteShell(build / "cache" / "kit") &
     " -o:" & quoteShell(build / "kit".toExe) & " " &

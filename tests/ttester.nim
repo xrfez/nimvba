@@ -140,6 +140,8 @@ echo "retry passed"
 
   block quotedFlagsThroughNimTest:
     copyFile(testDir.parentDir / "config.nims", fx / "config.nims")
+    createDir(fx / "tools") # config.nims imports it
+    copyFile(testDir.parentDir / "tools" / "zigcommand.nim", fx / "tools" / "zigcommand.nim")
     let (output, code) = invoke(getCurrentCompilerExe(), @["--skipParentCfg:on", "test",
       "tquoted", "--compile-only", "--flags:" & quotedFlags])
     doAssert code == 0 and "1 of 1 compiled, 0 FAILED" in output, output
