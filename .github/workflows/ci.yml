@@ -14,7 +14,8 @@ concurrency:
 jobs:
   linux:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
-    runs-on: ubuntu-latest
+    # A fixed release: the Wine package names differ between Ubuntu releases.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       XDG_CACHE_HOME: ${{ github.workspace }}/.nimcache
@@ -28,11 +29,36 @@ jobs:
           path: .nimcache/nim
           key: nimcache-${{ runner.os }}-2.4.2-${{ github.sha }}
           restore-keys: nimcache-${{ runner.os }}-2.4.2-
+      # The `## Under Wine` tests need 64-bit Wine and Zig; without them the runner skips them.
+      - name: Install Wine
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wine wine64
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: '0.17.1'
+      - name: Show the cross-build tools
+        run: |
+          command -v wine
+          command -v wineserver
+          wine --version
+          zig version
       - name: Fetch locked dependencies
         run: nim depsSync
       - run: nim depsCheck
-      - name: Run native tests
-        run: nim test all --no-display
+      - name: Run native and Wine tests
+        shell: bash  # with pipefail, so that tee does not hide a failed run
+        run: nim test all --no-display 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Fail if a Wine test was skipped
+        shell: bash
+        run: |
+          grep -E '^[0-9]+ of [0-9]+ passed, ' "$RUNNER_TEMP/test.log"
+          if grep -E '^SKIP |, [0-9]+ skipped' "$RUNNER_TEMP/test.log"; then
+            echo "a Wine test was skipped" >&2
+            exit 1
+          fi
+      - name: Cross-compile the example DLL
+        run: nim winRelease
       - name: Build API documentation
         run: nim docs
 
