@@ -2,6 +2,9 @@
 ## workflow is read as text: each job under `jobs:` has the job-level `if:` line below.
 ## Saw fail first: on the workflow whose one job had no `if:`, "jobs without the line: test".
 ## With the line removed from one of two jobs, that job was named.
+## The Windows job also proves the README's commands before its test run, so a failing test
+## cannot hide them. Saw fail first: with `Run native tests` moved back above them, "the step
+## `Build the example DLL` does not run before `Run native tests`".
 
 import std/[assertions, os, sequtils, strutils]
 
@@ -25,9 +28,18 @@ proc jobs(workflow: string): seq[Job] =
 
 let
   root = currentSourcePath().parentDir.parentDir
-  found = jobs(readFile(root / ".github" / "workflows" / "ci.yml"))
+  workflow = readFile(root / ".github" / "workflows" / "ci.yml")
+  found = jobs(workflow)
   unguarded = found.filterIt(not it.guarded).mapIt(it.name)
 
 doAssert found.len > 0, "ci.yml: no job found under `jobs:`"
 doAssert unguarded.len == 0,
   "ci.yml: jobs without the line `" & wanted.strip & "`: " & unguarded.join(", ")
+
+const step = "\n      - name: "
+let tests = workflow.find(step & "Run native tests\n")
+doAssert tests >= 0, "ci.yml: no step `Run native tests`"
+for name in ["Build the example DLL", "Check the Quick Start's files"]:
+  let at = workflow.find(step & name & "\n")
+  doAssert at >= 0 and at < tests,
+    "ci.yml: the step `" & name & "` does not run before `Run native tests`"
