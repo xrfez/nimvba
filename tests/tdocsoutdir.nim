@@ -4,6 +4,7 @@
 ## the pages are built in that folder; a `htmldocs` in the subdirectory is left alone.
 ## Saw fail first: relative `"htmldocs"` and `rmDir` after `dirExists` followed a
 ## symlink and deleted the target file (`deleted .../secret.txt`; `Not a directory`).
+## Saw fail first: a failing assertion left its scratch folder behind; `defer` removes it.
 ## Not on Windows: the fixture is a POSIX symlink, and the kind check uses `[ -L ]`.
 
 import std/[assertions, os, osproc, strutils]
@@ -23,6 +24,7 @@ proc main() =
   let proj = scratch / "proj"
   let outDir = proj / "htmldocs"
   removeDir(scratch)
+  defer: removeDir(scratch)
   createDir(proj / "src" / "nimvba")
   createDir(proj / "tools")
   copyFile(root / "config.nims", proj / "config.nims")
@@ -90,8 +92,6 @@ proc main() =
     doAssert fileExists(outDir / "nimvba.html"), output
     doAssert fileExists(outDir / "piece.html"), output
     doAssert fileExists(outDir / "theindex.html"), output
-
-  removeDir(scratch)
 
 when isMainModule:
   main()
