@@ -117,5 +117,72 @@ jobs:
           test -f MyTool.dll
           test -f MyTool.bas
           test -f MyTool.json
+      # The README's "Building for Release": the `bat` command, and the config.nims block with
+      # the command after "Then:", each in its own folder outside the checkout. The section
+      # gives no source for mylib.nim, so both build the Quick Start's Nim file under that name.
+      - name: Extract the release builds from README.md
+        shell: bash
+        run: |
+          release="$RUNNER_TEMP/release"
+          shortcut="$RUNNER_TEMP/shortcut"
+          mkdir -p "$release" "$shortcut"
+          section() {
+            awk '/^## / { inside = ($0 == "## Building for Release") } inside' README.md
+          }
+          # The first block of the given language in that section.
+          block() {
+            section | awk -v open='```'"$1" '
+              $0 == open { inside = 1; next }
+              inside && $0 == "```" { exit }
+              inside'
+          }
+          block bat > "$release/build.bat"
+          block nim > "$shortcut/config.nims"
+          section | sed -n 's/^Then: `\(.*\)`$/\1/p' > "$shortcut/build.bat"
+          test -s "$release/build.bat"
+          test -s "$shortcut/config.nims"
+          test "$(wc -l < "$shortcut/build.bat")" -eq 1
+          # The line ends a batch file written on Windows has.
+          sed -i 's/$/\r/' "$release/build.bat" "$shortcut/build.bat"
+          cp "$RUNNER_TEMP/quickstart/mytool.nim" "$release/mylib.nim"
+          cp "$RUNNER_TEMP/quickstart/mytool.nim" "$shortcut/mylib.nim"
+          cat "$release/build.bat" "$shortcut/config.nims" "$shortcut/build.bat"
+      - name: Build with the release command
+        shell: cmd
+        working-directory: ${{ runner.temp }}/release
+        run: call build.bat
+      - name: Build with the config.nims shortcut
+        shell: cmd
+        working-directory: ${{ runner.temp }}/shortcut
+        run: call build.bat
+      - name: Check the release builds' files
+        shell: bash
+        run: |
+          for folder in release shortcut; do
+            cd "$RUNNER_TEMP/$folder"
+            ls -l
+            test -f MyLib.dll
+            test -f MyLib.bas
+            test -f MyLib.json
+          done
+      - name: Build the DLL checker
+        run: nim c -o:bin/nimvbacheck.exe tools/nimvbacheck.nim
+      - name: Check the DLL checker's file
+        shell: bash
+        run: test -f bin/nimvbacheck.exe
+      # "Build the example DLL" wrote the files the task writes: without them gone, the check
+      # after the task would pass whatever the task did.
+      - name: Remove the example DLL built above
+        shell: bash
+        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json
+      - name: Build the example with Nimble
+        run: nimble example_mylib
+      - name: Check the Nimble task's files
+        shell: bash
+        run: |
+          ls -l bin
+          test -f bin/MyLib.dll
+          test -f bin/MyLib.bas
+          test -f bin/MyLib.json
       - name: Run native tests
         run: nim test all --no-display
