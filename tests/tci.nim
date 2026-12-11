@@ -11,6 +11,10 @@
 ## command in README.md, "README.md: no command ...", with that step's `run:` line removed,
 ## "the Windows job does not run ...", and without the step that removes the example DLL,
 ## "the example DLL is not removed before `nimble example_mylib`".
+## The triggers: the `push` and `pull_request` branch lists name exactly `main` and `devel`.
+## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
+## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
+## fails, so the test passes.
 
 import std/[assertions, os, sequtils, strutils]
 
@@ -32,6 +36,16 @@ proc jobs(workflow: string): seq[Job] =
     elif result.len > 0 and inside and line == wanted:
       result[^1].guarded = true
 
+proc triggers(workflow, event: string): seq[string] =
+  ## The branch names in the `branches:` list under the `event` trigger of `on:`.
+  let
+    head = "\n  " & event & ":\n    branches: ["
+    at = workflow.find(head)
+  doAssert at >= 0, "ci.yml: no `branches:` list under `" & event & "`"
+  let stop = workflow.find("]", at + head.len)
+  doAssert stop >= 0, "ci.yml: the `branches:` list under `" & event & "` is not closed"
+  result = workflow[at + head.len ..< stop].split(',').mapIt(it.strip)
+
 let
   root = currentSourcePath().parentDir.parentDir
   workflow = readFile(root / ".github" / "workflows" / "ci.yml")
@@ -41,6 +55,10 @@ let
 doAssert found.len > 0, "ci.yml: no job found under `jobs:`"
 doAssert unguarded.len == 0,
   "ci.yml: jobs without the line `" & wanted.strip & "`: " & unguarded.join(", ")
+doAssert triggers(workflow, "push") == @["main", "devel"],
+  "ci.yml: push does not name exactly `main` and `devel`"
+doAssert triggers(workflow, "pull_request") == @["main", "devel"],
+  "ci.yml: pull_request does not name exactly `main` and `devel`"
 
 const
   step = "\n      - name: "
