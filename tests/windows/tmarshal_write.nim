@@ -9,7 +9,11 @@
 ## fails replaceRejected and replaceAfterBorrow with the wrong message.
 ## Dropping the 2^63 bound in fitsDouble aborts int64Edges in a debug build.
 ## Not freeing the old value (VariantClear on the Variant path,
-## SafeArrayDestroy on the typed path) fails replaceFreesOld.
+## SafeArrayDestroy on the typed path) fails replaceFreesOld. Dropping
+## `commit`'s comparison of a typed array's declared element type swaps a
+## Double array into a variable declared `String()` (prepareThenCommit);
+## not reading the element type in `prepare` accepts an array whose contents
+## contradict its declared type (prepareThenCommit).
 
 import std/[assertions, monotimes, times]
 import winim/inc/[objbase, psapi, winbase, windef]
@@ -892,4 +896,25 @@ block prepareThenCommit:
   commit(x)
   commit(y)
   doAssert doublesOf(owned.parray, 1) == @[2.0]
+  # A variable whose declared element type changed after `prepare` no longer fits: `commit`
+  # compares the declared type with the prepared value's and swaps nothing in.
+  var z = prepare[seq[float64]](addr second, @[3.0])
+  second.vt = VT_BYREF or VT_ARRAY or VT_BSTR
+  keeps(second, "declared type changed"):
+    let msg = caughtBlock:
+      commit(z)
+    doAssert msg == typedMsg, msg
+  second.vt = VT_BYREF or VT_ARRAY or VT_R8
   clear(owned)
+  # `prepare` reads the element type through Windows: an array whose contents contradict
+  # the variable's declared type is refused there.
+  var texts: VARIANT
+  write[seq[string]](addr texts, @["a"])
+  var mislabelled: VARIANT
+  mislabelled.vt = VT_BYREF or VT_ARRAY or VT_R8
+  mislabelled.pparray = addr texts.parray
+  keeps(mislabelled, "contents contradict the declared type"):
+    let msg = caughtBlock:
+      discard prepare[seq[float64]](addr mislabelled, @[1.0])
+    doAssert msg == "the worksheet array type does not match its contents", msg
+  clear(texts)

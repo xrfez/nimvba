@@ -65,7 +65,6 @@ type Replacement* = object
   dest: ptr VARIANT
   built: VARIANT
   ready: bool ## built and not swapped in: `built` is owned here
-  checked: ptr SAFEARRAY ## the typed array whose element type `prepare` read, or nil
   old: VARIANT ## after `commit`: the caller's old value, owned here
   oldArray: ptr SAFEARRAY ## after `commit` into a typed array: its old array, owned here
 
@@ -1181,12 +1180,10 @@ proc target(dest: ptr VARIANT): ptr VARIANT =
   if result == nil:
     raise newException(MarshalError, "missing worksheet value")
 
-proc checkTarget(cur: ptr VARIANT; built: VARIANT; checked: ptr SAFEARRAY = nil):
-    ptr SAFEARRAY =
-  ## Raises unless `built` can replace what `cur` holds; changes nothing. Returns the typed
-  ## array whose element type it read, or nil. The element type of `checked`, read before,
-  ## is not read again: an array's element type never changes.
-  result = nil
+proc checkTarget(cur: ptr VARIANT; built: VARIANT; readKind: bool) =
+  ## Raises unless `built` can replace what `cur` holds; changes nothing. A typed array's
+  ## element type is the variable's declared one; with `readKind` it is also read through
+  ## Windows and must match. Without `readKind` it calls nothing of Windows.
   let vt = cur[].vt
   if isArrayTag(vt) and hasByRef(vt):
     if cur[].pparray == nil:
@@ -1198,9 +1195,8 @@ proc checkTarget(cur: ptr VARIANT; built: VARIANT; checked: ptr SAFEARRAY = nil)
     else:
       refuseFixed(sa)
       refuseLocked(sa)
-      if sa != checked:
-        refuseTyped(arrayKind(sa, baseType(vt)), builtElement(built))
-      result = sa
+      let have = if readKind: arrayKind(sa, baseType(vt)) else: baseType(vt)
+      refuseTyped(have, builtElement(built))
   elif hasByRef(vt):
     raise newException(MarshalError, "the worksheet value is not a supported type")
   elif vt == VT_DISPATCH or vt == VT_UNKNOWN:
@@ -1238,7 +1234,7 @@ proc prepare*[T](dest: ptr VARIANT; value: T): Replacement =
   result = Replacement(dest: dest)
   write[T](addr result.built, value)
   result.ready = true
-  result.checked = checkTarget(target(dest), result.built)
+  checkTarget(target(dest), result.built, readKind = true)
 
 proc commit*(r: var Replacement) =
   ## Moves the prepared value into the caller's Variant. The caller's old value is kept in
@@ -1246,14 +1242,15 @@ proc commit*(r: var Replacement) =
   ## Windows refuses to free it, it is leaked and nothing else changes. It checks the
   ## caller's Variant again first, so a change since `prepare` that the prepared value no
   ## longer fits is refused, not freed by force; when the same variable was replaced by
-  ## another compatible replacement of the call, the last one committed wins. Only that
-  ## re-check of a typed array `prepare` has not seen calls Windows, so after a `prepare`
-  ## of each with nothing between, `commit` does not fail. A second `commit` of the same
-  ## replacement is refused.
+  ## another compatible replacement of the call, the last one committed wins. That
+  ## re-check compares a typed array's declared element type with the prepared value's,
+  ## and `commit` makes no Windows call: after a successful `prepare` it fails only for a
+  ## second `commit` of the same replacement, which is refused, and for a variable the
+  ## prepared value no longer fits.
   if not r.ready:
     raise newException(MarshalError, "the replacement was already committed")
   let cur = target(r.dest)
-  discard checkTarget(cur, r.built, r.checked)
+  checkTarget(cur, r.built, readKind = false)
   swapIn(cur, r)
   r.ready = false
 
