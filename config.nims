@@ -212,7 +212,7 @@ proc refuseDocs(path, why: string) =
   hint("QuitCalled", false)
   quit "nim docs: " & path & " " & why, 1
 
-task docs, "Empty htmldocs/ beside this file, then write HTML docs; fails on a dead link":
+task docs, "Empty htmldocs/ beside config.nims, then write HTML docs; fails on a dead link":
   # Beside this file, not the working directory. A page left by an earlier run would hide
   # a link to a page this run no longer writes. A symlink is not followed.
   let outDir = thisDir() / "htmldocs"
