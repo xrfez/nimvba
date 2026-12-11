@@ -1244,10 +1244,12 @@ proc commit*(r: var Replacement) =
   ## Moves the prepared value into the caller's Variant. The caller's old value is kept in
   ## `r` and freed when `r` is destroyed, after every write-back of the call is in: if
   ## Windows refuses to free it, it is leaked and nothing else changes. It checks the
-  ## caller's Variant again first, so a change since `prepare` (another replacement of the
-  ## same variable) is refused, not freed by force; only that re-check of a typed array
-  ## `prepare` has not seen calls Windows, so after a `prepare` of each with nothing
-  ## between, `commit` does not fail. A second `commit` of the same replacement is refused.
+  ## caller's Variant again first, so a change since `prepare` that the prepared value no
+  ## longer fits is refused, not freed by force; when the same variable was replaced by
+  ## another compatible replacement of the call, the last one committed wins. Only that
+  ## re-check of a typed array `prepare` has not seen calls Windows, so after a `prepare`
+  ## of each with nothing between, `commit` does not fail. A second `commit` of the same
+  ## replacement is refused.
   if not r.ready:
     raise newException(MarshalError, "the replacement was already committed")
   let cur = target(r.dest)
