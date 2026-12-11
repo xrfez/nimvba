@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   test:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     strategy:
       fail-fast: false
       matrix:
