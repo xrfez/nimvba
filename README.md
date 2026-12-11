@@ -55,6 +55,9 @@ needs:
   derived from the Linux cross-build, which is what the tests run.
 - Git, which Nimble and Atlas use to fetch the repository.
 
+For a ready-made environment in Docker or VS Code, with these installed, see
+[`contrib/devcontainer/`](contrib/devcontainer/README.md).
+
 With Nimble, from any folder:
 
 ```sh
