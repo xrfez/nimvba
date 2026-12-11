@@ -7,9 +7,13 @@
 ## with them, being the same without the cross options.
 ## Saw fail first: with the Quick Start that built the example from a clone, the file did not
 ## compile: "README.md: Quick Start has 1 sh blocks, expected 2".
+## The folder, the copies and the program starts go through `hostrun.nim`, which needs no shell
+## line. Saw fail first: with the folder not passed to the started program, "README build
+## failed" (`sh: cannot open build.sh`); with the copy left out, `cannot open file` for the
+## manifest.
 import std/[assertions, compilesettings, json, os, strutils]
 import winim/inc/[objbase, windef]
-import formhelp
+import formhelp, hostrun
 from checkhelp import build, runTool
 
 const readme = staticRead(root & "/README.md").replace("\r\n", "\n")
@@ -42,10 +46,9 @@ proc isCrossOption(word: string): bool {.compileTime.} =
       return true
   result = false
 
-proc run(command: string): string {.compileTime.} =
-  let (output, code) = gorgeEx(command)
-  doAssert code == 0, "README build failed:\n" & command & "\n" & output
-  output.strip
+proc run(dir: string; command: openArray[string]) {.compileTime.} =
+  let (output, code) = runIn(dir, command)
+  doAssert code == 0, "README build failed in " & dir & ":\n" & command.join(" ") & "\n" & output
 
 proc buildQuickStart(): string {.compileTime.} =
   ## Builds the README's file by the README's commands; copies the DLL, the module and the
@@ -67,25 +70,19 @@ proc buildQuickStart(): string {.compileTime.} =
       crossLess.add word
   doAssert windows.words == crossLess,
     "the Windows command is not the Linux one without the cross options:\n" & $crossLess
+  let dir = tempFolder("nimvba-readme-")
+  writeFile(dir & "/mytool.nim", source)
   when crossBuild:
-    let dir = run("mktemp -d")
-    writeFile(dir & "/mytool.nim", source)
     # `nim` is this compiler with the isolation options; the rest is the README's text.
     writeFile(dir & "/build.sh", "set -eu\nunset TEMP TMP\n" &
       "nim() { [ \"$1\" = c ]; shift; " & quoteShell(nim) & " c" & options &
       " --nimcache:cache \"$@\"; }\n" & shell[0] & shell[1])
-    discard run("cd " & quoteShell(dir) & " && sh build.sh 2>&1")
-    # The compiler creates the output folder only when it links.
-    discard run("cd " & quoteShell(dir) & " && mkdir -p " & quoteShell(outDir) &
-      " && cp MyTool.dll MyTool.bas MyTool.json " & quoteShell(outDir) & " && rm -r " &
-      quoteShell(dir))
+    run(dir, ["sh", "build.sh"])
   else:
-    let dir = outDir & "/readme-quick-start"
-    discard run("cmd /c if not exist \"" & dir & "\" mkdir \"" & dir & "\"")
-    writeFile(dir & "/mytool.nim", source)
-    discard run("cd /d \"" & dir & "\" && " & quoteShell(nim) & " c" & options &
-      windows.strip[len("nim c") .. ^1])
-    discard run("cd /d \"" & dir & "\" && copy MyTool.* \"" & outDir & "\"")
+    run(dir, @[nim, "c"] & @isolation & "--nimcache:cache" & windows.words[2 .. ^1])
+  # The compiler creates the output folder only when it links.
+  copyFiles(dir, outDir, ["MyTool.dll", "MyTool.bas", "MyTool.json"])
+  removeFolder(dir)
   writeFile(outDir & "/MyTool_Usage.bas", blocks("vba", 1)[0])
   "MyTool.dll"
 

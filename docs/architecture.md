@@ -298,15 +298,15 @@ The runner returns status 1 for failures and flaky tests.
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. A file marked
 `## Under Wine` is Windows-only: on Windows it is compiled and run natively; on
 Linux it is cross-compiled for x64 Windows with the Zig flags of `nim winRelease`
-(printed by `nim winFlags`; those flags precede the build-mode flags) and run with
+(printed by `nim winFlags`, which on a Windows host prints only the DLL's CPU, as the
+x64 builds are native there; those flags precede the build-mode flags) and run with
 Wine, headless, in a private prefix that each invocation creates once and removes,
-after stopping its Wine server, at the end, on the stop signals above, and when
-the runner dies from an unhandled exception. After SIGKILL the Wine server, its
-processes and the prefix (about 0.7 GB) stay until removed by hand; the prefix is
+after stopping its Wine server, at the end, on the stop signals above, and when the
+runner dies from an unhandled exception. After SIGKILL the Wine server, its processes
+and the prefix (about 0.7 GB) stay until removed by hand; the prefix is
 `nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
-temporary directory when that is unset. Without `zig`, `wine`
-or `wineserver` on `PATH` the
-test is reported as skipped and the exit status does not change.
+temporary directory when that is unset. Without `zig`, `wine` or `wineserver` on
+`PATH` the test is reported as skipped and the exit status does not change.
 
 The tests it discovers cover type mapping (`ttypes`), the export list
 (`texports`), compile-time refusals of unsupported export types (`trefuse`), borrowed views
@@ -318,7 +318,8 @@ folder (`tdocsoutdir`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the CI workflow's public-repository condition on each job (`tci`),
 the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`), the checker's UTF-8 handling (`tutf8`) and
-retried child start (`tretry`), the Excel acceptance kit's rows (`tacceptrows`), kit check
+retried child start (`tretry`), the command that runs `zig cc` and the Windows x64 flags
+(`tzigcommand`), the Excel acceptance kit's rows (`tacceptrows`), kit check
 (`tkitcheck`), workbook writer and reader (`tworkbook`) and result reader (`tacceptread`) and,
 under Wine, the export forms (`tforms`), the example built as a DLL (`tmylib`), the
 self-check export (`tselfcheck`), the checker on a fixture DLL (`tcheck`) and on the example
