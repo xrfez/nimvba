@@ -5,6 +5,12 @@
 ## The Windows job also proves the README's commands before its test run, so a failing test
 ## cannot hide them. Saw fail first: with `Run native tests` moved back above them, "the step
 ## `Build the example DLL` does not run before `Run native tests`".
+## The commands typed in the workflow are the README's. Saw fail first: on the workflow
+## without the new steps, "the step `Extract the release builds from README.md` does not run
+## before `Run native tests`"; then, one at a time, with `-d:release` added to the checker's
+## command in README.md, "README.md: no command ...", with that step's `run:` line removed,
+## "the Windows job does not run ...", and without the step that removes the example DLL,
+## "the example DLL is not removed before `nimble example_mylib`".
 
 import std/[assertions, os, sequtils, strutils]
 
@@ -36,10 +42,31 @@ doAssert found.len > 0, "ci.yml: no job found under `jobs:`"
 doAssert unguarded.len == 0,
   "ci.yml: jobs without the line `" & wanted.strip & "`: " & unguarded.join(", ")
 
-const step = "\n      - name: "
-let tests = workflow.find(step & "Run native tests\n")
+const
+  step = "\n      - name: "
+  # Typed in the workflow, not extracted: a change to one in the README fails here.
+  checker = "nim c -o:bin/nimvbacheck.exe tools/nimvbacheck.nim"
+  nimbleTask = "nimble example_mylib"
+
+let start = workflow.find("\n  windows:\n")
+doAssert start >= 0, "ci.yml: no job `windows`"
+let
+  readme = readFile(root / "README.md")
+  windows = workflow[start .. ^1]
+  tests = windows.find(step & "Run native tests\n")
 doAssert tests >= 0, "ci.yml: no step `Run native tests`"
-for name in ["Build the example DLL", "Check the Quick Start's files"]:
-  let at = workflow.find(step & name & "\n")
+for name in ["Build the example DLL", "Check the Quick Start's files",
+    "Extract the release builds from README.md", "Build with the release command",
+    "Build with the config.nims shortcut", "Check the release builds' files",
+    "Check the DLL checker's file", "Check the Nimble task's files"]:
+  let at = windows.find(step & name & "\n")
   doAssert at >= 0 and at < tests,
     "ci.yml: the step `" & name & "` does not run before `Run native tests`"
+for command in [checker, nimbleTask]:
+  doAssert "`" & command & "`" in readme, "README.md: no command `" & command & "`"
+  let at = windows.find("\n        run: " & command & "\n")
+  doAssert at >= 0 and at < tests, "ci.yml: the Windows job does not run `" & command &
+    "` before `Run native tests`"
+let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
+doAssert removed >= 0 and removed < windows.find("\n        run: " & nimbleTask & "\n"),
+  "ci.yml: the example DLL is not removed before `" & nimbleTask & "`"
