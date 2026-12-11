@@ -62,6 +62,46 @@ jobs:
       - name: Build API documentation
         run: nim docs
 
+  # The image of contrib/devcontainer, doing what the Linux job does on the runner.
+  container:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t nimvba-dev contrib/devcontainer
+      # As the runner's user, so the checkout stays writable; Wine needs a home of that user.
+      - name: Start a container on the checkout
+        run: |
+          docker run -d --init --name dev --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp/home -e XDG_CACHE_HOME=/work/.nimcache \
+            -v "$GITHUB_WORKSPACE:/work" -w /work nimvba-dev sleep infinity
+          docker exec dev mkdir /tmp/home
+      - name: Show the tools
+        run: |
+          docker exec dev bash -ec 'for tool in zig nim nimble wine wineserver; do
+            command -v "$tool"
+          done
+          wine --version
+          zig version'
+      - name: Fetch locked dependencies
+        run: docker exec dev nim depsSync
+      - run: docker exec dev nim depsCheck
+      - name: Run native and Wine tests
+        shell: bash  # with pipefail, so that tee does not hide a failed run
+        run: docker exec dev nim test all --no-display 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Fail if a Wine test was skipped
+        shell: bash
+        run: |
+          grep -E '^[0-9]+ of [0-9]+ passed, ' "$RUNNER_TEMP/test.log"
+          if grep -E '^SKIP |, [0-9]+ skipped' "$RUNNER_TEMP/test.log"; then
+            echo "a Wine test was skipped" >&2
+            exit 1
+          fi
+      - name: Cross-compile the example DLL
+        run: docker exec dev nim winRelease
+
   windows:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: windows-latest
