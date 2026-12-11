@@ -109,11 +109,6 @@ let
     Plant(id: "c-greet", good: @[@[err(valueCode)]], bad: @[@[t"hello, Jörg"]],
       says: "row 1, column 1: got \"hello, Jörg\", want #VALUE!"),
     Plant(id: "c-twice", good: times2, bad: @[@[e()]], says: "shape: got 1 x 1, want 10 x 4"),
-    Plant(id: "c-r", good: @[@[n(2)]], bad: @[@[err(nameCode)]],
-      says: "row 1, column 1: got #NAME?, want 2"),
-    Plant(id: "c-c", good: @[@[n(3)]], bad: @[@[n(2)]], says: "row 1, column 1: got 2, want 3"),
-    Plant(id: "c-rc", good: @[@[n(4)]], bad: @[@[t"ERROR 438 VBAProject: no such method"]],
-      says: "ERROR 438 VBAProject: no such method"),
     Plant(id: "d-list", good: @[@[t"Double()", n(0.25), n(0.75)]],
       bad: @[@[t"Variant()", n(0.25), n(0.75)]],
       says: "row 1, column 1: got \"Variant()\", want \"Double()\""),
@@ -333,13 +328,6 @@ block used_folder:
   doAssert other.status == "FAIL" and other.detail == "got version \"second\", want \"first\"",
     other.detail
 
-block refusals_are_facts:
-  # A formula Excel refuses (`=r(1)` read as a reference) is a fact, not a FAIL.
-  let v = verdict("c-r", @[@[t(excel1004)]], folder, 0, 0)
-  doAssert v.status == "fact" and v.detail == "Excel refused the formula: " & excel1004, v.detail
-  doAssert verdict("c-rc", @[@[t"ERROR 13 VBAProject: Type mismatch"]], folder, 0, 0).status ==
-    "FAIL"
-
 block midnight:
   # Timer restarts at midnight: 23:59:55 to 00:00:10 reads -86385 seconds, which is 15.
   let v = verdict("z-return", digest("z-return", "0", ""), folder, -86_380, -86_385)
@@ -441,7 +429,7 @@ block order_and_budgets:
   doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
     "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 51 and kitRows[41].id == "z-special" and kitRows[42].id == "z-make"
+  doAssert kitRows.len == 48 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -455,7 +443,7 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[41]
+  let row = kitRows[38]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",

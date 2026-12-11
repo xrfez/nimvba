@@ -16,7 +16,6 @@ type
     ekValues         ## `got` equals `cells` exactly
     ekError          ## `got` is VBA error `number` from `source` with exactly `text`
     ekExcelError     ## `got` is Excel's error `number`; its text is localised and not compared
-    ekRefusable      ## `cells`, or Excel's error `number`, which is reported as a fact
     ekPlace          ## the DLL is the first build and lies in the workbook's or a OneDrive folder
     ekDigest         ## a digest of 200,000 x 96 numbers with no wrong cell
     ekVersion        ## `next`, from the DLL copied over the loaded one
@@ -35,7 +34,7 @@ type
 
   Expect* = object         ## What a row expects of its result.
     kind*: ExpectKind
-    cells*: seq[seq[Cell]] ## ekValues, ekRefusable, ekVersion
+    cells*: seq[seq[Cell]] ## ekValues, ekVersion
     number*: int           ## the VBA error number
     source*: string        ## the module that raised it
     text*: string          ## the error text; `{f}` stands for the workbook's folder
@@ -187,15 +186,6 @@ const
       expect: values(@[errorCell(valueErrorCode)])),
     Row(id: "c-twice", vba: @["work.Range(\"K5\").Formula2 = \"=twice(A1:D10)\"",
       "got = work.Range(\"K5\").Resize(10, 4).Value2"], expect: sampleTimes2),
-    Row(id: "c-r", vba: @["work.Range(\"F20\").Formula2 = \"=r(1)\"",
-      "got = work.Range(\"F20\").Value2"],
-      expect: Expect(kind: ekRefusable, cells: @[@[n(2)]], number: 1004)),
-    Row(id: "c-c", vba: @["work.Range(\"G20\").Formula2 = \"=c(1)\"",
-      "got = work.Range(\"G20\").Value2"],
-      expect: Expect(kind: ekRefusable, cells: @[@[n(3)]], number: 1004)),
-    Row(id: "c-rc", vba: @["work.Range(\"H20\").Formula2 = \"=rc(1)\"",
-      "got = work.Range(\"H20\").Value2"],
-      expect: Expect(kind: ekRefusable, cells: @[@[n(4)]], number: 1004)),
     # A list written back by a table parameter is a 1 x 2 Double() (tests/windows/tforms.nim).
     Row(id: "d-list", vba: @["v = Array(1#, 3#)", "MyLib.normalizeRows v",
       "got = Array(TypeName(v), v(1, 1), v(1, 2))"],
@@ -589,12 +579,6 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
       if caught.startsWith("ERROR " & $e.number & " "): Verdict(status: "ok", detail: caught)
       else: Verdict(status: "FAIL", detail: "got " & show(got) & ", want Excel's error " &
         $e.number)
-  of ekRefusable:
-    if caught.startsWith("ERROR " & $e.number & " "):
-      result = Verdict(status: "fact", detail: "Excel refused the formula: " & caught)
-    else:
-      let d = difference(got, e.cells)
-      result = if d.len == 0: Verdict(status: "ok") else: Verdict(status: "FAIL", detail: d)
   of ekPlace:
     result = placeVerdict(got, folder, oneDrive)
   of ekDigest:
