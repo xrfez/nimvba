@@ -1,0 +1,101 @@
+## Guard test for `contrib/devcontainer/`, read as text, without Docker: the folder holds its
+## three files; the Dockerfile downloads the Nim and Zig versions that the Linux job of
+## `.github/workflows/ci.yml` uses and installs every program the suite starts by name that
+## the image must provide, and 64-bit Wine, and no Clang; the workflow's `container` job builds
+## the image from the folder and runs `nim test all` and `nim winRelease` in it;
+## `devcontainer.json` is JSON and names the Dockerfile; and the folder's README gives a
+## `docker build` command for the folder, lists no Clang and says that `nim asan` needs Clang,
+## which the image leaves out.
+## Saw fail first: without the folder, "contrib/devcontainer holds @[]". Then, one at a time:
+## a fourth file in the folder; the Dockerfile's `NIM_VERSION`, its `ZIG_VERSION` and each of
+## the two versions in ci.yml changed alone; a version written into a download address;
+## `"dockerfile"` naming another file; a comma too many in the JSON; the build command
+## without the folder's name; `clang` added back to the apt line ("the Dockerfile installs
+## clang"); the README's sentence on `nim asan` removed ("the README does not say ...");
+## the README's list naming Clang again ("the README lists Clang ..."); `wine64` removed from
+## the apt line ("the Dockerfile does not install wine64"); and in the `container` job, each of
+## its build line, its `nim test all` line and its `nim winRelease` line deleted alone ("ci.yml's
+## container job does not ...").
+
+import std/[assertions, json, os, sequtils, strutils]
+
+const folder = "contrib/devcontainer"
+
+proc between(text, before, after: string): string =
+  ## The text between the first `before` and the `after` that follows it.
+  let at = text.find(before)
+  doAssert at >= 0, "not found: " & before.strip
+  let start = at + before.len
+  let stop = text.find(after, start)
+  doAssert stop >= 0, "not closed: " & before.strip
+  result = text[start ..< stop]
+
+proc installedPrograms(text: string): seq[string] =
+  ## Programs the image puts on PATH: apt names that stay, downloads, and Nim's tools.
+  let apt = text.between("apt-get install -y --no-install-recommends \\\n", " \\\n &&")
+  for word in apt.splitWhitespace:
+    let name = word.strip(chars = {'\\'})
+    if name.len > 0:
+      result.add name
+  if "nim-${NIM_VERSION}-linux_x64.tar.xz" in text: result.add "nim"
+  if "zig-x86_64-linux-${ZIG_VERSION}.tar.xz" in text: result.add "zig"
+  if "/opt/nim/bin/nimble" in text: result.add "nimble"
+  if "/opt/nim/bin/nimpretty" in text: result.add "nimpretty"
+
+let
+  root = currentSourcePath().parentDir.parentDir
+  dir = root / folder
+  held = toSeq(walkDir(dir, relative = true)).mapIt(it.path)
+
+doAssert held.len == 3 and "Dockerfile" in held and "devcontainer.json" in held and
+  "README.md" in held, folder & " holds " & $held
+
+let
+  dockerfile = readFile(dir / "Dockerfile")
+  workflow = readFile(root / ".github" / "workflows" / "ci.yml")
+  linux = workflow.between("\n  linux:\n", "\n  container:\n")
+  container = workflow.between("\n  container:\n", "\n  windows:\n")
+
+for (arg, ci, address) in [
+    ("NIM_VERSION", linux.between("nim-version: '", "'"),
+      "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz"),
+    ("ZIG_VERSION", linux.between("mlugg/setup-zig@v2\n        with:\n          version: '", "'"),
+      "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz")]:
+  let image = dockerfile.between("\nARG " & arg & "=", "\n")
+  doAssert image == ci, arg & ": the Dockerfile has " & image & ", ci.yml's Linux job " & ci
+  doAssert address in dockerfile, "the Dockerfile does not download " & address
+
+let config = parseJson(readFile(dir / "devcontainer.json"))
+doAssert config{"build", "dockerfile"}.getStr == "Dockerfile",
+  "devcontainer.json does not build the Dockerfile"
+
+let readme = readFile(dir / "README.md")
+doAssert readme.splitLines.anyIt(
+  it.startsWith("docker build ") and it.endsWith(" " & folder)),
+  "the README has no `docker build` command for " & folder
+const asanSentence = "The image runs `nim test all`. The sanitizer run, `nim asan`, needs " &
+  "Clang with its AddressSanitizer runtime, which the image leaves out."
+doAssert asanSentence in readme.splitWhitespace.join(" "),
+  "the README does not say: " & asanSentence
+let listed = readme.between("## What the image contains\n", "\n## ").splitLines
+doAssert not listed.anyIt(it.startsWith("- ") and "clang" in it.toLowerAscii),
+  "the README lists Clang among the image's contents"
+
+# The programs the suite starts by name, and `wine64`, without which Wine runs no 64-bit program.
+const needed = ["gcc", "git", "nim", "nimble", "nimpretty", "python3", "wine", "wine64", "zig"]
+var missing: seq[string]
+let have = installedPrograms(dockerfile)
+doAssert "clang" notin have, "the Dockerfile installs clang"
+for name in needed:
+  if name notin have:
+    missing.add name
+doAssert missing.len == 0, "the Dockerfile does not install " & missing.join(", ")
+
+# The commands of the container job's `run:` lines, so a line commented out does not count.
+let runs = container.splitLines.mapIt(it.strip).filterIt(it.startsWith("run: ")).mapIt(
+  it.substr("run: ".len))
+doAssert runs.anyIt(it.startsWith("docker build ") and it.endsWith(" " & folder)),
+  "ci.yml's container job does not build the image from " & folder
+for command in ["nim test all", "nim winRelease"]:
+  doAssert runs.anyIt((it & " ").startsWith("docker exec dev " & command & " ")),
+    "ci.yml's container job does not run `" & command & "` in the image"

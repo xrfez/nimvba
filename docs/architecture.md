@@ -323,6 +323,7 @@ what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
 `src/` and `tools/` (`tdocs`), the link check of `nim docs` (`tdoclinks`), the docs task's output
 folder (`tdocsoutdir`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the CI workflow's public-repository condition on each job (`tci`),
+the container files' versions and commands (`tcontrib`),
 the test runner (`ttester`, and `ttesterwine` for Wine tests), the
 `nim test` and `nim asan` tasks (`trunnercli`), the checker's UTF-8 handling (`tutf8`) and
 retried child start (`tretry`), the command that runs `zig cc` and the Windows x64 flags
