@@ -349,7 +349,7 @@ Unshown:
     Shown = Left$(s, 150) & " (cannot show the rest: error " & Err.Number & ")"
 End Function
 
-' One element: text in quotes, Empty, Null, the type of an object or array, or as CStr.
+' One element: text in quotes, Empty, Null, an error, the type of an object or array, or as CStr.
 Private Function Piece(x As Variant) As String
     If IsObject(x) Or IsArray(x) Then
         Piece = "<" & TypeName(x) & ">"
@@ -359,8 +359,19 @@ Private Function Piece(x As Variant) As String
         Piece = "Empty"
     ElseIf VarType(x) = vbString Then
         Piece = """" & Replace(Replace(x, vbCr, " "), vbLf, " ") & """"
+    ElseIf IsError(x) Then
+        Piece = ErrorText(x)
     Else
         Piece = CStr(x)
+    End If
+End Function
+
+' An Excel error value as "<Error N>", or "<Error>" when the number will not convert.
+Private Function ErrorText(x As Variant) As String
+    On Error Resume Next
+    ErrorText = "<Error " & CLng(x) & ">"
+    If Err.Number <> 0 Then
+        ErrorText = "<Error>"
     End If
 End Function
 

@@ -74,7 +74,8 @@ const showing = [
   "    Shown = Left$(s, 150) & \" (cannot show the rest: error \" & Err.Number & \")\"",
   "End Function",
   "",
-  "' One element: text in quotes, Empty, Null, the type of an object or array, or as CStr.",
+  "' One element: text in quotes, Empty, Null, an error, the type of an object or array, " &
+    "or as CStr.",
   "Private Function Piece(x As Variant) As String",
   "    If IsObject(x) Or IsArray(x) Then",
   "        Piece = \"<\" & TypeName(x) & \">\"",
@@ -84,8 +85,19 @@ const showing = [
   "        Piece = \"Empty\"",
   "    ElseIf VarType(x) = vbString Then",
   "        Piece = \"\"\"\" & Replace(Replace(x, vbCr, \" \"), vbLf, \" \") & \"\"\"\"",
+  "    ElseIf IsError(x) Then",
+  "        Piece = ErrorText(x)",
   "    Else",
   "        Piece = CStr(x)",
+  "    End If",
+  "End Function",
+  "",
+  "' An Excel error value as \"<Error N>\", or \"<Error>\" when the number will not convert.",
+  "Private Function ErrorText(x As Variant) As String",
+  "    On Error Resume Next",
+  "    ErrorText = \"<Error \" & CLng(x) & \">\"",
+  "    If Err.Number <> 0 Then",
+  "        ErrorText = \"<Error>\"",
   "    End If",
   "End Function",
   "",
@@ -97,6 +109,7 @@ const showing = [
   "    IsTable = Err.Number = 0",
   "End Function"]
   ## What `got` held, for a row whose `check` raised: `Judge` adds it to the error.
+  ## An Excel error value is `<Error N>`, or `<Error>` when `CLng` raises.
 
 func pad(line: string; n: int): string =
   if line.len == 0: "" else: " ".repeat(n) & line

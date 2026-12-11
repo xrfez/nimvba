@@ -40,7 +40,8 @@ bind again and return "next". The detail says how many frees it took.
 What some rows tell
 -------------------
 A row reads NO VERDICT when Accept could not judge it; its detail holds the error and,
-after "; got", what the row produced, cut at 200 characters.
+after "; got", what the row produced, cut at 200 characters. An Excel error value is
+shown as <Error N>, or <Error> when its number will not convert.
 
 c-greet: a function marked only vbaExport, typed into a cell, shows #VALUE! there; b-greet
 calls the same function from the macro and gets its text.

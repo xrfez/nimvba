@@ -10,6 +10,7 @@
 ## `sample` marked `{.vbaFormula.}`, `rows_and_cell_marks_agree` failed; so did it with
 ## `c-greet` taken off the refusal list. With `c-greet` expecting greet's text, its planted
 ## bad `got` was judged `ok`; with `b-greet`'s call renamed, no row called `greet` from VBA.
+## With Piece's `ElseIf IsError` absent, `judge_keeps_what_got_held` failed.
 import std/[assertions, json, os, osproc, strutils]
 import nimvba
 from nimvba/codegen import NimvbaVersion
@@ -857,24 +858,32 @@ func judgeProblem(text: string): string =
   ## Why a row whose `check` raised could lose what `got` held, or "". Judge's handler
   ## reads `Err` into `failure` before it calls `Shown`, whose own error handling clears
   ## `Err`, and gives both; `Shown` shows a list and a table and stops at 200 characters.
+  ## `Piece` names an Excel error value before its `Else`, which raises on one.
   let judge = procedureOf(text, "Private Function Judge(")
   let shown = procedureOf(text, "Private Function Shown(")
+  let piece = procedureOf(text, "Private Function Piece(")
   let failed = judge.find("Failed:")
   let read = judge.find(
     "    failure = \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & Err.Description")
   let kept = judge.find("    Judge = Array(\"NO VERDICT\", failure & \"; got \" & Shown(got))")
+  let isError = piece.find("    ElseIf IsError(x) Then")
+  let pieceElse = piece.find("    Else")
   if failed < 0 or read < failed or kept < read: "Judge does not keep the error and got"
   elif shown.len == 0: "no Shown"
   elif "                s = s & Piece(value(r, c))" notin shown or
       "            s = s & Piece(value(r))" notin shown: "Shown does not show a table and a list"
   elif shown.find("        s = Left$(s, 197) & \"...\"") < 0 or
       shown.find("Unshown:") < shown.find("    Shown = s"): "Shown is not cut at 200"
+  elif isError < 0 or pieceElse < 0 or isError > pieceElse:
+    "Piece does not show an error value"
   else: ""
 
 block judge_keeps_what_got_held:
   # A row whose `check` raises reads NO VERDICT, the error, and `got` as one line of text.
+  # An Excel error value is named, not lost when `CStr` raises.
   # Saw fail first: with Judge's handler back to the error alone (kit.nim), the first
-  # assertion failed.
+  # assertion failed. With Piece's `ElseIf IsError` absent, it failed with
+  # "Piece does not show an error value".
   let text = renderRunner(kitRows)
   doAssert judgeProblem(text) == "", judgeProblem(text)
   let late = text.replace("    failure = \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & " &
@@ -886,6 +895,21 @@ block judge_keeps_what_got_held:
     "Shown is not cut at 200"
   doAssert judgeProblem(text.replace("Piece(value(r, c))", "Piece(value(r))")) ==
     "Shown does not show a table and a list"
+  let barePiece = text.replace("    ElseIf IsError(x) Then\r\n", "")
+  doAssert barePiece != text and judgeProblem(barePiece) ==
+    "Piece does not show an error value", judgeProblem(barePiece)
+  let lateError = text.replace(
+    "    ElseIf IsError(x) Then\r\n        Piece = ErrorText(x)\r\n    Else\r\n" &
+    "        Piece = CStr(x)",
+    "    Else\r\n        Piece = CStr(x)\r\n    ElseIf IsError(x) Then\r\n" &
+    "        Piece = ErrorText(x)")
+  doAssert lateError != text and judgeProblem(lateError) ==
+    "Piece does not show an error value", judgeProblem(lateError)
+  let errorText = procedureOf(text, "Private Function ErrorText(")
+  doAssert "    On Error Resume Next" in errorText, "no On Error Resume Next"
+  doAssert "    ErrorText = \"<Error \" & CLng(x) & \">\"" in errorText
+  doAssert "    If Err.Number <> 0 Then" in errorText, "no fallback when CLng raises"
+  doAssert "        ErrorText = \"<Error>\"" in errorText
 
 block runner:
   # Checks 3, 4 and 5. A planted defect must be rejected, so removing the guard fails here.
