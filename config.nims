@@ -19,14 +19,12 @@ when withDir(thisDir(), system.fileExists("nimble.paths")):
 const main = "src/nimvba.nim"
 
 proc winX64Flags(): seq[string] =
-  ## Compiler flags that cross-compile for 64-bit Windows with Zig as the C compiler and
-  ## linker. The one definition: `winRelease` and `winCheck` use it, and the test runner
-  ## reads it through `nim winFlags` for files marked `## Under Wine`.
-  let zigcc = thisDir() / "tools" / "zigcc"
-  @["--cc:clang", "--clang.exe:" & zigcc, "--clang.linkerexe:" & zigcc, "--os:windows",
-    "--cpu:amd64", "--passC:-target x86_64-windows-gnu", "--passL:-target x86_64-windows-gnu"]
+  ## `winX64Flags` of `tools/zigcommand.nim` for this host. `winRelease`, `winCheck` and the
+  ## kit's x64 DLLs use it, and the test runner reads it through `nim winFlags` for files
+  ## marked `## Under Wine`.
+  winX64Flags(thisDir(), hostOS == "windows")
 
-task winRelease, "Cross-compile the mylib example as a Windows x64 DLL with Zig":
+task winRelease, "Build the mylib example as a Windows x64 DLL (Zig cross-compile off Windows)":
   let temp = getTempDir()
   putEnv("TEMP", temp)
   putEnv("TMP", temp)
@@ -34,7 +32,7 @@ task winRelease, "Cross-compile the mylib example as a Windows x64 DLL with Zig"
   for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
   selfExec cmd & " --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim"
 
-task winCheck, "Cross-compile the DLL checker as bin/nimvbacheck.exe with Zig":
+task winCheck, "Build the DLL checker as bin/nimvbacheck.exe (Zig cross-compile off Windows)":
   let temp = getTempDir()
   putEnv("TEMP", temp)
   putEnv("TMP", temp)
@@ -42,7 +40,7 @@ task winCheck, "Cross-compile the DLL checker as bin/nimvbacheck.exe with Zig":
   for flag in winX64Flags(): cmd.add " " & quoteShell(flag)
   selfExec cmd & " -d:release -o:bin/nimvbacheck.exe tools/nimvbacheck.nim"
 
-task winFlags, "Print the Windows x64 cross-compile flags, one per line":
+task winFlags, "Print the compiler flags of the Windows x64 builds on this host, one per line":
   for flag in winX64Flags(): echo flag
 
 proc taskArgs(taskName: string): seq[string] =
