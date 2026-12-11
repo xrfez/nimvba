@@ -105,6 +105,9 @@ On Windows:
 nim c --app:lib -d:release -o:MyTool.dll mytool.nim
 ```
 
+This command is derived from the Linux cross-build, which is what the tests run; it has not yet
+been run on Windows itself.
+
 On Linux the same DLL is cross-built with Zig. Nim takes a C compiler as one program name and
 Zig's is the two words `zig cc`, so write a two-line script once:
 
@@ -186,6 +189,9 @@ The `nim c` line is for building on Windows:
 ```bat
 nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
 ```
+
+This command is derived from the Linux cross-build, which is what the tests run; it has not yet
+been run on Windows itself.
 
 On Linux the same DLL is cross-built with `nim winRelease` (Zig and Bash; see
 [Development](#development)):
@@ -716,8 +722,9 @@ task stops with one line naming it and deletes nothing.
 
 On Windows, build the example with
 `nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim`, or
-`nimble example_mylib`. With Zig and Bash on Linux, `nim winRelease` cross-compiles the same
-Windows x64 DLL.
+`nimble example_mylib`. This command is derived from the Linux cross-build, which is what the
+tests run; it has not yet been run on Windows itself. With Zig and Bash on Linux,
+`nim winRelease` cross-compiles the same Windows x64 DLL.
 
 `nim acceptanceKit` builds the Excel acceptance kit with the same flags: the DLLs, one
 workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `README.txt` and
