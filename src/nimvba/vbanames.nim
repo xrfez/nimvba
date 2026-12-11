@@ -34,11 +34,9 @@ const
   # Refused for an export and a parameter. Used inside a wrapper, where a parameter of the
   # same name would hide them.
   # `application` and `typename` are how a function tells that a cell is calling it.
-  # `alias`, `error`, `lib`, `mid`, `ptrsafe` and `step` are words Excel takes as
-  # identifiers that the module's own text uses, as a function or as syntax.
-  WrapperNames = ["alias", "application", "bind", "err", "error", "fail", "isobject",
-    "lib", "mid", "needsvariable", "ptrsafe", "rangevalues", "ready", "step", "strptr",
-    "typename"]
+  # `mid`: Excel stops on it where the module calls Mid$ (the other words it uses work).
+  WrapperNames = ["application", "bind", "err", "fail", "isobject", "mid",
+    "needsvariable", "rangevalues", "ready", "strptr", "typename"]
 
   # The rest of the module's own procedures and the VBA and Excel names they use: an
   # export of the same name would hide them from the module.
