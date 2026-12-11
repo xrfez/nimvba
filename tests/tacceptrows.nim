@@ -127,6 +127,8 @@ let
       bad: @[@[t"Long()", n(0.25), n(0.75)]], says: "row 1, column 2: got 0.25, want 1"),
     Plant(id: "d-same", good: @[@[n(110), n(120)], @[n(210), n(220)]],
       bad: @[@[n(12), n(13)], @[n(22), n(23)]], says: "row 1, column 1: got 12, want 110"),
+    Plant(id: "d-same-typed", good: @[@[t"Double()", n(10), n(20), n(30), n(40)]],
+      bad: @[@[t"Double()", n(2), n(3), n(4), n(5)]], says: "row 1, column 2: got 2, want 10"),
     Plant(id: "e-list", good: putRow, bad: @[@[n(1), n(2), n(3)], @[n(1), n(2), n(3)]],
       says: "row 2, column 1: got 1, want Empty"),
     Plant(id: "e-one-row", good: putRow, bad: putRow.changed(1, 3, n(0)),
@@ -439,7 +441,7 @@ block order_and_budgets:
   doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
     "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 50 and kitRows[40].id == "z-special" and kitRows[41].id == "z-make"
+  doAssert kitRows.len == 51 and kitRows[41].id == "z-special" and kitRows[42].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -453,7 +455,7 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[40]
+  let row = kitRows[41]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
