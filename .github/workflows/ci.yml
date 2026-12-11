@@ -12,13 +12,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  linux:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      XDG_CACHE_HOME: ${{ github.workspace }}/.nimcache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.4.2'
+      - uses: actions/cache@v4
+        with:
+          path: .nimcache/nim
+          key: nimcache-${{ runner.os }}-2.4.2-${{ github.sha }}
+          restore-keys: nimcache-${{ runner.os }}-2.4.2-
+      - name: Fetch locked dependencies
+        run: nim depsSync
+      - run: nim depsCheck
+      - name: Run native tests
+        run: nim test all --no-display
+      - name: Build API documentation
+        run: nim docs
+
+  windows:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: windows-latest
     timeout-minutes: 30
     env:
       XDG_CACHE_HOME: ${{ github.workspace }}/.nimcache
@@ -38,8 +58,38 @@ jobs:
       - name: Run native tests
         run: nim test all --no-display
       - name: Build the example DLL
-        if: runner.os == 'Windows'
         run: nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
-      - name: Build API documentation
-        if: runner.os == 'Linux'
-        run: nim docs
+      # The README's Quick Start in a folder outside the checkout. The package is not on the
+      # Nim package list and the commit under test is what counts, so Nimble installs the
+      # checkout instead of the repository address.
+      - name: Install nimvba from the checkout
+        run: nimble install -y
+      - name: Extract the Quick Start from README.md
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/quickstart"
+          # The first block of the given language in the section "Quick Start".
+          block() {
+            awk -v open='```'"$1" '
+              /^## / { section = ($0 == "## Quick Start") }
+              section && $0 == open { inside = 1; next }
+              inside && $0 == "```" { exit }
+              inside' README.md
+          }
+          block nim > "$RUNNER_TEMP/quickstart/mytool.nim"
+          block bat > "$RUNNER_TEMP/quickstart/build.bat"
+          test -s "$RUNNER_TEMP/quickstart/mytool.nim"
+          test -s "$RUNNER_TEMP/quickstart/build.bat"
+          cat "$RUNNER_TEMP/quickstart/mytool.nim" "$RUNNER_TEMP/quickstart/build.bat"
+      - name: Build the Quick Start
+        shell: cmd
+        working-directory: ${{ runner.temp }}/quickstart
+        run: call build.bat
+      - name: Check the Quick Start's files
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/quickstart"
+          ls -l
+          test -f MyTool.dll
+          test -f MyTool.bas
+          test -f MyTool.json
