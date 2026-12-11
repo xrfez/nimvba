@@ -25,9 +25,6 @@
 ## nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
 ## ```
 ##
-## This command is derived from the Linux cross-build, which is what the tests run; it has
-## not yet been run on Windows itself.
-##
 ## ```
 ## nim winRelease
 ## ```

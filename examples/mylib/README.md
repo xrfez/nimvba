@@ -12,9 +12,6 @@ On Windows:
 nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
 ```
 
-This command is derived from the Linux cross-build, which is what the tests run; it has not yet
-been run on Windows itself.
-
 On Linux with Zig, `nim winRelease` cross-compiles the same DLL. Either way `bin/` gets these three
 files (a build with Zig also leaves a `.pdb` and a `.lib` there, which Excel does not need):
 
