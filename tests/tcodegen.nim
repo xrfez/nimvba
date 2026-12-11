@@ -929,6 +929,16 @@ block islist_does_not_save_or_restore_err:
   doAssert "nvl_saved" notin body, "IsList still saves Err"
   doAssert "Err.Number =" notin body, "IsList still restores Err"
 
+block the_readme_says_a_call_clears_err:
+  ## Every wrapper handles errors of its own, which clears VBA's `Err`; the README says so
+  ## right below its table of error numbers. Saw fail first: without that sentence.
+  let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
+  let table = readme.find("\n| 20003 |")
+  doAssert table >= 0, "no table of error numbers"
+  let after = readme.find("\n\n", table) + 2
+  doAssert readme.continuesWith("A call of a library function clears `Err`, so read `Err` " &
+    "before the next call.", after), readme[after ..< min(readme.len, after + 80)]
+
 block a_multi_area_range_is_an_error:
   ## Saw fail first: reading Value2 with no Areas check fails the golden compare.
   let text = renderBas("MyLib", goldenExports())

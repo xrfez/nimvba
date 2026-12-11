@@ -901,6 +901,8 @@ It raises these VBA errors, with source `MyLib`:
 | 20002 | the module does not match the DLL; the message names the functions |
 | 20003 | the proc failed, an argument was wrong, a Range has more than one area, or a `{.vbaExport.}` function is called from a cell (`<name> cannot be used in a cell: it is not marked vbaFormula`) |
 
+A call of a library function clears `Err`, so read `Err` before the next call.
+
 It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a table with
 `Value2`), `MyLib_Unload` (frees the DLL so it can be rebuilt) and `MyLib_SelfCheck()`, which
 passes fixed values to the DLL and returns its answer: `ok, nimvba <version>`, or the first
