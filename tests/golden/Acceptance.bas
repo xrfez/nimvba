@@ -14,9 +14,9 @@ Private mark As Double
 Private k As Long
 Private unknownCount As Long
 Private unknownNames As String
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-twice|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap"
-Private Const RowCount As Long = 48
-Private Const FirstRisky As Long = 38
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-step|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap"
+Private Const RowCount As Long = 50
+Private Const FirstRisky As Long = 40
 
 Public Sub RunAcceptance()
     If ThisWorkbook.Path = "" Then
@@ -83,30 +83,35 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
         Case 10
             got = MyLib.summarize(Union(work.Range("A1"), work.Range("C3")))
         Case 11
+            got = Array(Accept.alias(1), Accept.error(1), Accept.lib(1), Accept.ptrsafe(1), Accept.step(1))
+        Case 12
             work.Range("F1").Formula2 = "=addInts(A1,B1)"
             got = work.Range("F1").Value2
-        Case 12
+        Case 13
             work.Range("F3").Formula2 = "=scaleBy(A1:D10,3)"
             got = work.Range("F3").Resize(10, 4).Value2
-        Case 13
+        Case 14
             work.Range("K1").Formula2 = "=summarize(A1:D10)"
             got = work.Range("K1").Resize(2, 2).Value2
-        Case 14
+        Case 15
             work.Range("A12").Value2 = "J" & ChrW(246) & "rg"
             work.Range("F14").Formula2 = "=greet(A12)"
             got = work.Range("F14").Value2
-        Case 15
+        Case 16
             work.Range("K5").Formula2 = "=twice(A1:D10)"
             got = work.Range("K5").Resize(10, 4).Value2
-        Case 16
+        Case 17
+            work.Range("F20").Formula2 = "=step(2)"
+            got = work.Range("F20").Value2
+        Case 18
             v = Array(1#, 3#)
             MyLib.normalizeRows v
             got = Array(TypeName(v), v(1, 1), v(1, 2))
-        Case 17
+        Case 19
             v = 4#
             MyLib.normalizeRows v
             got = v
-        Case 18
+        Case 20
             ReDim dd(1 To 2, 1 To 2)
             dd(1, 1) = 1
             dd(1, 2) = 3
@@ -114,18 +119,18 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             dd(2, 2) = 2
             MyLib.normalizeRows dd
             got = Array(TypeName(dd), dd(1, 1), dd(1, 2), dd(2, 1), dd(2, 2))
-        Case 19
+        Case 21
             ReDim ll(1 To 1, 1 To 2)
             ll(1, 1) = 1
             ll(1, 2) = 3
             MyLib.normalizeRows ll
-        Case 20
+        Case 22
             got = Array(TypeName(ll), ll(1, 1), ll(1, 2))
-        Case 21
+        Case 23
             v = work.Range("A1:B2").Value2
             Accept.pair v, v
             got = v
-        Case 22
+        Case 24
             ReDim dd(1 To 2, 1 To 2)
             dd(1, 1) = 1
             dd(1, 2) = 2
@@ -133,55 +138,55 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             dd(2, 2) = 4
             Accept.pair dd, dd
             got = Array(TypeName(dd), dd(1, 1), dd(1, 2), dd(2, 1), dd(2, 2))
-        Case 23
+        Case 25
             MyLib_Put work.Range("P1"), Array(1, 2, 3)
             got = work.Range("P1:R2").Value2
-        Case 24
+        Case 26
             MyLib_Put work.Range("P4"), Accept.oneRow()
             got = work.Range("P4:R5").Value2
-        Case 25
-            MyLib_Put work.Range("P8"), Array()
-        Case 26
-            MyLib_Put work.Range("P8"), Accept.zeroRows()
         Case 27
-            got = work.Range("P8:R10").Value2
+            MyLib_Put work.Range("P8"), Array()
         Case 28
+            MyLib_Put work.Range("P8"), Accept.zeroRows()
+        Case 29
+            got = work.Range("P8:R10").Value2
+        Case 30
             work.Range("S1:S14").NumberFormat = "@"
             work.Range("S1:S14").Value2 = Accept.texts()
             work.Range("T1:T14").Formula2 = "=S1*2"
             work.Range("U1").Formula2 = "=acceptTwice(S1:S14)"
             got = work.Range("S1:U14").Value2
-        Case 29
+        Case 31
             work.Range("W3").Value2 = 1E+308
             work.Range("X3").Formula2 = "=acceptTwice(W3)"
             got = work.Range("W1:Y3").Value2
-        Case 30
-            got = MyLib_SelfCheck()
-        Case 31
-            got = Gone.ping()
         Case 32
-            got = Gone.ping()
+            got = MyLib_SelfCheck()
         Case 33
-            got = Bits.ping()
+            got = Gone.ping()
         Case 34
-            got = Stale.ping(1)
+            got = Gone.ping()
         Case 35
-            got = MyLib.addInts(1, 2)
+            got = Bits.ping()
         Case 36
+            got = Stale.ping(1)
+        Case 37
+            got = MyLib.addInts(1, 2)
+        Case 38
             mark = Timer
             For k = 1 To 100000
             v = Accept.addLongs(k, 1)
             Next
             mark = Timer - mark
             got = v
-        Case 37
+        Case 39
             mark = Timer
             For k = 1 To 100000
             v = MyLib.addInts(k, 1)
             Next
             mark = Timer - mark
             got = v
-        Case 38
+        Case 40
             v = Accept.excelNames()
             unknownCount = 0
             unknownNames = ""
@@ -199,49 +204,49 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             On Error GoTo Failed
             work.Range("Z1").ClearContents
             got = Array(unknownCount, UBound(v) - LBound(v) + 1, unknownNames)
-        Case 39
+        Case 41
             MyLib_Put work.Range("W1"), Accept.specials()
             work.Range("W2").Formula2 = "=specials()"
             got = work.Range("W1:Y2").Value2
-        Case 40
+        Case 42
             Set bigBook = Workbooks.Add
             Set bigSheet = bigBook.Worksheets(1)
             bigData = Accept.big(200000, 96)
             got = Array(UBound(bigData, 1), UBound(bigData, 2))
-        Case 41
+        Case 43
             mark = Timer
             MyLib_Put bigSheet.Range("A1"), bigData
             mark = Timer - mark
             bigData = Empty
             got = Array(bigSheet.Range("A1").Value2, bigSheet.Range("CR200000").Value2, bigSheet.Range("A200001").Value2)
-        Case 42
+        Case 44
             mark = Timer
             v = bigSheet.Range("A1:CR200000").Value2
             mark = Timer - mark
             got = Accept.digest("z-read", v)
-        Case 43
+        Case 45
             mark = Timer
             res = MyLib.scaleBy(v, 3)
             mark = Timer - mark
             got = Accept.digest("z-return", res)
-        Case 44
+        Case 46
             mark = Timer
             res = MyLib.twice(v)
             mark = Timer - mark
             got = Accept.digest("z-twice", res)
-        Case 45
+        Case 47
             mark = Timer
             MyLib.normalizeRows v
             mark = Timer - mark
             got = Accept.digest("z-writeback", v)
-        Case 46
+        Case 48
             bigBook.Close False
             Set bigSheet = Nothing
             Set bigBook = Nothing
             v = Empty
             res = Empty
             got = "closed"
-        Case 47
+        Case 49
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
             v = Empty
@@ -250,7 +255,7 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             got = Array(Err.Number, Err.Source, Err.Description, v)
             Err.Clear
             On Error GoTo Failed
-        Case 48
+        Case 50
             got = Accept.version()
     End Select
     Exit Sub

@@ -13,6 +13,7 @@
 import std/[assertions, json, os, osproc, strutils]
 import nimvba
 from nimvba/codegen import NimvbaVersion
+from nimvba/excelnames import isExcelFunction
 import ../examples/acceptance/kit
 import ../examples/acceptance/rows
 import vbakeywords
@@ -101,6 +102,8 @@ let
     float64(10 * r + c)), says: "row 1, column 1: got 11, want 0.22"),
     Plant(id: "b-areas", good: @[@[t("ERROR 20003 MyLib: summarize: cells: a Range with more " &
       "than one area")]], bad: summary, says: "got a table of 2 x 2, want \"ERROR 20003"),
+    Plant(id: "b-words", good: @[@[n(2), n(3), n(4), n(5), n(6)]],
+      bad: @[@[n(2), n(3), n(1), n(5), n(6)]], says: "row 1, column 3: got 1, want 4"),
     Plant(id: "c-add", good: @[@[n(23)]], bad: @[@[err(nameCode)]],
       says: "row 1, column 1: got #NAME?, want 23"),
     Plant(id: "c-scale", good: times3, bad: times3[0 .. 8], says: "shape: got 9 x 4, want 10 x 4"),
@@ -109,6 +112,8 @@ let
     Plant(id: "c-greet", good: @[@[err(valueCode)]], bad: @[@[t"hello, Jörg"]],
       says: "row 1, column 1: got \"hello, Jörg\", want #VALUE!"),
     Plant(id: "c-twice", good: times2, bad: @[@[e()]], says: "shape: got 1 x 1, want 10 x 4"),
+    Plant(id: "c-step", good: @[@[n(7)]], bad: @[@[err(nameCode)]],
+      says: "row 1, column 1: got #NAME?, want 7"),
     Plant(id: "d-list", good: @[@[t"Double()", n(0.25), n(0.75)]],
       bad: @[@[t"Variant()", n(0.25), n(0.75)]],
       says: "row 1, column 1: got \"Variant()\", want \"Double()\""),
@@ -302,11 +307,59 @@ block unknown_names_row:
       doAssert row.vba[at + 2] == "If res = \"Error 2029\" Then", row.vba.join("; ")
       doAssert row.vba[^2] == "work.Range(\"Z1\").ClearContents", row.vba.join("; ")
 
+func times(names: seq[string]; name: string): int =
+  for n in names:
+    if n == name: inc result
+
+const freedWords = ["alias", "error", "lib", "ptrsafe", "step"]
+  ## The words Excel accepts as names although the generated module uses them itself.
+
+func wordProcs(source: string): seq[tuple[name, param, mark: string]] =
+  ## Every `proc <word>*(<param>: int32): int32 {.<mark>.} =` of `source` whose name is one
+  ## of the freed words.
+  for line in source.splitLines:
+    if line.startsWith("proc ") and "*(" in line and ": int32): int32 {." in line:
+      let name = line["proc ".len ..< line.find("*(")]
+      if name in freedWords:
+        let open = line.find("*(") + 2
+        let param = line[open ..< line.find(':', open)]
+        let pragma = line.find("{.") + 2
+        result.add (name, param, line[pragma ..< line.find(".}", pragma)])
+
+block freed_words_name_functions_and_parameters:
+  # Each of the five words names one Accept function and another one's parameter; only
+  # `step` is marked for cells, and no Excel function has its name. b-words calls all five
+  # from the macro and c-step types `step` into a cell. Saw fail first: with `lib`'s
+  # parameter renamed `x` (accept.nim), the parameter check failed.
+  let accept = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/accept.nim")
+  let procs = wordProcs(accept)
+  var names, params: seq[string]
+  for p in procs:
+    names.add p.name
+    params.add p.param
+    doAssert p.param != p.name and p.param in freedWords, p.name & "(" & p.param & ")"
+    doAssert p.mark == (if p.name == "step": "vbaFormula" else: "vbaExport"), p.name & ": " & p.mark
+  for word in freedWords:
+    doAssert times(names, word) == 1, word & " names " & $times(names, word) & " functions"
+    doAssert times(params, word) == 1, word & " names " & $times(params, word) & " parameters"
+  doAssert not isExcelFunction("step")
+  var row, cell = false
+  for r in kitRows:
+    if r.id == "b-words":
+      row = r.kind == rkCheck and r.vba.len == 1
+      for word in freedWords:
+        row = row and ("Accept." & word & "(1)") in r.vba[0]
+    if r.id == "c-step":
+      cell = r.kind == rkCheck and "Formula2 = \"=step(2)\"" in r.vba[0]
+  doAssert row, "b-words does not call each of the five words from the macro"
+  doAssert cell, "c-step does not type step into a cell"
+
 block readme_tells_the_new_rows:
   # The kit's README says what each of these rows tells, and each is a row. With the section
   # removed from README.md, this block fails.
   let readme = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/README.md")
-  for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names"]:
+  for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names", "b-words",
+      "c-step"]:
     var row = false
     for r in kitRows:
       if r.id == id: row = true
@@ -429,7 +482,7 @@ block order_and_budgets:
   doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
     "the swap's first call and z-swap are not last"
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 48 and kitRows[38].id == "z-special" and kitRows[39].id == "z-make"
+  doAssert kitRows.len == 50 and kitRows[40].id == "z-special" and kitRows[41].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -443,7 +496,7 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[38]
+  let row = kitRows[40]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -596,10 +649,6 @@ func declarations(text: string): seq[string] =
           cut = i
           break
       if cut > 0: result.add rest[0 ..< cut]
-
-func times(names: seq[string]; name: string): int =
-  for n in names:
-    if n == name: inc result
 
 func basProblems(text: string): seq[string] =
   for i, c in text:

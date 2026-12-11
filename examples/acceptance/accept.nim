@@ -64,6 +64,29 @@ proc addLongs*(a, b: int32): int32 {.vbaExport.} =
   ## times against it.
   a + b
 
+# Five words the generated module itself uses as syntax or a statement, which Excel accepts
+# as names: each names one function here and the parameter of another.
+
+proc alias*(step: int32): int32 {.vbaExport.} =
+  ## `step` plus 1.
+  step + 1
+
+proc error*(alias: int32): int32 {.vbaExport.} =
+  ## `alias` plus 2.
+  alias + 2
+
+proc lib*(error: int32): int32 {.vbaExport.} =
+  ## `error` plus 3.
+  error + 3
+
+proc ptrsafe*(lib: int32): int32 {.vbaExport.} =
+  ## `lib` plus 4.
+  lib + 4
+
+proc step*(ptrsafe: int32): int32 {.vbaFormula.} =
+  ## `ptrsafe` plus 5.
+  ptrsafe + 5
+
 const
   fromAddress = 0x4'u32       # GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
   unchangedRefCount = 0x2'u32 # GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT

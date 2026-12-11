@@ -175,6 +175,9 @@ const
     Row(id: "b-areas", vba: @["got = MyLib.summarize(Union(work.Range(\"A1\"), " &
       "work.Range(\"C3\")))"], expect: vbaError(20003, "MyLib",
       "summarize: cells: a Range with more than one area")),
+    # alias, error, lib, ptrsafe and step each name a function and another's parameter.
+    Row(id: "b-words", vba: @["got = Array(Accept.alias(1), Accept.error(1), Accept.lib(1), " &
+      "Accept.ptrsafe(1), Accept.step(1))"], expect: values(@[n(2), n(3), n(4), n(5), n(6)])),
     Row(id: "c-add", vba: @["work.Range(\"F1\").Formula2 = \"=addInts(A1,B1)\"",
       "got = work.Range(\"F1\").Value2"], expect: values(@[n(23)])),
     Row(id: "c-scale", vba: @["work.Range(\"F3\").Formula2 = \"=scaleBy(A1:D10,3)\"",
@@ -186,6 +189,8 @@ const
       expect: values(@[errorCell(valueErrorCode)])),
     Row(id: "c-twice", vba: @["work.Range(\"K5\").Formula2 = \"=twice(A1:D10)\"",
       "got = work.Range(\"K5\").Resize(10, 4).Value2"], expect: sampleTimes2),
+    Row(id: "c-step", vba: @["work.Range(\"F20\").Formula2 = \"=step(2)\"",
+      "got = work.Range(\"F20\").Value2"], expect: values(@[n(7)])),
     # A list written back by a table parameter is a 1 x 2 Double() (tests/windows/tforms.nim).
     Row(id: "d-list", vba: @["v = Array(1#, 3#)", "MyLib.normalizeRows v",
       "got = Array(TypeName(v), v(1, 1), v(1, 2))"],

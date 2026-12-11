@@ -191,6 +191,21 @@ block next_version:
   doAssert textCall(next, "where").endsWith("\\AcceptNext.dll")
   doAssert textCall(accept, "kit").startsWith("commit unknown, built ")
 
+block freed_words:
+  # alias, error, lib, ptrsafe and step, each called through its stub with 1: the argument
+  # plus 1 to 5, as row b-words expects. Saw fail first: with `lib` returning `error + 4`
+  # (accept.nim), this block failed for lib.
+  type OneLong = proc (x: int32; r: Out): Status {.stdcall.}
+  for i, name in ["alias", "error", "lib", "ptrsafe", "step"]:
+    doAssert load[OneLong](accept, name)(1, addr r) == 0, name & ": " & textOf(r)
+    doAssert r.vt == VT_I4 and r.lVal == int32(i + 2), name & ": " & $r.lVal
+    clear(r)
+  var want: seq[seq[Cell]]
+  for row in kitRows:
+    if row.id == "b-words": want = row.expect.cells
+  doAssert sameCells(want, @[@[numberCell(2), numberCell(3), numberCell(4), numberCell(5),
+    numberCell(6)]])
+
 proc LoadLibraryW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
   importc.}
 proc GetLastError(): DWORD {.stdcall, dynlib: "kernel32.dll", importc.}
@@ -322,8 +337,12 @@ func nameProblems(runner: string; procs: seq[LibProc]): seq[string] =
         m.names.add p.name
         found = true
     if not found: watched.add (module: p.module, names: @[p.name])
+  let lines = runner.splitLines
   for m in watched:
     for c in calls(runner, m.module, m.names):
+      # `On Error` is the statement, not a call of Accept's `error`, which `calls` cannot tell.
+      if cmpIgnoreCase(c.name, "error") == 0 and "On Error " in lines[c.line - 1]:
+        continue
       let qualified = c.qualified or
         c.name.toLowerAscii.startsWith(m.module.toLowerAscii & "_")
       if not qualified:

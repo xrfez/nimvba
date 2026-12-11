@@ -32,6 +32,9 @@ What some rows tell
 c-greet: a function marked only vbaExport, typed into a cell, shows #VALUE! there; b-greet
 calls the same function from the macro and gets its text.
 
+b-words: functions named alias, error, lib, ptrsafe and step, each with a parameter named
+by another of the five, called from the macro; c-step types step into a cell.
+
 j-time-vba: the seconds 100,000 calls from the macro of a vbaExport function take; each such
 call asks Excel whether the caller is a cell.
 
