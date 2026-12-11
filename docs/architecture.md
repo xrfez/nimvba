@@ -330,7 +330,7 @@ Windows call of both failing in turn (`tmarshal_fail`).
 
 `nim docs` builds the API reference from the source comments into the folder `htmldocs`
 beside `config.nims`, which it empties first, whatever the working directory. If that
-path is a symlink, or exists and is not a folder, the task stops with one line naming it
+path is a link or a placeholder, not a plain folder, or exists and is not a folder, the task stops with one line naming it
 and deletes nothing. It documents the public module `nimvba`, then every module under
 `src/nimvba/` as on Windows, and the index `theindex.html`. The public API is `nimvba`; a page of
 another module is there because the module can be linked to, not because it is an API for users. `nim doc`

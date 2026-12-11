@@ -219,7 +219,7 @@ task docs, "Empty htmldocs/ beside this file, then write HTML docs; fails on a d
   let root = thisDir()
   let kind = docsOutKind(outDir)
   if kind == "symlink":
-    refuseDocs(outDir, "is a symlink")
+    refuseDocs(outDir, "is a link or a placeholder, not a plain folder")
   elif kind != "absent" and kind != "dir":
     refuseDocs(outDir, "is not a folder")
   elif kind == "dir":

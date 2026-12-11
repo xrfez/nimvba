@@ -41,8 +41,8 @@ proc main() =
     doAssert fileExists(secret), "deleted " & secret & "\n" & output
     doAssert readFile(secret) == "keep\n", output
     let lines = nonEmptyLines(output)
-    doAssert code != 0 and lines.len == 1 and outDir in lines[0] and "symlink" in lines[0],
-      output
+    doAssert code != 0 and lines.len == 1 and outDir in lines[0] and
+      "is a link or a placeholder, not a plain folder" in lines[0], output
     doAssert symlinkExists(outDir), "removed the symlink\n" & output
     removeFile(outDir)
 
