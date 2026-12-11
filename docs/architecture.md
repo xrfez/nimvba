@@ -84,6 +84,12 @@ calls them.
   different module. Handles are compared; paths are not. A path of 260 characters or
   more, beside the workbook or under a OneDrive folder, raises 20001 with its length
   and is not skipped for a shorter candidate.
+  A wrapper, a cell function's helper and `<Name>_SelfCheck` put only the Declare call
+  under an error handler. Error 453 marks the module not ready and runs `Bind` again,
+  then repeats that call once; Excel looks the entry point up again and does not call a
+  stale address, so the retry is safe. A second 453 raises 20001; any other error is
+  re-raised with its number, source and description, and the library's own errors stay
+  outside the handler.
   Each `On Error Resume Next` clears `Err` before the probed statement and reads only that
   result. The caller's `Err` is not saved or restored.
   `renderManifest` gives the JSON manifest
