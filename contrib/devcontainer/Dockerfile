@@ -1,5 +1,5 @@
 # A ready-made environment for building Excel DLLs with nimvba and for running nimvba's tests:
-# Nim, Zig, Git, 64-bit Wine and Python, used by a non-root user. Nothing is copied from a
+# Nim, Zig, Clang, Git, 64-bit Wine and Python, used by a non-root user. Nothing is copied from a
 # checkout, so one image serves any project. x86-64 (amd64) only. It does not run Excel.
 FROM ubuntu:noble-20261120.1
 
@@ -8,12 +8,13 @@ ARG NIM_SHA256=0ee5b16e81852a956d4fddb4aa44b5958c645c992132fa43be45f489573ee325
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 
-# gcc and libc6-dev are the C compiler of Nim's native builds. Wine is in Ubuntu's universe.
+# gcc and libc6-dev are the C compiler of Nim's native builds. clang compiles the test
+# suite's sanitizer run. Wine is in Ubuntu's universe.
 # pip, curl and xz-utils only fetch and unpack, so they are removed again. The Python packages
 # are the spreadsheet readers the tests use, with what those import.
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates gcc git libc6-dev python3 wine wine64 \
+      ca-certificates clang gcc git libc6-dev python3 wine wine64 \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       curl python3-pip xz-utils \
  && pip3 install --break-system-packages --no-cache-dir --no-deps \

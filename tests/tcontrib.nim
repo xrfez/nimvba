@@ -1,12 +1,16 @@
 ## Guard test for `contrib/devcontainer/`, read as text, without Docker: the folder holds its
 ## three files; the Dockerfile downloads the Nim and Zig versions that the Linux job of
-## `.github/workflows/ci.yml` uses; `devcontainer.json` is JSON and names the Dockerfile; and
-## the folder's README gives a `docker build` command for the folder.
+## `.github/workflows/ci.yml` uses and installs every program the suite starts by name that
+## the image must provide; `devcontainer.json` is JSON and names the Dockerfile; and the
+## folder's README gives a `docker build` command for the folder and names Clang for the
+## sanitizer run.
 ## Saw fail first: without the folder, "contrib/devcontainer holds @[]". Then, one at a time:
 ## a fourth file in the folder; the Dockerfile's `NIM_VERSION`, its `ZIG_VERSION` and each of
 ## the two versions in ci.yml changed alone; a version written into a download address;
-## `"dockerfile"` naming another file; a comma too many in the JSON; and the build command
-## without the folder's name.
+## `"dockerfile"` naming another file; a comma too many in the JSON; the build command
+## without the folder's name; `clang` removed from the apt line ("the Dockerfile does not
+## install clang"); and the README's Clang line removed ("the README does not name clang
+## for the sanitizer run").
 
 import std/[assertions, json, os, sequtils, strutils]
 
@@ -20,6 +24,18 @@ proc between(text, before, after: string): string =
   let stop = text.find(after, start)
   doAssert stop >= 0, "not closed: " & before.strip
   result = text[start ..< stop]
+
+proc installedPrograms(text: string): seq[string] =
+  ## Programs the image puts on PATH: apt names that stay, downloads, and Nim's tools.
+  let apt = text.between("apt-get install -y --no-install-recommends \\\n", " \\\n &&")
+  for word in apt.splitWhitespace:
+    let name = word.strip(chars = {'\\'})
+    if name.len > 0:
+      result.add name
+  if "nim-${NIM_VERSION}-linux_x64.tar.xz" in text: result.add "nim"
+  if "zig-x86_64-linux-${ZIG_VERSION}.tar.xz" in text: result.add "zig"
+  if "/opt/nim/bin/nimble" in text: result.add "nimble"
+  if "/opt/nim/bin/nimpretty" in text: result.add "nimpretty"
 
 let
   root = currentSourcePath().parentDir.parentDir
@@ -47,6 +63,18 @@ let config = parseJson(readFile(dir / "devcontainer.json"))
 doAssert config{"build", "dockerfile"}.getStr == "Dockerfile",
   "devcontainer.json does not build the Dockerfile"
 
-doAssert readFile(dir / "README.md").splitLines.anyIt(
+let readme = readFile(dir / "README.md")
+doAssert readme.splitLines.anyIt(
   it.startsWith("docker build ") and it.endsWith(" " & folder)),
   "the README has no `docker build` command for " & folder
+doAssert "Clang" in readme and "sanitizer" in readme,
+  "the README does not name clang for the sanitizer run"
+
+const suitePrograms = [
+  "clang", "gcc", "git", "nim", "nimble", "nimpretty", "python3", "wine", "zig"]
+var missing: seq[string]
+let have = installedPrograms(dockerfile)
+for name in suitePrograms:
+  if name notin have:
+    missing.add name
+doAssert missing.len == 0, "the Dockerfile does not install " & missing.join(", ")

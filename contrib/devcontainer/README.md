@@ -8,6 +8,7 @@ extension is optional.
 
 - Ubuntu 24.04
 - Nim 2.4.2, with Nimble, and GCC for native builds
+- Clang, for the test suite's sanitizer run
 - Zig 0.17.1, which cross-builds the 64-bit Windows DLL
 - Git
 - Wine for 64-bit programs
