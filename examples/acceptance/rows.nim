@@ -210,8 +210,6 @@ const
     # The cell z-swap-cell recalculates after the swap; written here, before any risky row.
     Row(id: "c-build", vba: @["work.Range(\"AA1\").Formula2 = \"=build()\"",
       "got = work.Range(\"AA1\").Value2"], expect: values(@[t"first"])),
-    Row(id: "c-step", vba: @["work.Range(\"F20\").Formula2 = \"=step(2)\"",
-      "got = work.Range(\"F20\").Value2"], expect: values(@[n(7)])),
     # A list written back by a table parameter is a 1 x 2 Double() (tests/windows/tforms.nim).
     Row(id: "d-list", vba: @["v = Array(1#, 3#)", "MyLib.normalizeRows v",
       "got = Array(TypeName(v), v(1, 1), v(1, 2))"],

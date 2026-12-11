@@ -47,7 +47,8 @@ c-greet: a function marked only vbaExport, typed into a cell, shows #VALUE! ther
 calls the same function from the macro and gets its text.
 
 b-words: functions named alias, error, lib, ptrsafe and step, each with a parameter named
-by another of the five, called from the macro; c-step types step into a cell.
+by another of the five, called from the macro. `step` is a VBA-only function: Excel refuses
+that name in a cell formula.
 
 c-build: =build() typed into a cell shows "first", the build loaded before the swap;
 z-swap-cell recalculates the same cell after it.

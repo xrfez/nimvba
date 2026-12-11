@@ -83,7 +83,7 @@ proc ptrsafe*(lib: int32): int32 {.vbaExport.} =
   ## `lib` plus 4.
   lib + 4
 
-proc step*(ptrsafe: int32): int32 {.vbaFormula.} =
+proc step*(ptrsafe: int32): int32 {.vbaExport.} =
   ## `ptrsafe` plus 5.
   ptrsafe + 5
 

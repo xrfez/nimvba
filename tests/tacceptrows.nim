@@ -117,8 +117,6 @@ let
     Plant(id: "c-twice", good: times2, bad: @[@[e()]], says: "shape: got 1 x 1, want 10 x 4"),
     Plant(id: "c-build", good: @[@[t"first"]], bad: @[@[t"next"]],
       says: "row 1, column 1: got \"next\", want \"first\""),
-    Plant(id: "c-step", good: @[@[n(7)]], bad: @[@[err(nameCode)]],
-      says: "row 1, column 1: got #NAME?, want 7"),
     Plant(id: "d-list", good: @[@[t"Double()", n(0.25), n(0.75)]],
       bad: @[@[t"Variant()", n(0.25), n(0.75)]],
       says: "row 1, column 1: got \"Variant()\", want \"Double()\""),
@@ -339,10 +337,9 @@ func wordProcs(source: string): seq[tuple[name, param, mark: string]] =
         result.add (name, param, line[pragma ..< line.find(".}", pragma)])
 
 block freed_words_name_functions_and_parameters:
-  # Each of the five words names one Accept function and another one's parameter; only
-  # `step` is marked for cells, and no Excel function has its name. b-words calls all five
-  # from the macro and c-step types `step` into a cell. Saw fail first: with `lib`'s
-  # parameter renamed `x` (accept.nim), the parameter check failed.
+  # Each of the five words names one Accept function and another one's parameter; all five
+  # are marked for VBA only. b-words calls all five from the macro. Saw fail first: with
+  # `lib`'s parameter renamed `x` (accept.nim), the parameter check failed.
   let accept = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/accept.nim")
   let procs = wordProcs(accept)
   var names, params: seq[string]
@@ -350,28 +347,25 @@ block freed_words_name_functions_and_parameters:
     names.add p.name
     params.add p.param
     doAssert p.param != p.name and p.param in freedWords, p.name & "(" & p.param & ")"
-    doAssert p.mark == (if p.name == "step": "vbaFormula" else: "vbaExport"), p.name & ": " & p.mark
+    doAssert p.mark == "vbaExport", p.name & ": " & p.mark
   for word in freedWords:
     doAssert times(names, word) == 1, word & " names " & $times(names, word) & " functions"
     doAssert times(params, word) == 1, word & " names " & $times(params, word) & " parameters"
   doAssert not isExcelFunction("step")
-  var row, cell = false
+  var row = false
   for r in kitRows:
     if r.id == "b-words":
       row = r.kind == rkCheck and r.vba.len == 1
       for word in freedWords:
         row = row and ("Accept." & word & "(1)") in r.vba[0]
-    if r.id == "c-step":
-      cell = r.kind == rkCheck and "Formula2 = \"=step(2)\"" in r.vba[0]
   doAssert row, "b-words does not call each of the five words from the macro"
-  doAssert cell, "c-step does not type step into a cell"
 
 block readme_tells_the_new_rows:
   # The kit's README says what each of these rows tells, and each is a row. With the section
   # removed from README.md, this block fails.
   let readme = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/README.md")
   for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names", "b-words",
-      "c-step", "c-build", "z-swap-first", "z-swap-cell", "z-freed", "g-err"]:
+      "c-build", "z-swap-first", "z-swap-cell", "z-freed", "g-err"]:
     var row = false
     for r in kitRows:
       if r.id == id: row = true
@@ -495,7 +489,7 @@ block order_and_budgets:
   for row in kitRows[^4 .. ^1]: last.add row.id
   doAssert last == @["z-swap-first", "z-swap-cell", "z-freed", "z-swap"], last.join(", ")
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 54 and kitRows[42].id == "z-special" and kitRows[43].id == "z-make"
+  doAssert kitRows.len == 53 and kitRows[41].id == "z-special" and kitRows[42].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -509,7 +503,7 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[42]
+  let row = kitRows[41]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
