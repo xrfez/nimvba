@@ -502,12 +502,55 @@ func declaredNames*(data: string): seq[string] =
           if i + 1 < s.len:
             result.add bare(s[i + 1].text)
 
+func endsOperand(s: seq[Token]; i: int): bool =
+  ## Whether an expression can end with `s[i]`, so that a `Step` after it is the keyword
+  ## and not a value.
+  const operators = ["To", "Mod", "And", "Or", "Xor", "Not", "Eqv", "Imp", "Like", "Is",
+    "AddressOf", "TypeOf", "New"]
+  let t = s[i]
+  case t.kind
+  of tkNumber, tkText:
+    true
+  of tkWord:
+    not operators.anyIt(t.isWord(it))
+  of tkSymbol:
+    case t.text
+    of ")", "]": true
+    of "%", "&", "^", "#", "@", "$": not t.spaced # a type suffix or the end of a date
+    of "!": i > 0 and s[i - 1].kind == tkNumber # `rs!name` is a member
+    else: false
+
+func forStep(s: seq[Token]): int =
+  ## The index of the `Step` keyword of a `For ... To ...` header in `s`, or -1.
+  var inFor, afterTo = false
+  for i, t in s:
+    if t.isWord("For"):
+      inFor = true
+    elif inFor and t.isWord("To"):
+      afterTo = true
+    elif afterTo and t.isWord("Step") and endsOperand(s, i - 1):
+      return i
+  -1
+
+func isSyntax(s: seq[Token]; i: int): bool =
+  ## `s[i]` is `Error` of `On Error` (or `On Local Error`), or the `Step` of a `For` header.
+  if s[i].isWord("Error"):
+    i > 0 and (s[i - 1].isWord("On") or
+      (i > 1 and s[i - 1].isWord("Local") and s[i - 2].isWord("On")))
+  else:
+    i == forStep(s)
+
 func calls*(data, module: string; watched: openArray[string]): seq[Call] =
   ## The calls in `data` to a name in `watched`, to a name that starts with `<module>_`, or
   ## written `<module>.<name>`, with the arguments each passes (`""` in `argNames` is
   ## positional, a name is `name:=`). Case does not matter, as in VBA. A statement starts a
   ## line or follows `:`, `Then` or `Else`. A `Dim` or `ReDim` is still a declaration, but a
   ## call in its bounds (`Dim x(addInts(1, 2))`) is checked.
+  ##
+  ## A watched name used as VBA's own syntax is not a call: `On Error`, the `Step` of a
+  ## `For ... To` header, and anything in a `Declare` (`PtrSafe`, `Lib`, `Alias`). A
+  ## statement `Error` with one positional argument is VBA's `Error` statement, also when
+  ## `error` is watched, so its argument count is never judged.
   let prefix = module.toLowerAscii & "_"
   var moduleNames, localNames: seq[string] # declared here: they shadow the watched names
   var inProc = false # VBA puts module-level declarations before the first procedure
@@ -544,9 +587,10 @@ func calls*(data, module: string; watched: openArray[string]): seq[Call] =
             for w in watched:
               take = take or cmpIgnoreCase(w, t.text) == 0
             take = take and name notin localNames and name notin moduleNames
-          if take:
+          if take and not isSyntax(s, i):
             # without parentheses its arguments run to the end of the statement
-            let bare = head == 0 or s[head - 1].isWord("Then") or s[head - 1].isWord("Else")
+            let bare = head == 0 or s[head - 1].isWord("Then") or
+              s[head - 1].isWord("Else") or (head == 1 and s[0].kind == tkNumber)
             var c = Call(line: l.line, name: t.text, qualified: qualified)
             if i + 1 < s.len and s[i + 1].text == "(" and not (bare and s[i + 1].spaced):
               c.argNames = argumentNames(s, i + 2, closing(s, i + 1))
@@ -556,6 +600,7 @@ func calls*(data, module: string; watched: openArray[string]): seq[Call] =
                 inc stop
               c.argNames = argumentNames(s, i + 1, stop)
             c.args = c.argNames.len
-            result.add c
+            if not (bare and not qualified and t.isWord("Error") and c.argNames == @[""]):
+              result.add c
         if t.kind == tkSymbol and t.text == ")":
           dec depth
