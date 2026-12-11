@@ -8,7 +8,9 @@
 ## message (`firstFailureWins`); a map reporting a result it cannot allocate as an argument
 ## error fails `allocations` with status 1; freeing a replaced value inside `commit` left
 ## `growBoth`'s first variable changed when the second free failed (`everyUse`, D42), and
-## re-reading a typed array's element type in `commit` does the same for `scaleBoth`;
+## re-reading a typed array's element type in `commit` does the same for `scaleBoth`, also
+## with one variable passed for both parameters, dimensioned or not (`again`: the last
+## SafeArrayGetVartype failing left both inputs changed);
 ## a map whose cleanup does not cover its input's unlock leaves the result in `dest`
 ## (`mapLeavesResultEmpty`); not freeing the replaced value leaks it (`everyUse`, without a
 ## failure); keeping the new value as the old one is a double free (`everyUse`).
@@ -53,6 +55,7 @@ let real = realCalls()
 var
   ledger: Table[pointer, bool] ## true while alive
   problems: seq[string]        ## what a hook saw; a hook cannot assert inside a stub
+  newArrays: seq[pointer]      ## the arrays SafeArrayCreate made since `run` called the stub
 
 proc made(p: pointer; what: string) =
   if ledger.getOrDefault(p, false):
@@ -114,6 +117,7 @@ proc ledgerCreate(vt: VARTYPE; dims: UINT; bounds: ptr SAFEARRAYBOUND): ptr SAFE
   result = real.safeArrayCreate(vt, dims, bounds)
   if result != nil:
     made(result, "SafeArrayCreate")
+    newArrays.add result
 
 proc ledgerClear(v: ptr VARIANT): HRESULT {.stdcall, raises: [].} =
   var owned: seq[pointer] = @[]
@@ -216,6 +220,8 @@ type
   Input = enum
     doubles      ## a Variant holding a Double array (1 To 3)
     typedDoubles ## `Dim a() As Double`, passed by reference (1 To 3)
+    undimmed     ## `Dim a() As Double` never dimensioned, passed by reference
+    again        ## input 0's typed array variable passed again: a second Variant on its slot
     texts        ## a Variant holding a Variant array of text (1 To 3)
     table        ## a Variant holding a 2 x 2 Variant array of text
     oneText      ## a Variant holding text
@@ -267,6 +273,13 @@ proc make(kind: Input; slot: int): VARIANT =
     holders[slot] = doubleArray()
     result.vt = VT_BYREF or VT_ARRAY or VT_R8
     result.pparray = addr holders[slot]
+  of undimmed:
+    holders[slot] = nil
+    result.vt = VT_BYREF or VT_ARRAY or VT_R8
+    result.pparray = addr holders[slot]
+  of again:
+    result.vt = VT_BYREF or VT_ARRAY or VT_R8
+    result.pparray = addr holders[0]
   of texts:
     result.vt = VT_ARRAY or VT_VARIANT
     result.parray = textArray([3], 'a')
@@ -285,11 +298,12 @@ proc make(kind: Input; slot: int): VARIANT =
     let slots = cast[ptr UncheckedArray[VARIANT]](result.parray.pvData)
     cast[ptr uint16](slots[1].bstrVal)[] = 0xD800
 
-proc unmake(v: var VARIANT; slot: int) =
+proc unmake(v: var VARIANT) =
   if (v.vt and VT_BYREF) != 0:
-    if holders[slot] != nil:
-      doAssert ledgerDestroy(holders[slot]) == S_OK, "the test frees its typed array"
-      holders[slot] = nil
+    # Two Variants on one slot: the first frees its array, the second finds the slot empty.
+    if v.pparray[] != nil:
+      doAssert ledgerDestroy(v.pparray[]) == S_OK, "the test frees its typed array"
+      v.pparray[] = nil
   else:
     doAssert ledgerClear(addr v) == S_OK, "the test frees its value"
 
@@ -329,6 +343,14 @@ proc `==`(a, b: Shot): bool =
   a.bytes == b.bytes and a.hasArray == b.hasArray and a.header == b.header and
     a.bounds == b.bounds and a.data == b.data and a.text == b.text
 
+proc numbersOf(v: VARIANT): seq[float64] =
+  ## The numbers of the Double array `v` holds, or none.
+  result = @[]
+  let sa = arrayOf(v)
+  if sa != nil and (v.vt and VT_TYPEMASK) == VT_R8:
+    let nums = cast[ptr UncheckedArray[float64]](sa.pvData)
+    for i in 0 ..< elementCount(sa): result.add nums[i]
+
 proc textOf(v: VARIANT): string =
   if v.vt != VT_BSTR:
     return "<" & $int(v.vt) & ">"
@@ -343,16 +365,20 @@ type
     name: string         ## the export, the start of every failure text
     inputs: seq[Input]
     writeBack: set[0..3] ## the inputs a successful call may change
+    shared: bool         ## one variable is passed for both write-back parameters
     call: proc (args: var seq[VARIANT]; output: ptr VARIANT): int32
   Outcome = object
     status: int32
     text: string
     outVt: VARTYPE
-    changed: set[0..3]       ## inputs not bit for bit as before
-    leaked: seq[pointer]     ## made and never freed, after the test freed its own
-    owned: seq[seq[pointer]] ## what each input owned before the call
-    problems: seq[string]    ## double or unknown frees the ledger refused
+    changed: set[0..3]         ## inputs not bit for bit as before
+    leaked: seq[pointer]       ## made and never freed, after the test freed its own
+    owned: seq[seq[pointer]]   ## what each input owned before the call
+    problems: seq[string]      ## double or unknown frees the ledger refused
     uses: array[OleCall, int]
+    arrays: seq[ptr SAFEARRAY] ## the array each input holds after the call, or nil
+    numbers: seq[seq[float64]] ## the numbers of each input's Double array after the call
+    newArrays: seq[pointer]    ## the arrays made during the call, in order
 
 proc first(name: static string): auto =
   ## The scenario call of a stub that takes the first input.
@@ -361,6 +387,10 @@ proc first(name: static string): auto =
 proc both(name: static string): auto =
   ## The scenario call of a stub that takes the first two inputs.
   proc (a: var seq[VARIANT]; o: ptr VARIANT): int32 = stub(name, Fn2)(addr a[0], addr a[1], o)
+
+proc twice(name: static string): auto =
+  ## The scenario call of a stub that takes the first input for both of its parameters.
+  proc (a: var seq[VARIANT]; o: ptr VARIANT): int32 = stub(name, Fn2)(addr a[0], addr a[0], o)
 
 proc callWords(a: var seq[VARIANT]; o: ptr VARIANT): int32 = stub("words", FnN)(3, o)
 proc callGrid(a: var seq[VARIANT]; o: ptr VARIANT): int32 = stub("grid", FnRC)(2, 2, o)
@@ -385,6 +415,13 @@ proc scenarios(): seq[Scenario] =
     Scenario(name: "scale", inputs: @[typedDoubles], writeBack: {0}, call: first("scale")),
     Scenario(name: "scaleBoth", inputs: @[typedDoubles, typedDoubles], writeBack: {0, 1},
       call: both("scaleBoth")),
+    # One variable passed for both write-back parameters (`scaleBoth a, a`).
+    Scenario(name: "scaleBoth", inputs: @[typedDoubles, again], writeBack: {0, 1},
+      shared: true, call: both("scaleBoth")),
+    Scenario(name: "scaleBoth", inputs: @[undimmed, again], writeBack: {0, 1}, shared: true,
+      call: both("scaleBoth")),
+    Scenario(name: "scaleBoth", inputs: @[doubles], writeBack: {0}, shared: true,
+      call: twice("scaleBoth")),
     Scenario(name: "growBoth", inputs: @[doubles, texts], writeBack: {0, 1},
       call: both("growBoth")),
     Scenario(name: "labelled", inputs: @[doubles], writeBack: {0}, call: first("labelled")),
@@ -416,7 +453,9 @@ proc run(sc: Scenario; faults: openArray[(OleCall, int)]): Outcome =
   var output: VARIANT
   resetFaults()
   for (call, nth) in faults: failOn(call, nth)
+  newArrays = @[]
   result.status = sc.call(args, addr output)
+  result.newArrays = newArrays
   for call in OleCall: result.uses[call] = uses(call)
   resetFaults()
   # A value freed while still held is reported before anything reads its contents.
@@ -429,7 +468,10 @@ proc run(sc: Scenario; faults: openArray[(OleCall, int)]): Outcome =
     elif shot(v) != before[i]:
       result.changed.incl i
   for i in 0 ..< args.len:
-    if held[i]: unmake(args[i], i)
+    result.arrays.add(if held[i]: arrayOf(args[i]) else: nil)
+    result.numbers.add(if held[i]: numbersOf(args[i]) else: @[])
+  for i in 0 ..< args.len:
+    if held[i]: unmake(args[i])
   if holdsLive(output):
     result.text = textOf(output)
     result.outVt = output.vt
@@ -474,7 +516,8 @@ block everyUse:
   # was and frees all it made. Only a failed release may let the call succeed: clearing
   # the Empty output before a scalar is written (nothing to free), or freeing a replaced
   # value after every write-back has been swapped in (all of them changed, that one old
-  # value leaked: nothing safe is left to do with it).
+  # value leaked: nothing safe is left to do with it). With one variable passed for both
+  # write-back parameters the second replaces the first's array, which may be that value.
   var cases = 0
   for sc in scenarios():
     let clean = run(sc, [])
@@ -496,6 +539,7 @@ block everyUse:
             var one = false
             for i in sc.writeBack:
               if same(o.leaked, o.owned[i]): one = true
+            if sc.shared and o.leaked.len == 1 and o.leaked[0] in o.newArrays: one = true
             doAssert one, where & ": exactly one replaced value leaks"
         else:
           doAssert o.status in [1'i32, 2'i32], where
@@ -613,7 +657,7 @@ block mapLeavesResultEmpty:
   resetFaults()
   doAssert message == "the worksheet array could not be unlocked", message
   doAssert dest.vt == VT_EMPTY, "dest is left as it arrived"
-  unmake(input, 0)
+  unmake(input)
   doAssert alive() == 0 and problems.len == 0, "the built result is freed: " & $alive()
 
 block releases:
@@ -649,3 +693,14 @@ block severalWriteBacks:
   for nth in 1..clean.uses[ocSafeArrayGetVartype]:
     let o = run(scaleBoth, [(ocSafeArrayGetVartype, nth)])
     doAssert o.status != 0 and o.changed == {}, "scaleBoth GetVartype " & $nth & ": " & $o
+
+block oneHolder:
+  # One variable passed for both write-back parameters (`scaleBoth a, a`): the last one
+  # written wins, so the variable holds the array the second replacement built (made last)
+  # with `b`'s value, three times the input.
+  for inputs in [@[typedDoubles, again], @[undimmed, again], @[doubles]]:
+    let o = run(only("scaleBoth", inputs), [])
+    let want = if inputs[0] == undimmed: newSeq[float64]() else: @[3.0, 6.0, 9.0]
+    for i in 0 ..< inputs.len:
+      doAssert o.arrays[i] != nil and o.arrays[i] == o.newArrays[^1] and o.numbers[i] == want,
+        "scaleBoth " & $inputs & ", input " & $i & ": " & $o.numbers[i]
