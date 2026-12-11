@@ -280,6 +280,8 @@ only once the list is updated. A `{.vbaExport.}` proc may use such a name.
 
 Nor may a `{.vbaFormula.}` or `{.vbaMap.}` proc be named `r`, `c` or `rc` in any letter case: the
 name is a cell reference in Excel. A parameter, or a `{.vbaExport.}` proc, may carry these names.
+Nor may such a proc be named `step`, in any letter case: Excel refuses that name in a cell
+formula. A parameter, or a `{.vbaExport.}` proc, may be named `step`.
 
 The pragma alone decides: `proc` or `func`, and the `*` marker, play no part, and a proc with
 none of the three pragmas is not exported.
