@@ -287,10 +287,79 @@ End Sub
 
 Private Function Judge(id As String, got As Variant, rowSeconds As Double, _
         markSeconds As Double) As Variant
+    Dim failure As String
     On Error GoTo Failed
     Judge = Accept.check(id, got, ThisWorkbook.Path, rowSeconds, markSeconds)
     Exit Function
 Failed:
-    Judge = Array("NO VERDICT", "ERROR " & Err.Number & " " & Err.Source & ": " & _
-        Err.Description)
+    ' Err first: Shown handles errors of its own, which clears it.
+    failure = "ERROR " & Err.Number & " " & Err.Source & ": " & Err.Description
+    Judge = Array("NO VERDICT", failure & "; got " & Shown(got))
+End Function
+
+' What value holds as one line: a value, a list or a table, cut at 200 characters.
+Private Function Shown(value As Variant) As String
+    Dim s As String, r As Long, c As Long
+    On Error GoTo Unshown
+    If Not IsArray(value) Then
+        s = Piece(value)
+    ElseIf IsTable(value) Then
+        For r = LBound(value, 1) To UBound(value, 1)
+            If r > LBound(value, 1) Then
+                s = s & "; "
+            End If
+            For c = LBound(value, 2) To UBound(value, 2)
+                If c > LBound(value, 2) Then
+                    s = s & ", "
+                End If
+                s = s & Piece(value(r, c))
+                If Len(s) > 200 Then
+                    Exit For
+                End If
+            Next
+            If Len(s) > 200 Then
+                Exit For
+            End If
+        Next
+    Else
+        For r = LBound(value) To UBound(value)
+            If r > LBound(value) Then
+                s = s & ", "
+            End If
+            s = s & Piece(value(r))
+            If Len(s) > 200 Then
+                Exit For
+            End If
+        Next
+    End If
+    If Len(s) > 200 Then
+        s = Left$(s, 197) & "..."
+    End If
+    Shown = s
+    Exit Function
+Unshown:
+    Shown = Left$(s, 150) & " (cannot show the rest: error " & Err.Number & ")"
+End Function
+
+' One element: text in quotes, Empty, Null, the type of an object or array, or as CStr.
+Private Function Piece(x As Variant) As String
+    If IsObject(x) Or IsArray(x) Then
+        Piece = "<" & TypeName(x) & ">"
+    ElseIf IsNull(x) Then
+        Piece = "Null"
+    ElseIf IsEmpty(x) Then
+        Piece = "Empty"
+    ElseIf VarType(x) = vbString Then
+        Piece = """" & Replace(Replace(x, vbCr, " "), vbLf, " ") & """"
+    Else
+        Piece = CStr(x)
+    End If
+End Function
+
+' Whether value is an array of two dimensions or more.
+Private Function IsTable(value As Variant) As Boolean
+    Dim upper As Long
+    On Error Resume Next
+    upper = UBound(value, 2)
+    IsTable = Err.Number = 0
 End Function

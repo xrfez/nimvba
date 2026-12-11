@@ -821,6 +821,49 @@ block each_call_after_the_swap_is_on_the_sheet_before_the_next:
   doAssert swapOrderProblem(text.replace("            ThisWorkbook.Save\r\n", "")) ==
     "the runner does not save, run, then write each row"
 
+func procedureOf(text, header: string): seq[string] =
+  ## The lines of the procedure of `text` that starts with `header`, its `End` line included.
+  var on = false
+  for line in text.split("\r\n"):
+    if line.startsWith(header): on = true
+    if on:
+      result.add line
+      if line.startsWith("End Function") or line.startsWith("End Sub"): break
+
+func judgeProblem(text: string): string =
+  ## Why a row whose `check` raised could lose what `got` held, or "". Judge's handler
+  ## reads `Err` into `failure` before it calls `Shown`, whose own error handling clears
+  ## `Err`, and gives both; `Shown` shows a list and a table and stops at 200 characters.
+  let judge = procedureOf(text, "Private Function Judge(")
+  let shown = procedureOf(text, "Private Function Shown(")
+  let failed = judge.find("Failed:")
+  let read = judge.find(
+    "    failure = \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & Err.Description")
+  let kept = judge.find("    Judge = Array(\"NO VERDICT\", failure & \"; got \" & Shown(got))")
+  if failed < 0 or read < failed or kept < read: "Judge does not keep the error and got"
+  elif shown.len == 0: "no Shown"
+  elif "                s = s & Piece(value(r, c))" notin shown or
+      "            s = s & Piece(value(r))" notin shown: "Shown does not show a table and a list"
+  elif shown.find("        s = Left$(s, 197) & \"...\"") < 0 or
+      shown.find("Unshown:") < shown.find("    Shown = s"): "Shown is not cut at 200"
+  else: ""
+
+block judge_keeps_what_got_held:
+  # A row whose `check` raises reads NO VERDICT, the error, and `got` as one line of text.
+  # Saw fail first: with Judge's handler back to the error alone (kit.nim), the first
+  # assertion failed.
+  let text = renderRunner(kitRows)
+  doAssert judgeProblem(text) == "", judgeProblem(text)
+  let late = text.replace("    failure = \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & " &
+    "Err.Description\r\n    Judge = Array(\"NO VERDICT\", failure & \"; got \" & Shown(got))",
+    "    Judge = Array(\"NO VERDICT\", failure & \"; got \" & Shown(got))\r\n    failure = " &
+    "\"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & Err.Description")
+  doAssert late != text and judgeProblem(late) == "Judge does not keep the error and got"
+  doAssert judgeProblem(text.replace("        s = Left$(s, 197) & \"...\"\r\n", "")) ==
+    "Shown is not cut at 200"
+  doAssert judgeProblem(text.replace("Piece(value(r, c))", "Piece(value(r))")) ==
+    "Shown does not show a table and a list"
+
 block runner:
   # Checks 3, 4 and 5. A planted defect must be rejected, so removing the guard fails here.
   let text = renderRunner(kitRows)
