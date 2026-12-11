@@ -5,6 +5,8 @@
 ## `<Name>_Unload` and the private helpers they share.
 ## Generated locals use the `nvl_` prefix, which an export or a parameter cannot start with.
 ## The function of an export no cell may use first refuses a call from a worksheet cell.
+## A wrapper that gets error 453 from its Declare marks the module not ready, runs `Bind`
+## and repeats that call once; a second 453 raises 20001.
 ## `renderManifest` gives the JSON manifest of the same list. Both are pure functions of the
 ## list, so they run at compile time and in tests.
 ##
@@ -144,17 +146,23 @@ func callArgs(e: ExportInfo; names: openArray[string]; res: string): seq[string]
 func failCall(e: ExportInfo; res: string): string =
   "Fail \"" & e.name & "\", " & res
 
-func checkedCall(e: ExportInfo; indent, keyword: string; names: openArray[string];
-    res: string): seq[string] {.raises: [ValueError].} =
-  statement(indent & keyword & " nv_" & e.name & "(", callArgs(e, names, res),
-    ") <> 0 Then " & failCall(e, res))
+func guardedDeclare(indent, callee: string; args: openArray[string]): seq[string]
+    {.raises: [ValueError].} =
+  ## The Declare call, and only that statement, under the 453 handler. `Resume` repeats
+  ## this assignment; `Fail` and every other statement stay outside it.
+  let status = freeName("c")
+  result = @[indent & "On Error GoTo " & freeName("stale")]
+  result.add statement(indent & status & " = " & callee & "(", args, ")")
+  result.add indent & "On Error GoTo 0"
 
-func checkedBlock(e: ExportInfo; keyword: string; names: openArray[string];
-    res: string): seq[string] {.raises: [ValueError].} =
-  ## `If`/`ElseIf` with the call, the `Fail` on the following line.
-  result = statement("    " & keyword & " nv_" & e.name & "(", callArgs(e, names, res),
-    ") <> 0 Then")
-  result.add "        " & failCall(e, res)
+func handlerTail(kind, name: string): seq[string] =
+  ## Leaves the procedure before the label, so a successful call does not enter it.
+  let leaving = if kind == "Sub": "Exit Sub" else: "Exit Function"
+  @[
+    "    " & leaving,
+    freeName("stale") & ":",
+    "    nvs_Again " & freeName("n") & ", \"" & name & "\"",
+    "    Resume"]
 
 func rangeRead(e: ExportInfo; p: ExportParam): string =
   "RangeValues(" & p.name & ", \"" & e.name & "\", \"" & p.name & "\")"
@@ -174,6 +182,7 @@ func variantHelper(e: ExportInfo): seq[string] {.raises: [ValueError].} =
   let held = freeName("held")
   result = statement("Private Function " & self & "(", params, ") As Long")
   result.add "    Dim " & held & " As Variant"
+  result.add "    Dim " & freeName("c") & " As Long, " & freeName("n") & " As Long"
   for i, p in e.params:
     if p.isVariant and not p.writeBack:
       var inner = names
@@ -184,7 +193,9 @@ func variantHelper(e: ExportInfo): seq[string] {.raises: [ValueError].} =
       result.add statement("        " & self & " = " & self & "(", inner, ")")
       result.add "        Exit Function"
       result.add "    End If"
-  result.add statement("    " & self & " = nv_" & e.name & "(", callArgs(e, names, slot), ")")
+  result.add guardedDeclare("    ", "nv_" & e.name, callArgs(e, names, slot))
+  result.add "    " & self & " = " & freeName("c")
+  result.add handlerTail("Function", e.name)
   result.add "End Function"
 
 func refusalLines(e: ExportInfo; module: string): seq[string] =
@@ -211,6 +222,8 @@ func wrapperLines(e: ExportInfo; module: string): seq[string]
   let reads = variants.filterIt(not e.params[it].writeBack)
   let res = freeName("r")
   let held = freeName("held")
+  let status = freeName("c")
+  let direct = not (reads.len > 0 and variants.len > 1)
 
   result = commentLines(e.doc)
   result.add statement("Public " & kind & " " & e.name & "(", params, tail)
@@ -218,6 +231,8 @@ func wrapperLines(e: ExportInfo; module: string): seq[string]
   if reads.len == 1 and variants.len == 1:
     result.add "    Dim " & held & " As Variant"
   result.add "    Dim " & res & " As Variant"
+  if direct:
+    result.add "    Dim " & status & " As Long, " & freeName("n") & " As Long"
   result.add "    If Not ready Then Bind"
   for i in variants:
     let p = e.params[i]
@@ -230,17 +245,22 @@ func wrapperLines(e: ExportInfo; module: string): seq[string]
     read[reads[0]] = held
     result.add "    If IsObject(" & p.name & ") Then"
     result.add "        " & held & " = " & rangeRead(e, p)
-    result.add checkedCall(e, "        ", "If", read, res)
-    result.add checkedBlock(e, "ElseIf", names, res)
+    result.add guardedDeclare("        ", "nv_" & e.name, callArgs(e, read, res))
+    result.add "    Else"
+    result.add guardedDeclare("        ", "nv_" & e.name, callArgs(e, names, res))
     result.add "    End If"
+    result.add "    If " & status & " <> 0 Then " & failCall(e, res)
   elif reads.len > 0:
     var args = names
     args.add res
     result.add statement("    If nvc_" & e.name & "(", args, ") <> 0 Then " & failCall(e, res))
   else:
-    result.add checkedCall(e, "    ", "If", names, res)
+    result.add guardedDeclare("    ", "nv_" & e.name, callArgs(e, names, res))
+    result.add "    If " & status & " <> 0 Then " & failCall(e, res)
   if e.form != efSub:
     result.add "    " & e.name & " = " & res
+  if direct:
+    result.add handlerTail(kind, e.name)
   result.add "End " & kind
   if reads.len > 0 and variants.len > 1:
     result.add variantHelper(e)
@@ -433,6 +453,27 @@ func oneDriveLines(module: string): seq[string] =
     "    Loop",
     "End Function"]
 
+func againLines(module: string): seq[string] =
+  ## `nvs_Again`: error 453 from a Declare marks the module not ready, runs `Bind` and
+  ## returns, so `Resume` repeats that call once. A second 453 raises 20001. Any other
+  ## error is re-raised with its number, source and description. `Bind`'s own error
+  ## leaves this procedure.
+  let tries = freeName("tries")
+  let called = freeName("proc")
+  let dll = module & ".dll"
+  let replaced = ": " & dll & " was replaced while Excel ran and VBA still holds the " &
+    "old copy. Close Excel and open the workbook again."
+  @[
+    "' Error 453 from a Declare: bind again and repeat that call once.",
+    "Private Sub nvs_Again(ByRef " & tries & " As Long, ByVal " & called & " As String)",
+    "    If Err.Number <> 453 Then Err.Raise Err.Number, Err.Source, Err.Description",
+    "    If " & tries & " > 0 Then Err.Raise 20001, \"" & module & "\", " & called &
+      " & \"" & replaced & "\"",
+    "    " & tries & " = 1",
+    "    ready = False",
+    "    Bind",
+    "End Sub"]
+
 func helperLines(module: string): seq[string] =
   let m = "\"" & module & "\""
   @[
@@ -540,13 +581,15 @@ func vbaLiteral(v: ProbeValue): string =
 func selfCheckLines*(module: string; probe = SelfCheckProbe): seq[string]
     {.raises: [ValueError].} =
   ## `<module>_SelfCheck`: it builds the array `probe` describes and returns the text
-  ## `nimvba_selfcheck` answers. The comparing is the DLL's.
+  ## `nimvba_selfcheck` answers. The comparing is the DLL's. Its Declare call retries once
+  ## on error 453.
   let name = module & "_SelfCheck"
   result = @[
     "' Passes fixed values to the DLL: ok and a version, or the first value that differs.",
     "Public Function " & name & "() As String",
     "    Dim nvl_table(1 To 2, 1 To 2) As Variant",
     "    Dim nvl_nested As Variant, nvl_probe As Variant, nvl_r As Variant",
+    "    Dim " & freeName("c") & " As Long, " & freeName("n") & " As Long",
     "    If Not ready Then Bind"]
   for r, row in probe.table:
     for c, v in row:
@@ -555,10 +598,12 @@ func selfCheckLines*(module: string; probe = SelfCheckProbe): seq[string]
   var items = probe.values.mapIt(vbaLiteral(it))
   items.add "nvl_nested"
   result.add statement("    nvl_probe = Array(", items, ")")
+  result.add guardedDeclare("    ", "nvs_selfcheck", ["nvl_probe", freeName("r")])
   result.add [
-    "    If nvs_selfcheck(nvl_probe, nvl_r) <> 0 Then Fail \"" & name & "\", nvl_r",
-    "    " & name & " = nvl_r",
-    "End Function"]
+    "    If " & freeName("c") & " <> 0 Then Fail \"" & name & "\", nvl_r",
+    "    " & name & " = nvl_r"]
+  result.add handlerTail("Function", name)
+  result.add "End Function"
 
 func stubParam(p: ExportParam): string =
   ## A 32-bit stub parameter: `Variant`, with `Optional` and the default kept.
@@ -595,6 +640,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = ""): stri
   ## outside ASCII is written as `?`. Raises `ValueError` for a line VBA cannot hold.
   ## Declares, helpers and the real procedures are under `#If Win64`. The `#Else` repeats
   ## every public name as a `Variant` stub that only raises 20001, so 32-bit Excel compiles.
+  ## A wrapper's Declare call, and only that statement, retries once on error 453.
   let dll = name & ".dll"
   let origin = if source.len > 0: " from " & asciiLine(source) else: ""
   var lines = @[
@@ -624,6 +670,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = ""): stri
   lines.add messageLines(name)
   lines.add oneDriveLines(name)
   lines.add helperLines(name)
+  lines.add againLines(name)
   lines.add toolLines(name)
   lines.add selfCheckLines(name)
   lines.add "#Else"

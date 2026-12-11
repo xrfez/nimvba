@@ -151,9 +151,9 @@ The Immediate window shows `5` and `4`.
 From a cell, type `=hypotenuse(A1,B1)`. `wordCount` is marked `{.vbaExport.}`, so
 `=wordCount(A1)` shows `#VALUE!`.
 
-To change the code while Excel stays open (this works in Excel 365): type `MyTool_Unload` in
-the Immediate window, build again, replace the workbook's `MyTool.dll` and call again; import
-the new `MyTool.bas` too if an export was added, renamed or given another signature.
+To change the code while Excel stays open: type `MyTool_Unload` in the Immediate window,
+build again, replace the workbook's `MyTool.dll` and call again; the call works. Import
+the new `MyTool.bas` when an export was added, renamed or given another signature.
 
 ---
 
@@ -897,7 +897,7 @@ It raises these VBA errors, with source `MyLib`:
 
 | Number | When |
 |---|---|
-| 20001 | the DLL is missing or cannot be located, its path is 260 characters or longer, Excel is 32-bit, the file is not a 64-bit library, or a copy from another folder is already loaded |
+| 20001 | the DLL is missing or cannot be located, its path is 260 characters or longer, Excel is 32-bit, the file is not a 64-bit library, a copy from another folder is already loaded, or the DLL was replaced while Excel ran and VBA still holds the old copy |
 | 20002 | the module does not match the DLL; the message names the functions |
 | 20003 | the proc failed, an argument was wrong, a Range has more than one area, or a `{.vbaExport.}` function is called from a cell (`<name> cannot be used in a cell: it is not marked vbaFormula`) |
 
