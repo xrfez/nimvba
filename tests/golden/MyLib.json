@@ -127,7 +127,7 @@
       "doc": "",
       "params": [
         {
-          "name": "cell",
+          "name": "c",
           "nim": "Cell",
           "vba": "Variant",
           "writeBack": false,
@@ -138,7 +138,7 @@
         "nim": "float64",
         "vba": "Variant"
       },
-      "vbaSignature": "Public Function twice(ByRef cell As Variant) As Variant"
+      "vbaSignature": "Public Function twice(ByRef c As Variant) As Variant"
     },
     {
       "name": "typed",

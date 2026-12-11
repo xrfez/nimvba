@@ -29,8 +29,11 @@
 ## `formulaSub`).
 ## Saw fail first: `sum`, `XLookup` and `Max` compiled as formula or map before the list.
 ## Without `toLowerAscii` in `isExcelFunction` the block `excel_names` and `formulaExcelCase`
-## fail; each `refuseExcelName` call removed compiles its fixtures; refusing under
+## fail; each `refuseCellName` call removed compiles its fixtures; refusing under
 ## `vbaExport` too refuses `exportExcelName`.
+## Saw fail first: with the `r`, `c`, `rc` test of `refuseCellName` removed, `formulaRef0.nim`
+## compiled; with those names refused by `vbanames.isCellReference`, which every export
+## and parameter name passes through, `exportRefNames0.nim` was refused.
 ## Saw fail first: with `local` not in `vbanames.Keywords`, `localName.nim` and
 ## `localParam.nim` compiled.
 ## Saw fail first: without `lineinput` in the list `lineInputName.nim` compiled, and without
@@ -335,6 +338,38 @@ proc main() =
   for c in cases:
     expectRefused(nim, cache, dir, c)
 
+  # `=r(1)`, `=c(1)` and `=rc(1)` in a cell are references to Excel and show `#REF!`.
+  for i, cellName in ["r", "R", "c", "C", "rc", "RC", "Rc"]:
+    let why = " '" & cellName & "' is a cell reference in Excel; rename the proc"
+    expectRefused(nim, cache, dir, Case(name: "formulaRef" & $i, line: 3,
+      source: "proc " & cellName & "(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.}" & why))
+    expectRefused(nim, cache, dir, Case(name: "mapRef" & $i, line: 3,
+      source: "proc " & cellName & "(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.}" & why))
+
+  # A proc a cell cannot call and a parameter of any export may carry them. Nim reads `Rc`
+  # and `RC` as one name and VBA reads `r` and `R` as one, hence three fixtures.
+  for i, names in [["r", "c", "rc"], ["R", "C", "RC"], ["Rc", "r", "c"]]:
+    var source = ""
+    for n in names:
+      source.add "proc " & n & "(a: int32): int32 {.vbaExport.} = a\n"
+    expectAccepted(nim, cache, dir, "exportRefNames" & $i, source, "--app:lib")
+    let params = names.join(", ") & ": float64"
+    source = "proc total(" & params & ") {.vbaExport.} = discard\n" &
+      "proc totals(" & params & "): float64 {.vbaFormula.} = 0.0\n"
+    for j, n in names:
+      source.add "proc each" & $j & "(" & n & ": float64): float64 {.vbaMap.} = " & n & "\n"
+    expectAccepted(nim, cache, dir, "refParams" & $i, source, "--app:lib")
+
+  # Names that only begin like one are accepted under every pragma.
+  var near = ""
+  for n in ["rb", "cr", "rcx"]:
+    near.add "proc " & n & "(a: int32): int32 {.vbaFormula.} = a\n" &
+      "proc " & n & "Map(" & n & ": float64): float64 {.vbaMap.} = " & n & "\n" &
+      "proc " & n & "Out(" & n & ": int32) {.vbaExport.} = discard\n"
+  expectAccepted(nim, cache, dir, "nearRefNames", near, "--app:lib")
+
   # Only a function a cell may use is refused Excel's names.
   expectAccepted(nim, cache, dir, "exportExcelName",
     "proc sum(a: int32): int32 {.vbaExport.} = a\nproc Max(a: int32) {.vbaExport.} = discard\n",
@@ -372,19 +407,19 @@ proc main() =
     if i > 0: forms.add "; "
     forms.add "list" & $i & ": seq[" & t & "]; table" & $i & ": seq[seq[" & t & "]]"
     inc i
-  forms.add "; cell: Cell; v: Value; rows: seq[Row]) {.vbaExport.} = discard\n"
+  forms.add "; c: Cell; v: Value; r: seq[Row]) {.vbaExport.} = discard\n"
   i = 0
   for t in types.split(", ") & @["Cell", "Id", "Value"]:
     forms.add "proc list" & $i & "(): seq[" & t & "] {.vbaExport.} = discard\n"
     forms.add "proc table" & $i & "(): seq[seq[" & t & "]] {.vbaExport.} = discard\n"
     inc i
   forms.add "proc one(): Cell {.vbaExport.} = discard\n"
-  forms.add "proc defaults(a = 2.0; b = \"x\"; k = true; d: int16 = -3; e: float32 = 1.5; " &
+  forms.add "proc defaults(a = 2.0; b = \"x\"; c = true; d: int16 = -3; e: float32 = 1.5; " &
     "f: uint8 = 7; g = 5'i64; h: Num = 4) {.vbaExport.} = discard\n"
-  forms.add "proc m1(cell: Cell): Cell {.vbaMap.} = cell\nfunc m2(x: float): float {.vbaMap.} = x\n" &
+  forms.add "proc m1(c: Cell): Cell {.vbaMap.} = c\nfunc m2(x: float): float {.vbaMap.} = x\n" &
     "proc m3(v: Value): Value {.vbaMap.} = v\nproc m4(x: float64): float64 {.vbaMap.} =\n" &
     "  ## Doubles.\n  x * 2\n"
-  forms.add "proc back(a: var seq[int16]; b: var seq[seq[Cell]]; g: var Cell; d: var Value; " &
+  forms.add "proc back(a: var seq[int16]; b: var seq[seq[Cell]]; c: var Cell; d: var Value; " &
     "e: var seq[Id]; f: var seq[Row]) {.vbaExport.} = discard\n"
   expectAccepted(nim, cache, dir, "forms", forms)
 
@@ -397,7 +432,7 @@ type
   Flag = distinct bool
   Twice = distinct Num
 
-proc aliases(a: Num; b: Id; h: Name; d: Flag; e: Twice; f: byte; g: cint): Num {.vbaExport.} =
+proc aliases(a: Num; b: Id; c: Name; d: Flag; e: Twice; f: byte; g: cint): Num {.vbaExport.} =
   a
 
 proc named(): Name {.vbaExport.} =

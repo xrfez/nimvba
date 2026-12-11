@@ -522,7 +522,7 @@ block per_cell_failures:
   cast[ptr UncheckedArray[VARIANT]](data)[1].vt = VT_NULL
   doAssert SafeArrayUnaccessData(null.parray) == 0
   keeps(null, "a Null cell mapped"):
-    expectFail(twice(addr null, addr r), r, 1, "twice: cell: row 1, column 2 holds Null, " &
+    expectFail(twice(addr null, addr r), r, 1, "twice: c: row 1, column 2 holds Null, " &
       "expected a number, text, a Boolean, an error or Empty")
   clear(null)
 

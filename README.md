@@ -273,6 +273,9 @@ functions (`SUM`, `LOG`, `LEFT`, `MAX`, ..., case ignored): in a cell Excel woul
 The list is Microsoft's as read in December 2026, so a function a later Excel adds is refused
 only once the list is updated. A `{.vbaExport.}` proc may use such a name.
 
+Nor may a `{.vbaFormula.}` or `{.vbaMap.}` proc be named `r`, `c` or `rc` in any letter case: the
+name is a cell reference in Excel. A parameter, or a `{.vbaExport.}` proc, may carry these names.
+
 The pragma alone decides: `proc` or `func`, and the `*` marker, play no part, and a proc with
 none of the three pragmas is not exported.
 
@@ -413,11 +416,11 @@ a default are compile errors at the proc's line.
 ### Per-cell functions: `{.vbaMap.}`
 
 ```nim
-proc twice*(cell: Cell): Cell {.vbaMap.} =
-  if cell.kind == ckNumber: numberCell(cell.number * 2) else: cell
+proc twice*(c: Cell): Cell {.vbaMap.} =
+  if c.kind == ckNumber: numberCell(c.number * 2) else: c
 ```
 
-A `{.vbaMap.}` proc is `(cell: Cell): Cell` or `(x: float64): float64`; any other signature,
+A `{.vbaMap.}` proc is `(c: Cell): Cell` or `(x: float64): float64`; any other signature,
 `var` included, is a compile error showing these two. VBA passes one value, a row or a table
 (a Range's `Value2` too) and gets the same shape back: the proc is called once per cell and
 the input is not copied, so it is the form for very big ranges. The `float64` form follows
@@ -907,7 +910,7 @@ the VBA signature.
 
 A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
 of at most 31 characters, and an export or parameter that is a VBA keyword, a cell
-reference such as `A1`, `R1C1`, `R`, `C` or `RC`, a name the module itself uses (including a name starting
+reference such as `A1` or `R1C1`, a name the module itself uses (including a name starting
 `nv_`, `nvc_`, `nvs_` or `nvl_`, and the words `Alias`, `Error`, `Lib`, `Mid`, `PtrSafe`
 and `Step`, which its code or syntax uses), or equal to another when case is ignored.
 The keywords are the words Excel for Microsoft 365 (64-bit) rejected as a variable,

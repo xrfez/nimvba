@@ -27,19 +27,19 @@
     },
     {
       "name": "mix",
-      "symbol": "mix_644a214f",
+      "symbol": "mix_e8468c1f",
       "form": "function",
       "cell": true,
       "doc": "Every number kind at once; the fifth argument goes on the stack.",
       "params": [
         {"name": "a", "nim": "int16", "vba": "Integer", "writeBack": false, "default": ""},
         {"name": "b", "nim": "uint8", "vba": "Byte", "writeBack": false, "default": ""},
-        {"name": "s", "nim": "float32", "vba": "Single", "writeBack": false, "default": ""},
+        {"name": "c", "nim": "float32", "vba": "Single", "writeBack": false, "default": ""},
         {"name": "d", "nim": "int64", "vba": "LongLong", "writeBack": false, "default": ""},
         {"name": "e", "nim": "float64", "vba": "Double", "writeBack": false, "default": "0.5"}
       ],
       "result": {"nim": "float64", "vba": "Double"},
-      "vbaSignature": "Public Function mix(ByVal a As Integer, ByVal b As Byte, ByVal s As Single, ByVal d As LongLong, Optional ByVal e As Double = 0.5) As Double"
+      "vbaSignature": "Public Function mix(ByVal a As Integer, ByVal b As Byte, ByVal c As Single, ByVal d As LongLong, Optional ByVal e As Double = 0.5) As Double"
     },
     {
       "name": "isOn",

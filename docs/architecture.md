@@ -94,11 +94,12 @@ calls them.
   Windows host keeps the directory check; a failure there is still the compiler's stack
   trace.
 - `src/nimvba/excelnames.nim`: the names of Excel's own worksheet functions, which
-  `{.vbaFormula.}` and `{.vbaMap.}` refuse; updated by hand from Microsoft's list.
+  `{.vbaFormula.}` and `{.vbaMap.}` refuse; updated by hand from Microsoft's list. The same
+  check refuses a proc named `r`, `c` or `rc` in any letter case under those two pragmas.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
   that is not a VBA module name and an export or parameter that is a VBA keyword, a cell
-  reference (`R`, `C` and `RC` are; `XFD1048576` is the last cell; `XFE1` and `A1048577` are not), a name the
+  reference (`XFD1048576` is the last cell; `XFE1` and `A1048577` are not), a name the
   module generates or uses (among them `Alias`, `Error`, `Lib`, `Mid`, `PtrSafe` and `Step`,
   which its code or syntax uses) or one VBA reads as equal to another. The error names the
   pragma used. A parameter may still be `left`: that name is refused only as an export.

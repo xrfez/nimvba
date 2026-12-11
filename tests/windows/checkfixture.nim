@@ -11,10 +11,10 @@ proc greet(name: string): string {.vbaExport.} =
 
 proc addInts(a, b: int32): int32 {.vbaExport.} = a + b
 
-proc mix(a: int16; b: uint8; s: float32; d: int64; e: float64): float64 {.vbaExport.} =
+proc mix(a: int16; b: uint8; c: float32; d: int64; e: float64): float64 {.vbaExport.} =
   ## Every number kind at once; the fifth argument goes on the stack. The manifest gives `e`
   ## the default 0.5 (the export macro takes no defaults yet), so a call may omit it.
-  float64(a) + float64(b) + float64(s) + float64(d) + e
+  float64(a) + float64(b) + float64(c) + float64(d) + e
 
 proc isOn(flag: bool): bool {.vbaExport.} = flag
 
