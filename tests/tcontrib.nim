@@ -1,16 +1,16 @@
 ## Guard test for `contrib/devcontainer/`, read as text, without Docker: the folder holds its
 ## three files; the Dockerfile downloads the Nim and Zig versions that the Linux job of
 ## `.github/workflows/ci.yml` uses and installs every program the suite starts by name that
-## the image must provide; `devcontainer.json` is JSON and names the Dockerfile; and the
-## folder's README gives a `docker build` command for the folder and names Clang for the
-## sanitizer run.
+## the image must provide, and no Clang; `devcontainer.json` is JSON and names the Dockerfile;
+## and the folder's README gives a `docker build` command for the folder, lists no Clang and
+## says that `nim asan` needs Clang, which the image leaves out.
 ## Saw fail first: without the folder, "contrib/devcontainer holds @[]". Then, one at a time:
 ## a fourth file in the folder; the Dockerfile's `NIM_VERSION`, its `ZIG_VERSION` and each of
 ## the two versions in ci.yml changed alone; a version written into a download address;
 ## `"dockerfile"` naming another file; a comma too many in the JSON; the build command
-## without the folder's name; `clang` removed from the apt line ("the Dockerfile does not
-## install clang"); and the README's Clang line removed ("the README does not name clang
-## for the sanitizer run").
+## without the folder's name; `clang` added back to the apt line ("the Dockerfile installs
+## clang"); the README's sentence on `nim asan` removed ("the README does not say ...");
+## and the README's list naming Clang again ("the README lists Clang ...").
 
 import std/[assertions, json, os, sequtils, strutils]
 
@@ -67,13 +67,18 @@ let readme = readFile(dir / "README.md")
 doAssert readme.splitLines.anyIt(
   it.startsWith("docker build ") and it.endsWith(" " & folder)),
   "the README has no `docker build` command for " & folder
-doAssert "Clang" in readme and "sanitizer" in readme,
-  "the README does not name clang for the sanitizer run"
+const asanSentence = "The image runs `nim test all`. The sanitizer run, `nim asan`, needs " &
+  "Clang with its AddressSanitizer runtime, which the image leaves out."
+doAssert asanSentence in readme.splitWhitespace.join(" "),
+  "the README does not say: " & asanSentence
+let listed = readme.between("## What the image contains\n", "\n## ").splitLines
+doAssert not listed.anyIt(it.startsWith("- ") and "clang" in it.toLowerAscii),
+  "the README lists Clang among the image's contents"
 
-const suitePrograms = [
-  "clang", "gcc", "git", "nim", "nimble", "nimpretty", "python3", "wine", "zig"]
+const suitePrograms = ["gcc", "git", "nim", "nimble", "nimpretty", "python3", "wine", "zig"]
 var missing: seq[string]
 let have = installedPrograms(dockerfile)
+doAssert "clang" notin have, "the Dockerfile installs clang"
 for name in suitePrograms:
   if name notin have:
     missing.add name

@@ -8,7 +8,6 @@ extension is optional.
 
 - Ubuntu 24.04
 - Nim 2.4.2, with Nimble, and GCC for native builds
-- Clang, for the test suite's sanitizer run
 - Zig 0.17.1, which cross-builds the 64-bit Windows DLL
 - Git
 - Wine for 64-bit programs
@@ -16,6 +15,9 @@ extension is optional.
 - a non-root user, `ubuntu` (user id 1000)
 
 It cannot run Excel: take the DLL and its `.bas` file to a Windows machine with 64-bit Excel.
+
+The image runs `nim test all`. The sanitizer run, `nim asan`, needs Clang with its
+AddressSanitizer runtime, which the image leaves out.
 
 ## Try nimvba in your own project
 
