@@ -1,6 +1,6 @@
 ## Under Wine: the staged Excel acceptance kit. `nim acceptanceKit` runs at compile time twice,
-## with NIMVBA_KIT_OUT set to this test's own folder and to a folder `mktemp -d` makes under the
-## system temp directory (outside the project); each build must pass its own check of the zip
+## with NIMVBA_KIT_OUT set to this test's own folder and to a new folder under the system temp
+## directory (outside the project), removed afterwards; each build must pass its own check of the zip
 ## and the workbook. Then, under Wine, the staged DLLs behave as their rows expect: MyLib, Accept,
 ## AcceptNext and Stale load, Bits.dll is refused with error 193, Gone.dll is absent,
 ## Accept answers `first` and AcceptNext `next`, Accept's `kit` names the commit KIT.txt names,
@@ -11,15 +11,22 @@
 ## to dist/ instead), `checkOutside` failed at compile time (no kit in the temp folder); with
 ## the argument guard removed alone, `kit_refusals` failed (the kit was built instead), and with
 ## the empty-variable guard removed alone, it failed the same way.
+## The program starts and the temp folder go through `hostrun.nim`, which needs no shell line.
+## Saw fail first: with NIMVBA_KIT_OUT not added to the environment, `checkOutside` failed;
+## with the exit code of the started program dropped, `kitRefused` failed.
 import std/[assertions, dynlib, json, os, strutils]
 import winim/inc/[objbase, windef]
-import formhelp
+import formhelp, hostrun
+
+proc acceptanceKit(env: string; args: openArray[string]): tuple[output: string;
+    exitCode: int] {.compileTime.} =
+  ## `nim acceptanceKit args`, run in the project folder with NIMVBA_KIT_OUT set to `env`.
+  runIn(root, @[getCurrentCompilerExe(), "--hints:off", "acceptanceKit"] & @args,
+    ["NIMVBA_KIT_OUT=" & env])
 
 proc buildKit(dir: string): string {.compileTime.} =
-  ## The output of `NIMVBA_KIT_OUT=dir nim acceptanceKit`, run in the project folder.
-  let nim = quoteShell(getCurrentCompilerExe())
-  let (output, code) = gorgeEx("cd " & quoteShell(root) & " && NIMVBA_KIT_OUT=" &
-    quoteShell(dir) & " " & nim & " --hints:off acceptanceKit")
+  ## The output of a kit build into `dir`.
+  let (output, code) = acceptanceKit(dir, [])
   doAssert code == 0, "nim acceptanceKit failed:\n" & output
   output
 
@@ -31,33 +38,28 @@ proc checkOutside(dir, log: string): bool {.compileTime.} =
   doAssert fileExists(dir & "/NimAccept-Excel.zip"), dir
   true
 
-proc kitRefused(env, args, text: string): bool {.compileTime.} =
-  ## True when `NIMVBA_KIT_OUT=env nim acceptanceKit args` exits with 2 and prints `text`.
-  let nim = quoteShell(getCurrentCompilerExe())
-  let (output, code) = gorgeEx("cd " & quoteShell(root) & " && NIMVBA_KIT_OUT=" &
-    quoteShell(env) & " " & nim & " --hints:off acceptanceKit " & args)
-  doAssert code == 2 and text in output, "nim acceptanceKit " & args &
+proc kitRefused(env: string; args: openArray[string]; text: string): bool {.compileTime.} =
+  ## True when `nim acceptanceKit args` with NIMVBA_KIT_OUT set to `env` exits with 2 and
+  ## prints `text`.
+  let (output, code) = acceptanceKit(env, args)
+  doAssert code == 2 and text in output, "nim acceptanceKit " & args.join(" ") &
     " was not refused with '" & text & "':\n" & output
   true
-
-proc tempFolder(): string {.compileTime.} =
-  ## A new folder under the system temp directory, outside the project.
-  let (output, code) = gorgeEx("mktemp -d")
-  doAssert code == 0, "mktemp -d failed:\n" & output
-  output.strip
 
 const
   kitDir = outDir & "/kit"
   kitLog = buildKit(kitDir)
-  outsideDir = tempFolder()
+  outsideDir = tempFolder("nimvba-kit-")
   outsideLog = buildKit(outsideDir)
   outsideChecked = checkOutside(outsideDir, outsideLog)
   acceptJson = staticRead(kitDir & "/build/Accept.json")
   staleJson = staticRead(kitDir & "/build/Stale.json")
   staleBas = staticRead(kitDir & "/NimAccept/modules/Stale.bas")
   kitText = staticRead(kitDir & "/NimAccept/KIT.txt")
-  argumentRefused = kitRefused("dist", "README.md", "give no argument; set NIMVBA_KIT_OUT")
-  emptyVariableRefused = kitRefused("", "", "NIMVBA_KIT_OUT is empty")
+  argumentRefused = kitRefused("dist", ["README.md"], "give no argument; set NIMVBA_KIT_OUT")
+  emptyVariableRefused = kitRefused("", [], "NIMVBA_KIT_OUT is empty")
+
+static: removeFolder(outsideDir)
 
 proc LoadLibraryW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
   importc.}
