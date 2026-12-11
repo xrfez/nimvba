@@ -1,0 +1,12 @@
+{
+  "name": "nimvba",
+  "build": { "dockerfile": "Dockerfile" },
+  "init": true,
+  "remoteUser": "ubuntu",
+  "customizations": {
+    "vscode": {
+      "extensions": ["nimlang.nimlang"]
+    }
+  },
+  "postCreateCommand": "if [ -f nimvba.nimble ] && [ -f atlas.lock ]; then nim depsSync; fi"
+}
