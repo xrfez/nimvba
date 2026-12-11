@@ -64,6 +64,29 @@ proc addLongs*(a, b: int32): int32 {.vbaExport.} =
   ## times against it.
   a + b
 
+# Five words the generated module itself uses as syntax or a statement, which Excel accepts
+# as names: each names one function here and the parameter of another.
+
+proc alias*(step: int32): int32 {.vbaExport.} =
+  ## `step` plus 1.
+  step + 1
+
+proc error*(alias: int32): int32 {.vbaExport.} =
+  ## `alias` plus 2.
+  alias + 2
+
+proc lib*(error: int32): int32 {.vbaExport.} =
+  ## `error` plus 3.
+  error + 3
+
+proc ptrsafe*(lib: int32): int32 {.vbaExport.} =
+  ## `lib` plus 4.
+  lib + 4
+
+proc step*(ptrsafe: int32): int32 {.vbaFormula.} =
+  ## `ptrsafe` plus 5.
+  ptrsafe + 5
+
 const
   fromAddress = 0x4'u32       # GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
   unchangedRefCount = 0x2'u32 # GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
@@ -93,6 +116,12 @@ proc kit*(): string {.vbaExport.} =
 proc version*(): string {.vbaExport.} =
   ## `first`, or `next` from the DLL built with `-d:acceptNext`.
   when defined(acceptNext): "next" else: "first"
+
+# `version` stays VBA only: the rows that call it from the macro keep the wrapper they ran
+# in earlier sittings, and `build` gives the same answer to a cell.
+proc build*(): string {.vbaFormula.} =
+  ## What `version` returns, for a cell: `first`, or `next` from the `-d:acceptNext` build.
+  version()
 
 proc acceptTwice*(x: float64): float64 {.vbaMap.} =
   ## Twice `x`. A text cell is a number only when it is a plain decimal; any other text, and

@@ -2,7 +2,9 @@
 ## produce and digests 200,000 x 96 numbers in time; the same Variant passed twice to `pair`
 ## ends as the second replacement, as does one typed `Double()` array; `AcceptNext.dll` answers
 ## `next` with the same symbols; `Bits.dll` is a 32-bit library Windows refuses with error 193;
-## `Stale.bas` names a symbol `Stale.dll` lacks; `Gone.dll` is left out.
+## `Stale.bas` names a symbol `Stale.dll` lacks; `Gone.dll` is left out. The exports named
+## alias, error, lib, ptrsafe and step answer row b-words' values, and a copy of Accept.dll
+## freed until gone and overwritten by AcceptNext.dll answers `next` from `version` and `build`.
 ## Saw fail first: with `AcceptNext` built without `-d:acceptNext`, `next_version` failed;
 ## with `Stale.bas` built without `-d:sideNew`, `stale_and_gone` failed. With `acceptTwice`
 ## returning `x`, `doubled_texts` failed `sameCells`; with `texts` writing `"no"`, `makers`
@@ -191,9 +193,48 @@ block next_version:
   doAssert textCall(next, "where").endsWith("\\AcceptNext.dll")
   doAssert textCall(accept, "kit").startsWith("commit unknown, built ")
 
+block freed_words:
+  # alias, error, lib, ptrsafe and step, each called through its stub with 1: the argument
+  # plus 1 to 5, as row b-words expects. Saw fail first: with `lib` returning `error + 4`
+  # (accept.nim), this block failed for lib.
+  type OneLong = proc (x: int32; r: Out): Status {.stdcall.}
+  for i, name in ["alias", "error", "lib", "ptrsafe", "step"]:
+    doAssert load[OneLong](accept, name)(1, addr r) == 0, name & ": " & textOf(r)
+    doAssert r.vt == VT_I4 and r.lVal == int32(i + 2), name & ": " & $r.lVal
+    clear(r)
+  var want: seq[seq[Cell]]
+  for row in kitRows:
+    if row.id == "b-words": want = row.expect.cells
+  doAssert sameCells(want, @[@[numberCell(2), numberCell(3), numberCell(4), numberCell(5),
+    numberCell(6)]])
+
 proc LoadLibraryW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
   importc.}
 proc GetLastError(): DWORD {.stdcall, dynlib: "kernel32.dll", importc.}
+proc GetModuleHandleW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
+  importc.}
+
+block unload_and_replace:
+  # What rows z-swap-first, z-swap-cell and z-freed do, through the stubs: a copy of
+  # Accept.dll answers `first` from `version` and `build`, is freed until Windows no longer
+  # has it loaded, is overwritten by AcceptNext.dll, and once loaded again answers `next`.
+  # Saw fail first: with the file copy left out, `version` answered `first` again.
+  let path = getAppDir() / "Swap.dll"
+  copyFile(getAppDir() / acceptDll, path)
+  var swapped = openFixture(path, acceptJson)
+  doAssert textCall(swapped, "version") == "first"
+  doAssert textCall(swapped, "build") == "first"
+  var frees = 0
+  while GetModuleHandleW(newWideCString("Swap.dll")) != 0 and frees < 1000:
+    unloadLib(swapped.lib)
+    inc frees
+  doAssert GetModuleHandleW(newWideCString("Swap.dll")) == 0, "still loaded after " & $frees
+  copyFile(getAppDir() / nextDll, path)
+  swapped = openFixture(path, acceptJson)
+  doAssert textCall(swapped, "version") == "next"
+  doAssert textCall(swapped, "build") == "next"
+  unloadLib(swapped.lib)
+  removeFile(path)
 
 block thirty_two_bits:
   # Check 9: Windows refuses Bits.dll with error 193, and it is an i386 library.
@@ -322,8 +363,12 @@ func nameProblems(runner: string; procs: seq[LibProc]): seq[string] =
         m.names.add p.name
         found = true
     if not found: watched.add (module: p.module, names: @[p.name])
+  let lines = runner.splitLines
   for m in watched:
     for c in calls(runner, m.module, m.names):
+      # `On Error` is the statement, not a call of Accept's `error`, which `calls` cannot tell.
+      if cmpIgnoreCase(c.name, "error") == 0 and "On Error " in lines[c.line - 1]:
+        continue
       let qualified = c.qualified or
         c.name.toLowerAscii.startsWith(m.module.toLowerAscii & "_")
       if not qualified:

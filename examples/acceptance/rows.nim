@@ -18,13 +18,15 @@ type
     ekExcelError     ## `got` is Excel's error `number`; its text is localised and not compared
     ekPlace          ## the DLL is the first build and lies in the workbook's or a OneDrive folder
     ekDigest         ## a digest of 200,000 x 96 numbers with no wrong cell
-    ekVersion        ## `next`, from the DLL copied over the loaded one
+    ekVersion        ## `next`, from the DLL copied over the loaded one; an error is a FAIL
     ekText           ## column 3 equals `cells`; where column 2 differs is a fact
     ekSpecial        ## row 3, column 2 is `#NUM!`
     ekPrefix         ## one text cell starting with `text`; the detail is that text
-    ekFirstCall      ## the value or error of the swap's first call; never a FAIL
+    ekCellSwap       ## a cell of `build` read before and after a full recalculation: `next` after
+    ekFreed          ## the frees, whether the DLL is gone, then `version`, which must be `next`
     ekSeconds        ## the marked seconds of `TimedCalls` calls; never a FAIL
     ekUnknownNames   ## the count, the total and the names Excel does not know; never a FAIL
+    ekErrAfterCall   ## `Err.Number` after a library call that followed an error; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
     bfPlain       ## `bigValue(r, c)`
@@ -148,6 +150,22 @@ const
     ## Writes `=name()` for every name of the library's list into a scratch cell; Excel
     ## shows `#NAME?` for one it does not know.
 
+  freedRow = @[
+    "dllName = \"Accept.dll\"",
+    "frees = 0",
+    "For k = 1 To 1000",
+    "handle = GetModuleHandleW(StrPtr(dllName))",
+    "If handle <> 0 Then",
+    "If FreeLibrary(handle) <> 0 Then",
+    "frees = frees + 1",
+    "End If",
+    "End If",
+    "Next",
+    "handle = GetModuleHandleW(StrPtr(dllName))",
+    "v = Accept.version()",
+    "got = Array(frees, handle = 0, v)"]
+    ## Frees Accept.dll until Windows no longer has it loaded, then calls `version`.
+
   kitTexts* = [
     " 2.5 ", "1e0001", "12345678901234567890", "-1.5", ".5", "007", "1E+2",
     "9007199254740993", "1,000", "$5", "50%", "1/2/2020", "1_000", "1e400"]
@@ -175,6 +193,9 @@ const
     Row(id: "b-areas", vba: @["got = MyLib.summarize(Union(work.Range(\"A1\"), " &
       "work.Range(\"C3\")))"], expect: vbaError(20003, "MyLib",
       "summarize: cells: a Range with more than one area")),
+    # alias, error, lib, ptrsafe and step each name a function and another's parameter.
+    Row(id: "b-words", vba: @["got = Array(Accept.alias(1), Accept.error(1), Accept.lib(1), " &
+      "Accept.ptrsafe(1), Accept.step(1))"], expect: values(@[n(2), n(3), n(4), n(5), n(6)])),
     Row(id: "c-add", vba: @["work.Range(\"F1\").Formula2 = \"=addInts(A1,B1)\"",
       "got = work.Range(\"F1\").Value2"], expect: values(@[n(23)])),
     Row(id: "c-scale", vba: @["work.Range(\"F3\").Formula2 = \"=scaleBy(A1:D10,3)\"",
@@ -186,6 +207,11 @@ const
       expect: values(@[errorCell(valueErrorCode)])),
     Row(id: "c-twice", vba: @["work.Range(\"K5\").Formula2 = \"=twice(A1:D10)\"",
       "got = work.Range(\"K5\").Resize(10, 4).Value2"], expect: sampleTimes2),
+    # The cell z-swap-cell recalculates after the swap; written here, before any risky row.
+    Row(id: "c-build", vba: @["work.Range(\"AA1\").Formula2 = \"=build()\"",
+      "got = work.Range(\"AA1\").Value2"], expect: values(@[t"first"])),
+    Row(id: "c-step", vba: @["work.Range(\"F20\").Formula2 = \"=step(2)\"",
+      "got = work.Range(\"F20\").Value2"], expect: values(@[n(7)])),
     # A list written back by a table parameter is a 1 x 2 Double() (tests/windows/tforms.nim).
     Row(id: "d-list", vba: @["v = Array(1#, 3#)", "MyLib.normalizeRows v",
       "got = Array(TypeName(v), v(1, 1), v(1, 2))"],
@@ -231,6 +257,10 @@ const
       "work.Range(\"W3\").Value2 = 1E+308",
       "work.Range(\"X3\").Formula2 = \"=acceptTwice(W3)\"",
       "got = work.Range(\"W1:Y3\").Value2"], expect: Expect(kind: ekSpecial)),
+    # Whether a library call clears an error VBA's `On Error Resume Next` let pass before it.
+    Row(id: "g-err", vba: @["k = 0", "On Error Resume Next", "v = 1 / k",
+      "v = Accept.addLongs(1, 2)", "got = Err.Number", "Err.Clear", "On Error GoTo Failed"],
+      expect: Expect(kind: ekErrAfterCall)),
     Row(id: "h-selfcheck", vba: @["got = MyLib_SelfCheck()"],
       expect: Expect(kind: ekPrefix, text: "ok")),
     Row(id: "i-missing", vba: @["got = Gone.ping()"], expect: vbaError(20001, "Gone",
@@ -282,10 +312,13 @@ const
       "got = \"closed\""], expect: values(@[t"closed"])),
     Row(id: "z-swap-first", kind: rkRisky, budget: 30, vba: @["Accept_Unload",
       "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
-      "v = Empty", "On Error Resume Next", "v = Accept.version()",
-      "got = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
-      "On Error GoTo Failed"],
-      expect: Expect(kind: ekFirstCall)),
+      "got = Accept.version()"], expect: Expect(kind: ekVersion, cells: @[@[t"next"]])),
+    Row(id: "z-swap-cell", kind: rkRisky, budget: 30, vba: @["v = work.Range(\"AA1\").Value2",
+      "Application.CalculateFull", "got = Array(v, work.Range(\"AA1\").Value2)"],
+      expect: Expect(kind: ekCellSwap)),
+    # Frees Accept.dll as another workbook's unload would, without Accept_Unload: the
+    # module still takes it as bound, and its next call meets error 453 and binds again.
+    Row(id: "z-freed", kind: rkRisky, budget: 30, vba: freedRow, expect: Expect(kind: ekFreed)),
     Row(id: "z-swap", kind: rkRisky, budget: 30, vba: @["got = Accept.version()"],
       expect: Expect(kind: ekVersion, cells: @[@[t"next"]]))]
     ## Every row of the acceptance run, in the order it runs.
@@ -508,22 +541,42 @@ func specialVerdict(got: seq[seq[Cell]]): Verdict =
 func cellText(c: Cell): string =
   if c.kind == ckString: c.text else: show(c)
 
-func firstCallVerdict(got: seq[seq[Cell]]): Verdict =
-  # got: `Err.Number`, `Err.Source`, `Err.Description` and the value of the swap's first
-  # call. A caught error means the swap itself failed before the call. Nothing here is
-  # judged: z-swap, the next row, fails when the old DLL is still the one bound.
-  var outcome = errorText(got)
-  if outcome.len > 0:
-    outcome = "not made: " & outcome
+func cellSwapVerdict(got: seq[seq[Cell]]): Verdict =
+  # got: the `build` cell before and after `Application.CalculateFull`. Only the second is
+  # judged; what the cell showed between the swap and the recalculation is reported.
+  let caught = errorText(got)
+  if caught.len > 0:
+    return Verdict(status: "FAIL", detail: caught)
+  if got.len != 1 or got[0].len != 2:
+    return Verdict(status: "FAIL", detail: "shape: got " & show(got) & ", want 1 x 2")
+  let before = "before the recalculation the cell showed " & show(got[0][0])
+  if same(got[0][1], stringCell("next")):
+    Verdict(status: "ok", detail: before)
+  elif same(got[0][1], stringCell("first")):
+    Verdict(status: "FAIL", detail: "the cell still shows the old DLL's \"first\"; " & before)
   else:
-    if got.len != 1 or got[0].len != 4:
-      outcome = "not made"
-    elif same(got[0][0], numberCell(0)):
-      outcome = show(got[0][3])
-    else:
-      outcome = "ERROR " & cellText(got[0][0]) & " " & cellText(got[0][1]) & ": " &
-        cellText(got[0][2])
-  Verdict(status: "fact", detail: "first call: " & outcome)
+    Verdict(status: "FAIL", detail: "after the recalculation: got " & show(got[0][1]) &
+      ", want \"next\"; " & before)
+
+func freedVerdict(got: seq[seq[Cell]]): Verdict =
+  # got: the successful frees, whether Windows no longer had the DLL loaded, and `version`.
+  let caught = errorText(got)
+  if caught.len > 0:
+    return Verdict(status: "FAIL", detail: caught)
+  if got.len != 1 or got[0].len != 3 or got[0][0].kind != ckNumber or
+      got[0][1].kind != ckBoolean:
+    return Verdict(status: "FAIL", detail: "got " & show(got) &
+      ", want the frees, whether the DLL is gone and the version")
+  let frees = show(got[0][0])
+  if got[0][0].number < 1:
+    Verdict(status: "FAIL", detail: "Accept.dll was not loaded: nothing was freed")
+  elif not got[0][1].boolean:
+    Verdict(status: "FAIL", detail: "Accept.dll is still loaded after " & frees & " frees")
+  elif not same(got[0][2], stringCell("next")):
+    Verdict(status: "FAIL", detail: "version after " & frees & " frees: got " &
+      show(got[0][2]) & ", want \"next\"")
+  else:
+    Verdict(status: "ok", detail: "gone after " & frees & " calls of FreeLibrary; bound again")
 
 func secondsVerdict(got: seq[seq[Cell]]; markSeconds: float64): Verdict =
   let caught = errorText(got)
@@ -543,6 +596,17 @@ func namesVerdict(got: seq[seq[Cell]]): Verdict =
         detail.add ": " & cellText(got[0][2]).strip
     else:
       detail = "got " & show(got) & ", want the unknown names"
+  Verdict(status: "fact", detail: detail)
+
+func errAfterCallVerdict(got: seq[seq[Cell]]): Verdict =
+  # got: `Err.Number` after the call that followed a division by zero (error 11).
+  var detail = errorText(got)
+  if detail.len == 0:
+    if got.len == 1 and got[0].len == 1 and got[0][0].kind == ckNumber:
+      detail = "Err.Number after a library call that followed error 11: " & show(got[0][0])
+      detail.add(if got[0][0].number == 0: "; the call cleared Err" else: "; Err was kept")
+    else:
+      detail = "got " & show(got) & ", want Err.Number"
   Verdict(status: "fact", detail: detail)
 
 func prefixVerdict(got: seq[seq[Cell]]; prefix: string): Verdict =
@@ -596,12 +660,16 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
     result = specialVerdict(got)
   of ekPrefix:
     result = prefixVerdict(got, e.text)
-  of ekFirstCall:
-    result = firstCallVerdict(got)
+  of ekCellSwap:
+    result = cellSwapVerdict(got)
+  of ekFreed:
+    result = freedVerdict(got)
   of ekSeconds:
     result = secondsVerdict(got, markSeconds)
   of ekUnknownNames:
     result = namesVerdict(got)
+  of ekErrAfterCall:
+    result = errAfterCallVerdict(got)
   if e.timed:
     let s = seconds(markSeconds)
     if e.limit > 0 and s > e.limit and result.status == "ok":

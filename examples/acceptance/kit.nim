@@ -1,11 +1,15 @@
 ## The acceptance runner, rendered from the row table as `Acceptance.bas`.
 ##
-## The three procedures are fixed. Everything else — one `Select Case` arm per row, the
+## The procedures are fixed. Everything else — one `Select Case` arm per row, the
 ## row ids, the row count and the index of the first risky row — comes from the table.
 import std/strutils
 import rows
 
 const declarations = [
+  "' z-freed frees Accept.dll behind its module's back.",
+  "Private Declare PtrSafe Function GetModuleHandleW Lib \"kernel32\" (ByVal name As LongPtr) " &
+    "As LongPtr",
+  "Private Declare PtrSafe Function FreeLibrary Lib \"kernel32\" (ByVal dll As LongPtr) As Long",
   "Private got As Variant",
   "' Late bound: a property an older Excel lacks fails one row, not the whole compile.",
   "Private work As Object",
@@ -19,7 +23,93 @@ const declarations = [
   "Private mark As Double",
   "Private k As Long",
   "Private unknownCount As Long",
-  "Private unknownNames As String"]
+  "Private unknownNames As String",
+  "Private dllName As String",
+  "Private handle As LongPtr",
+  "Private frees As Long"]
+
+const showing = [
+  "",
+  "' What value holds as one line: a value, a list or a table, cut at 200 characters.",
+  "Private Function Shown(value As Variant) As String",
+  "    Dim s As String, r As Long, c As Long",
+  "    On Error GoTo Unshown",
+  "    If Not IsArray(value) Then",
+  "        s = Piece(value)",
+  "    ElseIf IsTable(value) Then",
+  "        For r = LBound(value, 1) To UBound(value, 1)",
+  "            If r > LBound(value, 1) Then",
+  "                s = s & \"; \"",
+  "            End If",
+  "            For c = LBound(value, 2) To UBound(value, 2)",
+  "                If c > LBound(value, 2) Then",
+  "                    s = s & \", \"",
+  "                End If",
+  "                s = s & Piece(value(r, c))",
+  "                If Len(s) > 200 Then",
+  "                    Exit For",
+  "                End If",
+  "            Next",
+  "            If Len(s) > 200 Then",
+  "                Exit For",
+  "            End If",
+  "        Next",
+  "    Else",
+  "        For r = LBound(value) To UBound(value)",
+  "            If r > LBound(value) Then",
+  "                s = s & \", \"",
+  "            End If",
+  "            s = s & Piece(value(r))",
+  "            If Len(s) > 200 Then",
+  "                Exit For",
+  "            End If",
+  "        Next",
+  "    End If",
+  "    If Len(s) > 200 Then",
+  "        s = Left$(s, 197) & \"...\"",
+  "    End If",
+  "    Shown = s",
+  "    Exit Function",
+  "Unshown:",
+  "    Shown = Left$(s, 150) & \" (cannot show the rest: error \" & Err.Number & \")\"",
+  "End Function",
+  "",
+  "' One element: text in quotes, Empty, Null, an error, the type of an object or array, " &
+    "or as CStr.",
+  "Private Function Piece(x As Variant) As String",
+  "    If IsObject(x) Or IsArray(x) Then",
+  "        Piece = \"<\" & TypeName(x) & \">\"",
+  "    ElseIf IsNull(x) Then",
+  "        Piece = \"Null\"",
+  "    ElseIf IsEmpty(x) Then",
+  "        Piece = \"Empty\"",
+  "    ElseIf VarType(x) = vbString Then",
+  "        Piece = \"\"\"\" & Replace(Replace(x, vbCr, \" \"), vbLf, \" \") & \"\"\"\"",
+  "    ElseIf IsError(x) Then",
+  "        Piece = ErrorText(x)",
+  "    Else",
+  "        Piece = CStr(x)",
+  "    End If",
+  "End Function",
+  "",
+  "' An Excel error value as \"<Error N>\", or \"<Error>\" when the number will not convert.",
+  "Private Function ErrorText(x As Variant) As String",
+  "    On Error Resume Next",
+  "    ErrorText = \"<Error \" & CLng(x) & \">\"",
+  "    If Err.Number <> 0 Then",
+  "        ErrorText = \"<Error>\"",
+  "    End If",
+  "End Function",
+  "",
+  "' Whether value is an array of two dimensions or more.",
+  "Private Function IsTable(value As Variant) As Boolean",
+  "    Dim upper As Long",
+  "    On Error Resume Next",
+  "    upper = UBound(value, 2)",
+  "    IsTable = Err.Number = 0",
+  "End Function"]
+  ## What `got` held, for a row whose `check` raised: `Judge` adds it to the error.
+  ## An Excel error value is `<Error N>`, or `<Error>` when `CLng` raises.
 
 func pad(line: string; n: int): string =
   if line.len == 0: "" else: " ".repeat(n) & line
@@ -105,13 +195,16 @@ func renderRunner*(rows: seq[Row]): string =
     "",
     "Private Function Judge(id As String, got As Variant, rowSeconds As Double, _",
     "        markSeconds As Double) As Variant",
+    "    Dim failure As String",
     "    On Error GoTo Failed",
     "    Judge = Accept.check(id, got, ThisWorkbook.Path, rowSeconds, markSeconds)",
     "    Exit Function",
     "Failed:",
-    "    Judge = Array(\"NO VERDICT\", \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & _",
-    "        Err.Description)",
+    "    ' Err first: Shown handles errors of its own, which clears it.",
+    "    failure = \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & Err.Description",
+    "    Judge = Array(\"NO VERDICT\", failure & \"; got \" & Shown(got))",
     "End Function"]
+  lines.add showing
   crlf(lines)
 
 when isMainModule:

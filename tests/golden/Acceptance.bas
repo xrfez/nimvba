@@ -1,5 +1,8 @@
 Attribute VB_Name = "Acceptance"
 Option Explicit
+' z-freed frees Accept.dll behind its module's back.
+Private Declare PtrSafe Function GetModuleHandleW Lib "kernel32" (ByVal name As LongPtr) As LongPtr
+Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal dll As LongPtr) As Long
 Private got As Variant
 ' Late bound: a property an older Excel lacks fails one row, not the whole compile.
 Private work As Object
@@ -14,9 +17,12 @@ Private mark As Double
 Private k As Long
 Private unknownCount As Long
 Private unknownNames As String
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|c-add|c-scale|c-summarize|c-greet|c-twice|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap"
-Private Const RowCount As Long = 48
-Private Const FirstRisky As Long = 38
+Private dllName As String
+Private handle As LongPtr
+Private frees As Long
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|c-step|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap-cell|z-freed|z-swap"
+Private Const RowCount As Long = 54
+Private Const FirstRisky As Long = 42
 
 Public Sub RunAcceptance()
     If ThisWorkbook.Path = "" Then
@@ -83,30 +89,38 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
         Case 10
             got = MyLib.summarize(Union(work.Range("A1"), work.Range("C3")))
         Case 11
+            got = Array(Accept.alias(1), Accept.error(1), Accept.lib(1), Accept.ptrsafe(1), Accept.step(1))
+        Case 12
             work.Range("F1").Formula2 = "=addInts(A1,B1)"
             got = work.Range("F1").Value2
-        Case 12
+        Case 13
             work.Range("F3").Formula2 = "=scaleBy(A1:D10,3)"
             got = work.Range("F3").Resize(10, 4).Value2
-        Case 13
+        Case 14
             work.Range("K1").Formula2 = "=summarize(A1:D10)"
             got = work.Range("K1").Resize(2, 2).Value2
-        Case 14
+        Case 15
             work.Range("A12").Value2 = "J" & ChrW(246) & "rg"
             work.Range("F14").Formula2 = "=greet(A12)"
             got = work.Range("F14").Value2
-        Case 15
+        Case 16
             work.Range("K5").Formula2 = "=twice(A1:D10)"
             got = work.Range("K5").Resize(10, 4).Value2
-        Case 16
+        Case 17
+            work.Range("AA1").Formula2 = "=build()"
+            got = work.Range("AA1").Value2
+        Case 18
+            work.Range("F20").Formula2 = "=step(2)"
+            got = work.Range("F20").Value2
+        Case 19
             v = Array(1#, 3#)
             MyLib.normalizeRows v
             got = Array(TypeName(v), v(1, 1), v(1, 2))
-        Case 17
+        Case 20
             v = 4#
             MyLib.normalizeRows v
             got = v
-        Case 18
+        Case 21
             ReDim dd(1 To 2, 1 To 2)
             dd(1, 1) = 1
             dd(1, 2) = 3
@@ -114,18 +128,18 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             dd(2, 2) = 2
             MyLib.normalizeRows dd
             got = Array(TypeName(dd), dd(1, 1), dd(1, 2), dd(2, 1), dd(2, 2))
-        Case 19
+        Case 22
             ReDim ll(1 To 1, 1 To 2)
             ll(1, 1) = 1
             ll(1, 2) = 3
             MyLib.normalizeRows ll
-        Case 20
+        Case 23
             got = Array(TypeName(ll), ll(1, 1), ll(1, 2))
-        Case 21
+        Case 24
             v = work.Range("A1:B2").Value2
             Accept.pair v, v
             got = v
-        Case 22
+        Case 25
             ReDim dd(1 To 2, 1 To 2)
             dd(1, 1) = 1
             dd(1, 2) = 2
@@ -133,55 +147,63 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             dd(2, 2) = 4
             Accept.pair dd, dd
             got = Array(TypeName(dd), dd(1, 1), dd(1, 2), dd(2, 1), dd(2, 2))
-        Case 23
+        Case 26
             MyLib_Put work.Range("P1"), Array(1, 2, 3)
             got = work.Range("P1:R2").Value2
-        Case 24
+        Case 27
             MyLib_Put work.Range("P4"), Accept.oneRow()
             got = work.Range("P4:R5").Value2
-        Case 25
-            MyLib_Put work.Range("P8"), Array()
-        Case 26
-            MyLib_Put work.Range("P8"), Accept.zeroRows()
-        Case 27
-            got = work.Range("P8:R10").Value2
         Case 28
+            MyLib_Put work.Range("P8"), Array()
+        Case 29
+            MyLib_Put work.Range("P8"), Accept.zeroRows()
+        Case 30
+            got = work.Range("P8:R10").Value2
+        Case 31
             work.Range("S1:S14").NumberFormat = "@"
             work.Range("S1:S14").Value2 = Accept.texts()
             work.Range("T1:T14").Formula2 = "=S1*2"
             work.Range("U1").Formula2 = "=acceptTwice(S1:S14)"
             got = work.Range("S1:U14").Value2
-        Case 29
+        Case 32
             work.Range("W3").Value2 = 1E+308
             work.Range("X3").Formula2 = "=acceptTwice(W3)"
             got = work.Range("W1:Y3").Value2
-        Case 30
-            got = MyLib_SelfCheck()
-        Case 31
-            got = Gone.ping()
-        Case 32
-            got = Gone.ping()
         Case 33
-            got = Bits.ping()
+            k = 0
+            On Error Resume Next
+            v = 1 / k
+            v = Accept.addLongs(1, 2)
+            got = Err.Number
+            Err.Clear
+            On Error GoTo Failed
         Case 34
-            got = Stale.ping(1)
+            got = MyLib_SelfCheck()
         Case 35
-            got = MyLib.addInts(1, 2)
+            got = Gone.ping()
         Case 36
+            got = Gone.ping()
+        Case 37
+            got = Bits.ping()
+        Case 38
+            got = Stale.ping(1)
+        Case 39
+            got = MyLib.addInts(1, 2)
+        Case 40
             mark = Timer
             For k = 1 To 100000
             v = Accept.addLongs(k, 1)
             Next
             mark = Timer - mark
             got = v
-        Case 37
+        Case 41
             mark = Timer
             For k = 1 To 100000
             v = MyLib.addInts(k, 1)
             Next
             mark = Timer - mark
             got = v
-        Case 38
+        Case 42
             v = Accept.excelNames()
             unknownCount = 0
             unknownNames = ""
@@ -199,58 +221,71 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             On Error GoTo Failed
             work.Range("Z1").ClearContents
             got = Array(unknownCount, UBound(v) - LBound(v) + 1, unknownNames)
-        Case 39
+        Case 43
             MyLib_Put work.Range("W1"), Accept.specials()
             work.Range("W2").Formula2 = "=specials()"
             got = work.Range("W1:Y2").Value2
-        Case 40
+        Case 44
             Set bigBook = Workbooks.Add
             Set bigSheet = bigBook.Worksheets(1)
             bigData = Accept.big(200000, 96)
             got = Array(UBound(bigData, 1), UBound(bigData, 2))
-        Case 41
+        Case 45
             mark = Timer
             MyLib_Put bigSheet.Range("A1"), bigData
             mark = Timer - mark
             bigData = Empty
             got = Array(bigSheet.Range("A1").Value2, bigSheet.Range("CR200000").Value2, bigSheet.Range("A200001").Value2)
-        Case 42
+        Case 46
             mark = Timer
             v = bigSheet.Range("A1:CR200000").Value2
             mark = Timer - mark
             got = Accept.digest("z-read", v)
-        Case 43
+        Case 47
             mark = Timer
             res = MyLib.scaleBy(v, 3)
             mark = Timer - mark
             got = Accept.digest("z-return", res)
-        Case 44
+        Case 48
             mark = Timer
             res = MyLib.twice(v)
             mark = Timer - mark
             got = Accept.digest("z-twice", res)
-        Case 45
+        Case 49
             mark = Timer
             MyLib.normalizeRows v
             mark = Timer - mark
             got = Accept.digest("z-writeback", v)
-        Case 46
+        Case 50
             bigBook.Close False
             Set bigSheet = Nothing
             Set bigBook = Nothing
             v = Empty
             res = Empty
             got = "closed"
-        Case 47
+        Case 51
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
-            v = Empty
-            On Error Resume Next
+            got = Accept.version()
+        Case 52
+            v = work.Range("AA1").Value2
+            Application.CalculateFull
+            got = Array(v, work.Range("AA1").Value2)
+        Case 53
+            dllName = "Accept.dll"
+            frees = 0
+            For k = 1 To 1000
+            handle = GetModuleHandleW(StrPtr(dllName))
+            If handle <> 0 Then
+            If FreeLibrary(handle) <> 0 Then
+            frees = frees + 1
+            End If
+            End If
+            Next
+            handle = GetModuleHandleW(StrPtr(dllName))
             v = Accept.version()
-            got = Array(Err.Number, Err.Source, Err.Description, v)
-            Err.Clear
-            On Error GoTo Failed
-        Case 48
+            got = Array(frees, handle = 0, v)
+        Case 54
             got = Accept.version()
     End Select
     Exit Sub
@@ -260,10 +295,90 @@ End Sub
 
 Private Function Judge(id As String, got As Variant, rowSeconds As Double, _
         markSeconds As Double) As Variant
+    Dim failure As String
     On Error GoTo Failed
     Judge = Accept.check(id, got, ThisWorkbook.Path, rowSeconds, markSeconds)
     Exit Function
 Failed:
-    Judge = Array("NO VERDICT", "ERROR " & Err.Number & " " & Err.Source & ": " & _
-        Err.Description)
+    ' Err first: Shown handles errors of its own, which clears it.
+    failure = "ERROR " & Err.Number & " " & Err.Source & ": " & Err.Description
+    Judge = Array("NO VERDICT", failure & "; got " & Shown(got))
+End Function
+
+' What value holds as one line: a value, a list or a table, cut at 200 characters.
+Private Function Shown(value As Variant) As String
+    Dim s As String, r As Long, c As Long
+    On Error GoTo Unshown
+    If Not IsArray(value) Then
+        s = Piece(value)
+    ElseIf IsTable(value) Then
+        For r = LBound(value, 1) To UBound(value, 1)
+            If r > LBound(value, 1) Then
+                s = s & "; "
+            End If
+            For c = LBound(value, 2) To UBound(value, 2)
+                If c > LBound(value, 2) Then
+                    s = s & ", "
+                End If
+                s = s & Piece(value(r, c))
+                If Len(s) > 200 Then
+                    Exit For
+                End If
+            Next
+            If Len(s) > 200 Then
+                Exit For
+            End If
+        Next
+    Else
+        For r = LBound(value) To UBound(value)
+            If r > LBound(value) Then
+                s = s & ", "
+            End If
+            s = s & Piece(value(r))
+            If Len(s) > 200 Then
+                Exit For
+            End If
+        Next
+    End If
+    If Len(s) > 200 Then
+        s = Left$(s, 197) & "..."
+    End If
+    Shown = s
+    Exit Function
+Unshown:
+    Shown = Left$(s, 150) & " (cannot show the rest: error " & Err.Number & ")"
+End Function
+
+' One element: text in quotes, Empty, Null, an error, the type of an object or array, or as CStr.
+Private Function Piece(x As Variant) As String
+    If IsObject(x) Or IsArray(x) Then
+        Piece = "<" & TypeName(x) & ">"
+    ElseIf IsNull(x) Then
+        Piece = "Null"
+    ElseIf IsEmpty(x) Then
+        Piece = "Empty"
+    ElseIf VarType(x) = vbString Then
+        Piece = """" & Replace(Replace(x, vbCr, " "), vbLf, " ") & """"
+    ElseIf IsError(x) Then
+        Piece = ErrorText(x)
+    Else
+        Piece = CStr(x)
+    End If
+End Function
+
+' An Excel error value as "<Error N>", or "<Error>" when the number will not convert.
+Private Function ErrorText(x As Variant) As String
+    On Error Resume Next
+    ErrorText = "<Error " & CLng(x) & ">"
+    If Err.Number <> 0 Then
+        ErrorText = "<Error>"
+    End If
+End Function
+
+' Whether value is an array of two dimensions or more.
+Private Function IsTable(value As Variant) As Boolean
+    Dim upper As Long
+    On Error Resume Next
+    upper = UBound(value, 2)
+    IsTable = Err.Number = 0
 End Function
