@@ -15,7 +15,9 @@
 ## - conditional compilation: both `#If` branches are read;
 ## - a comment continued with ` _` onto the next line, which is read as code;
 ## - a procedure of the calling module with the same name as one of this module's, which
-##   is taken for this module's.
+##   is taken for this module's;
+## - a line label that has the name of an export, and a jump to it, is read as a call
+##   of that export with no arguments; give the label another name.
 
 import std/[options, sequtils, strutils]
 

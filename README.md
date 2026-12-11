@@ -596,7 +596,9 @@ it handles line continuations, comments, string literals, `:`-separated statemen
 single-line `If ... Then ... Else` and names hidden by a parameter or variable, but it
 cannot see calls inside `With` blocks (`.name`), late-bound calls (`Application.Run`,
 `CallByName`, calls through an object variable), `<Other>.<name>` for another module
-name, or which `#If` branch applies.
+name, or which `#If` branch applies. A line label that has the name of an export, and
+a jump to it, is read as a call of that export with no arguments; give the label
+another name.
 
 The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
 `form` (`function`, `sub` or `map`), `cell` (a Boolean: whether a worksheet cell may use
