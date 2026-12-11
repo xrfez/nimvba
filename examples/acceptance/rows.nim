@@ -214,6 +214,12 @@ const
     # left (tests/windows/taccept.nim pins it).
     Row(id: "d-same", vba: @["v = work.Range(\"A1:B2\").Value2", "Accept.pair v, v", "got = v"],
       expect: values(@[n(110), n(120)], @[n(210), n(220)])),
+    # One typed Double() as both write-back parameters: the second replacement is the one
+    # left (tests/windows/taccept.nim pins it).
+    Row(id: "d-same-typed", vba: @["ReDim dd(1 To 2, 1 To 2)", "dd(1, 1) = 1", "dd(1, 2) = 2",
+      "dd(2, 1) = 3", "dd(2, 2) = 4", "Accept.pair dd, dd",
+      "got = Array(TypeName(dd), dd(1, 1), dd(1, 2), dd(2, 1), dd(2, 2))"],
+      expect: values(@[t"Double()", n(10), n(20), n(30), n(40)])),
     Row(id: "e-list", vba: @["MyLib_Put work.Range(\"P1\"), Array(1, 2, 3)",
       "got = work.Range(\"P1:R2\").Value2"], expect: putRow),
     Row(id: "e-one-row", vba: @["MyLib_Put work.Range(\"P4\"), Accept.oneRow()",

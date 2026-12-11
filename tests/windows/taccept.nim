@@ -1,12 +1,13 @@
 ## Under Wine: the acceptance kit's DLLs. `Accept.dll` judges every shape of `got` Excel can
 ## produce and digests 200,000 x 96 numbers in time; the same Variant passed twice to `pair`
-## ends as the second replacement; `AcceptNext.dll` answers `next` with the same symbols;
-## `Bits.dll` is a 32-bit library Windows refuses with error 193; `Stale.bas` names a symbol
-## `Stale.dll` lacks; `Gone.dll` is left out.
+## ends as the second replacement, as does one typed `Double()` array; `AcceptNext.dll` answers
+## `next` with the same symbols; `Bits.dll` is a 32-bit library Windows refuses with error 193;
+## `Stale.bas` names a symbol `Stale.dll` lacks; `Gone.dll` is left out.
 ## Saw fail first: with `AcceptNext` built without `-d:acceptNext`, `next_version` failed;
 ## with `Stale.bas` built without `-d:sideNew`, `stale_and_gone` failed. With `acceptTwice`
 ## returning `x`, `doubled_texts` failed `sameCells`; with `texts` writing `"no"`, `makers`
-## failed `sameCells`; with `specials` returning zeros, `makers` failed `sameCells`.
+## failed `sameCells`; with `specials` returning zeros, `makers` failed `sameCells`. With row `d-same-typed` absent,
+## `same_typed_array_twice` failed `judge("d-same-typed", read) == @["ok", ""]`.
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, excelnames]
@@ -143,6 +144,30 @@ block same_variant_twice:
   doAssert sameCells(cellsOf(inner), @[@[numberCell(110), numberCell(120)],
     @[numberCell(210), numberCell(220)]])
   clear(inner)
+
+block same_typed_array_twice:
+  # `Accept.pair dd, dd` with `Dim dd() As Double`: both parameters refer to the one array
+  # variable, through one Variant or through one each. The second replacement stays.
+  let pair = load[Pair](accept, "pair")
+  for oneVariant in [true, false]:
+    var typed = doubles(2, 2, proc (r, c: int): float64 = float64(2 * r + c + 1))
+    var held = typed.parray
+    var a = refToArray(held, VT_R8)
+    var b = refToArray(held, VT_R8)
+    let second = if oneVariant: addr a else: addr b
+    doAssert pair(addr a, second, addr r) == 0
+    doAssert r.vt == VT_EMPTY
+    var view: VARIANT
+    view.vt = VT_ARRAY or VT_R8
+    view.parray = held
+    let got = cellsOf(view)
+    doAssert sameCells(got, @[@[numberCell(10), numberCell(20)],
+      @[numberCell(30), numberCell(40)]]), $got
+    # What the row's macro reads back: the type name and the four elements.
+    var read = row(@[stringCell("Double()"), got[0][0], got[0][1], got[1][0], got[1][1]])
+    doAssert judge("d-same-typed", read) == @["ok", ""]
+    clear(read)
+    clear(view)
 
 proc textCall(f: Fixture; name: string): string =
   doAssert load[NoArg](f, name)(addr r) == 0
