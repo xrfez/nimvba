@@ -50,7 +50,9 @@ needs:
 - Nim 2.4.2, the version nimvba is tested with (the package file accepts 2.0 or newer).
 - A C compiler that targets 64-bit Windows. On Windows this is the compiler of your Nim
   installation, such as MinGW-w64 GCC. On Linux nimvba cross-builds with
-  [Zig](https://ziglang.org/): `zig` must be on `PATH`. macOS is untested.
+  [Zig](https://ziglang.org/): `zig` must be on `PATH`. macOS is untested. Nothing here has
+  been run on Windows itself yet: every command this README gives for building on Windows is
+  derived from the Linux cross-build, which is what the tests run.
 - Git, which Nimble and Atlas use to fetch the repository.
 
 With Nimble, from any folder:
