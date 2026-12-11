@@ -27,6 +27,16 @@ the rows after it read "NOT RUN".
 
 A second run needs a fresh copy of the folder: row z-swap-first replaces Accept.dll.
 
+The rows after z-close replace and free Accept.dll while Excel runs; each can fail only that
+row, and z-swap stays last:
+z-swap-first: Accept_Unload, AcceptNext.dll copied over Accept.dll, then the first call of
+Accept.version(), which must return "next" with no error.
+z-swap-cell: the cell c-build wrote =build() into before the swap; after a full
+recalculation it must show "next". What it showed before the recalculation is reported.
+z-freed: Accept.dll is freed with FreeLibrary until Windows no longer has it loaded,
+without Accept_Unload, as another workbook's unload would; the next Accept.version() must
+bind again and return "next". The detail says how many frees it took.
+
 What some rows tell
 -------------------
 c-greet: a function marked only vbaExport, typed into a cell, shows #VALUE! there; b-greet
@@ -34,6 +44,9 @@ calls the same function from the macro and gets its text.
 
 b-words: functions named alias, error, lib, ptrsafe and step, each with a parameter named
 by another of the five, called from the macro; c-step types step into a cell.
+
+c-build: =build() typed into a cell shows "first", the build loaded before the swap;
+z-swap-cell recalculates the same cell after it.
 
 j-time-vba: the seconds 100,000 calls from the macro of a vbaExport function take; each such
 call asks Excel whether the caller is a cell.

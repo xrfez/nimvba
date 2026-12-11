@@ -6,6 +6,10 @@ import std/strutils
 import rows
 
 const declarations = [
+  "' z-freed frees Accept.dll behind its module's back.",
+  "Private Declare PtrSafe Function GetModuleHandleW Lib \"kernel32\" (ByVal name As LongPtr) " &
+    "As LongPtr",
+  "Private Declare PtrSafe Function FreeLibrary Lib \"kernel32\" (ByVal dll As LongPtr) As Long",
   "Private got As Variant",
   "' Late bound: a property an older Excel lacks fails one row, not the whole compile.",
   "Private work As Object",
@@ -19,7 +23,10 @@ const declarations = [
   "Private mark As Double",
   "Private k As Long",
   "Private unknownCount As Long",
-  "Private unknownNames As String"]
+  "Private unknownNames As String",
+  "Private dllName As String",
+  "Private handle As LongPtr",
+  "Private frees As Long"]
 
 func pad(line: string; n: int): string =
   if line.len == 0: "" else: " ".repeat(n) & line

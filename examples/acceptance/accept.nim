@@ -117,6 +117,12 @@ proc version*(): string {.vbaExport.} =
   ## `first`, or `next` from the DLL built with `-d:acceptNext`.
   when defined(acceptNext): "next" else: "first"
 
+# `version` stays VBA only: the rows that call it from the macro keep the wrapper they ran
+# in earlier sittings, and `build` gives the same answer to a cell.
+proc build*(): string {.vbaFormula.} =
+  ## What `version` returns, for a cell: `first`, or `next` from the `-d:acceptNext` build.
+  version()
+
 proc acceptTwice*(x: float64): float64 {.vbaMap.} =
   ## Twice `x`. A text cell is a number only when it is a plain decimal; any other text, and
   ## a plain decimal too large for a double, is `#VALUE!` in that cell, and a result that is

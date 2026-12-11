@@ -24,6 +24,7 @@ func n(x: float64): Cell = numberCell(x)
 func t(s: string): Cell = stringCell(s)
 func e(): Cell = emptyCell()
 func err(code: int32): Cell = errorCell(code)
+func b(x: bool): Cell = booleanCell(x)
 
 const
   valueCode = 0x800A07DF'i32
@@ -77,7 +78,8 @@ let
   specialCells = @[@[err(numCode), err(numCode), err(numCode)],
     @[err(numCode), err(numCode), err(numCode)]]
   failed = @[@[t"ERROR 13 VBAProject: Type mismatch"]]
-  raised = @[@[n(453), t"VBAProject", t"Can't find DLL entry point", e()]]
+  replaced = @[@[t("ERROR 20001 Accept: version: Accept.dll was replaced while Excel ran and " &
+    "VBA still holds the old copy. Close Excel and open the workbook again.")]]
   plants = @[
     Plant(id: "a-place", good: @[@[t"16.0", t"Windows (64-bit) NT 10.00", t(folder),
       t("c:\\book\\ACCEPT.dll"), t"commit abc", t"first"]], bad: @[@[t"16.0",
@@ -112,6 +114,8 @@ let
     Plant(id: "c-greet", good: @[@[err(valueCode)]], bad: @[@[t"hello, Jörg"]],
       says: "row 1, column 1: got \"hello, Jörg\", want #VALUE!"),
     Plant(id: "c-twice", good: times2, bad: @[@[e()]], says: "shape: got 1 x 1, want 10 x 4"),
+    Plant(id: "c-build", good: @[@[t"first"]], bad: @[@[t"next"]],
+      says: "row 1, column 1: got \"next\", want \"first\""),
     Plant(id: "c-step", good: @[@[n(7)]], bad: @[@[err(nameCode)]],
       says: "row 1, column 1: got #NAME?, want 7"),
     Plant(id: "d-list", good: @[@[t"Double()", n(0.25), n(0.75)]],
@@ -189,8 +193,13 @@ let
       says: "row 1, column 1: got Empty, want \"closed\""),
     Plant(id: "z-swap", good: @[@[t"next"]], bad: @[@[t"first"]],
       says: "the old DLL is still bound"),
-    Plant(id: "z-swap-first", fact: true, good: @[@[n(0), t"", t"", t"next"]],
-      bad: raised, says: "first call: ERROR 453 VBAProject: Can't find DLL entry point")]
+    Plant(id: "z-swap-first", good: @[@[t"next"]], bad: replaced, says: replaced[0][0].text),
+    Plant(id: "z-swap-cell", good: @[@[t"first", t"next"]], bad: @[@[t"first", t"first"]],
+      says: "the cell still shows the old DLL's \"first\"; before the recalculation the " &
+      "cell showed \"first\""),
+    Plant(id: "z-freed", good: @[@[n(10), b(true), t"next"]],
+      bad: @[@[n(10), b(true), t"first"]], says: "version after 10 frees: got \"first\", " &
+      "want \"next\"")]
 
 block planted_good_and_bad:
   # Check 1: one good and one bad `got` for every row, and no plant without its row.
@@ -359,7 +368,7 @@ block readme_tells_the_new_rows:
   # removed from README.md, this block fails.
   let readme = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/README.md")
   for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names", "b-words",
-      "c-step"]:
+      "c-step", "c-build", "z-swap-first", "z-swap-cell", "z-freed"]:
     var row = false
     for r in kitRows:
       if r.id == id: row = true
@@ -479,10 +488,11 @@ block order_and_budgets:
     for line in row.vba:
       doAssert line.allCharsInSet({' '..'~'}), row.id & ": not printable ASCII: " & line
   doAssert risky, "no risky row"
-  doAssert kitRows[^2].id == "z-swap-first" and kitRows[^1].id == "z-swap",
-    "the swap's first call and z-swap are not last"
+  var last: seq[string]
+  for row in kitRows[^4 .. ^1]: last.add row.id
+  doAssert last == @["z-swap-first", "z-swap-cell", "z-freed", "z-swap"], last.join(", ")
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 50 and kitRows[40].id == "z-special" and kitRows[41].id == "z-make"
+  doAssert kitRows.len == 53 and kitRows[41].id == "z-special" and kitRows[42].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -496,43 +506,75 @@ block specials_are_judged:
       doAssert v.status == "FAIL" and v.detail.startsWith("row " & $r & ", column " & $c &
         ": got 1, want #NUM!"), v.status & " " & v.detail
   doAssert verdict("z-special", specialCells[0 .. 0], folder, 0, 0).status == "FAIL"
-  let row = kitRows[40]
+  let row = kitRows[41]
   doAssert row.id == "z-special" and row.kind == rkRisky and row.budget == 30
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
     "got = work.Range(\"W1:Y2\").Value2"], row.vba.join("; ")
-
-const trapped = ["On Error Resume Next", "v = Accept.version()",
-  "got = Array(Err.Number, Err.Source, Err.Description, v)", "Err.Clear",
-  "On Error GoTo Failed"]
-  ## The lines of the swap's first call, one of the two places a row may trap an error.
 
 const nameTrap = ["For k = LBound(v) To UBound(v)", "work.Range(\"Z1\").ClearContents",
     "res = \"\"", "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
     "res = CStr(work.Range(\"Z1\").Value2)", "If res = \"Error 2029\" Then",
     "unknownCount = unknownCount + 1", "unknownNames = unknownNames & \" \" & v(k)",
     "End If", "Next"]
-  ## The other place: the loop of the names row, between the two error statements.
+  ## The one place a row may trap an error: the loop of the names row, between the two
+  ## error statements.
 
-block swap_is_called_twice:
-  # The row z-swap-first swaps the DLL and makes the first call trapped; its outcome is a
-  # fact: it never fails the run, whether it raised, returned the old value or was never
-  # made. The error is cleared there. The row z-swap makes the second call, which fails it
-  # when it is the old value. With the first call left out of z-swap-first (rows.nim) the
-  # line check fails; with its `fact` status made `FAIL`, the planted checks fail.
-  let row = kitRows[^2]
-  doAssert row.vba == @["Accept_Unload",
+func rowNamed(id: string): Row =
+  for row in kitRows:
+    if row.id == id:
+      return row
+  doAssert false, "no row " & id
+
+block swap_rows:
+  # z-swap-first unloads, copies AcceptNext.dll over Accept.dll and judges the first call:
+  # `next`, and an error is a FAIL with its number and text. z-swap-cell recalculates the
+  # `build` cell c-build wrote before the swap; z-freed frees the DLL without Accept_Unload
+  # and judges the call that binds again; z-swap calls once more. Saw fail first: with
+  # z-swap-first's expectation made a fact (`ekSeconds`), its good plant was not `ok`; with
+  # z-freed not checking that the DLL is gone (rows.nim), the `still loaded` plant was `ok`.
+  let first = rowNamed("z-swap-first")
+  doAssert first.vba == @["Accept_Unload",
     "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
-    "v = Empty"] & @trapped, row.vba.join("; ")
+    "got = Accept.version()"], first.vba.join("; ")
   doAssert kitRows[^1].vba == @["got = Accept.version()"], kitRows[^1].vba.join("; ")
-  let old = verdict("z-swap", @[@[t"first"]], folder, 0, 0)
-  doAssert old.status == "FAIL" and old.detail.startsWith("the old DLL is still bound")
-  for (got, says) in {raised: "first call: ERROR 453 VBAProject: Can't find DLL entry point",
-      @[@[n(0), t"", t"", t"first"]]: "first call: \"first\"",
-      @[@[e()]]: "first call: not made",
-      @[@[t(excel1004)]]: "first call: not made: " & excel1004}:
-    let v = verdict("z-swap-first", got, folder, 0, 2)
-    doAssert v.status == "fact" and v.detail == says & "; row 0.00 s", v.status & " " & v.detail
+  for id in ["z-swap-first", "z-swap"]:
+    let old = verdict(id, @[@[t"first"]], folder, 0, 0)
+    doAssert old.status == "FAIL" and old.detail.startsWith("the old DLL is still bound"),
+      id & ": " & old.detail
+    let raised = @[@[t"ERROR 453 VBAProject: Can't find DLL entry point"]]
+    let v = verdict(id, raised, folder, 0, 0)
+    doAssert v.status == "FAIL" and v.detail == raised[0][0].text & "; row 0.00 s", v.detail
+  # The cell is written before the first risky row and read again after the swap.
+  let build = rowNamed("c-build")
+  doAssert build.kind == rkCheck and build.vba[0] == "work.Range(\"AA1\").Formula2 = \"=build()\""
+  doAssert rowNamed("z-swap-cell").vba == @["v = work.Range(\"AA1\").Value2",
+    "Application.CalculateFull", "got = Array(v, work.Range(\"AA1\").Value2)"]
+  let cell = verdict("z-swap-cell", @[@[t"first", t"next"]], folder, 0, 0)
+  doAssert cell.status == "ok" and cell.detail ==
+    "before the recalculation the cell showed \"first\"; row 0.00 s", cell.detail
+  let cellBad = [
+    (@[@[t"first", err(valueCode)]], "after the recalculation: got #VALUE!, want \"next\""),
+    (@[@[t"next"]], "shape: got \"next\", want 1 x 2"),
+    (@[@[t(excel1004)]], excel1004)]
+  for (got, says) in cellBad:
+    let v = verdict("z-swap-cell", got, folder, 0, 0)
+    doAssert v.status == "FAIL" and v.detail.startsWith(says), v.detail
+  # z-freed: no Accept_Unload, its own Declares, and the call after the frees.
+  let freed = rowNamed("z-freed")
+  doAssert "Accept_Unload" notin freed.vba and freed.vba[^2 .. ^1] ==
+    @["v = Accept.version()", "got = Array(frees, handle = 0, v)"], freed.vba.join("; ")
+  let ok = verdict("z-freed", @[@[n(10), b(true), t"next"]], folder, 0, 0)
+  doAssert ok.status == "ok" and ok.detail ==
+    "gone after 10 calls of FreeLibrary; bound again; row 0.00 s", ok.detail
+  let freedBad = [
+    (@[@[n(1000), b(false), t"next"]], "Accept.dll is still loaded after 1000 frees"),
+    (@[@[n(0), b(true), t"next"]], "Accept.dll was not loaded: nothing was freed"),
+    (replaced, replaced[0][0].text),
+    (@[@[n(1), n(0), t"next"]], "got a table of 1 x 3, want the frees")]
+  for (got, says) in freedBad:
+    let v = verdict("z-freed", got, folder, 0, 0)
+    doAssert v.status == "FAIL" and v.detail.startsWith(says), v.detail
 
 # ---------------------------------------------------------------------------
 # The rendered runner
@@ -542,9 +584,10 @@ const
   libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
   builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
-    "FileCopy", "To", "Err", "For", "Next", "If", "Then", "End", "LBound", "CStr"]
-  bodyVars = ["got", "work", "v", "res", "dd", "ll", "bigBook", "bigSheet", "bigData", "mark", "k",
-    "unknownCount", "unknownNames"]
+    "FileCopy", "To", "Err", "For", "Next", "If", "Then", "End", "LBound", "CStr", "StrPtr"]
+  bodyVars = ["GetModuleHandleW", "FreeLibrary", "got", "work", "v", "res", "dd", "ll", "bigBook",
+    "bigSheet", "bigData", "mark", "k", "unknownCount", "unknownNames", "dllName", "handle",
+    "frees"]
   forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
 
 func stripStrings(line: string): string =
@@ -575,6 +618,7 @@ func hasWord(s, word: string): bool =
 func formOf(line: string): string =
   let s = stripStrings(line).strip
   if s == "Accept_Unload": return "unload"
+  if s == "Application.CalculateFull": return "calculate"
   if s.startsWith("FileCopy "): return "filecopy"
   if s.startsWith("ReDim "): return "redim"
   if s.startsWith("For ") and " = " in s and " To " in s: return "for"
@@ -643,6 +687,7 @@ func declarations(text: string): seq[string] =
       break
     if s.startsWith("Private ") and not s.startsWith("Private Const "):
       var rest = s["Private ".len .. ^1]
+      rest.removePrefix("Declare PtrSafe Function ")
       var cut = rest.len
       for i, c in rest:
         if c notin IdentChars:
@@ -673,15 +718,11 @@ func basProblems(text: string): seq[string] =
     else: cont = 0
 
 func untrapped(lines: seq[string]): seq[string] =
-  ## `lines` without the error statements of the two allowed traps, `trapped` and the one
-  ## around `nameTrap`.
+  ## `lines` without the error statements of the one allowed trap, around `nameTrap`.
   let names = @["On Error Resume Next"] & @nameTrap & @["On Error GoTo Failed"]
   var i = 0
   while i < lines.len:
-    if i + trapped.len <= lines.len and lines[i ..< i + trapped.len] == trapped:
-      result.add [lines[i + 1], lines[i + 2]]
-      i += trapped.len
-    elif i + names.len <= lines.len and lines[i ..< i + names.len] == names:
+    if i + names.len <= lines.len and lines[i ..< i + names.len] == names:
       result.add nameTrap
       i += names.len
     else:
@@ -689,21 +730,28 @@ func untrapped(lines: seq[string]): seq[string] =
       inc i
 
 func swapOrderProblem(text: string): string =
-  ## Why the first call's outcome could be lost to a hang or crash in the second call, or
-  ## "". The two calls must sit in two arms, the first's earlier, and the runner must write
-  ## each row's verdict to the table after running it and save before running a risky one.
-  var arm, first, second = 0
+  ## Why the outcome of a call after the swap could be lost to a hang or crash in a later
+  ## one, or "". The swap and its first call sit in one arm, every later call of `version`
+  ## in an arm of its own, and the runner must write each row's verdict to the table after
+  ## running it and save before running a risky one.
+  var arm, swapArm = 0
+  var calls: seq[int]
   var loop: seq[string]
   for line in text.split("\r\n"):
     let s = line.strip
     if s.startsWith("Case "): arm = parseInt(s["Case ".len .. ^1])
-    elif s == "v = Accept.version()": first = arm
-    elif s == "got = Accept.version()": second = arm
+    elif s == "Accept_Unload": swapArm = arm
+    elif s.endsWith(" = Accept.version()"):
+      if swapArm > 0: calls.add arm
     elif s in ["ThisWorkbook.Save", "RunRow i, got",
         "table.Cells(i + 1, 2).Resize(1, 2).Value2 = pair"]:
       loop.add s
-  if first == 0 or second == 0: "a call is missing"
-  elif first >= second: "the second call is not in a later arm than the first"
+  var twice = false
+  for i in 1 ..< calls.len:
+    if calls[i] == calls[i - 1]: twice = true
+  if swapArm == 0: "the swap is missing"
+  elif calls.len < 2 or calls[0] != swapArm: "the first call is not in the swap's arm"
+  elif twice: "two calls in one arm"
   elif loop != @["ThisWorkbook.Save", "RunRow i, got",
       "table.Cells(i + 1, 2).Resize(1, 2).Value2 = pair", "ThisWorkbook.Save"]:
     "the runner does not save, run, then write each row"
@@ -759,20 +807,17 @@ func goldenDiff(text, want: string): string =
     if a != b: return "line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
   "differs in line ends"
 
-block first_outcome_is_on_the_sheet_before_the_second_call:
-  # With both calls back in one row, or the rows in the other order (rows.nim), the first
-  # assertion fails.
+block each_call_after_the_swap_is_on_the_sheet_before_the_next:
+  # With z-swap's call added to z-swap-first, or the first call taken out of it (rows.nim),
+  # the first assertion fails.
   let text = renderRunner(kitRows)
   doAssert swapOrderProblem(text) == "", swapOrderProblem(text)
   var joined = kitRows
-  joined[^2].vba.add "got = Accept.version()"
-  joined[^1].vba = @["got = Empty"]
-  doAssert swapOrderProblem(renderRunner(joined)) ==
-    "the second call is not in a later arm than the first"
-  var reversed = kitRows
-  swap(reversed[^2], reversed[^1])
-  doAssert swapOrderProblem(renderRunner(reversed)) ==
-    "the second call is not in a later arm than the first"
+  joined[^4].vba.add "got = Accept.version()"
+  doAssert swapOrderProblem(renderRunner(joined)) == "two calls in one arm"
+  var callLess = kitRows
+  callLess[^4].vba.setLen(2)
+  doAssert swapOrderProblem(renderRunner(callLess)) == "the first call is not in the swap's arm"
   doAssert swapOrderProblem(text.replace("            ThisWorkbook.Save\r\n", "")) ==
     "the runner does not save, run, then write each row"
 

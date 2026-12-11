@@ -209,6 +209,30 @@ block freed_words:
 proc LoadLibraryW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
   importc.}
 proc GetLastError(): DWORD {.stdcall, dynlib: "kernel32.dll", importc.}
+proc GetModuleHandleW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
+  importc.}
+
+block unload_and_replace:
+  # What rows z-swap-first, z-swap-cell and z-freed do, through the stubs: a copy of
+  # Accept.dll answers `first` from `version` and `build`, is freed until Windows no longer
+  # has it loaded, is overwritten by AcceptNext.dll, and once loaded again answers `next`.
+  # Saw fail first: with the file copy left out, `version` answered `first` again.
+  let path = getAppDir() / "Swap.dll"
+  copyFile(getAppDir() / acceptDll, path)
+  var swapped = openFixture(path, acceptJson)
+  doAssert textCall(swapped, "version") == "first"
+  doAssert textCall(swapped, "build") == "first"
+  var frees = 0
+  while GetModuleHandleW(newWideCString("Swap.dll")) != 0 and frees < 1000:
+    unloadLib(swapped.lib)
+    inc frees
+  doAssert GetModuleHandleW(newWideCString("Swap.dll")) == 0, "still loaded after " & $frees
+  copyFile(getAppDir() / nextDll, path)
+  swapped = openFixture(path, acceptJson)
+  doAssert textCall(swapped, "version") == "next"
+  doAssert textCall(swapped, "build") == "next"
+  unloadLib(swapped.lib)
+  removeFile(path)
 
 block thirty_two_bits:
   # Check 9: Windows refuses Bits.dll with error 193, and it is an i386 library.
