@@ -34,6 +34,9 @@
 ## Saw fail first: with the `r`, `c`, `rc` test of `refuseCellName` removed, `formulaRef0.nim`
 ## compiled; with those names refused by `vbanames.isCellReference`, which every export
 ## and parameter name passes through, `exportRefNames0.nim` was refused.
+## Saw fail first: with no `step` test in `refuseCellName`, `formulaStep0.nim` compiled;
+## refusing the name under `vbaExport` too refuses `exportStep.nim`, and refusing a
+## parameter of that name refuses `paramStep.nim`.
 ## Saw fail first: with `local` not in `vbanames.Keywords`, `localName.nim` and
 ## `localParam.nim` compiled.
 ## Saw fail first: without `lineinput` in the list `lineInputName.nim` compiled, and without
@@ -361,6 +364,20 @@ proc main() =
     for j, n in names:
       source.add "proc each" & $j & "(" & n & ": float64): float64 {.vbaMap.} = " & n & "\n"
     expectAccepted(nim, cache, dir, "refParams" & $i, source, "--app:lib")
+
+  # Excel refuses `=step(2)` in a cell; from VBA the same function works.
+  for i, stepName in ["step", "Step", "STEP"]:
+    let why = " '" & stepName & "': Excel refuses this name in a cell formula; rename the proc"
+    expectRefused(nim, cache, dir, Case(name: "formulaStep" & $i, line: 3,
+      source: "proc " & stepName & "(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.}" & why))
+    expectRefused(nim, cache, dir, Case(name: "mapStep" & $i, line: 3,
+      source: "proc " & stepName & "(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.}" & why))
+  expectAccepted(nim, cache, dir, "exportStep",
+    "proc step(a: int32): int32 {.vbaExport.} = a\n", "--app:lib")
+  expectAccepted(nim, cache, dir, "paramStep",
+    "proc total(step: int32): int32 {.vbaFormula.} = step\n", "--app:lib")
 
   # Names that only begin like one are accepted under every pragma.
   var near = ""
