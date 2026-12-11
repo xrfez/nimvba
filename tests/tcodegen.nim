@@ -704,6 +704,172 @@ block thirty_two_bit_excel_raises_20001:
   let problem = elseProblem(renderBas("MyLib", goldenExports()))
   doAssert problem.len == 0, problem
 
+func win64Lines(text: string): seq[string] =
+  var on = false
+  for line in logicalLines(text):
+    if line.startsWith("#If"):
+      on = true
+      continue
+    if line.startsWith("#Else"):
+      break
+    if on:
+      result.add line
+
+func bodyOf(lines: seq[string]; name: string): seq[string] =
+  var inside = false
+  for line in lines:
+    if not inside:
+      if procStart(line) == name and " Declare " notin line:
+        inside = true
+    elif line.startsWith("End Sub") or line.startsWith("End Function"):
+      return
+    else:
+      result.add line
+  doAssert false, "no procedure " & name
+
+func isDllCall(line: string): bool =
+  ## A call of a generated Declare: `nv_<export>(` or `nvs_selfcheck(`.
+  if "nvs_selfcheck(" in line:
+    return true
+  var i = 0
+  while i < line.len:
+    let at = line.find("nv_", i)
+    if at < 0:
+      return false
+    if at == 0 or line[at - 1] notin IdentChars:
+      var j = at + 3
+      if j < line.len and line[j] in Letters:
+        discard identAt(line, j)
+        if j < line.len and line[j] == '(':
+          return true
+    i = at + 3
+  false
+
+func indexOf(body: seq[string]; needle: string): int =
+  for i, line in body:
+    if needle in line:
+      return i
+  -1
+
+block a_declare_that_raises_453_binds_again_and_repeats_once:
+  ## Saw fail first: before the handler, this fails on
+  ## `Declare call in addInts is not an assignment under the handler`.
+  ## A cell function (`addInts`, `twice`) uses the same handler as any other wrapper.
+  const replaced = "MyLib.dll was replaced while Excel ran and VBA still holds the " &
+    "old copy. Close Excel and open the workbook again."
+  const forms = [
+    ("addInts", 1, "addInts"),
+    ("scaleBy", 2, "scaleBy"),
+    ("summarize", 2, "summarize"),
+    ("greet", 1, "greet"),
+    ("normalizeRows", 1, "normalizeRows"),
+    ("twice", 2, "twice"),
+    ("typed", 1, "typed"),
+    ("isIt", 1, "isIt"),
+    ("combine", 0, ""),
+    ("nvc_combine", 1, "combine"),
+    ("r", 2, "r"),
+    ("longNames", 1, "longNames"),
+    ("MyLib_SelfCheck", 1, "MyLib_SelfCheck")]
+  let text = renderBas("MyLib", goldenExports())
+  let lines = win64Lines(text)
+  for form in forms:
+    let body = bodyOf(lines, form[0])
+    var calls = 0
+    for i, line in body:
+      if not isDllCall(line):
+        continue
+      inc calls
+      doAssert line.startsWith("nvl_c = "),
+        "Declare call in " & form[0] & " is not an assignment under the handler"
+      doAssert i > 0 and body[i - 1] == "On Error GoTo nvl_stale" and
+        i + 1 < body.len and body[i + 1] == "On Error GoTo 0",
+        "On Error GoTo 0 missing after the Declare in " & form[0] &
+        ": handler left active"
+      doAssert "Fail " notin line and "NeedsVariable" notin line and
+        "RangeValues" notin line and "Err.Raise" notin line,
+        "handler in " & form[0] & " covers more than the Declare"
+    doAssert calls == form[1], form[0] & " has " & $calls & " Declare calls"
+    if form[1] == 0:
+      doAssert "On Error" notin body, form[0] & " has a handler and no Declare"
+      continue
+    var labels: seq[string]
+    for line in body:
+      if line.len > 1 and line[^1] == ':' and ' ' notin line:
+        doAssert line notin labels, "label '" & line & "' twice in " & form[0]
+        labels.add line
+    doAssert labels == @["nvl_stale:"], form[0] & " labels: " & labels.join(" ")
+    let at = indexOf(body, "nvl_stale:")
+    doAssert at > 0 and body[at - 1].startsWith("Exit "),
+      "successful call in " & form[0] & " falls into the handler"
+    doAssert body[at + 1] == "nvs_Again nvl_n, \"" & form[2] & "\"",
+      form[0] & " does not retry as " & form[2]
+    doAssert body[at + 2] == "Resume", form[0] & " does not Resume"
+  let scale = bodyOf(lines, "scaleBy")
+  doAssert indexOf(scale, "RangeValues") < indexOf(scale, "On Error GoTo nvl_stale"),
+    "RangeValues in scaleBy is under the handler"
+  doAssert indexOf(scale, "Fail ") > indexOf(scale, "On Error GoTo 0"),
+    "Fail in scaleBy is under the handler"
+  let greet = bodyOf(lines, "greet")
+  doAssert indexOf(greet, "cannot be used in a cell") <
+    indexOf(greet, "On Error GoTo nvl_stale"),
+    "cell refusal in greet is under the handler"
+  let writeBack = bodyOf(lines, "normalizeRows")
+  doAssert indexOf(writeBack, "NeedsVariable") <
+    indexOf(writeBack, "On Error GoTo nvl_stale"),
+    "NeedsVariable in normalizeRows is under the handler"
+  let again = bodyOf(lines, "nvs_Again")
+  let not453 = indexOf(again,
+    "If Err.Number <> 453 Then Err.Raise Err.Number, Err.Source, Err.Description")
+  let second = indexOf(again, "If nvl_tries > 0 Then")
+  let armed = indexOf(again, "nvl_tries = 1")
+  let marked = indexOf(again, "ready = False")
+  let bound = indexOf(again, "Bind")
+  doAssert not453 >= 0,
+    "other errors are not re-raised with number, source and description"
+  doAssert second > not453 and "Err.Raise 20001, \"MyLib\"" in again[second] and
+    replaced in again[second],
+    "a second 453 does not raise 20001 with the replaced text"
+  doAssert armed > second,
+    "the counter is not set, so a second 453 does not raise"
+  doAssert marked > armed,
+    "retry does not mark the module not ready before Bind"
+  doAssert bound > marked and again[bound] == "Bind",
+    "retry does not run Bind"
+  doAssert "ByRef nvl_tries As Long" in text,
+    "the retry counter is not ByRef, so a second 453 does not raise"
+  doAssert "Private Sub nvs_Again(ByRef nvl_tries As Long, ByVal nvl_proc As String)" in
+    text, "nvs_Again parameters have no reserved prefix"
+  const known = ["Bind", "LocationText", "MissingText", "TooLongText", "LoadText",
+    "OtherCopyText", "StaleText", "OneDriveDll", "UrlDecode", "Fail", "RangeValues",
+    "NeedsVariable", "IsList"]
+  for line in lines:
+    if line.startsWith("Private Sub ") or line.startsWith("Private Function "):
+      let name = procStart(line)
+      if name notin known:
+        doAssert name.startsWith("nv_") or name.startsWith("nvc_") or
+          name.startsWith("nvs_"), "procedure " & name & " has no reserved prefix"
+    if line.startsWith("Dim "):
+      for name in namesOfDim(line):
+        if name.len > 0 and name[0] in Letters:
+          doAssert name.startsWith("nvl_"), "local '" & name & "' has no reserved prefix"
+  for line in text.splitLines:
+    let bare = line.strip
+    if bare.len > 1 and bare[^1] == ':' and bare[0] in Letters and ' ' notin bare:
+      doAssert line == bare, "label not at column 0: " & bare
+      doAssert bare.startsWith("nvl_"), "label " & bare & " has no reserved prefix"
+  let stubs = text[text.find("#Else") .. ^1]
+  doAssert "On Error" notin stubs and "nvl_stale" notin stubs and "nvs_Again" notin stubs,
+    "a 32-bit stub retries"
+  let listed = bodyOf(lines, "IsList")
+  doAssert "On Error Resume Next" in listed and "Err.Clear" in listed and
+    "On Error GoTo 0" in listed and "nvl_stale" notin listed,
+    "IsList handler was left active across the new one"
+  let other = renderBas("Other", [anExport("f", @[])])
+  doAssert "Other.dll was replaced while Excel ran and VBA still holds the old copy." in
+    other, "the 20001 text does not name the DLL"
+  doAssert "Err.Raise 20001, \"Other\"" in other
+
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
 
@@ -814,6 +980,7 @@ block self_check_renders_the_one_list:
     "Public Function MyLib_SelfCheck() As String",
     "    Dim nvl_table(1 To 2, 1 To 2) As Variant",
     "    Dim nvl_nested As Variant, nvl_probe As Variant, nvl_r As Variant",
+    "    Dim nvl_c As Long, nvl_n As Long",
     "    If Not ready Then Bind",
     "    nvl_table(1, 1) = 1.5",
     "    nvl_table(1, 2) = \"a\"",
@@ -822,8 +989,15 @@ block self_check_renders_the_one_list:
     "    nvl_nested = nvl_table",
     "    nvl_probe = Array(CLng(123456), CLngLng(5000000000#), 2.5, True, _",
     "        \"J\" & ChrW(246) & \"rg \"\"quoted\"\"\", \"\", Empty, CVErr(2042), nvl_nested)",
-    "    If nvs_selfcheck(nvl_probe, nvl_r) <> 0 Then Fail \"MyLib_SelfCheck\", nvl_r",
+    "    On Error GoTo nvl_stale",
+    "    nvl_c = nvs_selfcheck(nvl_probe, nvl_r)",
+    "    On Error GoTo 0",
+    "    If nvl_c <> 0 Then Fail \"MyLib_SelfCheck\", nvl_r",
     "    MyLib_SelfCheck = nvl_r",
+    "    Exit Function",
+    "nvl_stale:",
+    "    nvs_Again nvl_n, \"MyLib_SelfCheck\"",
+    "    Resume",
     "End Function"]
   let text = renderBas("MyLib", goldenExports())
   doAssert function.join("\r\n") in text

@@ -42,35 +42,63 @@ Private ready As Boolean
 ' Adds two whole numbers.
 Public Function addInts(ByVal a As Long, ByVal b As Long) As Long
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
-    If nv_addInts(a, b, nvl_r) <> 0 Then Fail "addInts", nvl_r
+    On Error GoTo nvl_stale
+    nvl_c = nv_addInts(a, b, nvl_r)
+    On Error GoTo 0
+    If nvl_c <> 0 Then Fail "addInts", nvl_r
     addInts = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "addInts"
+    Resume
 End Function
 ' Multiplies every number.
 Public Function scaleBy(ByRef values As Variant, Optional ByVal factor As Double = 2) As Variant
     Dim nvl_held As Variant
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
     If IsObject(values) Then
         nvl_held = RangeValues(values, "scaleBy", "values")
-        If nv_scaleBy(nvl_held, factor, nvl_r) <> 0 Then Fail "scaleBy", nvl_r
-    ElseIf nv_scaleBy(values, factor, nvl_r) <> 0 Then
-        Fail "scaleBy", nvl_r
+        On Error GoTo nvl_stale
+        nvl_c = nv_scaleBy(nvl_held, factor, nvl_r)
+        On Error GoTo 0
+    Else
+        On Error GoTo nvl_stale
+        nvl_c = nv_scaleBy(values, factor, nvl_r)
+        On Error GoTo 0
     End If
+    If nvl_c <> 0 Then Fail "scaleBy", nvl_r
     scaleBy = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "scaleBy"
+    Resume
 End Function
 ' Counts the numbers; the answer has its own shape.
 Public Function summarize(ByRef cells As Variant) As Variant
     Dim nvl_held As Variant
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
     If IsObject(cells) Then
         nvl_held = RangeValues(cells, "summarize", "cells")
-        If nv_summarize(nvl_held, nvl_r) <> 0 Then Fail "summarize", nvl_r
-    ElseIf nv_summarize(cells, nvl_r) <> 0 Then
-        Fail "summarize", nvl_r
+        On Error GoTo nvl_stale
+        nvl_c = nv_summarize(nvl_held, nvl_r)
+        On Error GoTo 0
+    Else
+        On Error GoTo nvl_stale
+        nvl_c = nv_summarize(cells, nvl_r)
+        On Error GoTo 0
     End If
+    If nvl_c <> 0 Then Fail "summarize", nvl_r
     summarize = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "summarize"
+    Resume
 End Function
 ' Text in, text out.
 ' Second line, ends _.
@@ -79,28 +107,54 @@ Public Function greet(ByVal name As String) As String
         Err.Raise 20003, "MyLib", "greet cannot be used in a cell: it is not marked vbaFormula"
     End If
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
-    If nv_greet(StrPtr(name), nvl_r) <> 0 Then Fail "greet", nvl_r
+    On Error GoTo nvl_stale
+    nvl_c = nv_greet(StrPtr(name), nvl_r)
+    On Error GoTo 0
+    If nvl_c <> 0 Then Fail "greet", nvl_r
     greet = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "greet"
+    Resume
 End Function
 ' Rewrites the caller's variable.
 Public Sub normalizeRows(ByRef values As Variant)
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
     If IsObject(values) Then NeedsVariable "normalizeRows", "values"
-    If nv_normalizeRows(values, nvl_r) <> 0 Then Fail "normalizeRows", nvl_r
+    On Error GoTo nvl_stale
+    nvl_c = nv_normalizeRows(values, nvl_r)
+    On Error GoTo 0
+    If nvl_c <> 0 Then Fail "normalizeRows", nvl_r
+    Exit Sub
+nvl_stale:
+    nvs_Again nvl_n, "normalizeRows"
+    Resume
 End Sub
 Public Function twice(ByRef c As Variant) As Variant
     Dim nvl_held As Variant
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
     If IsObject(c) Then
         nvl_held = RangeValues(c, "twice", "c")
-        If nv_twice(nvl_held, nvl_r) <> 0 Then Fail "twice", nvl_r
-    ElseIf nv_twice(c, nvl_r) <> 0 Then
-        Fail "twice", nvl_r
+        On Error GoTo nvl_stale
+        nvl_c = nv_twice(nvl_held, nvl_r)
+        On Error GoTo 0
+    Else
+        On Error GoTo nvl_stale
+        nvl_c = nv_twice(c, nvl_r)
+        On Error GoTo 0
     End If
+    If nvl_c <> 0 Then Fail "twice", nvl_r
     twice = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "twice"
+    Resume
 End Function
 Public Function typed(ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLong, _
     ByVal u As Byte, ByVal s As Single, ByVal flag As Boolean, _
@@ -109,18 +163,34 @@ Public Function typed(ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLo
         Err.Raise 20003, "MyLib", "typed cannot be used in a cell: it is not marked vbaFormula"
     End If
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
-    If nv_typed(i, l, n, u, s, flag, StrPtr(label), nvl_r) <> 0 Then Fail "typed", nvl_r
+    On Error GoTo nvl_stale
+    nvl_c = nv_typed(i, l, n, u, s, flag, StrPtr(label), nvl_r)
+    On Error GoTo 0
+    If nvl_c <> 0 Then Fail "typed", nvl_r
     typed = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "typed"
+    Resume
 End Function
 Public Function isIt() As Boolean
     If TypeName(Application.Caller) = "Range" Then
         Err.Raise 20003, "MyLib", "isIt cannot be used in a cell: it is not marked vbaFormula"
     End If
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
-    If nv_isIt(nvl_r) <> 0 Then Fail "isIt", nvl_r
+    On Error GoTo nvl_stale
+    nvl_c = nv_isIt(nvl_r)
+    On Error GoTo 0
+    If nvl_c <> 0 Then Fail "isIt", nvl_r
     isIt = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "isIt"
+    Resume
 End Function
 Public Function combine(ByRef first As Variant, ByRef second As Variant, ByRef into As Variant, _
     ByVal sep As String) As Variant
@@ -136,6 +206,7 @@ End Function
 Private Function nvc_combine(ByRef first As Variant, ByRef second As Variant, _
     ByRef into As Variant, ByVal sep As String, ByRef nvl_slot As Variant) As Long
     Dim nvl_held As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If IsObject(first) Then
         nvl_held = RangeValues(first, "combine", "first")
         nvc_combine = nvc_combine(nvl_held, second, into, sep, nvl_slot)
@@ -146,7 +217,14 @@ Private Function nvc_combine(ByRef first As Variant, ByRef second As Variant, _
         nvc_combine = nvc_combine(first, nvl_held, into, sep, nvl_slot)
         Exit Function
     End If
-    nvc_combine = nv_combine(first, second, into, StrPtr(sep), nvl_slot)
+    On Error GoTo nvl_stale
+    nvl_c = nv_combine(first, second, into, StrPtr(sep), nvl_slot)
+    On Error GoTo 0
+    nvc_combine = nvl_c
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "combine"
+    Resume
 End Function
 Public Function r(ByRef held As Variant, ByVal result As Double) As Single
     If TypeName(Application.Caller) = "Range" Then
@@ -154,24 +232,41 @@ Public Function r(ByRef held As Variant, ByVal result As Double) As Single
     End If
     Dim nvl_held As Variant
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
     If IsObject(held) Then
         nvl_held = RangeValues(held, "r", "held")
-        If nv_r(nvl_held, result, nvl_r) <> 0 Then Fail "r", nvl_r
-    ElseIf nv_r(held, result, nvl_r) <> 0 Then
-        Fail "r", nvl_r
+        On Error GoTo nvl_stale
+        nvl_c = nv_r(nvl_held, result, nvl_r)
+        On Error GoTo 0
+    Else
+        On Error GoTo nvl_stale
+        nvl_c = nv_r(held, result, nvl_r)
+        On Error GoTo 0
     End If
+    If nvl_c <> 0 Then Fail "r", nvl_r
     r = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "r"
+    Resume
 End Function
 Public Sub longNames(ByVal theFirstParameterWithAVeryLongName As Double, _
     ByVal theSecondParameterWithAVeryLongName As Double, _
     ByVal theThirdParameterWithAVeryLongName As Double, _
     ByVal theFourthParameterWithAVeryLongName As Double)
     Dim nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
-    If nv_longNames(theFirstParameterWithAVeryLongName, theSecondParameterWithAVeryLongName, _
-        theThirdParameterWithAVeryLongName, theFourthParameterWithAVeryLongName, _
-        nvl_r) <> 0 Then Fail "longNames", nvl_r
+    On Error GoTo nvl_stale
+    nvl_c = nv_longNames(theFirstParameterWithAVeryLongName, theSecondParameterWithAVeryLongName, _
+        theThirdParameterWithAVeryLongName, theFourthParameterWithAVeryLongName, nvl_r)
+    On Error GoTo 0
+    If nvl_c <> 0 Then Fail "longNames", nvl_r
+    Exit Sub
+nvl_stale:
+    nvs_Again nvl_n, "longNames"
+    Resume
 End Sub
 Private Sub Bind()
     Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String
@@ -351,6 +446,14 @@ Private Sub NeedsVariable(ByVal name As String, ByVal param As String)
     Err.Raise 20003, "MyLib", name & ": " & param & _
         ": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)"
 End Sub
+' Error 453 from a Declare: bind again and repeat that call once.
+Private Sub nvs_Again(ByRef nvl_tries As Long, ByVal nvl_proc As String)
+    If Err.Number <> 453 Then Err.Raise Err.Number, Err.Source, Err.Description
+    If nvl_tries > 0 Then Err.Raise 20001, "MyLib", nvl_proc & ": MyLib.dll was replaced while Excel ran and VBA still holds the old copy. Close Excel and open the workbook again."
+    nvl_tries = 1
+    ready = False
+    Bind
+End Sub
 Private Function IsList(ByRef value As Variant) As Boolean
     Dim nvl_upper As Long
     On Error Resume Next
@@ -390,6 +493,7 @@ End Sub
 Public Function MyLib_SelfCheck() As String
     Dim nvl_table(1 To 2, 1 To 2) As Variant
     Dim nvl_nested As Variant, nvl_probe As Variant, nvl_r As Variant
+    Dim nvl_c As Long, nvl_n As Long
     If Not ready Then Bind
     nvl_table(1, 1) = 1.5
     nvl_table(1, 2) = "a"
@@ -398,8 +502,15 @@ Public Function MyLib_SelfCheck() As String
     nvl_nested = nvl_table
     nvl_probe = Array(CLng(123456), CLngLng(5000000000#), 2.5, True, _
         "J" & ChrW(246) & "rg ""quoted""", "", Empty, CVErr(2042), nvl_nested)
-    If nvs_selfcheck(nvl_probe, nvl_r) <> 0 Then Fail "MyLib_SelfCheck", nvl_r
+    On Error GoTo nvl_stale
+    nvl_c = nvs_selfcheck(nvl_probe, nvl_r)
+    On Error GoTo 0
+    If nvl_c <> 0 Then Fail "MyLib_SelfCheck", nvl_r
     MyLib_SelfCheck = nvl_r
+    Exit Function
+nvl_stale:
+    nvs_Again nvl_n, "MyLib_SelfCheck"
+    Resume
 End Function
 #Else
 Public Function addInts(ByRef a As Variant, ByRef b As Variant) As Variant
