@@ -9,8 +9,8 @@ Private Declare PtrSafe Function nv_greet Lib "CheckLib.dll" Alias "greet_929d7e
     ByVal name As LongPtr, ByRef result As Variant) As Long
 Private Declare PtrSafe Function nv_addInts Lib "CheckLib.dll" Alias "addInts_1a011fbc" ( _
     ByVal a As Long, ByVal b As Long, ByRef result As Variant) As Long
-Private Declare PtrSafe Function nv_mix Lib "CheckLib.dll" Alias "mix_e8468c1f" ( _
-    ByVal a As Integer, ByVal b As Byte, ByVal c As Single, ByVal d As LongLong, ByVal e As Double, _
+Private Declare PtrSafe Function nv_mix Lib "CheckLib.dll" Alias "mix_644a214f" ( _
+    ByVal a As Integer, ByVal b As Byte, ByVal s As Single, ByVal d As LongLong, ByVal e As Double, _
     ByRef result As Variant) As Long
 Private Declare PtrSafe Function nv_isOn Lib "CheckLib.dll" Alias "isOn_3347c539" ( _
     ByVal flag As Long, ByRef result As Variant) As Long
@@ -40,10 +40,10 @@ Public Function addInts(ByVal a As Long, ByVal b As Long) As Long
     addInts = r
 End Function
 ' Every number kind at once; the fifth argument goes on the stack.
-Public Function mix(ByVal a As Integer, ByVal b As Byte, ByVal c As Single, ByVal d As LongLong, Optional ByVal e As Double = 0.5) As Double
+Public Function mix(ByVal a As Integer, ByVal b As Byte, ByVal s As Single, ByVal d As LongLong, Optional ByVal e As Double = 0.5) As Double
     Dim r As Variant
     If Not ready Then Bind
-    If nv_mix(a, b, c, d, e, r) <> 0 Then Fail "mix", r
+    If nv_mix(a, b, s, d, e, r) <> 0 Then Fail "mix", r
     mix = r
 End Function
 Public Function isOn(ByVal flag As Boolean) As Boolean
@@ -137,7 +137,7 @@ Private Sub Bind()
     If bound <> 0 And bound <> dll Then Err.Raise 20001, "CheckLib", "another CheckLib.dll is already loaded"
     If GetProcAddress(dll, "greet_929d7ea8") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no greet: import CheckLib.bas again"
     If GetProcAddress(dll, "addInts_1a011fbc") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no addInts: import CheckLib.bas again"
-    If GetProcAddress(dll, "mix_e8468c1f") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no mix: import CheckLib.bas again"
+    If GetProcAddress(dll, "mix_644a214f") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no mix: import CheckLib.bas again"
     If GetProcAddress(dll, "isOn_3347c539") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no isOn: import CheckLib.bas again"
     If GetProcAddress(dll, "touch_0fc85ad9") = 0 Then Err.Raise 20002, "CheckLib", "CheckLib.dll has no touch: import CheckLib.bas again"
     ready = True

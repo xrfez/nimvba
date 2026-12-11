@@ -65,9 +65,12 @@ func isVbaKeyword*(name: string): bool =
   lower in Keywords or lower.startsWith("vb_")
 
 func isCellReference(s: string): bool =
-  ## Whether Excel reads `s` as a cell: column 1 to 16384 and row 1 to 1048576, or `R1C1`
-  ## notation. `XFD1048576` is the last cell. `XFE1` and `A1048577` are not cells; `ABC1` is.
+  ## Whether Excel reads `s` as a cell: column 1 to 16384 and row 1 to 1048576, `R1C1`
+  ## notation, or `R`, `C` or `RC` alone. `XFD1048576` is the last cell. `XFE1` and
+  ## `A1048577` are not cells; `ABC1` is.
   let u = s.toUpperAscii
+  if u in ["R", "C", "RC"]:
+    return true
   var i = 0
   while i < u.len and u[i] in {'A' .. 'Z'}:
     inc i

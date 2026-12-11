@@ -29,6 +29,6 @@ proc normalizeRows*(values: var seq[seq[float64]]) {.vbaExport.} =
     for x in row: sum += x
     if sum == 0: raise newException(ValueError, "a row sums to zero")
     for x in row.mitems: x /= sum
-proc twice*(c: Cell): Cell {.vbaMap.} =
+proc twice*(cell: Cell): Cell {.vbaMap.} =
   ## Called once per cell of whatever VBA passes; same shape back. The form for very big ranges.
-  if c.kind == ckNumber: numberCell(c.number * 2) else: c
+  if cell.kind == ckNumber: numberCell(cell.number * 2) else: cell

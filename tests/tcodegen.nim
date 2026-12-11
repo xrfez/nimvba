@@ -58,7 +58,7 @@ func goldenExports(): seq[ExportInfo] =
       doc = "Text in, text out.\nSecond line, ends _"),
     anExport("normalizeRows", @[param("values", etFloat64, vsTable, writeBack = true)],
       form = efSub, doc = "Rewrites the caller's variable."),
-    anExport("twice", @[param("c", etFloat64, vsCell, nimType = "Cell")], form = efMap,
+    anExport("twice", @[param("cell", etFloat64, vsCell, nimType = "Cell")], form = efMap,
       shape = vsCell),
     anExport("typed", @[param("i", etInt16), param("l", etInt64), param("n", etInt),
       param("u", etUInt8), param("s", etFloat32), param("flag", etBool),
@@ -908,13 +908,22 @@ block cell_references_keywords_and_module_names:
       "Environ",
       "caf\u00e9", "x" & repeat('y', 260)]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib").len > 0, name
-  for name in ["a", "XFE1", "A0", "A1048577", "AAAA1", "X1Y", "XFD1048577", "rc", "total1x",
-      "name", "text", "c"]:
+  for name in ["a", "XFE1", "A0", "A1048577", "AAAA1", "X1Y", "XFD1048577", "total1x",
+      "name", "text", "rb", "cr", "rcx", "r_"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
   doAssert exportNameProblem(anExport("ABC1", @[]), "MyLib").len > 0
   for module in ["", "1lib", "my-lib", "my.lib", "Double", "VB_Kit", repeat('m', 32)]:
     doAssert moduleNameProblem(module).len > 0, module
   doAssert moduleNameProblem("m" & repeat('y', 30)) == ""
+
+block r_c_and_rc_are_references:
+  # Excel reads `=r(1)`, `=c(1)` and `=rc(1)` as references and shows `#REF!`. With the
+  # `r`, `c`, `rc` line of `isCellReference` removed, the first check fails.
+  for name in ["r", "R", "c", "C", "rc", "RC", "Rc"]:
+    doAssert "'" & name & "' is a cell reference in Excel" in
+      exportNameProblem(anExport(name, @[]), "MyLib"), name
+    doAssert "'" & name & "' is a cell reference in Excel" in
+      exportNameProblem(anExport("f", @[param(name, etInt32)]), "MyLib"), name
 
 block parameter_names:
   proc problemOf(params: seq[ExportParam]): string =
@@ -1294,7 +1303,7 @@ block the_example_builds_a_module_and_a_manifest:
     entry("greet", efFunction, @[param("name", etString, vsText)], etString, vsText),
     entry("normalizeRows", efSub, @[param("values", etFloat64, vsTable, writeBack = true)],
       hasResult = false),
-    entry("twice", efMap, @[param("c", etCell, vsCell)], etCell, vsCell)]
+    entry("twice", efMap, @[param("cell", etCell, vsCell)], etCell, vsCell)]
   const nims = [@["int32", "int32"], @["seq[seq[float64]]", "float64"], @["seq[seq[Cell]]"],
     @["string"], @["var seq[seq[float64]]"], @["Cell"]]
   for i, w in want:

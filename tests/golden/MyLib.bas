@@ -19,7 +19,7 @@ Private Declare PtrSafe Function nv_greet Lib "MyLib.dll" Alias "greet_0123abcd"
 Private Declare PtrSafe Function nv_normalizeRows Lib "MyLib.dll" Alias "normalizeRows_0123abcd" ( _
     ByRef values As Variant, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_twice Lib "MyLib.dll" Alias "twice_0123abcd" ( _
-    ByRef c As Variant, ByRef nvl_result As Variant) As Long
+    ByRef cell As Variant, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nv_typed Lib "MyLib.dll" Alias "typed_0123abcd" ( _
     ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLong, ByVal u As Byte, _
     ByVal s As Single, ByVal flag As Long, ByVal label As LongPtr, _
@@ -90,14 +90,14 @@ Public Sub normalizeRows(ByRef values As Variant)
     If IsObject(values) Then NeedsVariable "normalizeRows", "values"
     If nv_normalizeRows(values, nvl_r) <> 0 Then Fail "normalizeRows", nvl_r
 End Sub
-Public Function twice(ByRef c As Variant) As Variant
+Public Function twice(ByRef cell As Variant) As Variant
     Dim nvl_held As Variant
     Dim nvl_r As Variant
     If Not ready Then Bind
-    If IsObject(c) Then
-        nvl_held = RangeValues(c, "twice", "c")
+    If IsObject(cell) Then
+        nvl_held = RangeValues(cell, "twice", "cell")
         If nv_twice(nvl_held, nvl_r) <> 0 Then Fail "twice", nvl_r
-    ElseIf nv_twice(c, nvl_r) <> 0 Then
+    ElseIf nv_twice(cell, nvl_r) <> 0 Then
         Fail "twice", nvl_r
     End If
     twice = nvl_r
@@ -417,7 +417,7 @@ End Function
 Public Sub normalizeRows(ByRef values As Variant)
     Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
 End Sub
-Public Function twice(ByRef c As Variant) As Variant
+Public Function twice(ByRef cell As Variant) As Variant
     Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
 End Function
 Public Function typed(ByRef i As Variant, ByRef l As Variant, ByRef n As Variant, _

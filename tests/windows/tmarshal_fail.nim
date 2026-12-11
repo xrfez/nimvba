@@ -190,7 +190,7 @@ proc labelled(xs: var seq[float64]): seq[string] {.vbaExport.} =
     result.add $x
     x += 1
 
-proc tag(c: Cell): Cell {.vbaMap.} = stringCell(c.text & "!")
+proc tag(cell: Cell): Cell {.vbaMap.} = stringCell(cell.text & "!")
 
 proc half(x: float64): float64 {.vbaMap.} = x / 2
 
@@ -574,7 +574,7 @@ block textConversions:
   expect(Scenario(name: "countCells", inputs: @[surrogate], call: first("countCells")), [], 1,
     "countCells: t: row 2, column 1 holds text that is not valid Unicode")
   expect(Scenario(name: "tag", inputs: @[surrogate], call: first("tag")), [], 1,
-    "tag: c: row 2, column 1 holds text that is not valid Unicode")
+    "tag: cell: row 2, column 1 holds text that is not valid Unicode")
   # The second of three texts is not UTF-8: the first one made and the array are freed.
   expect(Scenario(name: "badWords", call: callBadWords), [], 2,
     "badWords: row 1, column 2 holds text that is not valid UTF-8")
@@ -618,7 +618,7 @@ block locks:
   let tag = only("tag", @[table])
   # A map unlocks its result inside the borrow of its input, so the result's comes first.
   expect(tag, [(ocSafeArrayUnaccessData, 1)], 2, "tag: the result could not be unlocked")
-  expect(tag, [(ocSafeArrayUnaccessData, 2)], 1, "tag: c: the worksheet array could not be unlocked")
+  expect(tag, [(ocSafeArrayUnaccessData, 2)], 1, "tag: cell: the worksheet array could not be unlocked")
   expect(tag, [(ocSafeArrayAccessData, 2)], 2, "tag: the result could not be allocated")
   let grow = only("grow", @[texts])
   expect(grow, [(ocSafeArrayUnaccessData, 1)], 1,

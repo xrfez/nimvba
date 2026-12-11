@@ -284,14 +284,14 @@ proc main() =
   block callRefused:
     call("addInts", "[1]").expectError(1, "addInts takes 2 arguments (a, b), got 1")
     call("addInts", "[1, 2, 3]").expectError(1, "addInts takes 2 arguments (a, b), got 3")
-    call("mix", "[1, 2]").expectError(1, "mix takes 4 to 5 arguments (a, b, c, d, e), got 2")
+    call("mix", "[1, 2]").expectError(1, "mix takes 4 to 5 arguments (a, b, s, d, e), got 2")
     call("addInts", "[1.5, 2]").expectError(1, "addInts argument 1 (a): expected a whole " &
       "number from -2147483648 to 2147483647 (Long), got 1.5")
     call("addInts", "[1, 3000000000]").expectError(1, "addInts argument 2 (b): expected a " &
       "whole number from -2147483648 to 2147483647 (Long), got 3000000000")
     call("mix", "[1, 256, 0, 0]").expectError(1, "mix argument 2 (b): expected a whole " &
       "number from 0 to 255 (Byte), got 256")
-    call("mix", "[1, 2, 1e39, 0]").expectError(1, "mix argument 3 (c): expected a number " &
+    call("mix", "[1, 2, 1e39, 0]").expectError(1, "mix argument 3 (s): expected a number " &
       "a Single holds")
     call("greet", "[5]").expectError(1, "greet argument 1 (name): expected text (String) or " &
       "null, got 5")
@@ -578,8 +578,8 @@ proc main() =
 
   block usageNamed:
     let calls = work / "Named.bas"
-    writeFile(calls, "Sub N()\r\n    mix b:=1, c:=2, d:=3, e:=4\r\n" &
-      "    mix z:=1, a:=1, b:=2, c:=3, d:=4\r\n    mix a:=1, a:=2, b:=2, c:=3, d:=4\r\n" &
+    writeFile(calls, "Sub N()\r\n    mix b:=1, s:=2, d:=3, e:=4\r\n" &
+      "    mix z:=1, a:=1, b:=2, s:=3, d:=4\r\n    mix a:=1, a:=2, b:=2, s:=3, d:=4\r\n" &
       "    mix a:=1, 2, 3, 4\r\n    Dim x(addInts(1))\r\n    ReDim y(addInts(1, 2))\r\nEnd Sub\r\n")
     let o = run(dll, "--bas", bas, "--usage", calls)
     o.expectError(1,

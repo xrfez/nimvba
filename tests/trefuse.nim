@@ -372,19 +372,19 @@ proc main() =
     if i > 0: forms.add "; "
     forms.add "list" & $i & ": seq[" & t & "]; table" & $i & ": seq[seq[" & t & "]]"
     inc i
-  forms.add "; c: Cell; v: Value; r: seq[Row]) {.vbaExport.} = discard\n"
+  forms.add "; cell: Cell; v: Value; rows: seq[Row]) {.vbaExport.} = discard\n"
   i = 0
   for t in types.split(", ") & @["Cell", "Id", "Value"]:
     forms.add "proc list" & $i & "(): seq[" & t & "] {.vbaExport.} = discard\n"
     forms.add "proc table" & $i & "(): seq[seq[" & t & "]] {.vbaExport.} = discard\n"
     inc i
   forms.add "proc one(): Cell {.vbaExport.} = discard\n"
-  forms.add "proc defaults(a = 2.0; b = \"x\"; c = true; d: int16 = -3; e: float32 = 1.5; " &
+  forms.add "proc defaults(a = 2.0; b = \"x\"; k = true; d: int16 = -3; e: float32 = 1.5; " &
     "f: uint8 = 7; g = 5'i64; h: Num = 4) {.vbaExport.} = discard\n"
-  forms.add "proc m1(c: Cell): Cell {.vbaMap.} = c\nfunc m2(x: float): float {.vbaMap.} = x\n" &
+  forms.add "proc m1(cell: Cell): Cell {.vbaMap.} = cell\nfunc m2(x: float): float {.vbaMap.} = x\n" &
     "proc m3(v: Value): Value {.vbaMap.} = v\nproc m4(x: float64): float64 {.vbaMap.} =\n" &
     "  ## Doubles.\n  x * 2\n"
-  forms.add "proc back(a: var seq[int16]; b: var seq[seq[Cell]]; c: var Cell; d: var Value; " &
+  forms.add "proc back(a: var seq[int16]; b: var seq[seq[Cell]]; g: var Cell; d: var Value; " &
     "e: var seq[Id]; f: var seq[Row]) {.vbaExport.} = discard\n"
   expectAccepted(nim, cache, dir, "forms", forms)
 
@@ -397,7 +397,7 @@ type
   Flag = distinct bool
   Twice = distinct Num
 
-proc aliases(a: Num; b: Id; c: Name; d: Flag; e: Twice; f: byte; g: cint): Num {.vbaExport.} =
+proc aliases(a: Num; b: Id; h: Name; d: Flag; e: Twice; f: byte; g: cint): Num {.vbaExport.} =
   a
 
 proc named(): Name {.vbaExport.} =

@@ -604,7 +604,7 @@ proc mapStub(procDef: NimNode; info: ExportInfo): NimNode =
     result = newEmptyNode()
 
 macro vbaMap*(procDef: typed): untyped =
-  ## Exports a per-cell proc to VBA: `proc f(c: Cell): Cell` or `proc f(x: float64):
+  ## Exports a per-cell proc to VBA: `proc f(cell: Cell): Cell` or `proc f(x: float64):
   ## float64`. VBA passes one value, a one-dimensional or a two-dimensional array (a Range's
   ## `Value2`, a Variant or a typed array) and gets the same shape back, a fresh 1-based
   ## array of Variants for an array: the proc is called once per cell, with no copy of the

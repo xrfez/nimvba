@@ -44,20 +44,20 @@ proc idSum(a: seq[Id]): int64 {.vbaExport.} =
   for x in a:
     result += int64(x)
 
-proc lists(a: seq[int16]; b: seq[int32]; c: seq[int64]; d: seq[int]; e: seq[uint8];
+proc lists(a: seq[int16]; b: seq[int32]; j: seq[int64]; d: seq[int]; e: seq[uint8];
     f: seq[float32]; g: seq[bool]; h: seq[string]; i: seq[Cell]): string {.vbaExport.} =
   var cells: seq[string]
   for x in i:
     cells.add show(x)
-  $a & $b & $c & $d & $e & $f & $g & $h & "@[" & cells.join(", ") & "]"
+  $a & $b & $j & $d & $e & $f & $g & $h & "@[" & cells.join(", ") & "]"
 
-proc tables(a: seq[seq[int16]]; b: seq[seq[int32]]; c: seq[seq[int64]]; d: seq[seq[int]];
+proc tables(a: seq[seq[int16]]; b: seq[seq[int32]]; j: seq[seq[int64]]; d: seq[seq[int]];
     e: seq[seq[uint8]]; f: seq[seq[float32]]; g: seq[seq[bool]];
     h: seq[seq[string]]): string {.vbaExport.} =
-  $a & $b & $c & $d & $e & $f & $g & $h
+  $a & $b & $j & $d & $e & $f & $g & $h
 
-proc mixed(a: int32; b: seq[float64]; c: string): string {.vbaExport.} =
-  $a & " " & $b & " " & c
+proc mixed(a: int32; b: seq[float64]; s: string): string {.vbaExport.} =
+  $a & " " & $b & " " & s
 
 proc grow(a: int32): seq[seq[Cell]] {.vbaExport.} =
   for i in 1 .. a:
@@ -117,26 +117,26 @@ proc scaleBy(values: seq[seq[float64]]; factor = 2.0): seq[seq[float64]] {.vbaEx
   for row in result.mitems:
     for x in row.mitems: x *= factor
 
-proc defaults(a = "say \"hi\""; b = true; c: int16 = -3; d: float32 = 0.1; e = 1e300;
+proc defaults(a = "say \"hi\""; b = true; j: int16 = -3; d: float32 = 0.1; e = 1e300;
     f: uint8 = 255; g = 9007199254740992'i64; h = 1.5; i = false): string {.vbaExport.} =
-  a & " " & $b & " " & $c & " " & $d & " " & $e & " " & $f & " " & $g & " " & $h & " " & $i
+  a & " " & $b & " " & $j & " " & $d & " " & $e & " " & $f & " " & $g & " " & $h & " " & $i
 
-proc twice(c: Cell): Cell {.vbaMap.} =
+proc twice(cell: Cell): Cell {.vbaMap.} =
   ## Called once per cell of whatever VBA passes; same shape back (D4).
-  if c.kind == ckNumber: numberCell(c.number * 2) else: c
+  if cell.kind == ckNumber: numberCell(cell.number * 2) else: cell
 
 proc doubled(x: float64): float64 {.vbaMap.} = x * 2
 proc inverse(x: float): float {.vbaMap.} = 1 / x
 
-proc boomAt(c: Cell): Cell {.vbaMap.} =
-  if c.kind == ckString and c.text == "boom":
+proc boomAt(cell: Cell): Cell {.vbaMap.} =
+  if cell.kind == ckString and cell.text == "boom":
     raise newException(ValueError, "boom")
-  c
+  cell
 
 proc defectAt(x: float64): float64 {.vbaMap.} =
   let small = @[1.0]
   small[int(x)]
 
-func badCell(c: Cell): Cell {.vbaMap.} = stringCell("a\xffb")
+func badCell(cell: Cell): Cell {.vbaMap.} = stringCell("a\xffb")
 
 proc texts(a: string; b: seq[string]): seq[string] {.vbaExport.} = @[a] & b
