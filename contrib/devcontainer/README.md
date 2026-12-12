@@ -62,9 +62,14 @@ nim test all
 ## If your user id is not 1000
 
 On Linux, a container started with `docker run` as `ubuntu` cannot write a folder that
-belongs to another user id. Run it as yourself, with a home folder of its own:
+belongs to another user id. Work on a copy inside the container instead, as `ubuntu`:
 
 ```sh
-docker run --rm -it --init --user "$(id -u):$(id -g)" -e HOME=/tmp/home \
-  -v "$PWD":/work -w /work nimvba-dev bash -c 'mkdir -p "$HOME" && exec bash'
+docker run -d --init --name dev -w /work nimvba-dev sleep infinity
+docker exec -u 0 dev mkdir /work
+docker cp "$PWD/." dev:/work
+docker exec -u 0 dev chown -R ubuntu:ubuntu /work
+docker exec -it dev bash
 ```
+
+Changes stay in the container; copy results out with `docker cp`.

@@ -71,13 +71,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the image
         run: docker build -t nimvba-dev contrib/devcontainer
-      # As the runner's user, so the checkout stays writable; Wine needs a home of that user.
-      - name: Start a container on the checkout
+      # As a person who clones inside the image would: its own user, a copy of the checkout.
+      - name: Start a container with a copy of the checkout
         run: |
-          docker run -d --init --name dev --user "$(id -u):$(id -g)" \
-            -e HOME=/tmp/home -e XDG_CACHE_HOME=/work/.nimcache \
-            -v "$GITHUB_WORKSPACE:/work" -w /work nimvba-dev sleep infinity
-          docker exec dev mkdir /tmp/home
+          docker run -d --init --name dev -w /work nimvba-dev sleep infinity
+          docker exec -u 0 dev mkdir /work
+          docker cp "$GITHUB_WORKSPACE/." dev:/work
+          docker exec -u 0 dev chown -R ubuntu:ubuntu /work
+      - name: Say why Wine does not start, if it does not
+        continue-on-error: true
+        run: |
+          docker exec dev id
+          docker exec dev bash -c 'wineboot --init 2>&1; echo "wineboot exit code: $?"'
       - name: Show the tools
         run: |
           docker exec dev bash -ec 'for tool in zig nim nimble wine wineserver; do
