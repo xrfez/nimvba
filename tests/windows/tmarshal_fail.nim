@@ -14,6 +14,10 @@
 ## a map whose cleanup does not cover its input's unlock leaves the result in `dest`
 ## (`mapLeavesResultEmpty`); not freeing the replaced value leaks it (`everyUse`, without a
 ## failure); keeping the new value as the old one is a double free (`everyUse`).
+## A lock that succeeds and yields no data pointer, forced through the `calls` slot as real
+## Windows gives it for a descriptor without data, is refused with the lock's message and
+## unlocked (`noDataAfterLock`). Saw fail first: without marshal's nil-data check, "returned: "
+## (the borrow ran its body); without its unlock before the raise, "locks left: 1".
 import std/[assertions, dynlib, os, strutils, tables]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, exports, faults, marshal, registry]
@@ -46,6 +50,31 @@ block seam:
   doAssert slotCreates == 2, "the failed use never reaches the slot: " & $slotCreates
   resetFaults()
   calls = realCalls()
+
+proc lockWithoutData(sa: ptr SAFEARRAY; data: ptr pointer): HRESULT {.stdcall, raises: [].} =
+  # Locks the array and yields no data pointer, as Windows can for a descriptor with no data.
+  result = realCalls().safeArrayAccessData(sa, data)
+  data[] = nil
+
+block noDataAfterLock:
+  # A lock that succeeds without data is undone and refused with the lock's own message.
+  resetFaults()
+  calls.safeArrayAccessData = lockWithoutData
+  var bound = SAFEARRAYBOUND(cElements: 2, lLbound: 0)
+  var input: VARIANT
+  input.vt = VT_ARRAY or VT_R8
+  input.parray = SafeArrayCreate(VT_R8, 1, addr bound)
+  doAssert input.parray != nil, "noDataAfterLock setup"
+  var message = ""
+  try:
+    withBorrow(addr input, view):
+      discard
+  except MarshalError as e:
+    message = e.msg
+  calls = realCalls()
+  doAssert message == "the worksheet array could not be locked", "returned: " & message
+  doAssert input.parray.cLocks == 0, "locks left: " & $input.parray.cLocks
+  doAssert VariantClear(addr input) == S_OK
 
 # ---------------------------------------------------------------------------
 # The ledger: every BSTR and array made through the seam, and every release
