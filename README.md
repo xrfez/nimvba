@@ -692,7 +692,14 @@ When the runner retries a failed test, it saves the first failure as
 `<name>.fail.log` and writes the retry to `<name>.log`. It exits with status 1 for
 failures, including tests that pass on retry. A test stopped by the runner's
 `--timeout` is reported as timed out. A program that returns status 124 is
-reported as `exit 124`.
+reported as `exit 124`. On Windows
+the runner stops a test with `taskkill /T /F /PID <pid>` and keeps its output in
+`kill-<pid>.log` beside the logs. A test still running 5 seconds after the kill
+is ended with `TerminateProcess` (elsewhere SIGKILL), which leaves what it
+started; one still running 5 seconds later is reported as
+`timed out after <seconds>s and could not be stopped`, and the runner goes on
+without it. A directory the runner cannot remove at the end, because a process
+left running on Windows keeps a file in it, is named in a line and left.
 
 The tests cover:
 

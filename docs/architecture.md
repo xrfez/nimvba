@@ -301,6 +301,13 @@ backslashes in Windows paths. Before retrying a failure, the runner saves its
 output in `<name>.fail.log` and reports it alongside the retry result.
 Timeouts are recorded when the runner terminates a process. Programs that
 return status 124 are reported with that exit code.
+The kill of a run past its time limit is bounded: on
+Windows `taskkill /T /F /PID` (started with an argument list, its output kept in
+`kill-<pid>.log`), elsewhere SIGKILL to the step's process group, then the process's own
+termination after 5 seconds; a step still running 5 seconds after that is reported as
+"could not be stopped" and the runner goes on. On Windows the `--exec` wrapper reads only
+the output that is there and ends with its test, so a process the test started that
+keeps the output pipe open cannot hold the step.
 The runner returns status 1 for failures and flaky tests.
 
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. A file marked
