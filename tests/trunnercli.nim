@@ -203,17 +203,17 @@ when defined(expectClang):
 
     if clang:
       writeFile(taskTests / "tFlags.nim", """
-const reviewText {.strdefine.} = ""
+const probeText {.strdefine.} = ""
 static:
-  doAssert defined(reviewFlag), "missing requested reviewFlag"
-  doAssert reviewText == "with space"
+  doAssert defined(probeFlag), "missing requested probeFlag"
+  doAssert probeText == "with space"
   doAssert defined(clang) and defined(useMalloc) and defined(noSignalHandler)
 {.emit: "#if !__has_feature(address_sanitizer)\n#error Missing ASan instrumentation\n#endif".}
 """)
       # Compile instrumented objects even when the optional ASan runtime is unavailable.
       let (output, code) = run(@[getCurrentCompilerExe(),
         "--skipParentCfg:on", "--hints:off", "asan", "tFlags", "--compile-only",
-        "--flags:-d:reviewFlag -d:reviewText='with space' --noLinking:on"], root)
+        "--flags:-d:probeFlag -d:probeText='with space' --noLinking:on"], root)
       if code != 0 or "1 of 1 compiled, 0 FAILED" notin output:
         errors.add "nim asan did not pass caller and sanitizer flags to tFlags: " & output
 

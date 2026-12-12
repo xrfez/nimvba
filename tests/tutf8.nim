@@ -48,7 +48,7 @@ block invalidUtf8AtNamesTheFirstBadByte:
   for s in ["", "plain\0text\x7F", "\xC2\x80\xDF\xBF", "\xE0\xA0\x80", "\xED\x9F\xBF",
       "\xF4\x8F\xBF\xBF"]:
     doAssert invalidUtf8At(s) == -1, escape(s) & " at " & $invalidUtf8At(s)
-  # The review's three strings: overlong, encoded surrogate, above U+10FFFF.
+  # Three strings: overlong, encoded surrogate, above U+10FFFF.
   doAssert invalidUtf8At("\xE0\x81\x81") == 0
   doAssert invalidUtf8At("\xED\xA0\x80") == 0
   doAssert invalidUtf8At("\xF4\x90\x80\x80") == 0
