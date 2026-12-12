@@ -18,6 +18,9 @@ htmldocs/
 /tests/ttypes
 /tests/tester
 
+# Local reference clones
+/.references/
+
 # Local dependencies
 deps/
 .atlas/

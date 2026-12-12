@@ -15,8 +15,11 @@
 ## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
 ## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
 ## fails, so the test passes.
+## The index holds no gitlink (mode 160000), so a checkout's submodule cleanup has nothing to
+## fail on. Saw fail first: with the four `.references/` gitlinks still tracked, "the index
+## holds gitlinks: .references/Nim, ...".
 
-import std/[assertions, os, sequtils, strutils]
+import std/[assertions, os, osproc, sequtils, strutils]
 
 const wanted =
   "    if: ${{ !github.event.repository.private }}   # free on public repositories only"
@@ -88,3 +91,14 @@ for command in [checker, nimbleTask]:
 let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
 doAssert removed >= 0 and removed < windows.find("\n        run: " & nimbleTask & "\n"),
   "ci.yml: the example DLL is not removed before `" & nimbleTask & "`"
+
+block no_gitlinks:
+  # A submodule link without `.gitmodules` breaks the checkout action's cleanup on GitHub.
+  if dirExists(root / ".git") or fileExists(root / ".git"):
+    let (listing, code) = execCmdEx("git ls-files -s", workingDir = root)
+    doAssert code == 0, "git ls-files -s failed: " & listing
+    let links = listing.splitLines.filterIt(it.startsWith("160000 "))
+    let paths = links.mapIt(it.split('\t')[^1])
+    doAssert links.len == 0, "the index holds gitlinks: " & paths.join(", ")
+  else:
+    echo "no_gitlinks: skipped, not a git checkout"
