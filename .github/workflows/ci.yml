@@ -48,7 +48,7 @@ jobs:
         run: |
           set +e  # print everything whatever fails; the step runs under bash -eo pipefail
           echo "== machine"
-          wine --version
+          timeout --kill-after=5 30 wine --version
           dpkg -l | grep -i -E 'wine|libc6'
           ulimit -a
           cat /proc/sys/kernel/yama/ptrace_scope 2>&1
@@ -78,7 +78,7 @@ jobs:
           for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
           if kill -0 "$server" 2>/dev/null; then
             echo "wineserver still running after -k: killing pid $server"
-            kill -9 "$server"
+            kill -9 -- "-$server"
           fi
           wait "$server"; echo "wineserver exit code: $?"
           true
@@ -127,7 +127,7 @@ jobs:
           echo "== as the image's user"
           timeout --kill-after=5 120 wineboot --init 2>&1; echo "wineboot --init (default prefix) exit code: $?"
           echo "== machine"
-          wine --version
+          timeout --kill-after=5 30 wine --version
           dpkg -l | grep -i -E 'wine|libc6'
           ulimit -a
           cat /proc/sys/kernel/yama/ptrace_scope 2>&1
@@ -157,7 +157,7 @@ jobs:
           for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
           if kill -0 "$server" 2>/dev/null; then
             echo "wineserver still running after -k: killing pid $server"
-            kill -9 "$server"
+            kill -9 -- "-$server"
           fi
           wait "$server"; echo "wineserver exit code: $?"
           DIAG

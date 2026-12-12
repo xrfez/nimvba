@@ -24,7 +24,10 @@
 ## command with `timeout`, kill a server `-k` did not end, and list `libc6` by the pattern
 ## `'wine|libc6'`. Saw fail first: with `set +e` removed from the `linux` step, "the `linux` Wine
 ## step lacks `set +e`"; with `kill -9` removed from the container step, "the container Wine
-## step lacks ...".
+## step lacks ...". `wine --version` is under that `timeout`, and a server `-k` did not end is
+## killed by the process group GNU timeout leads (`kill -9 -- "-$server"`), not the wrapper
+## pid. Saw fail first: with `wine --version` still bare and the kill still `kill -9 "$server"`,
+## "the container Wine step lacks `timeout --kill-after=5 30 wine --version`".
 ## The triggers: the `push` and `pull_request` branch lists name exactly `main` and `devel`.
 ## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
 ## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
@@ -134,7 +137,9 @@ block wine_diagnosis:
     for part in ["set +e", "timeout --kill-after=5 600 wineserver -f -p",
         "timeout --kill-after=5 120 wineboot --init",
         "timeout --kill-after=5 120 wine cmd /c echo ok",
-        "timeout --kill-after=5 30 wineserver -k", "kill -9 \"$server\"", "'wine|libc6'"]:
+        "timeout --kill-after=5 30 wineserver -k",
+        "timeout --kill-after=5 30 wine --version",
+        "kill -9 -- \"-$server\"", "'wine|libc6'"]:
       doAssert part in text, "ci.yml: the " & where & " Wine step lacks `" & part & "`"
 
 let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
