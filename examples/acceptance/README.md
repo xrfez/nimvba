@@ -66,11 +66,13 @@ j-names: which names on the library's list of Excel worksheet functions this Exc
 know; a function a later Excel adds is not found by this row until the list is updated.
 
 j-xlm: which of 123 Excel 4.0 macro function names Excel refuses
-to write into a cell as `="name()"`, and which it does not know (`#NAME?`), so that a
-function of that name could be used. The row never fails. It also tries `step`, which must be
-refused, and a made-up name, which must be unknown; the detail says when either is not, as
-the result then proves nothing. A list too long for a result cell is written down column AA
-of the work sheet.
+to write into a cell as `=name()`, and which it does not know (`#NAME?`), so that a
+function of that name could be used. A name the kit already defines as a VBA function is
+not tried (the cell would find ours) and is named in the detail; `step` is still tried
+and must be refused. The row never fails. It also tries a made-up name, which must be
+unknown; the detail says when `step` or that name is not as expected, as the result then
+proves nothing. The refused names are in the detail, cut at what one cell holds. The row
+writes only its scratch cell.
 
 If Excel will not open the workbook or shows no modules
 -------------------------------------------------------

@@ -232,6 +232,8 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             xlmWhere = ""
             On Error Resume Next
             For k = LBound(v) To UBound(v)
+            If v(k) <> "error" Then
+            If v(k) <> "sample" Then
             work.Range("Z1").ClearContents
             res = ""
             work.Range("Z1").Formula2 = "=" & v(k) & "()"
@@ -242,10 +244,11 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             If res <> "Error 2029" Then
             xlmRefused = xlmRefused + 1
             xlmNames = xlmNames & " " & v(k)
-            work.Cells(xlmRefused, 27).Value2 = v(k)
             End If
             If v(k) = "step" Then
             xlmStep = res
+            End If
+            End If
             End If
             Next
             work.Range("Z1").ClearContents
@@ -254,13 +257,6 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             res = CStr(work.Range("Z1").Value2)
             On Error GoTo Failed
             work.Range("Z1").ClearContents
-            If Len(xlmNames) > 30000 Then
-            xlmWhere = "AA1:AA" & xlmRefused
-            xlmNames = ""
-            End If
-            If xlmWhere = "" Then
-            work.Range("AA:AA").ClearContents
-            End If
             got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmWhere, UBound(v) - LBound(v) + 1)
         Case 43
             MyLib_Put work.Range("W1"), Accept.specials()

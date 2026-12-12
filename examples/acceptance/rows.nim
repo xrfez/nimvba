@@ -91,6 +91,100 @@ func timedCalls(id, function: string): Row =
 func digestOf(form: BigForm; limit = 0.0): Expect =
   Expect(kind: ekDigest, form: form, timed: true, limit: limit)
 
+func vbaFunctionNames(source: string): seq[string] =
+  # Names of procs in `source` marked `{.vbaExport.}`, `{.vbaFormula.}` or `{.vbaMap.}`
+  # that return a value, so the generated module defines a VBA function of that name.
+  result = @[]
+  var i = 0
+  while i < source.len:
+    let at = source.find("proc ", i)
+    if at < 0: break
+    if at > 0 and source[at - 1] notin Whitespace:
+      i = at + 5
+      continue
+    var j = at + "proc ".len
+    while j < source.len and source[j] in Whitespace: inc j
+    if j >= source.len or source[j] notin IdentStartChars:
+      i = at + 5
+      continue
+    let nameStart = j
+    while j < source.len and source[j] in IdentChars: inc j
+    let name = source[nameStart ..< j]
+    var pragma = -1
+    for mark in ["{.vbaExport", "{.vbaFormula", "{.vbaMap"]:
+      let found = source.find(mark, j)
+      if found >= 0 and (pragma < 0 or found < pragma):
+        pragma = found
+    if pragma < 0: break
+    let nextProc = source.find("proc ", j)
+    if nextProc >= 0 and nextProc < pragma:
+      i = j
+      continue
+    var k = pragma - 1
+    while k > j and source[k] in Whitespace: dec k
+    if k > j and source[k] != ')':
+      result.add name
+    i = pragma + 1
+
+const xlmHeldNames = block:
+  # Names on xlmnames.txt that a kit module defines as a VBA function, except `step`.
+  # `step` stays the control: Excel refused it with our function present. Computed from
+  # the modules' export pragmas, not a fixed list.
+  var defined: seq[string] = @[]
+  for source in [staticRead("accept.nim"), staticRead("side.nim"),
+      staticRead("../mylib/mylib.nim")]:
+    for name in vbaFunctionNames(source):
+      let low = name.toLowerAscii
+      if low != "step" and low notin defined:
+        defined.add low
+  var held: seq[string] = @[]
+  for name in staticRead("xlmnames.txt").strip.splitLines:
+    if name in defined:
+      held.add name
+  held
+
+func xlmNamesLines(): seq[string] =
+  # The `j-xlm` body. A name in `xlmHeldNames` is not written into the scratch cell.
+  result = @[
+    "v = Accept.xlmNames()",
+    "xlmRefused = 0",
+    "xlmFree = 0",
+    "xlmNames = \"\"",
+    "xlmStep = \"absent\"",
+    "xlmWhere = \"\"",
+    # The cell is cleared and `res` set before each write, so a refused name cannot show
+      # the one before it. `nimvbaprobe` is no Excel function, so it must come out free;
+      # `step` must come out refused, or the method proves nothing.
+    "On Error Resume Next",
+    "For k = LBound(v) To UBound(v)"]
+  for name in xlmHeldNames:
+    result.add "If v(k) <> \"" & name & "\" Then"
+  result.add "work.Range(\"Z1\").ClearContents"
+  result.add "res = \"\""
+  result.add "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\""
+  result.add "res = CStr(work.Range(\"Z1\").Value2)"
+  result.add "If res = \"Error 2029\" Then"
+  result.add "xlmFree = xlmFree + 1"
+  result.add "End If"
+  result.add "If res <> \"Error 2029\" Then"
+  result.add "xlmRefused = xlmRefused + 1"
+  result.add "xlmNames = xlmNames & \" \" & v(k)"
+  result.add "End If"
+  result.add "If v(k) = \"step\" Then"
+  result.add "xlmStep = res"
+  result.add "End If"
+  for _ in 0 ..< xlmHeldNames.len:
+    result.add "End If"
+  result.add "Next"
+  result.add "work.Range(\"Z1\").ClearContents"
+  result.add "res = \"\""
+  result.add "work.Range(\"Z1\").Formula2 = \"=\" & \"nimvbaprobe\" & \"()\""
+  result.add "res = CStr(work.Range(\"Z1\").Value2)"
+  result.add "On Error GoTo Failed"
+  result.add "work.Range(\"Z1\").ClearContents"
+  result.add "got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmWhere, " &
+    "UBound(v) - LBound(v) + 1)"
+
 const
   sampleTimes2 = values(
     @[n(22), n(24), n(26), n(28)], @[n(42), n(44), n(46), n(48)],
@@ -151,52 +245,12 @@ const
     ## Writes `=name()` for every name of the library's list into a scratch cell; Excel
     ## shows `#NAME?` for one it does not know.
 
-  xlmNamesRow = @[
-    "v = Accept.xlmNames()",
-    "xlmRefused = 0",
-    "xlmFree = 0",
-    "xlmNames = \"\"",
-    "xlmStep = \"absent\"",
-    "xlmWhere = \"\"",
-    # As in `unknownNamesRow`: the cell is cleared and `res` set before each write, so a
-      # refused name cannot show the one before it. `nimvbaprobe` is no Excel function, so it
-      # must come out free (its name is joined so that no check reads it as a library function
-      # a cell calls); `step` must come out refused, or the method proves nothing.
-    "On Error Resume Next",
-    "For k = LBound(v) To UBound(v)",
-    "work.Range(\"Z1\").ClearContents",
-    "res = \"\"",
-    "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
-    "res = CStr(work.Range(\"Z1\").Value2)",
-    "If res = \"Error 2029\" Then",
-    "xlmFree = xlmFree + 1",
-    "End If",
-    "If res <> \"Error 2029\" Then",
-    "xlmRefused = xlmRefused + 1",
-    "xlmNames = xlmNames & \" \" & v(k)",
-    "work.Cells(xlmRefused, 27).Value2 = v(k)",
-    "End If",
-    "If v(k) = \"step\" Then",
-    "xlmStep = res",
-    "End If",
-    "Next",
-    "work.Range(\"Z1\").ClearContents",
-    "res = \"\"",
-    "work.Range(\"Z1\").Formula2 = \"=\" & \"nimvbaprobe\" & \"()\"",
-    "res = CStr(work.Range(\"Z1\").Value2)",
-    "On Error GoTo Failed",
-    "work.Range(\"Z1\").ClearContents",
-    # Too long for a result cell: the names stay down column AA of the work sheet.
-    "If Len(xlmNames) > 30000 Then",
-    "xlmWhere = \"AA1:AA\" & xlmRefused",
-    "xlmNames = \"\"",
-    "End If",
-    "If xlmWhere = \"\" Then",
-    "work.Range(\"AA:AA\").ClearContents",
-    "End If",
-    "got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmWhere, UBound(v) - LBound(v) + 1)"]
-    ## Writes `="name()"` for every name of `xlmnames.txt` into a scratch cell: a name whose
-    ## write raised or whose cell holds anything but `#NAME?` is refused; `#NAME?` is free.
+  xlmNamesRow = xlmNamesLines()
+    ## Writes `=name()` into the scratch cell Z1 for each name of `xlmnames.txt`, except a
+    ## name this kit already defines as a VBA function (`step` is still tried, the control).
+    ## A name whose write raised or whose cell holds anything but `#NAME?` is refused;
+    ## `#NAME?` is free. The refused names stay in the detail, cut at the cell limit. No
+    ## other cell is written.
 
   freedRow = @[
     "dllName = \"Accept.dll\"",
@@ -647,9 +701,10 @@ func namesVerdict(got: seq[seq[Cell]]): Verdict =
   Verdict(status: "fact", detail: detail)
 
 func xlmVerdict(got: seq[seq[Cell]]): Verdict =
-  # got: the count of refused names, the count of free ones, the refused names (each behind
-  # a space, or empty), what the cell of `step` showed, what the cell of the made-up name
-  # showed, where the names are when they were too many for a cell, and the count of names.
+  # got: the count of refused names, the count of free ones (both of the names tried), the
+  # refused names (each behind a space, or empty), what the cell of `step` showed, what the
+  # cell of the made-up name showed, an unused string, and how many names the list holds.
+  # A name the kit defines as a VBA function, other than `step`, is not tried.
   var detail = errorText(got)
   if detail.len == 0:
     if got.len == 1 and got[0].len == 7 and got[0][0].kind == ckNumber and
@@ -657,11 +712,9 @@ func xlmVerdict(got: seq[seq[Cell]]): Verdict =
       detail = show(got[0][0]) & " refused and " & show(got[0][1]) & " free (#NAME?) of " &
         show(got[0][6]) & " Excel 4.0 macro function names in a cell"
       if got[0][0].number > 0:
-        let where = cellText(got[0][5])
-        if where.len > 0:
-          detail.add "; the refused names are in " & where & " of the work sheet"
-        else:
-          detail.add "; refused:" & cellText(got[0][2])
+        detail.add "; refused:" & cellText(got[0][2])
+      if xlmHeldNames.len > 0:
+        detail.add "; not tried, the kit defines it: " & xlmHeldNames.join(" ")
       let step = cellText(got[0][3])
       if step == "absent":
         detail.add "; step is not in the list, so the method proves nothing"

@@ -334,13 +334,13 @@ block xlm_row_is_a_risky_fact:
   let some = verdict("j-xlm", @[@[n(2), n(121), t" step zoom", t"", t"Error 2029", t"",
     n(123)]], folder, 7, 0)
   doAssert some.status == "fact" and some.detail == "2 refused and 121 free (#NAME?) of 123 " &
-    "Excel 4.0 macro function names in a cell; refused: step zoom; row 7.00 s",
-    some.status & " " & some.detail
-  let moved = verdict("j-xlm", @[@[n(40000), n(0), t"", t"", t"Error 2029", t"AA1:AA40000",
+    "Excel 4.0 macro function names in a cell; refused: step zoom; not tried, the kit " &
+    "defines it: error sample; row 7.00 s", some.status & " " & some.detail
+  # A sheet range in the old field is not where the names went: they stay in the detail.
+  let moved = verdict("j-xlm", @[@[n(40000), n(0), t" step", t"", t"Error 2029", t"AA1:AA40000",
     n(40000)]], folder, 0, 0)
-  doAssert moved.detail == "40000 refused and 0 free (#NAME?) of 40000 Excel 4.0 macro " &
-    "function names in a cell; the refused names are in AA1:AA40000 of the work sheet; " &
-    "row 0.00 s", moved.detail
+  doAssert "AA1" notin moved.detail and "work sheet" notin moved.detail, moved.detail
+  doAssert "refused: step" in moved.detail, moved.detail
   # Without these two checks a method that proves nothing would read as a finding.
   let freeStep = verdict("j-xlm", @[@[n(0), n(123), t"", t"Error 2029", t"Error 2029", t"",
     n(123)]], folder, 0, 0)
@@ -372,6 +372,39 @@ block xlm_row_is_a_risky_fact:
     @["work.Range(\"Z1\").ClearContents", "res = \"\""], row.vba.join("; ")
   doAssert row.vba[^1].endsWith("xlmStep, res, xlmWhere, UBound(v) - LBound(v) + 1)")
   doAssert "v = Accept.xlmNames()" in row.vba
+  # The row names no cell but its scratch cell. Saw fail first: with the dump of refused
+  # names at column 27 and the clear of AA:AA (rows.nim), this failed on `Cells(` and on
+  # `Range("AA:AA")`.
+  for line in row.vba:
+    doAssert "Cells(" notin line, line
+    var i = 0
+    while i < line.len:
+      let at = line.find("Range(\"", i)
+      if at < 0: break
+      doAssert line.substr(at + "Range(\"".len).startsWith("Z1\""), line
+      i = at + 1
+  # A kit export on the list is not tried: the cell would find our function. `step` stays
+  # the control and is not in that clause. Saw fail first: with the not-tried phrase absent
+  # from `xlmVerdict` (rows.nim), the find failed; with the skip `If` for that name removed
+  # from the row, the position check failed.
+  let acceptSrc = readFile(currentSourcePath().parentDir.parentDir /
+    "examples/acceptance/accept.nim")
+  let xlmList = readFile(currentSourcePath().parentDir.parentDir /
+    "examples/acceptance/xlmnames.txt").strip.splitLines
+  doAssert "proc sample*()" in acceptSrc and "{.vbaExport.}" in acceptSrc
+  doAssert "sample" in xlmList and "step" in xlmList
+  let reported = verdict("j-xlm", @[@[n(1), n(120), t" step", t"", t"Error 2029", t"",
+    n(123)]], folder, 0, 0)
+  let mark = reported.detail.find("not tried, the kit defines it:")
+  doAssert mark >= 0, reported.detail
+  let rest = reported.detail[mark .. ^1]
+  let semi = rest.find(';')
+  let clause = if semi >= 0: rest[0 ..< semi] else: rest
+  doAssert "sample" in clause.splitWhitespace, clause
+  doAssert "step" notin clause.splitWhitespace, clause
+  let writeAt = row.vba.find("work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"")
+  let skipAt = row.vba.find("If v(k) <> \"sample\" Then")
+  doAssert skipAt >= 0 and skipAt < writeAt, "sample is tried"
 
 func times(names: seq[string]; name: string): int =
   for n in names:
