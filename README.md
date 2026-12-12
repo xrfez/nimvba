@@ -692,7 +692,17 @@ When the runner retries a failed test, it saves the first failure as
 `<name>.fail.log` and writes the retry to `<name>.log`. It exits with status 1 for
 failures, including tests that pass on retry. A test stopped by the runner's
 `--timeout` is reported as timed out. A program that returns status 124 is
-reported as `exit 124`.
+reported as `exit 124`. When a run passes its time limit, the runner prints
+`LIMIT  run <name> passed its limit of <seconds>s; stopping it` at once; with `CI`
+or `GITHUB_ACTIONS` set, it also prints `START  compile <name>` and
+`START  run <name>` as each step starts. Compiles have no time limit. On Windows
+the runner stops a test with `taskkill /T /F /PID <pid>` and keeps its output in
+`kill-<pid>.log` beside the logs. A test still running 5 seconds after the kill
+is ended with `TerminateProcess` (elsewhere SIGKILL), which leaves what it
+started; one still running 5 seconds later is reported as
+`timed out after <seconds>s and could not be stopped`, and the runner goes on
+without it. A directory the runner cannot remove at the end, because a process
+left running on Windows keeps a file in it, is named in a line and left.
 
 The tests cover:
 
@@ -707,7 +717,7 @@ The tests cover:
 - `tretry`: retrying a child start only on error 1359, at most three times.
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.
-- `ttesterwine`: the runner's `## Under Wine` tests.
+- `ttesterwine`: the runner's `## Under Wine` tests, and the runner built for Windows under Wine.
 - `trunnercli`: the `nim test`, `nim asan` and `nimble test` tasks.
 - `trefuse`: the compile-time refusals of export types.
 - `tabi`, `tforms`, `tmylib` (`tests/windows/`): the stubs of built DLLs, called under Wine

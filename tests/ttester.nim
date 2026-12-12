@@ -11,9 +11,15 @@
 ## On Linux, SIGTERM to the runner while a native test sleeps ends the runner with 143 and
 ## leaves neither the test nor its `--exec` wrapper running; returning from the run loop on
 ## a stop without killing the running children leaves both.
+## On Linux, a runner whose kill of a timed-out run does nothing (-d:testerSkipKills=1) still
+## ends the `--exec` wrapper by its fallback, and one whose fallback does nothing too (2) ends
+## within its bounded waits and reports the run as "could not be stopped": an unbounded wait
+## after the kill keeps the runner, dropping the fallback reports the first as unstoppable.
+## The limit line is printed and flushed before the kill attempts (printing it after them,
+## or not flushing, fails); with CI set each step prints a start line, without it none does.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
-import std/[assertions, os, osproc, sequtils, strutils, tempfiles]
+import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
 when defined(linux):
   import std/posix
 
@@ -184,5 +190,67 @@ echo "retry passed"
         if left.len == 0: break
         sleep(100)
       doAssert left.len == 0, "processes left after SIGTERM (test, --exec): " & $left
+
+    block unstoppableRun:
+      # Runners built with -d:testerSkipKills: 1 skips the kill of the process group, 2 also
+      # its fallback. tstuck records its pid and its `--exec` wrapper's, then sleeps.
+      let pids = state / "stuck.pids"
+      let stuck = tests / "tstuck.nim"
+      writeFile(stuck, "import std/[os, posix]\n" &
+        "writeFile(getEnv(\"FX_STATE\") / \"stuck.pids.tmp\", " &
+        "$getCurrentProcessId() & \" \" & $getppid())\n" &
+        "moveFile(getEnv(\"FX_STATE\") / \"stuck.pids.tmp\", getEnv(\"FX_STATE\") / " &
+        "\"stuck.pids\")\nsleep 120_000\n")
+      var left: seq[int]
+      defer:
+        for pid in left: discard posix.kill(pid.Pid, SIGKILL)
+        removeFile(stuck)
+      for skip in [1, 2]:
+        let exe = fx / "tester-skip" & $skip
+        let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
+          "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
+          "runner-cache-skip" & $skip, "-d:testerSkipKills=" & $skip, "-o:" & exe,
+          tests / "tester.nim"])
+        doAssert buildCode == 0, build
+        removeFile(pids)
+        let env = newStringTable(modeCaseSensitive)
+        for k, v in envPairs():
+          if k notin ["CI", "GITHUB_ACTIONS"]: env[k] = v
+        if skip == 2: env["CI"] = "true"
+        # Into a file, not a pipe: a wrapper that outlives the runner would hold a pipe open.
+        let outFile = fx / "stuck" & $skip & ".out"
+        let child = startProcess("/bin/sh", workingDir = fx, env = env, args = ["-c",
+          "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", outFile, exe, "tstuck",
+          "--once", "--timeout:2"], options = {})
+        var limitFirst = false
+        for _ in 1 .. 900:
+          if not child.running: break
+          let seen = if fileExists(outFile): readFile(outFile) else: ""
+          if not limitFirst and "LIMIT  run tstuck passed its limit of 2s" in seen:
+            limitFirst = "could not be stopped" notin seen and child.running
+          sleep(100)
+        let ended = not child.running
+        if not ended:
+          discard posix.kill(child.processID.Pid, SIGKILL)
+        let code = child.waitForExit()
+        child.close()
+        if fileExists(pids): left.add readFile(pids).splitWhitespace.mapIt(parseInt(it))
+        let output = readFile(outFile)
+        doAssert ended, "runner did not end: the wait after a kill has no limit\n" & output
+        doAssert code == 1 and "0 of 1 passed, 1 FAILED, 0 flaky" in output, output
+        doAssert "LIMIT  run tstuck passed its limit of 2s; stopping it" in output, output
+        if skip == 1:
+          doAssert "FAIL   tstuck (timed out after 2s, log" in output and
+            "could not be stopped" notin output, "the fallback kill did not stop it:\n" & output
+          doAssert left.len == 2 and not alive(left[1]), "the --exec wrapper still runs"
+          doAssert "START  " notin output, "step lines without CI set:\n" & output
+        else:
+          doAssert "FAIL   tstuck (timed out after 2s and could not be stopped, log" in
+            output, output
+          doAssert "LIMIT  run tstuck could not be stopped; going on without it" in output,
+            output
+          doAssert "START  compile tstuck" in output and "START  run tstuck" in output,
+            "no step lines with CI set:\n" & output
+          doAssert limitFirst, "the limit line was not in the log before the kill attempts"
 
 main()

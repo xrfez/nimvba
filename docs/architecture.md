@@ -301,6 +301,15 @@ backslashes in Windows paths. Before retrying a failure, the runner saves its
 output in `<name>.fail.log` and reports it alongside the retry result.
 Timeouts are recorded when the runner terminates a process. Programs that
 return status 124 are reported with that exit code.
+A run past its time limit is named in a flushed `LIMIT` line before the runner kills it,
+and with `CI` or `GITHUB_ACTIONS` set every compile and run prints a `START` line as it
+begins, so a log cut off by a job limit still names the step. The kill is bounded: on
+Windows `taskkill /T /F /PID` (started with an argument list, its output kept in
+`kill-<pid>.log`), elsewhere SIGKILL to the step's process group, then the process's own
+termination after 5 seconds; a step still running 5 seconds after that is reported as
+"could not be stopped" and the runner goes on. On Windows the `--exec` wrapper reads only
+the output that is there and ends with its test, so a process the test started that
+keeps the output pipe open cannot hold the step.
 The runner returns status 1 for failures and flaky tests.
 
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. A file marked
@@ -325,7 +334,8 @@ what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
 folder (`tdocsoutdir`), the dependency checker (`tdeps`), Nim file
 formatting (`tformat`), the CI workflow's public-repository condition on each job (`tci`),
 the container files' versions and commands (`tcontrib`),
-the test runner (`ttester`, and `ttesterwine` for Wine tests), the
+the test runner (`ttester`, and `ttesterwine` for Wine tests and the runner built for
+Windows), the
 `nim test` and `nim asan` tasks (`trunnercli`), the checker's UTF-8 handling (`tutf8`) and
 retried child start (`tretry`), the command that runs `zig cc` and the Windows x64 flags
 (`tzigcommand`), the Excel acceptance kit's rows (`tacceptrows`), kit check

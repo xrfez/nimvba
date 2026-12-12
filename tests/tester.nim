@@ -63,6 +63,15 @@
 ## `--flags`.
 ## A process stopped by the runner's deadline is reported as timed out. A test
 ## that returns status 124 is reported as "exit 124".
+## When a run passes its time limit the runner prints, flushed, `LIMIT  run <name> passed its
+## limit of <s>s; stopping it` before the kill; with CI or GITHUB_ACTIONS set it prints
+## `START  compile <name>` and `START  run <name>` as each step starts. Compiles have no limit.
+## The kill is bounded: on Windows `taskkill /T /F /PID <pid>` (an argument list; its output
+## goes to `kill-<pid>.log` in the run's directory), elsewhere SIGKILL to the step's process
+## group. A process still running 5 s later is ended on its own (TerminateProcess, SIGKILL),
+## which leaves what it started; one still running 5 s after that is reported as "timed out
+## after <s>s and could not be stopped" and the runner goes on without it. A directory the
+## runner cannot remove at the end (on Windows such a process keeps its files) is named and left.
 
 import std/[algorithm, os, osproc, parseopt, strtabs, strutils, tempfiles, times]
 when defined(windows):
@@ -136,6 +145,7 @@ type
   Outcome = object
     code: int
     timedOut: bool
+    unstopped: bool ## still running after the kill and the bounded waits
 
 const cCompiler =
   when defined(clang): "clang"
@@ -153,6 +163,25 @@ const cCompiler =
   else: "gcc"
 
 const testerRequiredFlags {.strdefine.} = ""
+
+# For the runner's own tests: the compiler of test files (default: the one that built the
+# runner), and how many kill attempts of a stopped step do nothing (1: the tree kill,
+# 2: also the fallback).
+const testerNim {.strdefine.} = ""
+const testerSkipKills {.intdefine.} = 0
+
+const killWait = 5 # seconds a process may take to end after each kill attempt
+
+proc exitsWithin(p: Process; seconds: int): bool =
+  let deadline = epochTime() + seconds.float
+  while p.running and epochTime() < deadline:
+    sleep(50)
+  result = not p.running
+
+proc say(line: string) =
+  ## A line that is in the log at once, also when the runner is stopped from outside.
+  stdout.writeLine line
+  stdout.flushFile
 
 proc header(f: string): tuple[display, alone, notWindows, underWine: bool] =
   for line in lines(f):
@@ -191,6 +220,7 @@ proc execMode() =
   ## tester --exec-direct ... (POSIX): the same, but exe writes straight into log and the
   ## run ends when exe exits. Wine leaves background processes (services.exe, explorer.exe)
   ## that inherit its output; through a pipe they would hold the run open until they end.
+  ## On Windows --exec reads only what the pipe holds and ends once exe has ended.
   when not defined(windows):
     discard setsid()
   let log = paramStr(2)
@@ -206,12 +236,26 @@ proc execMode() =
   # Written as it arrives (read() returns what is there), so a test killed for hanging still
   # leaves what it printed before it hung.
   var buf = newString(4096)
-  while true:
-    let n = when defined(windows): p.outputStream.readData(buf[0].addr, buf.len)
-            else: posix.read(p.outputHandle.cint, buf[0].addr, buf.len)
-    if n <= 0: break
-    f.write buf[0 ..< n]
-    f.flushFile
+  when defined(windows):
+    # A read waits until every holder of the pipe closes it, and a process the test started
+    # can hold it after the test ends: read only what is there, and stop once exe has ended.
+    while true:
+      let exited = not p.running
+      if p.hasData:
+        let n = p.outputStream.readData(buf[0].addr, buf.len)
+        if n <= 0: break
+        f.write buf[0 ..< n]
+        f.flushFile
+      elif exited:
+        break
+      else:
+        sleep(20)
+  else:
+    while true:
+      let n = posix.read(p.outputHandle.cint, buf[0].addr, buf.len)
+      if n <= 0: break
+      f.write buf[0 ..< n]
+      f.flushFile
   let code = p.waitForExit
   p.close
   f.close
@@ -249,8 +293,9 @@ proc main() =
   let
     dir = currentSourcePath().parentDir
     cacheRoot = absolutePath(getEnv("XDG_CACHE_HOME", getTempDir())) / "nim" / "nimvba-tests"
-    nim = getCurrentCompilerExe()
+    nim = if testerNim.len > 0: testerNim else: getCurrentCompilerExe()
     xvfb = when defined(windows): "" else: findExe("xvfb-run")
+    ci = existsEnv("CI") or existsEnv("GITHUB_ACTIONS")
   createDir(cacheRoot)
   var tests: seq[Test]
   var knownNames: seq[string]
@@ -374,16 +419,29 @@ proc main() =
     else:
       wrapped(t.name, t.log, t.binary, @[])
 
-  proc killTree(p: Process) =
-    when defined(windows):
-      discard execCmd("taskkill /T /F /PID " & $p.processID & " >NUL 2>&1")
-    else:
-      if posix.kill(-p.processID.Pid, SIGKILL) != 0: # --exec mode leads its own group
-        p.kill
-    discard p.waitForExit
+  proc killTree(p: Process): bool =
+    ## Kills p and what it started. False when p still runs after the kill, its fallback
+    ## and their bounded waits: the caller goes on without it.
+    if testerSkipKills < 1:
+      when defined(windows):
+        # An argument list: no shell reads it. Its output goes to a log in the cache.
+        let k = startProcess(getAppFilename(), args = ["--exec", cache / "kill-" &
+          $p.processID & ".log", "taskkill", "/T", "/F", "/PID", $p.processID],
+          options = {poParentStreams})
+        if not k.exitsWithin(killWait): k.kill
+        k.close
+      else:
+        if posix.kill(-p.processID.Pid, SIGKILL) != 0: # --exec mode leads its own group
+          p.kill
+    result = p.exitsWithin(killWait)
+    if not result:
+      # TerminateProcess on Windows, SIGKILL elsewhere; what p started may stay.
+      if testerSkipKills < 2: p.kill
+      result = p.exitsWithin(killWait)
 
   # Runs `step` for each index, `parallel` at a time; `limit` seconds each (0: none).
-  proc runAll(idxs: seq[int]; parallel: int; step: proc(t: Test): Process;
+  # `label` names the step in the lines it prints.
+  proc runAll(idxs: seq[int]; parallel: int; step: proc(t: Test): Process; label: string;
       limit: int): seq[Outcome] =
     result = newSeq[Outcome](tests.len)
     var queue = idxs
@@ -393,12 +451,13 @@ proc main() =
         # Each child leads its own process group, so a signal to the runner's group does
         # not reach it; the cleanup that follows removes its build and TMPDIR.
         for r in running:
-          r.p.killTree
+          discard r.p.killTree
           r.p.close
         return result
       while queue.len > 0 and running.len < parallel:
         let i = queue[0]
         queue.delete(0)
+        if ci: say "START  " & label & " " & tests[i].name
         running.add Running(idx: i, p: step(tests[i]), started: epochTime())
       var k = 0
       while k < running.len:
@@ -409,12 +468,16 @@ proc main() =
           running.delete(k)
           continue
         if limit > 0 and epochTime() - r.started > limit.float:
-          r.p.killTree
+          let what = label & " " & tests[r.idx].name
+          say "LIMIT  " & what & " passed its limit of " & $limit & "s; stopping it"
+          let ended = r.p.killTree
           r.p.close
-          result[r.idx] = Outcome(code: 124, timedOut: true)
+          result[r.idx] = Outcome(code: 124, timedOut: true, unstopped: not ended)
           let f = open(tests[r.idx].log, fmAppend)
-          f.write "\n(timed out after " & $limit & "s)\n"
+          f.write "\n(timed out after " & $limit & "s" &
+            (if ended: "" else: "; could not be stopped") & ")\n"
           f.close
+          if not ended: say "LIMIT  " & what & " could not be stopped; going on without it"
           running.delete(k)
           continue
         inc k
@@ -461,11 +524,11 @@ proc main() =
       if stopped(): break
       sleep(50)
     if stopped():
-      if boot.running: boot.killTree
+      if boot.running: discard boot.killTree
       boot.close
       return
     if boot.running:
-      boot.killTree
+      discard boot.killTree
       wineError = "creating the Wine prefix timed out after " & $timeout & "s"
     elif boot.peekExitCode != 0:
       wineError = "creating the Wine prefix failed with exit " & $boot.peekExitCode
@@ -501,7 +564,7 @@ proc main() =
   # Compile everything first (the timeout is for running, not compiling); a file that does
   # not compile fails with the compiler's output as its log.
   proc test(idxs: seq[int]; parallel: int): seq[Outcome] =
-    result = runAll(idxs, parallel, compile, 0)
+    result = runAll(idxs, parallel, compile, "compile", 0)
     if stopped(): return
     var ok: seq[int]
     for i in idxs:
@@ -521,7 +584,7 @@ proc main() =
         writeFile(tests[i].log, setup & "\n" & wineError & "\n")
       else:
         runnable.add i
-    let ran = runAll(runnable, parallel, run, timeout)
+    let ran = runAll(runnable, parallel, run, "run", timeout)
     if stopped(): return
     for i in runnable: result[i] = ran[i]
 
@@ -530,8 +593,12 @@ proc main() =
     if not released:
       released = true
       stopWine()
-      removeDir(build)
-      removeDir(tempRoot)
+      for d in [build, tempRoot]:
+        try:
+          removeDir(d)
+        except OSError as e:
+          # On Windows a process the runner could not stop keeps its files.
+          say "tester: could not remove " & d & ": " & e.msg
 
   proc finish(code: int) {.noreturn.} =
     release()
@@ -574,7 +641,9 @@ proc main() =
       failed = still
 
     proc why(outcome: Outcome): string =
-      if outcome.timedOut: "timed out after " & $timeout & "s" else: "exit " & $outcome.code
+      if outcome.unstopped: "timed out after " & $timeout & "s and could not be stopped"
+      elif outcome.timedOut: "timed out after " & $timeout & "s"
+      else: "exit " & $outcome.code
 
     proc tail(log: string) =
       let lines = readFile(log).strip.splitLines
