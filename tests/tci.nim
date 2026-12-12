@@ -15,6 +15,12 @@
 ## default of 300 s stopped `trefuse` on GitHub's Windows machine. Saw fail first: with the
 ## step back at `nim test all --no-display`, "the Windows test step does not pass
 ## `--timeout:1200`"; with `timeout-minutes: 30`, "the Windows job's timeout-minutes is not 75".
+## The container job's step "Say why Wine does not start, if it does not" repeats the runner's
+## own start (`wineserver -f -p`, a fresh prefix, `wineboot --init`, `wine cmd /c echo ok`)
+## without `WINEDEBUG=-all`, stays `continue-on-error`, and the `linux` job prints the same
+## facts to compare. Saw fail first: with `wineserver -f -p` removed from the container step,
+## "does not run `wineserver -f -p`"; with the `linux` job's step renamed, "the `linux` job
+## has no step `Show what Wine starts on`".
 ## The triggers: the `push` and `pull_request` branch lists name exactly `main` and `devel`.
 ## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
 ## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
@@ -96,6 +102,28 @@ doAssert "\n        run: nim test all --no-display --timeout:1200\n" in windows,
   "ci.yml: the Windows test step does not pass `--timeout:1200`"
 doAssert "\n    timeout-minutes: 75\n" in windows[0 .. tests],
   "ci.yml: the Windows job's timeout-minutes is not 75"
+block wine_diagnosis:
+  let
+    containerAt = workflow.find("\n  container:\n")
+    linuxAt = workflow.find("\n  linux:\n")
+    diagName = step & "Say why Wine does not start, if it does not\n"
+    diag = workflow.find(diagName, containerAt)
+    stepEnd = workflow.find(step, diag + 1)
+    diagStep = workflow[diag ..< stepEnd]
+  doAssert containerAt >= 0 and linuxAt >= 0 and diag >= 0,
+    "ci.yml: no step `Say why Wine does not start, if it does not` in `container`"
+  doAssert "\n        continue-on-error: true\n" in diagStep,
+    "ci.yml: the Wine diagnosis step is not `continue-on-error`"
+  for part in ["wineserver -f -p", "wineboot --init", "wine cmd /c echo ok", "wine --version",
+      "dpkg -l", "ulimit -a", "ptrace_scope", "df -h /tmp", "env | sort"]:
+    doAssert part in diagStep, "ci.yml: the Wine diagnosis step does not run `" & part & "`"
+  doAssert "WINEDEBUG=-all" notin diagStep, "ci.yml: the Wine diagnosis sets WINEDEBUG=-all"
+  let linuxStep = workflow.find(step & "Show what Wine starts on", linuxAt)
+  doAssert linuxStep >= 0 and linuxStep < containerAt,
+    "ci.yml: the `linux` job has no step `Show what Wine starts on`"
+  doAssert "wineserver -f -p" in workflow[linuxStep ..< containerAt],
+    "ci.yml: the `linux` job's Wine step does not run `wineserver -f -p`"
+
 let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
 doAssert removed >= 0 and removed < windows.find("\n        run: " & nimbleTask & "\n"),
   "ci.yml: the example DLL is not removed before `" & nimbleTask & "`"

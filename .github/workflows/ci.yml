@@ -43,6 +43,39 @@ jobs:
           command -v wineserver
           wine --version
           zig version
+      - name: Show what Wine starts on, for comparing with the container job
+        continue-on-error: true
+        run: |
+          echo "== machine"
+          wine --version
+          dpkg -l | grep -i -E 'wine|libc6 '
+          ulimit -a
+          cat /proc/sys/kernel/yama/ptrace_scope 2>&1
+          df -h /tmp
+          mount | grep -E ' /tmp | / '
+          env | sort | grep -v -i -E 'token|secret|key|password|credential'
+          echo "== what the runner does: its own wineserver and prefix, then wineboot and a command"
+          dir=$(mktemp -d /tmp/winediag.XXXXXX)
+          export WINEPREFIX="$dir/wineprefix" TMPDIR="$dir/wine" WINEDLLOVERRIDES='winedbg.exe=d'
+          unset DISPLAY WAYLAND_DISPLAY WINEDEBUG
+          mkdir -p "$WINEPREFIX" "$TMPDIR"
+          wineserver -f -p >"$dir/server.out" 2>"$dir/server.err" &
+          server=$!
+          for _ in $(seq 150); do
+            kill -0 "$server" 2>/dev/null || break
+            [ -n "$(find "$TMPDIR" -type s 2>/dev/null)" ] && break
+            sleep 0.2
+          done
+          if kill -0 "$server" 2>/dev/null; then echo "wineserver is running"; else
+            wait "$server"; echo "wineserver exited with $?"; fi
+          find "$TMPDIR" "$WINEPREFIX" -maxdepth 2 2>&1 | head -n 30
+          timeout 120 wineboot --init; echo "wineboot --init exit code: $?"
+          timeout 120 wine cmd /c echo ok; echo "wine cmd /c echo ok exit code: $?"
+          echo "-- wineserver stdout"; cat "$dir/server.out"
+          echo "-- wineserver stderr"; cat "$dir/server.err"
+          wineserver -k; echo "wineserver -k exit code: $?"
+          wait "$server"; echo "wineserver exit code: $?"
+          true
       - name: Fetch locked dependencies
         run: nim depsSync
       - run: nim depsCheck
@@ -83,7 +116,39 @@ jobs:
         continue-on-error: true
         run: |
           docker exec dev id
-          docker exec dev bash -c 'wineboot --init 2>&1; echo "wineboot exit code: $?"'
+          docker exec -i dev bash -s <<'DIAG'
+          echo "== as the image's user"
+          wineboot --init 2>&1; echo "wineboot --init (default prefix) exit code: $?"
+          echo "== machine"
+          wine --version
+          dpkg -l | grep -i -E 'wine|libc6 '
+          ulimit -a
+          cat /proc/sys/kernel/yama/ptrace_scope 2>&1
+          df -h /tmp
+          mount | grep -E ' /tmp | / '
+          env | sort | grep -v -i -E 'token|secret|key|password|credential'
+          echo "== what the runner does: its own wineserver and prefix, then wineboot and a command"
+          dir=$(mktemp -d /tmp/winediag.XXXXXX)
+          export WINEPREFIX="$dir/wineprefix" TMPDIR="$dir/wine" WINEDLLOVERRIDES='winedbg.exe=d'
+          unset DISPLAY WAYLAND_DISPLAY WINEDEBUG
+          mkdir -p "$WINEPREFIX" "$TMPDIR"
+          wineserver -f -p >"$dir/server.out" 2>"$dir/server.err" &
+          server=$!
+          for _ in $(seq 150); do
+            kill -0 "$server" 2>/dev/null || break
+            [ -n "$(find "$TMPDIR" -type s 2>/dev/null)" ] && break
+            sleep 0.2
+          done
+          if kill -0 "$server" 2>/dev/null; then echo "wineserver is running"; else
+            wait "$server"; echo "wineserver exited with $?"; fi
+          find "$TMPDIR" "$WINEPREFIX" -maxdepth 2 2>&1 | head -n 30
+          timeout 120 wineboot --init; echo "wineboot --init exit code: $?"
+          timeout 120 wine cmd /c echo ok; echo "wine cmd /c echo ok exit code: $?"
+          echo "-- wineserver stdout"; cat "$dir/server.out"
+          echo "-- wineserver stderr"; cat "$dir/server.err"
+          wineserver -k; echo "wineserver -k exit code: $?"
+          wait "$server"; echo "wineserver exit code: $?"
+          DIAG
       - name: Show the tools
         run: |
           docker exec dev bash -ec 'for tool in zig nim nimble wine wineserver; do
