@@ -26,6 +26,7 @@ type
     ekFreed          ## the frees, whether the DLL is gone, then `version`, which must be `next`
     ekSeconds        ## the marked seconds of `TimedCalls` calls; never a FAIL
     ekUnknownNames   ## the count, the total and the names Excel does not know; never a FAIL
+    ekXlmNames       ## the names Excel refuses in a cell and the names it does not know; never a FAIL
     ekErrAfterCall   ## `Err.Number` after a library call that followed an error; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
@@ -149,6 +150,53 @@ const
     "got = Array(unknownCount, UBound(v) - LBound(v) + 1, unknownNames)"]
     ## Writes `=name()` for every name of the library's list into a scratch cell; Excel
     ## shows `#NAME?` for one it does not know.
+
+  xlmNamesRow = @[
+    "v = Accept.xlmNames()",
+    "xlmRefused = 0",
+    "xlmFree = 0",
+    "xlmNames = \"\"",
+    "xlmStep = \"absent\"",
+    "xlmWhere = \"\"",
+    # As in `unknownNamesRow`: the cell is cleared and `res` set before each write, so a
+      # refused name cannot show the one before it. `nimvbaprobe` is no Excel function, so it
+      # must come out free (its name is joined so that no check reads it as a library function
+      # a cell calls); `step` must come out refused, or the method proves nothing.
+    "On Error Resume Next",
+    "For k = LBound(v) To UBound(v)",
+    "work.Range(\"Z1\").ClearContents",
+    "res = \"\"",
+    "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
+    "res = CStr(work.Range(\"Z1\").Value2)",
+    "If res = \"Error 2029\" Then",
+    "xlmFree = xlmFree + 1",
+    "End If",
+    "If res <> \"Error 2029\" Then",
+    "xlmRefused = xlmRefused + 1",
+    "xlmNames = xlmNames & \" \" & v(k)",
+    "work.Cells(xlmRefused, 27).Value2 = v(k)",
+    "End If",
+    "If v(k) = \"step\" Then",
+    "xlmStep = res",
+    "End If",
+    "Next",
+    "work.Range(\"Z1\").ClearContents",
+    "res = \"\"",
+    "work.Range(\"Z1\").Formula2 = \"=\" & \"nimvbaprobe\" & \"()\"",
+    "res = CStr(work.Range(\"Z1\").Value2)",
+    "On Error GoTo Failed",
+    "work.Range(\"Z1\").ClearContents",
+    # Too long for a result cell: the names stay down column AA of the work sheet.
+    "If Len(xlmNames) > 30000 Then",
+    "xlmWhere = \"AA1:AA\" & xlmRefused",
+    "xlmNames = \"\"",
+    "End If",
+    "If xlmWhere = \"\" Then",
+    "work.Range(\"AA:AA\").ClearContents",
+    "End If",
+    "got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmWhere, UBound(v) - LBound(v) + 1)"]
+    ## Writes `="name()"` for every name of `xlmnames.txt` into a scratch cell: a name whose
+    ## write raised or whose cell holds anything but `#NAME?` is refused; `#NAME?` is free.
 
   freedRow = @[
     "dllName = \"Accept.dll\"",
@@ -279,6 +327,8 @@ const
     # every result before it. 120 s is over a quarter of a second for each of the 453 names.
     Row(id: "j-names", kind: rkRisky, budget: 120, vba: unknownNamesRow,
       expect: Expect(kind: ekUnknownNames)),
+    Row(id: "j-xlm", kind: rkRisky, budget: 120, vba: xlmNamesRow,
+      expect: Expect(kind: ekXlmNames)),
     Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
       "MyLib_Put work.Range(\"W1\"), Accept.specials()",
       "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -596,6 +646,33 @@ func namesVerdict(got: seq[seq[Cell]]): Verdict =
       detail = "got " & show(got) & ", want the unknown names"
   Verdict(status: "fact", detail: detail)
 
+func xlmVerdict(got: seq[seq[Cell]]): Verdict =
+  # got: the count of refused names, the count of free ones, the refused names (each behind
+  # a space, or empty), what the cell of `step` showed, what the cell of the made-up name
+  # showed, where the names are when they were too many for a cell, and the count of names.
+  var detail = errorText(got)
+  if detail.len == 0:
+    if got.len == 1 and got[0].len == 7 and got[0][0].kind == ckNumber and
+        got[0][1].kind == ckNumber and got[0][6].kind == ckNumber:
+      detail = show(got[0][0]) & " refused and " & show(got[0][1]) & " free (#NAME?) of " &
+        show(got[0][6]) & " Excel 4.0 macro function names in a cell"
+      if got[0][0].number > 0:
+        let where = cellText(got[0][5])
+        if where.len > 0:
+          detail.add "; the refused names are in " & where & " of the work sheet"
+        else:
+          detail.add "; refused:" & cellText(got[0][2])
+      let step = cellText(got[0][3])
+      if step == "absent":
+        detail.add "; step is not in the list, so the method proves nothing"
+      elif step == "Error 2029":
+        detail.add "; step was free (#NAME?), so the method proves nothing"
+      if cellText(got[0][4]) != "Error 2029":
+        detail.add "; the made-up name nimvbaprobe was refused, so the method proves nothing"
+    else:
+      detail = "got " & show(got) & ", want the refused names"
+  Verdict(status: "fact", detail: detail)
+
 func errAfterCallVerdict(got: seq[seq[Cell]]): Verdict =
   # got: `Err.Number` after the call that followed a division by zero (error 11).
   var detail = errorText(got)
@@ -666,6 +743,8 @@ proc verdict*(id: string; got: seq[seq[Cell]]; folder: string; rowSeconds, markS
     result = secondsVerdict(got, markSeconds)
   of ekUnknownNames:
     result = namesVerdict(got)
+  of ekXlmNames:
+    result = xlmVerdict(got)
   of ekErrAfterCall:
     result = errAfterCallVerdict(got)
   if e.timed:

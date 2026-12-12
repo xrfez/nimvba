@@ -65,6 +65,13 @@ arguments takes, to compare with j-time-vba.
 j-names: which names on the library's list of Excel worksheet functions this Excel does not
 know; a function a later Excel adds is not found by this row until the list is updated.
 
+j-xlm: which of 123 Excel 4.0 macro function names Excel refuses
+to write into a cell as `="name()"`, and which it does not know (`#NAME?`), so that a
+function of that name could be used. The row never fails. It also tries `step`, which must be
+refused, and a made-up name, which must be unknown; the detail says when either is not, as
+the result then proves nothing. A list too long for a result cell is written down column AA
+of the work sheet.
+
 If Excel will not open the workbook or shows no modules
 -------------------------------------------------------
 Make a new workbook in this folder and save it as .xlsm with two sheets.

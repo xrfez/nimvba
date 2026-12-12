@@ -24,6 +24,11 @@ const declarations = [
   "Private k As Long",
   "Private unknownCount As Long",
   "Private unknownNames As String",
+  "Private xlmRefused As Long",
+  "Private xlmFree As Long",
+  "Private xlmNames As String",
+  "Private xlmStep As String",
+  "Private xlmWhere As String",
   "Private dllName As String",
   "Private handle As LongPtr",
   "Private frees As Long"]
