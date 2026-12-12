@@ -63,6 +63,9 @@
 ## `--flags`.
 ## A process stopped by the runner's deadline is reported as timed out. A test
 ## that returns status 124 is reported as "exit 124".
+## When a run passes its time limit the runner prints, flushed, `LIMIT  run <name> passed its
+## limit of <s>s; stopping it` before the kill; with CI or GITHUB_ACTIONS set it prints
+## `START  compile <name>` and `START  run <name>` as each step starts. Compiles have no limit.
 ## The kill is bounded: on Windows `taskkill /T /F /PID <pid>` (an argument list; its output
 ## goes to `kill-<pid>.log` in the run's directory), elsewhere SIGKILL to the step's process
 ## group. A process still running 5 s later is ended on its own (TerminateProcess, SIGKILL),
@@ -287,6 +290,7 @@ proc main() =
     cacheRoot = absolutePath(getEnv("XDG_CACHE_HOME", getTempDir())) / "nim" / "nimvba-tests"
     nim = getCurrentCompilerExe()
     xvfb = when defined(windows): "" else: findExe("xvfb-run")
+    ci = existsEnv("CI") or existsEnv("GITHUB_ACTIONS")
   createDir(cacheRoot)
   var tests: seq[Test]
   var knownNames: seq[string]
@@ -447,6 +451,7 @@ proc main() =
       while queue.len > 0 and running.len < parallel:
         let i = queue[0]
         queue.delete(0)
+        if ci: say "START  " & label & " " & tests[i].name
         running.add Running(idx: i, p: step(tests[i]), started: epochTime())
       var k = 0
       while k < running.len:
@@ -458,6 +463,7 @@ proc main() =
           continue
         if limit > 0 and epochTime() - r.started > limit.float:
           let what = label & " " & tests[r.idx].name
+          say "LIMIT  " & what & " passed its limit of " & $limit & "s; stopping it"
           let ended = r.p.killTree
           r.p.close
           result[r.idx] = Outcome(code: 124, timedOut: true, unstopped: not ended)

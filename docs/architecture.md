@@ -301,7 +301,9 @@ backslashes in Windows paths. Before retrying a failure, the runner saves its
 output in `<name>.fail.log` and reports it alongside the retry result.
 Timeouts are recorded when the runner terminates a process. Programs that
 return status 124 are reported with that exit code.
-The kill of a run past its time limit is bounded: on
+A run past its time limit is named in a flushed `LIMIT` line before the runner kills it,
+and with `CI` or `GITHUB_ACTIONS` set every compile and run prints a `START` line as it
+begins, so a log cut off by a job limit still names the step. The kill is bounded: on
 Windows `taskkill /T /F /PID` (started with an argument list, its output kept in
 `kill-<pid>.log`), elsewhere SIGKILL to the step's process group, then the process's own
 termination after 5 seconds; a step still running 5 seconds after that is reported as

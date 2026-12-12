@@ -692,7 +692,10 @@ When the runner retries a failed test, it saves the first failure as
 `<name>.fail.log` and writes the retry to `<name>.log`. It exits with status 1 for
 failures, including tests that pass on retry. A test stopped by the runner's
 `--timeout` is reported as timed out. A program that returns status 124 is
-reported as `exit 124`. On Windows
+reported as `exit 124`. When a run passes its time limit, the runner prints
+`LIMIT  run <name> passed its limit of <seconds>s; stopping it` at once; with `CI`
+or `GITHUB_ACTIONS` set, it also prints `START  compile <name>` and
+`START  run <name>` as each step starts. Compiles have no time limit. On Windows
 the runner stops a test with `taskkill /T /F /PID <pid>` and keeps its output in
 `kill-<pid>.log` beside the logs. A test still running 5 seconds after the kill
 is ended with `TerminateProcess` (elsewhere SIGKILL), which leaves what it
