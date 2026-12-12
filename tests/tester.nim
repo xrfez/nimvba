@@ -34,7 +34,10 @@
 ## skipped under `nim asan`, whose sanitizer flags do not apply to a Windows cross-build.
 ## All Wine runs of one invocation share a private prefix (WINEPREFIX) under its temporary
 ## directory, one TMPDIR (Wine finds the prefix's server through it) and a wineserver the
-## runner starts for it, with WINEDEBUG=-all and no DISPLAY: Wine needs no display. The timeout
+## runner starts for it, with WINEDEBUG=-all and no DISPLAY: Wine needs no display.
+## WINEDLLOVERRIDES holds `winedbg.exe=d` (after any value it already had, separated by `;`):
+## Wine's crash debugger is off, so a crashing program ends with its exception code under any
+## Wine version instead of looking like a normal exit. The timeout
 ## kills the test's process group. At the end, on a stop (below), and when the runner dies from
 ## an unhandled exception, it stops that server with `wineserver -k` for this prefix, then by
 ## PID or process group for what remains (never by name), and removes the prefix. SIGKILL
@@ -323,6 +326,11 @@ proc main() =
     if wine:
       result["WINEPREFIX"] = winePrefix
       result["WINEDEBUG"] = "-all"
+      # Wine's crash debugger off: Wine 9 starts winedbg on an unhandled exception and the
+      # crashed program then looks like a normal exit. Keep what the variable already holds.
+      let overrides = getEnv("WINEDLLOVERRIDES")
+      result["WINEDLLOVERRIDES"] = (if overrides.len > 0: overrides & ";" else: "") &
+        "winedbg.exe=d"
       # Wine finds the prefix's server in a directory it names under TMPDIR, so every Wine
       # process of this run shares one TMPDIR.
       result["TMPDIR"] = wineTemp
