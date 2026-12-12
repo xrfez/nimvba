@@ -11,10 +11,13 @@
 ## `c-greet` taken off the refusal list. With `c-greet` expecting greet's text, its planted
 ## bad `got` was judged `ok`; with `b-greet`'s call renamed, no row called `greet` from VBA.
 ## With Piece's `ElseIf IsError` absent, `judge_keeps_what_got_held` failed.
+## With `On Error GoTo Failed` taken out of `j-xlm`, the trap check failed with
+## "j-xlm lost its trap".
 import std/[assertions, json, os, osproc, strutils]
 import nimvba
 from nimvba/codegen import NimvbaVersion
 from nimvba/excelnames import isExcelFunction
+from nimvba/vbanames import isVbaKeyword
 import ../examples/acceptance/kit
 import ../examples/acceptance/rows
 import vbakeywords
@@ -175,6 +178,9 @@ let
       says: "ERROR 13 VBAProject: Type mismatch"),
     Plant(id: "j-names", fact: true, good: @[@[n(0), n(453), t""]], bad: failed,
       says: "ERROR 13 VBAProject: Type mismatch"),
+    Plant(id: "j-xlm", fact: true, good: @[@[n(1), n(120), t" step(1004)", t"refused",
+      t"Error 2029", t" zoom(Error 2015)", n(123), n(1)]], bad: failed,
+          says: "ERROR 13 VBAProject: Type mismatch"),
     Plant(id: "z-special", good: specialCells,
       bad: specialCells.changed(1, 1, n(0)), says: "row 1, column 1: got 0, want #NUM!"),
     Plant(id: "z-make", good: @[@[n(200_000), n(96)]], bad: @[@[n(199_999), n(96)]],
@@ -317,9 +323,111 @@ block unknown_names_row:
       doAssert row.vba[at + 2] == "If res = \"Error 2029\" Then", row.vba.join("; ")
       doAssert row.vba[^2] == "work.Range(\"Z1\").ClearContents", row.vba.join("; ")
 
+func rowNamed(id: string): Row =
+  for row in kitRows:
+    if row.id == id:
+      return row
+  doAssert false, "no row " & id
+
+block xlm_row_is_a_risky_fact:
+  # The `j-xlm` row is risky and last, after z-swap, and never fails the run. It reports
+  # three groups: refused on write, accepted and what the cell showed, and free. Saw fail
+  # first: with its kind `rkCheck` (rows.nim) the kind check fails; with the cut at
+  # `CellChars` removed from `verdict`, the length check fails; with `ekXlmNames` judged
+  # `ok`, the status checks fail; with the row moved back before `z-special` (rows.nim) the
+  # position check fails.
+  let some = verdict("j-xlm", @[@[n(2), n(119), t" step(1004) halt(1004)", t"refused",
+    t"Error 2029", t" zoom(Error 2015)", n(123), n(1)]], folder, 7, 0)
+  doAssert some.status == "fact" and some.detail == "refused on write: step(1004) " &
+    "halt(1004); accepted, cell showed: zoom(Error 2015); 119 free (#NAME?); 2 refused, " &
+    "1 accepted, of 123 Excel 4.0 macro function names in a cell; row 7.00 s",
+    some.status & " " & some.detail
+  # Without these checks a method that proves nothing would read as a finding. Saw fail
+  # first: with `step` judged by the count of refused names alone, `freeStep` and
+  # `acceptedStep` lost their message.
+  let freeStep = verdict("j-xlm", @[@[n(0), n(123), t"", t"Error 2029", t"Error 2029", t"",
+    n(123), n(0)]], folder, 0, 0)
+  doAssert "step was not refused on the write (the cell showed Error 2029), so the method " &
+    "proves nothing" in freeStep.detail, freeStep.detail
+  let acceptedStep = verdict("j-xlm", @[@[n(0), n(122), t"", t"Error 2015", t"Error 2029",
+    t" step(Error 2015)", n(123), n(1)]], folder, 0, 0)
+  doAssert "step was not refused on the write (the cell showed Error 2015)" in
+    acceptedStep.detail, acceptedStep.detail
+  let noStep = verdict("j-xlm", @[@[n(0), n(123), t"", t"absent", t"Error 2029", t"",
+    n(123), n(0)]], folder, 0, 0)
+  doAssert "step is not in the list, so the method proves nothing" in noStep.detail,
+    noStep.detail
+  let goodStep = verdict("j-xlm", @[@[n(1), n(122), t" step(1004)", t"refused", t"Error 2029",
+    t"", n(123), n(0)]], folder, 0, 0)
+  doAssert "proves nothing" notin goodStep.detail, goodStep.detail
+  let badProbe = verdict("j-xlm", @[@[n(1), n(0), t" step(1004)", t"refused", t"refused", t"",
+    n(1), n(0)]], folder, 0, 0)
+  doAssert "the made-up name nimvbaprobe was not free (#NAME?), so the method proves nothing" in
+    badProbe.detail, badProbe.detail
+  let long = verdict("j-xlm", @[@[n(9000), n(0), t(repeat(" abc(1004)", 9000)), t"refused",
+    t"Error 2029", t"", n(9000), n(0)]], folder, 0, 0)
+  doAssert long.status == "fact" and long.detail.len == 32_767 and long.detail.endsWith("..."),
+    $long.detail.len
+  let odd = verdict("j-xlm", @[@[n(1)]], folder, 0, 0)
+  doAssert odd.status == "fact" and odd.detail == "got 1, want the refused names; row 0.00 s",
+    odd.detail
+  let row = rowNamed("j-xlm")
+  doAssert row.kind == rkRisky and row.budget == 120
+  # Last, after z-swap: every other result is in the table and saved before a formula can
+  # block Excel; the first risky row, whose arm the runner saves before, is not this one.
+  doAssert kitRows[^1].id == "j-xlm" and kitRows[^2].id == "z-swap"
+  doAssert kitRows[0].kind == rkCheck and kitRows[^2].kind == rkRisky
+  # Each write is read at once: after a clear of the cell and of `res`, `Err.Number` is
+  # taken straight after the write and `Err` cleared before the next name. Saw fail first:
+  # with the `xlmCode = Err.Number` line moved after the read of the cell, the position
+  # check failed; with the `Err.Clear` after it removed, the next check failed.
+  let at = row.vba.find("work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"")
+  doAssert at > 2 and row.vba[at - 2 .. at - 1] ==
+    @["work.Range(\"Z1\").ClearContents", "res = \"\""], row.vba.join("; ")
+  doAssert row.vba[at + 1 .. at + 3] ==
+    @["xlmCode = Err.Number", "Err.Clear", "If xlmCode <> 0 Then"], row.vba.join("; ")
+  # The made-up name is written like the others, after a clear and a reset of `res`.
+  let probe = row.vba.find("work.Range(\"Z1\").Formula2 = \"=\" & \"nimvbaprobe\" & \"()\"")
+  doAssert probe > 2 and row.vba[probe - 2 .. probe - 1] ==
+    @["work.Range(\"Z1\").ClearContents", "res = \"\""], row.vba.join("; ")
+  doAssert row.vba[probe + 1 .. probe + 2] == @["xlmCode = Err.Number", "Err.Clear"]
+  doAssert row.vba[^1].endsWith("xlmStep, res, xlmShown, UBound(v) - LBound(v) + 1, " &
+    "xlmAccepted)")
+  doAssert "v = Accept.xlmNames()" in row.vba
+  # The row names no cell but its scratch cell. Saw fail first: with the dump of refused
+  # names at column 27 and the clear of AA:AA (rows.nim), this failed on `Cells(` and on
+  # `Range("AA:AA")`.
+  for line in row.vba:
+    doAssert "Cells(" notin line, line
+    var i = 0
+    while i < line.len:
+      let at = line.find("Range(\"", i)
+      if at < 0: break
+      doAssert line.substr(at + "Range(\"".len).startsWith("Z1\""), line
+      i = at + 1
+
 func times(names: seq[string]; name: string): int =
   for n in names:
     if n == name: inc result
+
+block xlm_list:
+  # The list is one tracked file, read by `xlmNames` of accept.nim: 123 names, `step` among
+  # them, each a lower-case word the library refuses by neither rule, none twice. With a
+  # name edited to `date` (a worksheet function) or `end` (a VBA keyword), or one dropped,
+  # a check fails.
+  let dir = currentSourcePath().parentDir.parentDir / "examples/acceptance"
+  let list = readFile(dir / "xlmnames.txt").strip.splitLines
+  doAssert list.len == 123, $list.len
+  doAssert "step" in list
+  for name in list:
+    doAssert name.len > 0 and name == name.toLowerAscii and name.allCharsInSet(IdentChars),
+      name
+    doAssert not isVbaKeyword(name), name & " is a VBA keyword"
+    doAssert not isExcelFunction(name), name & " is an Excel worksheet function"
+    doAssert times(list, name) == 1, name & " is listed twice"
+  let accept = readFile(dir / "accept.nim")
+  doAssert "staticRead(\"xlmnames.txt\")" in accept
+  doAssert "proc xlmNames*(): seq[string] {.vbaExport.} =" in accept
 
 const freedWords = ["alias", "error", "lib", "ptrsafe", "step"]
   ## The words Excel accepts as names although the generated module uses them itself.
@@ -364,7 +472,7 @@ block readme_tells_the_new_rows:
   # The kit's README says what each of these rows tells, and each is a row. With the section
   # removed from README.md, this block fails.
   let readme = readFile(currentSourcePath().parentDir.parentDir / "examples/acceptance/README.md")
-  for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names", "b-words",
+  for id in ["c-greet", "b-greet", "j-time-vba", "j-time-formula", "j-names", "j-xlm", "b-words",
       "c-build", "z-swap-first", "z-swap-cell", "z-freed", "g-err"]:
     var row = false
     for r in kitRows:
@@ -467,8 +575,9 @@ block big_digest:
   doAssert digestOf("b-add", big)[3] == "no digest row named b-add"
 
 block order_and_budgets:
-  # Check 2: unique plain ids; the risky rows last, each with a budget; z-swap the very last,
-  # after the row that swaps the DLL and makes the first call.
+  # Check 2: unique plain ids; the risky rows last, each with a budget; z-swap the last of
+  # the swap rows, after the row that swaps the DLL and makes the first call; the fact row
+  # j-xlm, which may block Excel, runs last, after z-swap.
   var seen: seq[string]
   var risky = false
   for row in kitRows:
@@ -486,10 +595,10 @@ block order_and_budgets:
       doAssert line.allCharsInSet({' '..'~'}), row.id & ": not printable ASCII: " & line
   doAssert risky, "no risky row"
   var last: seq[string]
-  for row in kitRows[^4 .. ^1]: last.add row.id
+  for row in kitRows[^5 .. ^2]: last.add row.id
   doAssert last == @["z-swap-first", "z-swap-cell", "z-freed", "z-swap"], last.join(", ")
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 53 and kitRows[41].id == "z-special" and kitRows[42].id == "z-make"
+  doAssert kitRows.len == 54 and kitRows[41].id == "z-special" and kitRows[42].id == "z-make"
 
 block specials_are_judged:
   # NaN and both infinities, written into W1:Y1 and returned to a formula in W2:Y2, must
@@ -508,12 +617,6 @@ block specials_are_judged:
   doAssert row.vba == @["MyLib_Put work.Range(\"W1\"), Accept.specials()",
     "work.Range(\"W2\").Formula2 = \"=specials()\"",
     "got = work.Range(\"W1:Y2\").Value2"], row.vba.join("; ")
-
-func rowNamed(id: string): Row =
-  for row in kitRows:
-    if row.id == id:
-      return row
-  doAssert false, "no row " & id
 
 const nameTrap = ["For k = LBound(v) To UBound(v)", "work.Range(\"Z1\").ClearContents",
     "res = \"\"", "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"",
@@ -551,7 +654,7 @@ block swap_rows:
   doAssert first.vba == @["Accept_Unload",
     "FileCopy ThisWorkbook.Path & \"\\AcceptNext.dll\", ThisWorkbook.Path & \"\\Accept.dll\"",
     "got = Accept.version()"], first.vba.join("; ")
-  doAssert kitRows[^1].vba == @["got = Accept.version()"], kitRows[^1].vba.join("; ")
+  doAssert kitRows[^2].vba == @["got = Accept.version()"], kitRows[^2].vba.join("; ")
   for id in ["z-swap-first", "z-swap"]:
     let old = verdict(id, @[@[t"first"]], folder, 0, 0)
     doAssert old.status == "FAIL" and old.detail.startsWith("the old DLL is still bound"),
@@ -596,11 +699,12 @@ block swap_rows:
 
 const
   libraryModules = ["Accept", "MyLib", "Gone", "Bits", "Stale"]
-  builtins = ["Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
+  builtins = ["Left", "Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
     "FileCopy", "To", "Err", "For", "Next", "If", "Then", "End", "LBound", "CStr", "StrPtr"]
   bodyVars = ["GetModuleHandleW", "FreeLibrary", "got", "work", "v", "res", "dd", "ll", "bigBook",
-    "bigSheet", "bigData", "mark", "k", "unknownCount", "unknownNames", "dllName", "handle",
+    "bigSheet", "bigData", "mark", "k", "unknownCount", "unknownNames", "xlmRefused", "xlmFree",
+    "xlmNames", "xlmStep", "xlmAccepted", "xlmShown", "xlmCode", "dllName", "handle",
     "frees"]
   forbidden = ["On Error", "GoTo", "Exit", "Dim", "MsgBox", "End"]
 
@@ -732,12 +836,23 @@ func basProblems(text: string): seq[string] =
     else: cont = 0
 
 func untrapped(lines: seq[string]): seq[string] =
-  ## `lines` without the error statements of the two allowed traps, `errTrap` and the one
-  ## around `nameTrap`.
+  ## `lines` without the error statements of the three allowed traps, `errTrap` and the ones
+  ## around `nameTrap` and around the loop and probe of `j-xlm`.
   let names = @["On Error Resume Next"] & @nameTrap & @["On Error GoTo Failed"]
+  let xlm = rowNamed("j-xlm").vba
+  let from0 = xlm.find("On Error Resume Next")
+  let to0 = xlm.find("On Error GoTo Failed")
+  # Saw fail first: with `On Error GoTo Failed` taken out of the j-xlm row, this failed
+  # with "j-xlm lost its trap".
+  doAssert from0 >= 0 and to0 > from0, "j-xlm lost its trap"
+  let xlmLines = xlm[from0 .. to0]
   var i = 0
   while i < lines.len:
-    if i + errTrap.len <= lines.len and lines[i ..< i + errTrap.len] == errTrap:
+    if i + xlmLines.len <= lines.len and lines[i ..< i + xlmLines.len] == xlmLines:
+      for line in xlmLines[1 .. ^2]:
+        if line != "Err.Clear": result.add line
+      i += xlmLines.len
+    elif i + errTrap.len <= lines.len and lines[i ..< i + errTrap.len] == errTrap:
       result.add lines[i + 1 .. i + errTrap.len - 3]
       i += errTrap.len
     elif i + names.len <= lines.len and lines[i ..< i + names.len] == names:
@@ -831,10 +946,10 @@ block each_call_after_the_swap_is_on_the_sheet_before_the_next:
   let text = renderRunner(kitRows)
   doAssert swapOrderProblem(text) == "", swapOrderProblem(text)
   var joined = kitRows
-  joined[^4].vba.add "got = Accept.version()"
+  joined[^5].vba.add "got = Accept.version()"
   doAssert swapOrderProblem(renderRunner(joined)) == "two calls in one arm"
   var callLess = kitRows
-  callLess[^4].vba.setLen(2)
+  callLess[^5].vba.setLen(2)
   doAssert swapOrderProblem(renderRunner(callLess)) == "the first call is not in the swap's arm"
   doAssert swapOrderProblem(text.replace("            ThisWorkbook.Save\r\n", "")) ==
     "the runner does not save, run, then write each row"
@@ -969,9 +1084,9 @@ func cellCalls(line: string): seq[string] =
       if i < line.len and line[i] == '(': result.add line[start ..< i]
     else: inc i
 
-proc cellMarks(dir: string): seq[tuple[name: string; cell: bool]] =
-  ## Every export of the kit's libraries with its manifest's `cell`, from a compile to C of
-  ## each library as the Windows DLL.
+proc cellMarks(dir: string): seq[tuple[name: string; cell: bool; form: string]] =
+  ## Every export of the kit's libraries with its manifest's `cell` and `form`,
+  ## from a compile to C of each library as the Windows DLL.
   let root = currentSourcePath().parentDir.parentDir
   for (name, source) in libraries:
     let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
@@ -980,7 +1095,7 @@ proc cellMarks(dir: string): seq[tuple[name: string; cell: bool]] =
       quoteShell(dir / name & ".dll") & " " & quoteShell(root / source))
     doAssert code == 0, source & ":\n" & output
     for e in parseFile(dir / name & ".json")["exports"]:
-      result.add (e["name"].getStr, e["cell"].getBool)
+      result.add (e["name"].getStr, e["cell"].getBool, e["form"].getStr)
 
 block rows_and_cell_marks_agree:
   # A function a row types into a cell is marked for cells, unless the row is a refusal

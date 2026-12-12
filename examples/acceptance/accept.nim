@@ -3,7 +3,7 @@
 ##
 ## Built as `Accept.dll`, and as `AcceptNext.dll` with `-d:acceptNext`, which differs only in
 ## what `version` returns. `-d:acceptCommit=<commit>` names the kit's commit in `kit`.
-import std/os
+import std/[os, strutils]
 import nimvba
 # `{.all.}`: the list is private to the module, and the kit checks the list itself.
 from nimvba/excelnames {.all.} import excelFunctionNames
@@ -132,6 +132,15 @@ proc acceptTwice*(x: float64): float64 {.vbaMap.} =
 proc excelNames*(): seq[string] {.vbaExport.} =
   ## The library's list of the names of Excel's worksheet functions.
   @excelFunctionNames
+
+const xlmFunctionNames = staticRead("xlmnames.txt").strip.splitLines
+  ## The Excel 4.0 macro function names in `xlmnames.txt`, one per line.
+
+proc xlmNames*(): seq[string] {.vbaExport.} =
+  ## The names in `xlmnames.txt`. The last row, `j-xlm`, tries every one after z-swap
+  ## and reports three groups: refused on write, accepted and what the cell showed, and
+  ## free. The list includes `step`, which a cell formula refuses.
+  @xlmFunctionNames
 
 proc texts*(): seq[seq[Cell]] {.vbaExport.} =
   ## The fourteen texts of the f-text row, one column, written as values into S1:S14.

@@ -17,11 +17,18 @@ Private mark As Double
 Private k As Long
 Private unknownCount As Long
 Private unknownNames As String
+Private xlmRefused As Long
+Private xlmFree As Long
+Private xlmNames As String
+Private xlmStep As String
+Private xlmAccepted As Long
+Private xlmShown As String
+Private xlmCode As Long
 Private dllName As String
 Private handle As LongPtr
 Private frees As Long
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap-cell|z-freed|z-swap"
-Private Const RowCount As Long = 53
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap-cell|z-freed|z-swap|j-xlm"
+Private Const RowCount As Long = 54
 Private Const FirstRisky As Long = 41
 
 Public Sub RunAcceptance()
@@ -284,6 +291,55 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             got = Array(frees, handle = 0, v)
         Case 53
             got = Accept.version()
+        Case 54
+            v = Accept.xlmNames()
+            xlmRefused = 0
+            xlmAccepted = 0
+            xlmFree = 0
+            xlmNames = ""
+            xlmShown = ""
+            xlmStep = "absent"
+            On Error Resume Next
+            For k = LBound(v) To UBound(v)
+            work.Range("Z1").ClearContents
+            res = ""
+            work.Range("Z1").Formula2 = "=" & v(k) & "()"
+            xlmCode = Err.Number
+            Err.Clear
+            If xlmCode <> 0 Then
+            res = "refused"
+            xlmRefused = xlmRefused + 1
+            xlmNames = xlmNames & " " & v(k) & "(" & xlmCode & ")"
+            End If
+            If xlmCode = 0 Then
+            res = CStr(work.Range("Z1").Value2)
+            Err.Clear
+            If res = "Error 2029" Then
+            xlmFree = xlmFree + 1
+            End If
+            If res <> "Error 2029" Then
+            xlmAccepted = xlmAccepted + 1
+            xlmShown = xlmShown & " " & v(k) & "(" & Left(res, 20) & ")"
+            End If
+            End If
+            If v(k) = "step" Then
+            xlmStep = Left(res, 20)
+            End If
+            Next
+            work.Range("Z1").ClearContents
+            res = ""
+            work.Range("Z1").Formula2 = "=" & "nimvbaprobe" & "()"
+            xlmCode = Err.Number
+            Err.Clear
+            If xlmCode <> 0 Then
+            res = "refused"
+            End If
+            If xlmCode = 0 Then
+            res = CStr(work.Range("Z1").Value2)
+            End If
+            On Error GoTo Failed
+            work.Range("Z1").ClearContents
+            got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmShown, UBound(v) - LBound(v) + 1, xlmAccepted)
     End Select
     Exit Sub
 Failed:

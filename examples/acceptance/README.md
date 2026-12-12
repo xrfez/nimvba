@@ -27,8 +27,8 @@ the rows after it read "NOT RUN".
 
 A second run needs a fresh copy of the folder: row z-swap-first replaces Accept.dll.
 
-The rows after z-close replace and free Accept.dll while Excel runs; each can fail only that
-row, and z-swap stays last:
+The swap rows after z-close replace and free Accept.dll while Excel runs; each can fail
+only that row. z-swap is the last of the swap rows; j-xlm runs after it.
 z-swap-first: Accept_Unload, AcceptNext.dll copied over Accept.dll, then the first call of
 Accept.version(), which must return "next" with no error.
 z-swap-cell: the cell c-build wrote =build() into before the swap; after a full
@@ -64,6 +64,15 @@ arguments takes, to compare with j-time-vba.
 
 j-names: which names on the library's list of Excel worksheet functions this Excel does not
 know; a function a later Excel adds is not found by this row until the list is updated.
+
+j-xlm: the last row, after z-swap. Which of 123 Excel 4.0 macro function names, every one
+tried, Excel refuses when `=name()` is written into a cell (refused on write; the detail
+gives the error number), which it accepts (accepted and what the cell showed, 20 characters
+at most), and how many are free (`#NAME?`), so that a function of that name could be used.
+An accepted name already shows as "accepted, cell showed". `step` must be refused on the
+write. The row never fails. It also tries a made-up name, which must be free; the detail
+says when `step` or that name is not as expected, as the result then proves nothing. The
+lists are in the detail, cut at what one cell holds. The row writes only its scratch cell.
 
 If Excel will not open the workbook or shows no modules
 -------------------------------------------------------
