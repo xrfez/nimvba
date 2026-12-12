@@ -13,9 +13,12 @@
 ## without the folder's name; `clang` added back to the apt line ("the Dockerfile installs
 ## clang"); the README's sentence on `nim asan` removed ("the README does not say ...");
 ## the README's list naming Clang again ("the README lists Clang ..."); `wine64` removed from
-## the apt line ("the Dockerfile does not install wine64"); and in the `container` job, each of
-## its build line, its `nim test all` line and its `nim winRelease` line deleted alone ("ci.yml's
-## container job does not ...").
+## the apt line ("the Dockerfile does not install wine64"); in the `container` job, the old
+## `--user "$(id -u):$(id -g)"`, the bind mount `-v "$GITHUB_WORKSPACE:/work"` and
+## `-e HOME=/tmp/home` each put back alone ("ci.yml's container job holds `--user`", "...
+## `GITHUB_WORKSPACE:`", "... `HOME=`"; all three failed on the file before this change); and
+## each of its build line, its `nim test all` line and its `nim winRelease` line deleted alone
+## ("ci.yml's container job does not ...").
 
 import std/[assertions, json, os, sequtils, strutils]
 
@@ -99,3 +102,13 @@ doAssert runs.anyIt(it.startsWith("docker build ") and it.endsWith(" " & folder)
 for command in ["nim test all", "nim winRelease"]:
   doAssert runs.anyIt((it & " ").startsWith("docker exec dev " & command & " ")),
     "ci.yml's container job does not run `" & command & "` in the image"
+
+# The job runs as the image's own user on a copy of the checkout: no `--user`, no bind mount of
+# the workspace, no HOME override.
+for banned in ["--user", "GITHUB_WORKSPACE:", "HOME="]:
+  doAssert banned notin container, "ci.yml's container job holds `" & banned & "`"
+
+# `docker run -w /work` creates a missing /work itself, so a later plain `mkdir /work` fails with
+# "File exists": the job must say `mkdir -p`. (Checked by putting the plain form back.)
+doAssert "mkdir /work" notin container, "ci.yml's container job runs a plain `mkdir /work`"
+doAssert "mkdir -p /work" in container, "ci.yml's container job does not run `mkdir -p /work`"
