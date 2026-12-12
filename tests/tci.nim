@@ -11,6 +11,10 @@
 ## command in README.md, "README.md: no command ...", with that step's `run:` line removed,
 ## "the Windows job does not run ...", and without the step that removes the example DLL,
 ## "the example DLL is not removed before `nimble example_mylib`".
+## The Windows job gives its test run 1200 s per file and its job 75 minutes: the runner's
+## default of 300 s stopped `trefuse` on GitHub's Windows machine. Saw fail first: with the
+## step back at `nim test all --no-display`, "the Windows test step does not pass
+## `--timeout:1200`"; with `timeout-minutes: 30`, "the Windows job's timeout-minutes is not 75".
 ## The triggers: the `push` and `pull_request` branch lists name exactly `main` and `devel`.
 ## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
 ## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
@@ -88,6 +92,10 @@ for command in [checker, nimbleTask]:
   let at = windows.find("\n        run: " & command & "\n")
   doAssert at >= 0 and at < tests, "ci.yml: the Windows job does not run `" & command &
     "` before `Run native tests`"
+doAssert "\n        run: nim test all --no-display --timeout:1200\n" in windows,
+  "ci.yml: the Windows test step does not pass `--timeout:1200`"
+doAssert "\n    timeout-minutes: 75\n" in windows[0 .. tests],
+  "ci.yml: the Windows job's timeout-minutes is not 75"
 let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
 doAssert removed >= 0 and removed < windows.find("\n        run: " & nimbleTask & "\n"),
   "ci.yml: the example DLL is not removed before `" & nimbleTask & "`"

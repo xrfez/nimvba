@@ -111,7 +111,7 @@ jobs:
   windows:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     env:
       XDG_CACHE_HOME: ${{ github.workspace }}/.nimcache
     steps:
@@ -231,4 +231,4 @@ jobs:
           test -f bin/MyLib.bas
           test -f bin/MyLib.json
       - name: Run native tests
-        run: nim test all --no-display
+        run: nim test all --no-display --timeout:1200
