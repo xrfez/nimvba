@@ -11,6 +11,23 @@
 ## command in README.md, "README.md: no command ...", with that step's `run:` line removed,
 ## "the Windows job does not run ...", and without the step that removes the example DLL,
 ## "the example DLL is not removed before `nimble example_mylib`".
+## The Windows job gives its test run 1200 s per file and its job 75 minutes: the runner's
+## default of 300 s stopped `trefuse` on GitHub's Windows machine. Saw fail first: with the
+## step back at `nim test all --no-display`, "the Windows test step does not pass
+## `--timeout:1200`"; with `timeout-minutes: 30`, "the Windows job's timeout-minutes is not 75".
+## The container job's step "Say why Wine does not start, if it does not" repeats the runner's
+## own start (`wineserver -f -p`, a fresh prefix, `wineboot --init`, `wine cmd /c echo ok`)
+## without `WINEDEBUG=-all`, stays `continue-on-error`, and the `linux` job prints the same
+## facts to compare. Saw fail first: with `wineserver -f -p` removed from the container step,
+## "does not run `wineserver -f -p`"; with the `linux` job's step renamed, "the `linux` job
+## has no step `Show what Wine starts on`". Both steps also run `set +e`, bound every Wine
+## command with `timeout`, kill a server `-k` did not end, and list `libc6` by the pattern
+## `'wine|libc6'`. Saw fail first: with `set +e` removed from the `linux` step, "the `linux` Wine
+## step lacks `set +e`"; with `kill -9` removed from the container step, "the container Wine
+## step lacks ...". `wine --version` is under that `timeout`, and a server `-k` did not end is
+## killed by the process group GNU timeout leads (`kill -9 -- "-$server"`), not the wrapper
+## pid. Saw fail first: with `wine --version` still bare and the kill still `kill -9 "$server"`,
+## "the container Wine step lacks `timeout --kill-after=5 30 wine --version`".
 ## The triggers: the `push` and `pull_request` branch lists name exactly `main` and `devel`.
 ## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
 ## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
@@ -88,6 +105,43 @@ for command in [checker, nimbleTask]:
   let at = windows.find("\n        run: " & command & "\n")
   doAssert at >= 0 and at < tests, "ci.yml: the Windows job does not run `" & command &
     "` before `Run native tests`"
+doAssert "\n        run: nim test all --no-display --timeout:1200\n" in windows,
+  "ci.yml: the Windows test step does not pass `--timeout:1200`"
+doAssert "\n    timeout-minutes: 75\n" in windows[0 .. tests],
+  "ci.yml: the Windows job's timeout-minutes is not 75"
+block wine_diagnosis:
+  let
+    containerAt = workflow.find("\n  container:\n")
+    linuxAt = workflow.find("\n  linux:\n")
+    diagName = step & "Say why Wine does not start, if it does not\n"
+    diag = workflow.find(diagName, containerAt)
+    stepEnd = workflow.find(step, diag + 1)
+    diagStep = workflow[diag ..< stepEnd]
+  doAssert containerAt >= 0 and linuxAt >= 0 and diag >= 0,
+    "ci.yml: no step `Say why Wine does not start, if it does not` in `container`"
+  doAssert "\n        continue-on-error: true\n" in diagStep,
+    "ci.yml: the Wine diagnosis step is not `continue-on-error`"
+  for part in ["wineserver -f -p", "wineboot --init", "wine cmd /c echo ok", "wine --version",
+      "dpkg -l", "ulimit -a", "ptrace_scope", "df -h /tmp", "env | sort"]:
+    doAssert part in diagStep, "ci.yml: the Wine diagnosis step does not run `" & part & "`"
+  doAssert "WINEDEBUG=-all" notin diagStep, "ci.yml: the Wine diagnosis sets WINEDEBUG=-all"
+  let linuxStep = workflow.find(step & "Show what Wine starts on", linuxAt)
+  doAssert linuxStep >= 0 and linuxStep < containerAt,
+    "ci.yml: the `linux` job has no step `Show what Wine starts on`"
+  doAssert "wineserver -f -p" in workflow[linuxStep ..< containerAt],
+    "ci.yml: the `linux` job's Wine step does not run `wineserver -f -p`"
+
+  # Both steps stay bounded and print whatever happens (a hang or a dead server must not
+  # eat the job or hide server.err under bash -eo pipefail).
+  for (where, text) in [("container", diagStep), ("`linux`", workflow[linuxStep ..< containerAt])]:
+    for part in ["set +e", "timeout --kill-after=5 600 wineserver -f -p",
+        "timeout --kill-after=5 120 wineboot --init",
+        "timeout --kill-after=5 120 wine cmd /c echo ok",
+        "timeout --kill-after=5 30 wineserver -k",
+        "timeout --kill-after=5 30 wine --version",
+        "kill -9 -- \"-$server\"", "'wine|libc6'"]:
+      doAssert part in text, "ci.yml: the " & where & " Wine step lacks `" & part & "`"
+
 let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
 doAssert removed >= 0 and removed < windows.find("\n        run: " & nimbleTask & "\n"),
   "ci.yml: the example DLL is not removed before `" & nimbleTask & "`"
