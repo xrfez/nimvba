@@ -444,11 +444,12 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
 
 proc refuseCellName(procDef: NimNode; name, pragma: string) =
   ## A function a cell may use cannot take the name of one of Excel's own, nor `r`, `c` or
-  ## `rc`, which Excel reads in a cell as a reference, nor `step`, which Excel refuses in a
-  ## cell formula.
+  ## `rc`, which Excel reads in a cell as a reference, nor an Excel 4.0 macro function name
+  ## that Excel refuses in a cell formula (`step`, `run`, `error`, ...;
+  ## `excelnames.isRefusedMacroName`).
   if name.toLowerAscii in ["r", "c", "rc"]:
     error(pragma & " '" & name & "' is a cell reference in Excel; rename the proc", procDef)
-  if name.toLowerAscii == "step":
+  if isRefusedMacroName(name):
     error(pragma & " '" & name & "': Excel refuses this name in a cell formula; rename " &
       "the proc", procDef)
   if isExcelFunction(name):
@@ -526,8 +527,8 @@ macro vbaFormula*(procDef: typed): untyped =
   ## It differs from `vbaExport` by not refusing a call from a cell, by refusing a `var`
   ## parameter, by refusing a proc with no result, and by refusing the name of an Excel
   ## worksheet function (case ignored; `nimvba/excelnames`) and the names `r`, `c` and `rc`
-  ## in any letter case, which are cell references in Excel, and the name `step` in any
-  ## letter case, which Excel refuses in a cell formula. The proc, its stub and the DLL
+  ## in any letter case, which are cell references in Excel, and the Excel 4.0 macro function
+  ## names Excel refuses in a cell formula (`step`, `run`, `error`, ...; any letter case). The proc, its stub and the DLL
   ## rules are those of `vbaExport`.
   exportProc(procDef, "{.vbaFormula.}", cell = true)
 
@@ -625,9 +626,10 @@ macro vbaMap*(procDef: typed): untyped =
   ## call (status 2, or 3 for a Defect) with `<proc>: row R, column C: <message>`; a cell
   ## that cannot be read (an object, Null) is status 1. The stub has the shape and the
   ## rules of `vbaExport`'s, and the export is in the same list and generated files. A proc
-  ## named as one of Excel's own worksheet functions, or `r`, `c`, `rc` or `step` (case
-  ## ignored), is a compile error. Any other signature, `var` included, is a compile error at
-  ## the proc's line that shows the two accepted ones.
+  ## named as one of Excel's own worksheet functions, or `r`, `c`, `rc` or an Excel 4.0 macro
+  ## function name Excel refuses in a cell (case ignored), is a compile
+  ## error. Any other signature, `var` included, is a compile error at the proc's line that
+  ## shows the two accepted ones.
   let info = mapSignature(procDef)
   register(procDef, info, "{.vbaMap.}")
   result = newStmtList(procDef, checksGuard(procDef, "{.vbaMap.}"), mapStub(procDef, info))
