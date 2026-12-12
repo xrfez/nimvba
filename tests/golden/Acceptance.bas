@@ -21,11 +21,13 @@ Private xlmRefused As Long
 Private xlmFree As Long
 Private xlmNames As String
 Private xlmStep As String
-Private xlmWhere As String
+Private xlmAccepted As Long
+Private xlmShown As String
+Private xlmCode As Long
 Private dllName As String
 Private handle As LongPtr
 Private frees As Long
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|j-xlm|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap-cell|z-freed|z-swap"
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap-cell|z-freed|z-swap|j-xlm"
 Private Const RowCount As Long = 54
 Private Const FirstRisky As Long = 41
 
@@ -224,91 +226,56 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             work.Range("Z1").ClearContents
             got = Array(unknownCount, UBound(v) - LBound(v) + 1, unknownNames)
         Case 42
-            v = Accept.xlmNames()
-            xlmRefused = 0
-            xlmFree = 0
-            xlmNames = ""
-            xlmStep = "absent"
-            xlmWhere = ""
-            On Error Resume Next
-            For k = LBound(v) To UBound(v)
-            If v(k) <> "error" Then
-            If v(k) <> "sample" Then
-            work.Range("Z1").ClearContents
-            res = ""
-            work.Range("Z1").Formula2 = "=" & v(k) & "()"
-            res = CStr(work.Range("Z1").Value2)
-            If res = "Error 2029" Then
-            xlmFree = xlmFree + 1
-            End If
-            If res <> "Error 2029" Then
-            xlmRefused = xlmRefused + 1
-            xlmNames = xlmNames & " " & v(k)
-            End If
-            If v(k) = "step" Then
-            xlmStep = res
-            End If
-            End If
-            End If
-            Next
-            work.Range("Z1").ClearContents
-            res = ""
-            work.Range("Z1").Formula2 = "=" & "nimvbaprobe" & "()"
-            res = CStr(work.Range("Z1").Value2)
-            On Error GoTo Failed
-            work.Range("Z1").ClearContents
-            got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmWhere, UBound(v) - LBound(v) + 1)
-        Case 43
             MyLib_Put work.Range("W1"), Accept.specials()
             work.Range("W2").Formula2 = "=specials()"
             got = work.Range("W1:Y2").Value2
-        Case 44
+        Case 43
             Set bigBook = Workbooks.Add
             Set bigSheet = bigBook.Worksheets(1)
             bigData = Accept.big(200000, 96)
             got = Array(UBound(bigData, 1), UBound(bigData, 2))
-        Case 45
+        Case 44
             mark = Timer
             MyLib_Put bigSheet.Range("A1"), bigData
             mark = Timer - mark
             bigData = Empty
             got = Array(bigSheet.Range("A1").Value2, bigSheet.Range("CR200000").Value2, bigSheet.Range("A200001").Value2)
-        Case 46
+        Case 45
             mark = Timer
             v = bigSheet.Range("A1:CR200000").Value2
             mark = Timer - mark
             got = Accept.digest("z-read", v)
-        Case 47
+        Case 46
             mark = Timer
             res = MyLib.scaleBy(v, 3)
             mark = Timer - mark
             got = Accept.digest("z-return", res)
-        Case 48
+        Case 47
             mark = Timer
             res = MyLib.twice(v)
             mark = Timer - mark
             got = Accept.digest("z-twice", res)
-        Case 49
+        Case 48
             mark = Timer
             MyLib.normalizeRows v
             mark = Timer - mark
             got = Accept.digest("z-writeback", v)
-        Case 50
+        Case 49
             bigBook.Close False
             Set bigSheet = Nothing
             Set bigBook = Nothing
             v = Empty
             res = Empty
             got = "closed"
-        Case 51
+        Case 50
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
             got = Accept.version()
-        Case 52
+        Case 51
             v = work.Range("AA1").Value2
             Application.CalculateFull
             got = Array(v, work.Range("AA1").Value2)
-        Case 53
+        Case 52
             dllName = "Accept.dll"
             frees = 0
             For k = 1 To 1000
@@ -322,8 +289,61 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             handle = GetModuleHandleW(StrPtr(dllName))
             v = Accept.version()
             got = Array(frees, handle = 0, v)
-        Case 54
+        Case 53
             got = Accept.version()
+        Case 54
+            v = Accept.xlmNames()
+            xlmRefused = 0
+            xlmAccepted = 0
+            xlmFree = 0
+            xlmNames = ""
+            xlmShown = ""
+            xlmStep = "absent"
+            On Error Resume Next
+            For k = LBound(v) To UBound(v)
+            If v(k) <> "error" Then
+            If v(k) <> "sample" Then
+            work.Range("Z1").ClearContents
+            res = ""
+            work.Range("Z1").Formula2 = "=" & v(k) & "()"
+            xlmCode = Err.Number
+            Err.Clear
+            If xlmCode <> 0 Then
+            res = "refused"
+            xlmRefused = xlmRefused + 1
+            xlmNames = xlmNames & " " & v(k) & "(" & xlmCode & ")"
+            End If
+            If xlmCode = 0 Then
+            res = CStr(work.Range("Z1").Value2)
+            Err.Clear
+            If res = "Error 2029" Then
+            xlmFree = xlmFree + 1
+            End If
+            If res <> "Error 2029" Then
+            xlmAccepted = xlmAccepted + 1
+            xlmShown = xlmShown & " " & v(k) & "(" & Left(res, 20) & ")"
+            End If
+            End If
+            If v(k) = "step" Then
+            xlmStep = Left(res, 20)
+            End If
+            End If
+            End If
+            Next
+            work.Range("Z1").ClearContents
+            res = ""
+            work.Range("Z1").Formula2 = "=" & "nimvbaprobe" & "()"
+            xlmCode = Err.Number
+            Err.Clear
+            If xlmCode <> 0 Then
+            res = "refused"
+            End If
+            If xlmCode = 0 Then
+            res = CStr(work.Range("Z1").Value2)
+            End If
+            On Error GoTo Failed
+            work.Range("Z1").ClearContents
+            got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmShown, UBound(v) - LBound(v) + 1, xlmAccepted)
     End Select
     Exit Sub
 Failed:

@@ -91,9 +91,9 @@ func timedCalls(id, function: string): Row =
 func digestOf(form: BigForm; limit = 0.0): Expect =
   Expect(kind: ekDigest, form: form, timed: true, limit: limit)
 
-func vbaFunctionNames(source: string): seq[string] =
-  # Names of procs in `source` marked `{.vbaExport.}`, `{.vbaFormula.}` or `{.vbaMap.}`
-  # that return a value, so the generated module defines a VBA function of that name.
+func vbaFunctionNames*(source: string): seq[string] =
+  ## Names of procs in `source` marked `{.vbaExport.}`, `{.vbaFormula.}` or `{.vbaMap.}`
+  ## that return a value, so the generated module defines a VBA function of that name.
   result = @[]
   var i = 0
   while i < source.len:
@@ -148,13 +148,15 @@ func xlmNamesLines(): seq[string] =
   result = @[
     "v = Accept.xlmNames()",
     "xlmRefused = 0",
+    "xlmAccepted = 0",
     "xlmFree = 0",
     "xlmNames = \"\"",
+    "xlmShown = \"\"",
     "xlmStep = \"absent\"",
-    "xlmWhere = \"\"",
-    # The cell is cleared and `res` set before each write, so a refused name cannot show
-      # the one before it. `nimvbaprobe` is no Excel function, so it must come out free;
-      # `step` must come out refused, or the method proves nothing.
+    # The cell is cleared and `res` set before each write, and `Err.Number` is read straight
+      # after the write and cleared, so a refused name cannot show the one before it.
+      # `nimvbaprobe` is no Excel function, so it must come out free; `step` must come out
+      # refused on the write, or the method proves nothing.
     "On Error Resume Next",
     "For k = LBound(v) To UBound(v)"]
   for name in xlmHeldNames:
@@ -162,16 +164,26 @@ func xlmNamesLines(): seq[string] =
   result.add "work.Range(\"Z1\").ClearContents"
   result.add "res = \"\""
   result.add "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\""
+  result.add "xlmCode = Err.Number"
+  result.add "Err.Clear"
+  result.add "If xlmCode <> 0 Then"
+  result.add "res = \"refused\""
+  result.add "xlmRefused = xlmRefused + 1"
+  result.add "xlmNames = xlmNames & \" \" & v(k) & \"(\" & xlmCode & \")\""
+  result.add "End If"
+  result.add "If xlmCode = 0 Then"
   result.add "res = CStr(work.Range(\"Z1\").Value2)"
+  result.add "Err.Clear"
   result.add "If res = \"Error 2029\" Then"
   result.add "xlmFree = xlmFree + 1"
   result.add "End If"
   result.add "If res <> \"Error 2029\" Then"
-  result.add "xlmRefused = xlmRefused + 1"
-  result.add "xlmNames = xlmNames & \" \" & v(k)"
+  result.add "xlmAccepted = xlmAccepted + 1"
+  result.add "xlmShown = xlmShown & \" \" & v(k) & \"(\" & Left(res, 20) & \")\""
+  result.add "End If"
   result.add "End If"
   result.add "If v(k) = \"step\" Then"
-  result.add "xlmStep = res"
+  result.add "xlmStep = Left(res, 20)"
   result.add "End If"
   for _ in 0 ..< xlmHeldNames.len:
     result.add "End If"
@@ -179,11 +191,18 @@ func xlmNamesLines(): seq[string] =
   result.add "work.Range(\"Z1\").ClearContents"
   result.add "res = \"\""
   result.add "work.Range(\"Z1\").Formula2 = \"=\" & \"nimvbaprobe\" & \"()\""
+  result.add "xlmCode = Err.Number"
+  result.add "Err.Clear"
+  result.add "If xlmCode <> 0 Then"
+  result.add "res = \"refused\""
+  result.add "End If"
+  result.add "If xlmCode = 0 Then"
   result.add "res = CStr(work.Range(\"Z1\").Value2)"
+  result.add "End If"
   result.add "On Error GoTo Failed"
   result.add "work.Range(\"Z1\").ClearContents"
-  result.add "got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmWhere, " &
-    "UBound(v) - LBound(v) + 1)"
+  result.add "got = Array(xlmRefused, xlmFree, xlmNames, xlmStep, res, xlmShown, " &
+    "UBound(v) - LBound(v) + 1, xlmAccepted)"
 
 const
   sampleTimes2 = values(
@@ -248,9 +267,9 @@ const
   xlmNamesRow = xlmNamesLines()
     ## Writes `=name()` into the scratch cell Z1 for each name of `xlmnames.txt`, except a
     ## name this kit already defines as a VBA function (`step` is still tried, the control).
-    ## A name whose write raised or whose cell holds anything but `#NAME?` is refused;
-    ## `#NAME?` is free. The refused names stay in the detail, cut at the cell limit. No
-    ## other cell is written.
+    ## A name whose write raised is refused (with its `Err.Number`); one whose cell shows
+    ## anything but `#NAME?` is accepted (with what it showed); `#NAME?` is free. The detail
+    ## lists both groups, cut at the cell limit. No other cell is written.
 
   freedRow = @[
     "dllName = \"Accept.dll\"",
@@ -381,8 +400,6 @@ const
     # every result before it. 120 s is over a quarter of a second for each of the 453 names.
     Row(id: "j-names", kind: rkRisky, budget: 120, vba: unknownNamesRow,
       expect: Expect(kind: ekUnknownNames)),
-    Row(id: "j-xlm", kind: rkRisky, budget: 120, vba: xlmNamesRow,
-      expect: Expect(kind: ekXlmNames)),
     Row(id: "z-special", kind: rkRisky, budget: 30, vba: @[
       "MyLib_Put work.Range(\"W1\"), Accept.specials()",
       "work.Range(\"W2\").Formula2 = \"=specials()\"",
@@ -422,7 +439,11 @@ const
     # module still takes it as bound, and its next call meets error 453 and binds again.
     Row(id: "z-freed", kind: rkRisky, budget: 30, vba: freedRow, expect: Expect(kind: ekFreed)),
     Row(id: "z-swap", kind: rkRisky, budget: 30, vba: @["got = Accept.version()"],
-      expect: Expect(kind: ekVersion, cells: @[@[t"next"]]))]
+      expect: Expect(kind: ekVersion, cells: @[@[t"next"]])),
+    # Last: one formula that blocks Excel would lose only this row, every other result
+    # is already in the table and saved.
+    Row(id: "j-xlm", kind: rkRisky, budget: 120, vba: xlmNamesRow,
+      expect: Expect(kind: ekXlmNames))]
     ## Every row of the acceptance run, in the order it runs.
 
 # ---------------------------------------------------------------------------
@@ -701,27 +722,31 @@ func namesVerdict(got: seq[seq[Cell]]): Verdict =
   Verdict(status: "fact", detail: detail)
 
 func xlmVerdict(got: seq[seq[Cell]]): Verdict =
-  # got: the count of refused names, the count of free ones (both of the names tried), the
-  # refused names (each behind a space, or empty), what the cell of `step` showed, what the
-  # cell of the made-up name showed, an unused string, and how many names the list holds.
-  # A name the kit defines as a VBA function, other than `step`, is not tried.
+  # got: the count of names whose write raised, the count of free ones (cell #NAME?), the
+  # refused names with `Err.Number` (each behind a space, or empty), what `step` did, what
+  # the made-up name did, the accepted names with what the cell showed, how many names the
+  # list holds and the count of accepted ones. The counts cover the names tried: a name
+  # the kit defines as a VBA function, other than `step`, is not tried.
   var detail = errorText(got)
   if detail.len == 0:
-    if got.len == 1 and got[0].len == 7 and got[0][0].kind == ckNumber and
-        got[0][1].kind == ckNumber and got[0][6].kind == ckNumber:
-      detail = show(got[0][0]) & " refused and " & show(got[0][1]) & " free (#NAME?) of " &
+    if got.len == 1 and got[0].len == 8 and got[0][0].kind == ckNumber and
+        got[0][1].kind == ckNumber and got[0][6].kind == ckNumber and
+        got[0][7].kind == ckNumber:
+      detail = "refused on write:" & cellText(got[0][2]) & "; accepted, cell showed:" &
+        cellText(got[0][5]) & "; " & show(got[0][1]) & " free (#NAME?); " &
+        show(got[0][0]) & " refused, " & show(got[0][7]) & " accepted, of " &
         show(got[0][6]) & " Excel 4.0 macro function names in a cell"
-      if got[0][0].number > 0:
-        detail.add "; refused:" & cellText(got[0][2])
       if xlmHeldNames.len > 0:
         detail.add "; not tried, the kit defines it: " & xlmHeldNames.join(" ")
       let step = cellText(got[0][3])
       if step == "absent":
         detail.add "; step is not in the list, so the method proves nothing"
-      elif step == "Error 2029":
-        detail.add "; step was free (#NAME?), so the method proves nothing"
+      elif step != "refused":
+        detail.add "; step was not refused on the write (the cell showed " & step &
+          "), so the method proves nothing"
       if cellText(got[0][4]) != "Error 2029":
-        detail.add "; the made-up name nimvbaprobe was refused, so the method proves nothing"
+        detail.add "; the made-up name nimvbaprobe was not free (#NAME?), so the method " &
+          "proves nothing"
     else:
       detail = "got " & show(got) & ", want the refused names"
   Verdict(status: "fact", detail: detail)
