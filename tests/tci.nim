@@ -20,7 +20,11 @@
 ## without `WINEDEBUG=-all`, stays `continue-on-error`, and the `linux` job prints the same
 ## facts to compare. Saw fail first: with `wineserver -f -p` removed from the container step,
 ## "does not run `wineserver -f -p`"; with the `linux` job's step renamed, "the `linux` job
-## has no step `Show what Wine starts on`".
+## has no step `Show what Wine starts on`". Both steps also run `set +e`, bound every Wine
+## command with `timeout`, kill a server `-k` did not end, and list `libc6` by the pattern
+## `'wine|libc6'`. Saw fail first: with `set +e` removed from the `linux` step, "the `linux` Wine
+## step lacks `set +e`"; with `kill -9` removed from the container step, "the container Wine
+## step lacks ...".
 ## The triggers: the `push` and `pull_request` branch lists name exactly `main` and `devel`.
 ## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
 ## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
@@ -123,6 +127,15 @@ block wine_diagnosis:
     "ci.yml: the `linux` job has no step `Show what Wine starts on`"
   doAssert "wineserver -f -p" in workflow[linuxStep ..< containerAt],
     "ci.yml: the `linux` job's Wine step does not run `wineserver -f -p`"
+
+  # Both steps stay bounded and print whatever happens (a hang or a dead server must not
+  # eat the job or hide server.err under bash -eo pipefail).
+  for (where, text) in [("container", diagStep), ("`linux`", workflow[linuxStep ..< containerAt])]:
+    for part in ["set +e", "timeout --kill-after=5 600 wineserver -f -p",
+        "timeout --kill-after=5 120 wineboot --init",
+        "timeout --kill-after=5 120 wine cmd /c echo ok",
+        "timeout --kill-after=5 30 wineserver -k", "kill -9 \"$server\"", "'wine|libc6'"]:
+      doAssert part in text, "ci.yml: the " & where & " Wine step lacks `" & part & "`"
 
 let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
 doAssert removed >= 0 and removed < windows.find("\n        run: " & nimbleTask & "\n"),

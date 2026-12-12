@@ -46,9 +46,10 @@ jobs:
       - name: Show what Wine starts on, for comparing with the container job
         continue-on-error: true
         run: |
+          set +e  # print everything whatever fails; the step runs under bash -eo pipefail
           echo "== machine"
           wine --version
-          dpkg -l | grep -i -E 'wine|libc6 '
+          dpkg -l | grep -i -E 'wine|libc6'
           ulimit -a
           cat /proc/sys/kernel/yama/ptrace_scope 2>&1
           df -h /tmp
@@ -59,7 +60,7 @@ jobs:
           export WINEPREFIX="$dir/wineprefix" TMPDIR="$dir/wine" WINEDLLOVERRIDES='winedbg.exe=d'
           unset DISPLAY WAYLAND_DISPLAY WINEDEBUG
           mkdir -p "$WINEPREFIX" "$TMPDIR"
-          wineserver -f -p >"$dir/server.out" 2>"$dir/server.err" &
+          timeout --kill-after=5 600 wineserver -f -p >"$dir/server.out" 2>"$dir/server.err" &
           server=$!
           for _ in $(seq 150); do
             kill -0 "$server" 2>/dev/null || break
@@ -69,11 +70,16 @@ jobs:
           if kill -0 "$server" 2>/dev/null; then echo "wineserver is running"; else
             wait "$server"; echo "wineserver exited with $?"; fi
           find "$TMPDIR" "$WINEPREFIX" -maxdepth 2 2>&1 | head -n 30
-          timeout 120 wineboot --init; echo "wineboot --init exit code: $?"
-          timeout 120 wine cmd /c echo ok; echo "wine cmd /c echo ok exit code: $?"
+          timeout --kill-after=5 120 wineboot --init; echo "wineboot --init exit code: $?"
+          timeout --kill-after=5 120 wine cmd /c echo ok; echo "wine cmd /c echo ok exit code: $?"
           echo "-- wineserver stdout"; cat "$dir/server.out"
           echo "-- wineserver stderr"; cat "$dir/server.err"
-          wineserver -k; echo "wineserver -k exit code: $?"
+          timeout --kill-after=5 30 wineserver -k; echo "wineserver -k exit code: $?"
+          for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
+          if kill -0 "$server" 2>/dev/null; then
+            echo "wineserver still running after -k: killing pid $server"
+            kill -9 "$server"
+          fi
           wait "$server"; echo "wineserver exit code: $?"
           true
       - name: Fetch locked dependencies
@@ -117,11 +123,12 @@ jobs:
         run: |
           docker exec dev id
           docker exec -i dev bash -s <<'DIAG'
+          set +e  # print everything whatever fails
           echo "== as the image's user"
-          wineboot --init 2>&1; echo "wineboot --init (default prefix) exit code: $?"
+          timeout --kill-after=5 120 wineboot --init 2>&1; echo "wineboot --init (default prefix) exit code: $?"
           echo "== machine"
           wine --version
-          dpkg -l | grep -i -E 'wine|libc6 '
+          dpkg -l | grep -i -E 'wine|libc6'
           ulimit -a
           cat /proc/sys/kernel/yama/ptrace_scope 2>&1
           df -h /tmp
@@ -132,7 +139,7 @@ jobs:
           export WINEPREFIX="$dir/wineprefix" TMPDIR="$dir/wine" WINEDLLOVERRIDES='winedbg.exe=d'
           unset DISPLAY WAYLAND_DISPLAY WINEDEBUG
           mkdir -p "$WINEPREFIX" "$TMPDIR"
-          wineserver -f -p >"$dir/server.out" 2>"$dir/server.err" &
+          timeout --kill-after=5 600 wineserver -f -p >"$dir/server.out" 2>"$dir/server.err" &
           server=$!
           for _ in $(seq 150); do
             kill -0 "$server" 2>/dev/null || break
@@ -142,11 +149,16 @@ jobs:
           if kill -0 "$server" 2>/dev/null; then echo "wineserver is running"; else
             wait "$server"; echo "wineserver exited with $?"; fi
           find "$TMPDIR" "$WINEPREFIX" -maxdepth 2 2>&1 | head -n 30
-          timeout 120 wineboot --init; echo "wineboot --init exit code: $?"
-          timeout 120 wine cmd /c echo ok; echo "wine cmd /c echo ok exit code: $?"
+          timeout --kill-after=5 120 wineboot --init; echo "wineboot --init exit code: $?"
+          timeout --kill-after=5 120 wine cmd /c echo ok; echo "wine cmd /c echo ok exit code: $?"
           echo "-- wineserver stdout"; cat "$dir/server.out"
           echo "-- wineserver stderr"; cat "$dir/server.err"
-          wineserver -k; echo "wineserver -k exit code: $?"
+          timeout --kill-after=5 30 wineserver -k; echo "wineserver -k exit code: $?"
+          for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
+          if kill -0 "$server" 2>/dev/null; then
+            echo "wineserver still running after -k: killing pid $server"
+            kill -9 "$server"
+          fi
           wait "$server"; echo "wineserver exit code: $?"
           DIAG
       - name: Show the tools
