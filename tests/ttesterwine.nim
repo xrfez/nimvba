@@ -12,6 +12,8 @@
 ## files natively or running them without Wine, passing DISPLAY, a TMPDIR per Wine process,
 ## a pipe instead of `--exec-direct`, not waiting for the server to listen, ignoring the
 ## prefix's exit status or timeout, or stopping the server without `wineserver -k`.
+## The Wine environment holds `winedbg.exe=d` in WINEDLLOVERRIDES, alone and after a value
+## already set; replacing it with another override fails the `debuggerOff` block.
 ## SIGTERM to the runner PID once a Wine test prints from its loop must stop that prefix's
 ## server and remove the prefix (exit 143); SIGINT and SIGHUP share its handler. Dropping
 ## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
@@ -69,7 +71,8 @@ static:
   let compileTmp = getEnv("TMPDIR")
   doAssert compileTmp.len > 0 and getTempDir().startsWith(compileTmp),
     "the cross-compile has no private TMPDIR: " & getTempDir()
-echo "WINE-PASS ", hostOS, " ", getEnv("WINEPREFIX").len > 0, " display=", getEnv("DISPLAY"), "|"
+echo "WINE-PASS ", hostOS, " ", getEnv("WINEPREFIX").len > 0, " display=", getEnv("DISPLAY"),
+  " overrides=", getEnv("WINEDLLOVERRIDES"), "|"
 """)
   writeFile(windows / "twfail.nim", "## Under Wine: fixture\necho \"WINE-FAIL-OUTPUT\"\nquit 3\n")
   writeFile(windows / "twloop.nim", """
@@ -89,11 +92,13 @@ while true: sleep 100
     doAssert code == 0, output
 
   proc invoke(exe: string; args: seq[string]; path = getEnv("PATH"); hang = "";
-      cacheHome = ""): (string, int) =
+      cacheHome = ""; overrides = ""): (string, int) =
     let env = newStringTable(modeCaseSensitive)
     for k, v in envPairs(): env[k] = v
     env["PATH"] = path
     env["FAKE_WINE_HANG"] = hang
+    if overrides.len > 0: env["WINEDLLOVERRIDES"] = overrides
+    else: env.del("WINEDLLOVERRIDES")
     env["XDG_CACHE_HOME"] = if cacheHome.len > 0: cacheHome else: fx / "cache"
     let child = startProcess(exe, workingDir = fx, args = args, env = env,
       options = {poStdErrToStdOut})
@@ -209,12 +214,26 @@ while true: sleep 100
     doAssert loopSeen, "the looping Wine test was not observed: " & $seen
     doAssert servers.len == 1, "not one wineserver for the run: " & $seen
 
+  block debuggerOff:
+    # The crash debugger is off with no value set and after one that is already set.
+    for (given, expected) in [("", "winedbg.exe=d"), ("mscoree=d;mshtml=d",
+        "mscoree=d;mshtml=d;winedbg.exe=d")]:
+      let (output, code) = invoke(runner, @["twpass", "--once"], overrides = given)
+      doAssert code == 0 and "PASS   twpass" in output, output
+      var logText = ""
+      for run in walkDirs(fx / "cache" / "nim" / "nimvba-tests" / "run-*"):
+        if fileExists(run / "twpass.log") and
+            "overrides=" & expected & "|" in readFile(run / "twpass.log"):
+          logText = readFile(run / "twpass.log")
+      doAssert logText.len > 0, "no run with WINEDLLOVERRIDES=" & expected
+
   block passOutput:
     let logs = fx / "cache" / "nim" / "nimvba-tests"
     var found = false
     for run in walkDirs(logs / "run-*"):
       if fileExists(run / "twloop.log"): # the run of runUnderWine
-        doAssert "WINE-PASS windows true display=|" in readFile(run / "twpass.log"),
+        doAssert "WINE-PASS windows true display= overrides=winedbg.exe=d|" in
+            readFile(run / "twpass.log"),
           readFile(run / "twpass.log")
         found = true
     doAssert found, "no log of the passing Wine run"
