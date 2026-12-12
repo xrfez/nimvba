@@ -397,7 +397,7 @@ proc main() =
     "--app:lib")
   expectAccepted(nim, cache, dir, "paramMacro",
     "proc total(error: int32, zoom: int32): int32 {.vbaFormula.} = error + zoom\n", "--app:lib")
-  # The list is exactly the names of xlmnames.txt minus the 20 the owner's Excel left free
+  # The list is exactly the names of xlmnames.txt minus the 20 that Excel leaves free
   # (they show #NAME? and stay usable), in order, none twice.
   const free = ["anova1", "anova2", "anova3", "descr", "embed", "expon", "fourier", "ftestv",
     "histogram", "mcorrel", "mcovar", "moveavg", "pttestm", "pttestv", "random", "rankperc",
@@ -413,7 +413,7 @@ proc main() =
   for i, name in refusedMacroNames:
     doAssert i == 0 or refusedMacroNames[i - 1] < name, name & " is out of order"
     doAssert isRefusedMacroName(name.toUpperAscii), name
-  # `start` was left free by the owner's Excel.
+  # Excel leaves `start` free.
   expectAccepted(nim, cache, dir, "formulaStart",
     "proc start(a: int32): int32 {.vbaFormula.} = a\n", "--app:lib")
 

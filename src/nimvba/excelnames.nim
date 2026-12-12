@@ -82,10 +82,10 @@ const refusedMacroNames = # lower-cased and sorted
   "terminate", "textref", "undo", "ungroup", "unhide", "unregister", "vline", "volatile",
   "vpage", "vscroll", "wait", "windows", "workgroup", "workspace", "zoom"
   ]
-  ## The 103 Excel 4.0 macro function names that desktop Excel refused, in December 2026,
-  ## when written as `=name()` in a cell; of 123 tried, the other 20 showed #NAME?. `sample`
-  ## is listed although its write failed with another error code, because the kit defines a
-  ## function of that name and the two causes cannot be told apart.
+  # The 103 Excel 4.0 macro function names that desktop Excel refused, in December 2026,
+  # when written as `=name()` in a cell; of 123 tried, the other 20 showed #NAME?. `sample`
+  # is listed although its write failed with another error code, because the kit defines a
+  # function of that name and the two causes cannot be told apart.
 
 func isRefusedMacroName*(name: string): bool =
   ## Whether `name`, case ignored, is one of the Excel 4.0 macro function names Excel refuses
