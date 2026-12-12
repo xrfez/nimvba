@@ -18,6 +18,13 @@
 ## server and remove the prefix (exit 143); SIGINT and SIGHUP share its handler. Dropping
 ## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
 ## loop's stop check with `discard` keeps the runner until the test's timeout.
+## The runner built for Windows and run by Wine (a stand-in compiler copies prebuilt programs)
+## stops a test that loops past its limit and ends with it reported, prints the limit line and,
+## with GITHUB_ACTIONS set, a line per step, keeps taskkill's output out of its own, passes a
+## test whose child outlives it holding its output, and ends cleanly although that child keeps
+## its file in the build directory. Each breaks a probe: an unbounded wait after the kill
+## (`taskkill ... >NUL 2>&1` through execCmd hangs it), a blocking read of the output in
+## `--exec` mode, and removing the run's directories without catching the failure.
 ## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
@@ -295,5 +302,90 @@ while true: sleep 100
       doAssert not dirExists(prefix), "prefix left after signal " & $sig.int & ": " & prefix
 
     stopSleepingWine(SIGTERM)
+
+  block windowsRunner:
+    # The runner built for Windows, run by Wine with a stand-in compiler: fakenim.exe copies
+    # tests/<name>.exe to the output path. tloop never ends; tgrand starts a process that
+    # inherits its output and sleeps, then ends with 0.
+    let win = fx / "win"
+    let winTests = win / "tests"
+    createDir(winTests)
+    copyFile(testDir / "tester.nim", winTests / "tester.nim")
+    writeFile(win / "fixture.nim", """
+import std/[os, osproc, strutils]
+let me = getAppFilename().extractFilename.toLowerAscii
+if me == "fakenim.exe":
+  var output, source = ""
+  for i in 1 .. paramCount():
+    let a = paramStr(i)
+    if a.startsWith("-o:"): output = a[3 .. ^1]
+    elif a.endsWith(".nim"): source = a
+  createDir(output.parentDir)
+  copyFile(source.changeFileExt("exe"), output)
+elif me == "tgrand.exe":
+  if paramCount() > 0:
+    sleep 60_000
+  else:
+    discard startProcess(getAppFilename(), args = ["child"], options = {poParentStreams})
+    echo "GRAND-PARENT-DONE"
+else:
+  echo "LOOP-STARTED"
+  while true: sleep 100
+""")
+    let (flagLines, flagsCode) = invoke(getCurrentCompilerExe(), @["--hints:off", "winFlags"])
+    doAssert flagsCode == 0, flagLines
+    proc cross(source, exe: string; flags: seq[string] = @[]) =
+      let (output, code) = execCmdEx(quoteShellCommand(@[getCurrentCompilerExe(), "c",
+        "--skipParentCfg:on", "--skipUserCfg:on", "--hints:off", "--warnings:off",
+        "--nimcache:" & win / "cache" / exe.extractFilename, "-o:" & exe] &
+        flagLines.splitLines & flags & @[source]))
+      doAssert code == 0, output
+    let fakeNim = win / "fakenim.exe"
+    cross(win / "fixture.nim", fakeNim)
+    for n in ["tloop", "tgrand"]:
+      copyFile(fakeNim, winTests / n & ".exe")
+      writeFile(winTests / n & ".nim", "discard\n")
+    let runnerExe = win / "runner.exe"
+    cross(winTests / "tester.nim", runnerExe, @["-d:testerNim=" & fakeNim])
+
+    let env = newStringTable(modeCaseSensitive)
+    for k, v in envPairs():
+      if k notin ["CI", "DISPLAY", "WAYLAND_DISPLAY", "WINEDLLOVERRIDES"]: env[k] = v
+    env["GITHUB_ACTIONS"] = "true"
+    env["WINEPREFIX"] = win / "prefix"
+    env["WINEDEBUG"] = "-all"
+    env["XDG_CACHE_HOME"] = win / "xdg"
+    # Into a file, not a pipe: processes left in the prefix would hold a pipe open.
+    let outFile = win / "runner.out"
+    let child = startProcess("/bin/sh", workingDir = win, env = env, args = ["-c",
+      "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", outFile, findExe("wine"),
+      runnerExe, "tloop", "tgrand", "--once", "--timeout:4"], options = {})
+    for _ in 1 .. 1800:
+      if not child.running: break
+      sleep(100)
+    let ended = not child.running
+    if not ended:
+      discard posix.kill(child.processID.Pid, SIGKILL)
+    let code = child.waitForExit()
+    child.close()
+    # tloop (Wine's taskkill has no /T before Wine 9) and tgrand's child are still up.
+    let stop = startProcess(findExe("wineserver"), args = ["-k"], env = env,
+      options = {poParentStreams})
+    discard stop.waitForExit()
+    stop.close()
+    let output = readFile(outFile)
+    doAssert ended, "the Windows runner did not end after a timeout:\n" & output
+    doAssert code == 1 and "1 of 2 passed, 1 FAILED, 0 flaky" in output, output
+    doAssert "START  compile tloop" in output and "START  run tloop" in output,
+      "no step lines with GITHUB_ACTIONS set:\n" & output
+    doAssert "LIMIT  run tloop passed its limit of 4s; stopping it" in output and
+      "FAIL   tloop (timed out after 4s, log" in output, output
+    doAssert "PASS   tgrand" in output,
+      "the --exec wrapper waited for a process holding the test's output:\n" & output
+    doAssert "taskkill" notin output and "unhandled exception" notin output, output
+    var killLogs = 0
+    for run in walkDirs(win / "xdg" / "nim" / "nimvba-tests" / "run-*"):
+      for f in walkFiles(run / "kill-*.log"): inc killLogs
+    doAssert killLogs == 1, "taskkill's output was not kept in the run's directory"
 
 main()

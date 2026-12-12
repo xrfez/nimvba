@@ -717,7 +717,7 @@ The tests cover:
 - `tretry`: retrying a child start only on error 1359, at most three times.
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.
-- `ttesterwine`: the runner's `## Under Wine` tests.
+- `ttesterwine`: the runner's `## Under Wine` tests, and the runner built for Windows under Wine.
 - `trunnercli`: the `nim test`, `nim asan` and `nimble test` tasks.
 - `trefuse`: the compile-time refusals of export types.
 - `tabi`, `tforms`, `tmylib` (`tests/windows/`): the stubs of built DLLs, called under Wine

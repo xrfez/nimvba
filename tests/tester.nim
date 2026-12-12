@@ -164,6 +164,11 @@ const cCompiler =
 
 const testerRequiredFlags {.strdefine.} = ""
 
+# For the runner's own tests: the compiler of test files (default: the one that built the
+# runner), and how many kill attempts of a stopped step do nothing (1: the tree kill,
+# 2: also the fallback).
+const testerNim {.strdefine.} = ""
+const testerSkipKills {.intdefine.} = 0
 
 const killWait = 5 # seconds a process may take to end after each kill attempt
 
@@ -288,7 +293,7 @@ proc main() =
   let
     dir = currentSourcePath().parentDir
     cacheRoot = absolutePath(getEnv("XDG_CACHE_HOME", getTempDir())) / "nim" / "nimvba-tests"
-    nim = getCurrentCompilerExe()
+    nim = if testerNim.len > 0: testerNim else: getCurrentCompilerExe()
     xvfb = when defined(windows): "" else: findExe("xvfb-run")
     ci = existsEnv("CI") or existsEnv("GITHUB_ACTIONS")
   createDir(cacheRoot)
@@ -417,20 +422,21 @@ proc main() =
   proc killTree(p: Process): bool =
     ## Kills p and what it started. False when p still runs after the kill, its fallback
     ## and their bounded waits: the caller goes on without it.
-    when defined(windows):
-      # An argument list: no shell reads it. Its output goes to a log in the cache.
-      let k = startProcess(getAppFilename(), args = ["--exec", cache / "kill-" &
-        $p.processID & ".log", "taskkill", "/T", "/F", "/PID", $p.processID],
-        options = {poParentStreams})
-      if not k.exitsWithin(killWait): k.kill
-      k.close
-    else:
-      if posix.kill(-p.processID.Pid, SIGKILL) != 0: # --exec mode leads its own group
-        p.kill
+    if testerSkipKills < 1:
+      when defined(windows):
+        # An argument list: no shell reads it. Its output goes to a log in the cache.
+        let k = startProcess(getAppFilename(), args = ["--exec", cache / "kill-" &
+          $p.processID & ".log", "taskkill", "/T", "/F", "/PID", $p.processID],
+          options = {poParentStreams})
+        if not k.exitsWithin(killWait): k.kill
+        k.close
+      else:
+        if posix.kill(-p.processID.Pid, SIGKILL) != 0: # --exec mode leads its own group
+          p.kill
     result = p.exitsWithin(killWait)
     if not result:
       # TerminateProcess on Windows, SIGKILL elsewhere; what p started may stay.
-      p.kill
+      if testerSkipKills < 2: p.kill
       result = p.exitsWithin(killWait)
 
   # Runs `step` for each index, `parallel` at a time; `limit` seconds each (0: none).
