@@ -107,3 +107,8 @@ for command in ["nim test all", "nim winRelease"]:
 # the workspace, no HOME override.
 for banned in ["--user", "GITHUB_WORKSPACE:", "HOME="]:
   doAssert banned notin container, "ci.yml's container job holds `" & banned & "`"
+
+# `docker run -w /work` creates a missing /work itself, so a later plain `mkdir /work` fails with
+# "File exists": the job must say `mkdir -p`. (Checked by putting the plain form back.)
+doAssert "mkdir /work" notin container, "ci.yml's container job runs a plain `mkdir /work`"
+doAssert "mkdir -p /work" in container, "ci.yml's container job does not run `mkdir -p /work`"

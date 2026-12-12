@@ -66,7 +66,7 @@ belongs to another user id. Work on a copy inside the container instead, as `ubu
 
 ```sh
 docker run -d --init --name dev -w /work nimvba-dev sleep infinity
-docker exec -u 0 dev mkdir /work
+docker exec -u 0 dev mkdir -p /work
 docker cp "$PWD/." dev:/work
 docker exec -u 0 dev chown -R ubuntu:ubuntu /work
 docker exec -it dev bash

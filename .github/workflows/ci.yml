@@ -72,10 +72,11 @@ jobs:
       - name: Build the image
         run: docker build -t nimvba-dev contrib/devcontainer
       # As a person who clones inside the image would: its own user, a copy of the checkout.
+      # `docker run -w` creates a missing /work itself (as root), hence `mkdir -p`.
       - name: Start a container with a copy of the checkout
         run: |
           docker run -d --init --name dev -w /work nimvba-dev sleep infinity
-          docker exec -u 0 dev mkdir /work
+          docker exec -u 0 dev mkdir -p /work
           docker cp "$GITHUB_WORKSPACE/." dev:/work
           docker exec -u 0 dev chown -R ubuntu:ubuntu /work
       - name: Say why Wine does not start, if it does not
