@@ -301,8 +301,6 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             xlmStep = "absent"
             On Error Resume Next
             For k = LBound(v) To UBound(v)
-            If v(k) <> "error" Then
-            If v(k) <> "sample" Then
             work.Range("Z1").ClearContents
             res = ""
             work.Range("Z1").Formula2 = "=" & v(k) & "()"
@@ -326,8 +324,6 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             End If
             If v(k) = "step" Then
             xlmStep = Left(res, 20)
-            End If
-            End If
             End If
             Next
             work.Range("Z1").ClearContents

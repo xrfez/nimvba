@@ -26,7 +26,8 @@ type
     ekFreed          ## the frees, whether the DLL is gone, then `version`, which must be `next`
     ekSeconds        ## the marked seconds of `TimedCalls` calls; never a FAIL
     ekUnknownNames   ## the count, the total and the names Excel does not know; never a FAIL
-    ekXlmNames       ## the names Excel refuses in a cell and the names it does not know; never a FAIL
+    ekXlmNames       ## refused on write, accepted and what the cell showed, and free;
+                     ## never a FAIL
     ekErrAfterCall   ## `Err.Number` after a library call that followed an error; never a FAIL
 
   BigForm* = enum ## What each cell of a 200,000 x 96 table must hold.
@@ -91,60 +92,8 @@ func timedCalls(id, function: string): Row =
 func digestOf(form: BigForm; limit = 0.0): Expect =
   Expect(kind: ekDigest, form: form, timed: true, limit: limit)
 
-func vbaFunctionNames*(source: string): seq[string] =
-  ## Names of procs in `source` marked `{.vbaExport.}`, `{.vbaFormula.}` or `{.vbaMap.}`
-  ## that return a value, so the generated module defines a VBA function of that name.
-  result = @[]
-  var i = 0
-  while i < source.len:
-    let at = source.find("proc ", i)
-    if at < 0: break
-    if at > 0 and source[at - 1] notin Whitespace:
-      i = at + 5
-      continue
-    var j = at + "proc ".len
-    while j < source.len and source[j] in Whitespace: inc j
-    if j >= source.len or source[j] notin IdentStartChars:
-      i = at + 5
-      continue
-    let nameStart = j
-    while j < source.len and source[j] in IdentChars: inc j
-    let name = source[nameStart ..< j]
-    var pragma = -1
-    for mark in ["{.vbaExport", "{.vbaFormula", "{.vbaMap"]:
-      let found = source.find(mark, j)
-      if found >= 0 and (pragma < 0 or found < pragma):
-        pragma = found
-    if pragma < 0: break
-    let nextProc = source.find("proc ", j)
-    if nextProc >= 0 and nextProc < pragma:
-      i = j
-      continue
-    var k = pragma - 1
-    while k > j and source[k] in Whitespace: dec k
-    if k > j and source[k] != ')':
-      result.add name
-    i = pragma + 1
-
-const xlmHeldNames = block:
-  # Names on xlmnames.txt that a kit module defines as a VBA function, except `step`.
-  # `step` stays the control: Excel refused it with our function present. Computed from
-  # the modules' export pragmas, not a fixed list.
-  var defined: seq[string] = @[]
-  for source in [staticRead("accept.nim"), staticRead("side.nim"),
-      staticRead("../mylib/mylib.nim")]:
-    for name in vbaFunctionNames(source):
-      let low = name.toLowerAscii
-      if low != "step" and low notin defined:
-        defined.add low
-  var held: seq[string] = @[]
-  for name in staticRead("xlmnames.txt").strip.splitLines:
-    if name in defined:
-      held.add name
-  held
-
 func xlmNamesLines(): seq[string] =
-  # The `j-xlm` body. A name in `xlmHeldNames` is not written into the scratch cell.
+  # The `j-xlm` body. Every name is written into the scratch cell.
   result = @[
     "v = Accept.xlmNames()",
     "xlmRefused = 0",
@@ -154,13 +103,11 @@ func xlmNamesLines(): seq[string] =
     "xlmShown = \"\"",
     "xlmStep = \"absent\"",
     # The cell is cleared and `res` set before each write, and `Err.Number` is read straight
-      # after the write and cleared, so a refused name cannot show the one before it.
-      # `nimvbaprobe` is no Excel function, so it must come out free; `step` must come out
-      # refused on the write, or the method proves nothing.
+    # after the write and cleared, so a refused name cannot show the one before it.
+    # `nimvbaprobe` is no Excel function, so it must come out free; `step` must come out
+    # refused on the write, or the method proves nothing.
     "On Error Resume Next",
     "For k = LBound(v) To UBound(v)"]
-  for name in xlmHeldNames:
-    result.add "If v(k) <> \"" & name & "\" Then"
   result.add "work.Range(\"Z1\").ClearContents"
   result.add "res = \"\""
   result.add "work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\""
@@ -185,8 +132,6 @@ func xlmNamesLines(): seq[string] =
   result.add "If v(k) = \"step\" Then"
   result.add "xlmStep = Left(res, 20)"
   result.add "End If"
-  for _ in 0 ..< xlmHeldNames.len:
-    result.add "End If"
   result.add "Next"
   result.add "work.Range(\"Z1\").ClearContents"
   result.add "res = \"\""
@@ -265,11 +210,11 @@ const
     ## shows `#NAME?` for one it does not know.
 
   xlmNamesRow = xlmNamesLines()
-    ## Writes `=name()` into the scratch cell Z1 for each name of `xlmnames.txt`, except a
-    ## name this kit already defines as a VBA function (`step` is still tried, the control).
-    ## A name whose write raised is refused (with its `Err.Number`); one whose cell shows
-    ## anything but `#NAME?` is accepted (with what it showed); `#NAME?` is free. The detail
-    ## lists both groups, cut at the cell limit. No other cell is written.
+    ## Writes `=name()` into the scratch cell Z1 for every name of `xlmnames.txt`. A write
+    ## that raises is refused on write (with `Err.Number`); a cell that shows anything but
+    ## `#NAME?` is accepted, with what it showed; `#NAME?` is free. The detail reports those
+    ## three groups, cut at the cell limit. `step` must be refused on the write. No other
+    ## cell is written.
 
   freedRow = @[
     "dllName = \"Accept.dll\"",
@@ -440,8 +385,8 @@ const
     Row(id: "z-freed", kind: rkRisky, budget: 30, vba: freedRow, expect: Expect(kind: ekFreed)),
     Row(id: "z-swap", kind: rkRisky, budget: 30, vba: @["got = Accept.version()"],
       expect: Expect(kind: ekVersion, cells: @[@[t"next"]])),
-    # Last: one formula that blocks Excel would lose only this row, every other result
-    # is already in the table and saved.
+    # Last, after z-swap: one formula that blocks Excel would lose only this row; every
+    # other result is already in the table and saved.
     Row(id: "j-xlm", kind: rkRisky, budget: 120, vba: xlmNamesRow,
       expect: Expect(kind: ekXlmNames))]
     ## Every row of the acceptance run, in the order it runs.
@@ -725,8 +670,9 @@ func xlmVerdict(got: seq[seq[Cell]]): Verdict =
   # got: the count of names whose write raised, the count of free ones (cell #NAME?), the
   # refused names with `Err.Number` (each behind a space, or empty), what `step` did, what
   # the made-up name did, the accepted names with what the cell showed, how many names the
-  # list holds and the count of accepted ones. The counts cover the names tried: a name
-  # the kit defines as a VBA function, other than `step`, is not tried.
+  # list holds and the count of accepted ones. Every one of the 123 names is tried. The
+  # detail reports three groups: refused on write, accepted and what the cell showed, and
+  # free.
   var detail = errorText(got)
   if detail.len == 0:
     if got.len == 1 and got[0].len == 8 and got[0][0].kind == ckNumber and
@@ -736,8 +682,6 @@ func xlmVerdict(got: seq[seq[Cell]]): Verdict =
         cellText(got[0][5]) & "; " & show(got[0][1]) & " free (#NAME?); " &
         show(got[0][0]) & " refused, " & show(got[0][7]) & " accepted, of " &
         show(got[0][6]) & " Excel 4.0 macro function names in a cell"
-      if xlmHeldNames.len > 0:
-        detail.add "; not tried, the kit defines it: " & xlmHeldNames.join(" ")
       let step = cellText(got[0][3])
       if step == "absent":
         detail.add "; step is not in the list, so the method proves nothing"

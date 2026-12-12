@@ -137,8 +137,9 @@ const xlmFunctionNames = staticRead("xlmnames.txt").strip.splitLines
   ## The Excel 4.0 macro function names in `xlmnames.txt`, one per line.
 
 proc xlmNames*(): seq[string] {.vbaExport.} =
-  ## The names in `xlmnames.txt`, for the `j-xlm` row. The list includes `step`, which a
-  ## cell formula refuses.
+  ## The names in `xlmnames.txt`. The last row, `j-xlm`, tries every one after z-swap
+  ## and reports three groups: refused on write, accepted and what the cell showed, and
+  ## free. The list includes `step`, which a cell formula refuses.
   @xlmFunctionNames
 
 proc texts*(): seq[seq[Cell]] {.vbaExport.} =

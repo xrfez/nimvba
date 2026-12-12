@@ -11,6 +11,8 @@
 ## `c-greet` taken off the refusal list. With `c-greet` expecting greet's text, its planted
 ## bad `got` was judged `ok`; with `b-greet`'s call renamed, no row called `greet` from VBA.
 ## With Piece's `ElseIf IsError` absent, `judge_keeps_what_got_held` failed.
+## With `On Error GoTo Failed` taken out of `j-xlm`, the trap check failed with
+## "j-xlm lost its trap".
 import std/[assertions, json, os, osproc, strutils]
 import nimvba
 from nimvba/codegen import NimvbaVersion
@@ -328,17 +330,18 @@ func rowNamed(id: string): Row =
   doAssert false, "no row " & id
 
 block xlm_row_is_a_risky_fact:
-  # The `j-xlm` row is risky and last, tells which names Excel refused on the write and
-  # which it accepted, and never fails the run. Saw fail first: with its kind `rkCheck`
-  # (rows.nim) the kind check fails; with the cut at `CellChars` removed from `verdict`, the
-  # length check fails; with `ekXlmNames` judged `ok`, the status checks fail; with the row
-  # moved back before `z-special` (rows.nim) the position check fails.
+  # The `j-xlm` row is risky and last, after z-swap, and never fails the run. It reports
+  # three groups: refused on write, accepted and what the cell showed, and free. Saw fail
+  # first: with its kind `rkCheck` (rows.nim) the kind check fails; with the cut at
+  # `CellChars` removed from `verdict`, the length check fails; with `ekXlmNames` judged
+  # `ok`, the status checks fail; with the row moved back before `z-special` (rows.nim) the
+  # position check fails.
   let some = verdict("j-xlm", @[@[n(2), n(119), t" step(1004) halt(1004)", t"refused",
     t"Error 2029", t" zoom(Error 2015)", n(123), n(1)]], folder, 7, 0)
   doAssert some.status == "fact" and some.detail == "refused on write: step(1004) " &
     "halt(1004); accepted, cell showed: zoom(Error 2015); 119 free (#NAME?); 2 refused, " &
-    "1 accepted, of 123 Excel 4.0 macro function names in a cell; not tried, the kit " &
-    "defines it: error sample; row 7.00 s", some.status & " " & some.detail
+    "1 accepted, of 123 Excel 4.0 macro function names in a cell; row 7.00 s",
+    some.status & " " & some.detail
   # Without these checks a method that proves nothing would read as a finding. Saw fail
   # first: with `step` judged by the count of refused names alone, `freeStep` and
   # `acceptedStep` lost their message.
@@ -370,8 +373,8 @@ block xlm_row_is_a_risky_fact:
     odd.detail
   let row = rowNamed("j-xlm")
   doAssert row.kind == rkRisky and row.budget == 120
-  # The last row: every other result is in the table and saved before a formula can block
-  # Excel; the first risky row, whose arm the runner saves before, is not this one.
+  # Last, after z-swap: every other result is in the table and saved before a formula can
+  # block Excel; the first risky row, whose arm the runner saves before, is not this one.
   doAssert kitRows[^1].id == "j-xlm" and kitRows[^2].id == "z-swap"
   doAssert kitRows[0].kind == rkCheck and kitRows[^2].kind == rkRisky
   # Each write is read at once: after a clear of the cell and of `res`, `Err.Number` is
@@ -402,28 +405,6 @@ block xlm_row_is_a_risky_fact:
       if at < 0: break
       doAssert line.substr(at + "Range(\"".len).startsWith("Z1\""), line
       i = at + 1
-  # A kit export on the list is not tried: the cell would find our function. `step` stays
-  # the control and is not in that clause. Saw fail first: with the not-tried phrase absent
-  # from `xlmVerdict` (rows.nim), the find failed; with the skip `If` for that name removed
-  # from the row, the position check failed.
-  let acceptSrc = readFile(currentSourcePath().parentDir.parentDir /
-    "examples/acceptance/accept.nim")
-  let xlmList = readFile(currentSourcePath().parentDir.parentDir /
-    "examples/acceptance/xlmnames.txt").strip.splitLines
-  doAssert "proc sample*()" in acceptSrc and "{.vbaExport.}" in acceptSrc
-  doAssert "sample" in xlmList and "step" in xlmList
-  let reported = verdict("j-xlm", @[@[n(1), n(120), t" step(1004)", t"refused", t"Error 2029",
-    t"", n(123), n(0)]], folder, 0, 0)
-  let mark = reported.detail.find("not tried, the kit defines it:")
-  doAssert mark >= 0, reported.detail
-  let rest = reported.detail[mark .. ^1]
-  let semi = rest.find(';')
-  let clause = if semi >= 0: rest[0 ..< semi] else: rest
-  doAssert "sample" in clause.splitWhitespace, clause
-  doAssert "step" notin clause.splitWhitespace, clause
-  let writeAt = row.vba.find("work.Range(\"Z1\").Formula2 = \"=\" & v(k) & \"()\"")
-  let skipAt = row.vba.find("If v(k) <> \"sample\" Then")
-  doAssert skipAt >= 0 and skipAt < writeAt, "sample is tried"
 
 func times(names: seq[string]; name: string): int =
   for n in names:
@@ -595,8 +576,8 @@ block big_digest:
 
 block order_and_budgets:
   # Check 2: unique plain ids; the risky rows last, each with a budget; z-swap the last of
-  # the rows that touch the DLL, after the row that swaps it and makes the first call; the
-  # fact row j-xlm, which may block Excel, after all of them.
+  # the swap rows, after the row that swaps the DLL and makes the first call; the fact row
+  # j-xlm, which may block Excel, runs last, after z-swap.
   var seen: seq[string]
   var risky = false
   for row in kitRows:
@@ -861,6 +842,9 @@ func untrapped(lines: seq[string]): seq[string] =
   let xlm = rowNamed("j-xlm").vba
   let from0 = xlm.find("On Error Resume Next")
   let to0 = xlm.find("On Error GoTo Failed")
+  # Saw fail first: with `On Error GoTo Failed` taken out of the j-xlm row, this failed
+  # with "j-xlm lost its trap".
+  doAssert from0 >= 0 and to0 > from0, "j-xlm lost its trap"
   let xlmLines = xlm[from0 .. to0]
   var i = 0
   while i < lines.len:
@@ -1101,8 +1085,8 @@ func cellCalls(line: string): seq[string] =
     else: inc i
 
 proc cellMarks(dir: string): seq[tuple[name: string; cell: bool; form: string]] =
-  ## Every export of the kit's libraries with its manifest's `cell` and `form`, from a compile to C of
-  ## each library as the Windows DLL.
+  ## Every export of the kit's libraries with its manifest's `cell` and `form`,
+  ## from a compile to C of each library as the Windows DLL.
   let root = currentSourcePath().parentDir.parentDir
   for (name, source) in libraries:
     let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
@@ -1120,21 +1104,6 @@ block rows_and_cell_marks_agree:
   createDir(dir)
   let marks = cellMarks(dir)
   removeDir(dir)
-  # Every kit export is written in the plain pragma form `vbaFunctionNames` (rows.nim)
-  # finds, so the names `j-xlm` skips are all of them. Saw fail first: with `sample`
-  # written as `proc sample*(): T {.exportc, vbaExport.}` (accept.nim), the finder missed
-  # it and the counts differed.
-  var found: seq[string]
-  for (name, source) in libraries:
-    for fn in vbaFunctionNames(readFile(currentSourcePath().parentDir.parentDir / source)):
-      if fn notin found: found.add fn
-  var manifest: seq[string]
-  for m in marks:
-    if m.form != "sub" and m.name notin manifest: manifest.add m.name
-  doAssert found.len == manifest.len, "the pragma finder found " & found.join(" ") &
-    ", the manifests hold " & manifest.join(" ")
-  for name in manifest:
-    doAssert name in found, name & " is exported but not found by vbaFunctionNames"
   var used: seq[string]
   for row in kitRows:
     for line in row.vba:
