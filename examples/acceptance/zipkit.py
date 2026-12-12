@@ -440,4 +440,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    # UTF-8 whatever the console's code page: Windows' cp1252 cannot print every cell.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main(sys.argv[1:]))

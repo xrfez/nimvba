@@ -280,6 +280,29 @@ class ResultsTest(unittest.TestCase):
             [nim, "--hints:off", "acceptanceRead", str(good), "--work"], cwd=ROOT,
             capture_output=True, text=True).stdout))
 
+    def test_utf8_on_any_code_page(self):
+        """Each script of the kit prints UTF-8 when the console's code page is cp1252, as on
+        Windows (PYTHONIOENCODING=cp1252 stands in for it): results.py and readbook.py a cell
+        holding U+1F600, zipkit.py and xlsm.py an error naming a folder that holds it. Seen to
+        fail with the reconfigure removed from each script alone: UnicodeEncodeError on stdout,
+        or on stderr cp1252 bytes and the character written as \\U0001f600."""
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+        env["PYTHONIOENCODING"] = "cp1252"
+        cell = "hello, J\u00f6rg \U0001f600"
+        path = self.tmp / "book.xlsm"
+        xml_book(path, [("Results", results_rows(["ok"]) + [["r-2", "ok", cell]])])
+        missing = self.tmp / cell
+        for script, args, stream in [
+                (RESULTS, [path], "stdout"),
+                (HERE / "book" / "readbook.py", [path], "stdout"),
+                (HERE / "zipkit.py", ["--check", missing, missing, "c"], "stderr"),
+                (HERE / "book" / "xlsm.py", [missing / "o.xlsm", "a", "b", missing / "M.bas"],
+                 "stderr")]:
+            run = subprocess.run([sys.executable, "-B", str(script), *map(str, args)],
+                                 capture_output=True, env=env)
+            self.assertIn(cell, getattr(run, stream).decode("utf-8", "replace"),
+                          f"{script.name}: {run.stdout!r} {run.stderr!r}")
+
     def test_line_ends(self):
         """lf() reads output with Windows line ends as the same lines with LF. Seen to fail
         with lf() splitting on LF alone: each line kept its CR."""
