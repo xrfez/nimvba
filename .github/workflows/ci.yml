@@ -196,6 +196,10 @@ jobs:
       - uses: jiro4989/setup-nim-action@v2
         with:
           nim-version: '2.4.2'
+      # taccept and tacceptkit build the kit's 32-bit DLL with `zig cc`, as on Linux.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: '0.17.1'
       - uses: actions/cache@v4
         with:
           path: .nimcache/nim

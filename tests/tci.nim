@@ -28,6 +28,10 @@
 ## killed by the process group GNU timeout leads (`kill -9 -- "-$server"`), not the wrapper
 ## pid. Saw fail first: with `wine --version` still bare and the kill still `kill -9 "$server"`,
 ## "the container Wine step lacks `timeout --kill-after=5 30 wine --version`".
+## The Windows job installs Zig with the `linux` job's step, same action and version, before
+## its test run: taccept and tacceptkit build a 32-bit DLL with `zig cc`. Saw fail first: on
+## the workflow whose Windows job had no Zig step, "the Windows job does not install Zig as
+## the `linux` job does"; with its version changed to '0.17.0', the same message.
 ## The triggers: the `push` and `pull_request` branch lists name exactly `main` and `devel`.
 ## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
 ## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
@@ -141,6 +145,20 @@ block wine_diagnosis:
         "timeout --kill-after=5 30 wine --version",
         "kill -9 -- \"-$server\"", "'wine|libc6'"]:
       doAssert part in text, "ci.yml: the " & where & " Wine step lacks `" & part & "`"
+
+block zig_on_windows:
+  let
+    linuxAt = workflow.find("\n  linux:\n")
+    linuxEnd = workflow.find("\n  container:\n", linuxAt)
+    zigAt = workflow.find("\n      - uses: mlugg/setup-zig@", linuxAt)
+  doAssert linuxAt >= 0 and zigAt >= 0 and zigAt < linuxEnd,
+    "ci.yml: the `linux` job does not install Zig with `mlugg/setup-zig`"
+  let
+    zigEnd = workflow.find("\n      - ", zigAt + 1)
+    zigStep = workflow[zigAt ..< zigEnd]
+    onWindows = windows.find(zigStep & "\n")
+  doAssert onWindows >= 0 and onWindows < tests,
+    "ci.yml: the Windows job does not install Zig as the `linux` job does:" & zigStep
 
 let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
 doAssert removed >= 0 and removed < windows.find("\n        run: " & nimbleTask & "\n"),
