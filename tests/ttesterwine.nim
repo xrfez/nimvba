@@ -29,6 +29,7 @@
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
 import std/[assertions, os, osproc, posix, strtabs, strutils, tempfiles]
+import runnerenv
 
 proc wineProcesses(prefix: string): seq[(int, string)] =
   ## PID and command line of every process whose environment names a WINEPREFIX under prefix.
@@ -100,8 +101,7 @@ while true: sleep 100
 
   proc invoke(exe: string; args: seq[string]; path = getEnv("PATH"); hang = "";
       cacheHome = ""; overrides = ""): (string, int) =
-    let env = newStringTable(modeCaseSensitive)
-    for k, v in envPairs(): env[k] = v
+    let env = plainEnv()
     env["PATH"] = path
     env["FAKE_WINE_HANG"] = hang
     if overrides.len > 0: env["WINEDLLOVERRIDES"] = overrides
@@ -179,8 +179,7 @@ while true: sleep 100
     writeFile(slow / "wineserver", "#!/bin/sh\n" & findExe("sleep") & " 1\nexec " &
       quoteShell(findExe("wineserver")) & " \"$@\"\n")
     setFilePermissions(slow / "wineserver", {fpUserRead, fpUserWrite, fpUserExec})
-    let env = newStringTable(modeCaseSensitive)
-    for k, v in envPairs(): env[k] = v
+    let env = plainEnv()
     env["XDG_CACHE_HOME"] = fx / "cache"
     env["PATH"] = slow & PathSep & getEnv("PATH")
     env["DISPLAY"] = ":4242" # must not reach Wine
@@ -251,8 +250,7 @@ while true: sleep 100
     proc stopSleepingWine(sig: cint) =
       let cacheHome = fx / ("cache-sig" & $sig.int)
       createDir(cacheHome)
-      let env = newStringTable(modeCaseSensitive)
-      for k, v in envPairs(): env[k] = v
+      let env = plainEnv()
       env["XDG_CACHE_HOME"] = cacheHome
       let child = startProcess(runner, workingDir = fx,
         args = ["twloop", "--once", "--timeout:180"], env = env,

@@ -20,6 +20,7 @@
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
+import runnerenv
 when defined(linux):
   import std/posix
 
@@ -86,7 +87,8 @@ echo "retry passed"
 
   let runner = fx / "tester".addFileExt(ExeExt)
   proc invoke(exe: string; args: seq[string]): (string, int) =
-    let child = startProcess(exe, workingDir = fx, args = args, options = {poStdErrToStdOut})
+    let child = startProcess(exe, workingDir = fx, args = args, env = plainEnv(),
+      options = {poStdErrToStdOut})
     defer: child.close()
     let (lines, code) = child.readLines()
     result = (lines.join("\n"), code)
@@ -163,7 +165,7 @@ echo "retry passed"
         "moveFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", getEnv(\"FX_STATE\") / " &
         "\"sleep.pids\")\nsleep 120_000\n")
       let child = startProcess(runner, workingDir = fx, args = ["tstopsleep", "--once",
-        "--timeout:180"], options = {poParentStreams})
+        "--timeout:180"], env = plainEnv(), options = {poParentStreams})
       var children: seq[int]
       defer:
         if child.running:
@@ -213,9 +215,7 @@ echo "retry passed"
           tests / "tester.nim"])
         doAssert buildCode == 0, build
         removeFile(pids)
-        let env = newStringTable(modeCaseSensitive)
-        for k, v in envPairs():
-          if k notin ["CI", "GITHUB_ACTIONS"]: env[k] = v
+        let env = plainEnv()
         if skip == 2: env["CI"] = "true"
         # Into a file, not a pipe: a wrapper that outlives the runner would hold a pipe open.
         let outFile = fx / "stuck" & $skip & ".out"
