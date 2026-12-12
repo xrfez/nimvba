@@ -21,13 +21,14 @@
 ## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
 
 import std/[os, osproc, sequtils, streams, strutils, tempfiles, times]
+import runnerenv
 
 const childSeconds = 120
 
 proc start(command: seq[string]; workingDir = ""): Process =
   ## Starts a child whose input stays open and is never written.
   startProcess(command[0], workingDir = workingDir, args = command[1..^1],
-    options = {poStdErrToStdOut})
+    env = plainEnv(), options = {poStdErrToStdOut})
 
 proc finish(p: Process; command: seq[string]): tuple[output: string; code: int] =
   ## Output and exit code; a child still running after `childSeconds` is killed and fails.
