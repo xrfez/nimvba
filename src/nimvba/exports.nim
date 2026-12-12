@@ -528,8 +528,8 @@ macro vbaFormula*(procDef: typed): untyped =
   ## parameter, by refusing a proc with no result, and by refusing the name of an Excel
   ## worksheet function (case ignored; `nimvba/excelnames`) and the names `r`, `c` and `rc`
   ## in any letter case, which are cell references in Excel, and the Excel 4.0 macro function
-  ## names Excel refuses in a cell formula (`step`, `run`, `error`, ...; any letter case). The proc, its stub and the DLL
-  ## rules are those of `vbaExport`.
+  ## names Excel refuses in a cell formula (`step`, `run`, `error`, ...; any letter case).
+  ## The proc, its stub and the DLL rules are those of `vbaExport`.
   exportProc(procDef, "{.vbaFormula.}", cell = true)
 
 proc mapSignature(procDef: NimNode): ExportInfo =

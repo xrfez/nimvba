@@ -37,7 +37,8 @@
 ## Saw fail first: with the `isRefusedMacroName` test removed from `refuseCellName`,
 ## `formulaStep0.nim` and `formulaMacro0.nim` compiled; with `run` dropped from the list
 ## `formulaMacro0.nim` did and the count of 103 failed; with `start` added to it
-## `formulaStart.nim` was refused and the xlmnames.txt check failed.
+## `formulaStart.nim` was refused and the count of 103 failed; with `hline` replaced by
+## `histogram` the comparison with xlmnames.txt failed.
 ## Refusing the name under `vbaExport` too refuses `exportStep.nim`, and refusing a
 ## parameter of that name refuses `paramStep.nim`.
 ## Saw fail first: with `local` not in `vbanames.Keywords`, `localName.nim` and
@@ -52,7 +53,6 @@
 ## a build stops at the first. Every compiler `Error:` line is at the proc now.
 
 import std/[os, osproc, strutils]
-import nimvba/excelnames
 include nimvba/excelnames
 
 block excel_names:
@@ -397,13 +397,20 @@ proc main() =
     "--app:lib")
   expectAccepted(nim, cache, dir, "paramMacro",
     "proc total(error: int32, zoom: int32): int32 {.vbaFormula.} = error + zoom\n", "--app:lib")
-  # The list is 103 names, each one of the kit's 123 in xlmnames.txt (the 20 left over show
-  # #NAME? in Excel and stay free), in order, none twice.
-  let kit = readFile(currentSourcePath().parentDir.parentDir /
-      "examples/acceptance/xlmnames.txt").splitLines
-  doAssert refusedMacroNames.len == 103, $refusedMacroNames.len
+  # The list is exactly the names of xlmnames.txt minus the 20 the owner's Excel left free
+  # (they show #NAME? and stay usable), in order, none twice.
+  const free = ["anova1", "anova2", "anova3", "descr", "embed", "expon", "fourier", "ftestv",
+    "histogram", "mcorrel", "mcovar", "moveavg", "pttestm", "pttestv", "random", "rankperc",
+    "regress", "start", "ttestm", "ztestm"]
+  var expected: seq[string] = @[]
+  for line in readFile(currentSourcePath().parentDir.parentDir /
+      "examples/acceptance/xlmnames.txt").splitLines:
+    let name = line.strip
+    if name.len > 0 and name notin free:
+      expected.add name
+  doAssert expected.len == 103, $expected.len
+  doAssert @refusedMacroNames == expected.sorted, "the list differs from xlmnames.txt"
   for i, name in refusedMacroNames:
-    doAssert name in kit, name & " is not in xlmnames.txt"
     doAssert i == 0 or refusedMacroNames[i - 1] < name, name & " is out of order"
     doAssert isRefusedMacroName(name.toUpperAscii), name
   # `start` was left free by the owner's Excel.

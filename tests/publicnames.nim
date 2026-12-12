@@ -31,7 +31,6 @@ template internalNames*(check: untyped) =
   # excelnames
   check isExcelFunction, compiles(isExcelFunction(""))
   check isRefusedMacroName, compiles(isRefusedMacroName(""))
-  check refusedMacroNames, compiles(refusedMacroNames.len)
   # vbanames
   check moduleNameProblem, compiles(moduleNameProblem(""))
   check isVbaKeyword, compiles(isVbaKeyword(""))

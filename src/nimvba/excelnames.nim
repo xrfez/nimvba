@@ -67,7 +67,7 @@ func isExcelFunction*(name: string): bool =
   ## Whether `name`, case ignored, is the name of one of Excel's worksheet functions.
   binarySearch(excelFunctionNames, name.toLowerAscii) >= 0
 
-const refusedMacroNames* = # lower-cased and sorted
+const refusedMacroNames = # lower-cased and sorted
   [
   "absref", "activate", "alert", "alignment", "argument", "attributes", "axes", "beep", "border",
   "break", "calculation", "caller", "clear", "combination", "consolidate", "copy", "cut",
