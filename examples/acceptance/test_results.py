@@ -7,6 +7,7 @@ as Excel saves them).
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -74,6 +75,12 @@ def xml_book(path, sheets, shared=False):
     with zipfile.ZipFile(path, "w") as package:
         for name, text in parts.items():
             package.writestr(name, text)
+
+
+def lf(text):
+    """``text`` with each line ended by one LF, whatever ended it: LF, CRLF as on Windows, or
+    a CR added again before a CRLF (left as CRLF by ``text=True``). No empty line is kept."""
+    return "".join(line + "\n" for line in re.split(r"[\r\n]+", text) if line)
 
 
 def results_rows(statuses):
@@ -264,13 +271,22 @@ class ResultsTest(unittest.TestCase):
             self.assertEqual(run.returncode, code, run.stdout + run.stderr)
             self.assertTrue(run.stdout.startswith("sheets: Results"), run.stdout)
             self.assertIn("\nr-1  ok ", run.stdout)
-        # bad.xlsm has no second sheet: the table comes first, then the error.
-        self.assertTrue(run.stdout.endswith("about to run 0\nresults.py: " + str(bad) +
-                                            ": no second sheet; the sheets are Results\n"),
-                        run.stdout)
-        self.assertIn("Work sheet:\nw\n", subprocess.run(
+        # bad.xlsm has no second sheet: the table comes first, then the error. The lines are
+        # compared, not what ends them (CRLF on Windows).
+        self.assertTrue(lf(run.stdout).endswith("about to run 0\nresults.py: " + str(bad) +
+                                                ": no second sheet; the sheets are Results\n"),
+                        repr(run.stdout))
+        self.assertIn("Work sheet:\nw\n", lf(subprocess.run(
             [nim, "--hints:off", "acceptanceRead", str(good), "--work"], cwd=ROOT,
-            capture_output=True, text=True).stdout)
+            capture_output=True, text=True).stdout))
+
+    def test_line_ends(self):
+        """lf() reads output with Windows line ends as the same lines with LF. Seen to fail
+        with lf() splitting on LF alone: each line kept its CR."""
+        for end in ("\n", "\r\n", "\r\r\n"):
+            text = end.join(["ok 1, about to run 0", "results.py: x.xlsm: no second sheet", ""])
+            self.assertEqual(lf(text), "ok 1, about to run 0\nresults.py: x.xlsm: no second "
+                                       "sheet\n", repr(text))
 
 
 if __name__ == "__main__":
