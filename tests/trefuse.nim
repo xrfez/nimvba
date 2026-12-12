@@ -34,8 +34,12 @@
 ## Saw fail first: with the `r`, `c`, `rc` test of `refuseCellName` removed, `formulaRef0.nim`
 ## compiled; with those names refused by `vbanames.isCellReference`, which every export
 ## and parameter name passes through, `exportRefNames0.nim` was refused.
-## Saw fail first: with no `step` test in `refuseCellName`, `formulaStep0.nim` compiled;
-## refusing the name under `vbaExport` too refuses `exportStep.nim`, and refusing a
+## Saw fail first: with the `isRefusedMacroName` test removed from `refuseCellName`,
+## `formulaStep0.nim` and `formulaMacro0.nim` compiled; with `run` dropped from the list
+## `formulaMacro0.nim` did and the count of 103 failed; with `start` added to it
+## `formulaStart.nim` was refused and the count of 103 failed; with `hline` replaced by
+## `histogram` the comparison with xlmnames.txt failed.
+## Refusing the name under `vbaExport` too refuses `exportStep.nim`, and refusing a
 ## parameter of that name refuses `paramStep.nim`.
 ## Saw fail first: with `local` not in `vbanames.Keywords`, `localName.nim` and
 ## `localParam.nim` compiled.
@@ -378,6 +382,40 @@ proc main() =
     "proc step(a: int32): int32 {.vbaExport.} = a\n", "--app:lib")
   expectAccepted(nim, cache, dir, "paramStep",
     "proc total(step: int32): int32 {.vbaFormula.} = step\n", "--app:lib")
+
+  # The rest of the list: three more names, mixed case, under both pragmas.
+  for i, macroName in ["Run", "ERROR", "zoom"]:
+    let why = " '" & macroName & "': Excel refuses this name in a cell formula; rename the proc"
+    expectRefused(nim, cache, dir, Case(name: "formulaMacro" & $i, line: 3,
+      source: "proc " & macroName & "(a: int32): int32 {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.}" & why))
+    expectRefused(nim, cache, dir, Case(name: "mapMacro" & $i, line: 3,
+      source: "proc " & macroName & "(x: float64): float64 {.vbaMap.} = x\n",
+      needle: "{.vbaMap.}" & why))
+  expectAccepted(nim, cache, dir, "exportMacro",
+    "proc Run(a: int32): int32 {.vbaExport.} = a\nproc zoom(a: int32): int32 {.vbaExport.} = a\n",
+    "--app:lib")
+  expectAccepted(nim, cache, dir, "paramMacro",
+    "proc total(error: int32, zoom: int32): int32 {.vbaFormula.} = error + zoom\n", "--app:lib")
+  # The list is exactly the names of xlmnames.txt minus the 20 that Excel leaves free
+  # (they show #NAME? and stay usable), in order, none twice.
+  const free = ["anova1", "anova2", "anova3", "descr", "embed", "expon", "fourier", "ftestv",
+    "histogram", "mcorrel", "mcovar", "moveavg", "pttestm", "pttestv", "random", "rankperc",
+    "regress", "start", "ttestm", "ztestm"]
+  var expected: seq[string] = @[]
+  for line in readFile(currentSourcePath().parentDir.parentDir /
+      "examples/acceptance/xlmnames.txt").splitLines:
+    let name = line.strip
+    if name.len > 0 and name notin free:
+      expected.add name
+  doAssert expected.len == 103, $expected.len
+  doAssert @refusedMacroNames == expected.sorted, "the list differs from xlmnames.txt"
+  for i, name in refusedMacroNames:
+    doAssert i == 0 or refusedMacroNames[i - 1] < name, name & " is out of order"
+    doAssert isRefusedMacroName(name.toUpperAscii), name
+  # Excel leaves `start` free.
+  expectAccepted(nim, cache, dir, "formulaStart",
+    "proc start(a: int32): int32 {.vbaFormula.} = a\n", "--app:lib")
 
   # Names that only begin like one are accepted under every pragma.
   var near = ""

@@ -1,4 +1,5 @@
-## nimvba/excelnames — the names of Excel's own worksheet functions.
+## nimvba/excelnames — the names of Excel's own worksheet functions, and the Excel 4.0 macro
+## function names Excel refuses in a cell.
 ##
 ## `{.vbaFormula.}` and `{.vbaMap.}` refuse them: in a cell Excel would use its own function
 ## of that name. The list is Microsoft's alphabetical list of Excel functions as read in
@@ -65,3 +66,28 @@ const excelFunctionNames = # lower-cased and sorted
 func isExcelFunction*(name: string): bool =
   ## Whether `name`, case ignored, is the name of one of Excel's worksheet functions.
   binarySearch(excelFunctionNames, name.toLowerAscii) >= 0
+
+const refusedMacroNames = # lower-cased and sorted
+  [
+  "absref", "activate", "alert", "alignment", "argument", "attributes", "axes", "beep", "border",
+  "break", "calculation", "caller", "clear", "combination", "consolidate", "copy", "cut",
+  "demote", "deref", "directory", "display", "documents", "duplicate", "echo", "error",
+  "evaluate", "exec", "execute", "extract", "fclose", "files", "font", "fopen", "formula",
+  "fpos", "fread", "freadln", "fsize", "full", "fwrite", "fwriteln", "gridlines", "group",
+  "halt", "help", "hide", "hline", "hpage", "hscroll", "initiate", "insert", "justify", "legend",
+  "links", "message", "move", "names", "note", "outline", "overlay", "parse", "paste",
+  "patterns", "pause", "placement", "poke", "precision", "preferred", "promote", "quit",
+  "reftext", "register", "relref", "request", "restart", "result", "run", "sample", "save",
+  "selection", "series", "share", "size", "spelling", "split", "step", "style", "table",
+  "terminate", "textref", "undo", "ungroup", "unhide", "unregister", "vline", "volatile",
+  "vpage", "vscroll", "wait", "windows", "workgroup", "workspace", "zoom"
+  ]
+  # The 103 Excel 4.0 macro function names that desktop Excel refused, in December 2026,
+  # when written as `=name()` in a cell; of 123 tried, the other 20 showed #NAME?. `sample`
+  # is listed although its write failed with another error code, because the kit defines a
+  # function of that name and the two causes cannot be told apart.
+
+func isRefusedMacroName*(name: string): bool =
+  ## Whether `name`, case ignored, is one of the Excel 4.0 macro function names Excel refuses
+  ## in a cell formula. `{.vbaFormula.}` and `{.vbaMap.}` refuse a proc of such a name.
+  binarySearch(refusedMacroNames, name.toLowerAscii) >= 0

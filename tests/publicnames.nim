@@ -30,6 +30,7 @@ template internalNames*(check: untyped) =
   check writeVbaFiles, compiles(writeVbaFiles(newEmptyNode()))
   # excelnames
   check isExcelFunction, compiles(isExcelFunction(""))
+  check isRefusedMacroName, compiles(isRefusedMacroName(""))
   # vbanames
   check moduleNameProblem, compiles(moduleNameProblem(""))
   check isVbaKeyword, compiles(isVbaKeyword(""))
