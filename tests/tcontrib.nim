@@ -5,7 +5,8 @@
 ## the image from the folder and runs `nim test all` and `nim winRelease` in it;
 ## `devcontainer.json` is JSON and names the Dockerfile; and the folder's README gives a
 ## `docker build` command for the folder, lists no Clang and says that `nim asan` needs Clang,
-## which the image leaves out.
+## which the image leaves out. The Dockerfile creates Wine's private runtime directory before
+## switching to the image's user.
 ## Saw fail first: without the folder, "contrib/devcontainer holds @[]". Then, one at a time:
 ## a fourth file in the folder; the Dockerfile's `NIM_VERSION`, its `ZIG_VERSION` and each of
 ## the two versions in ci.yml changed alone; a version written into a download address;
@@ -18,7 +19,8 @@
 ## `-e HOME=/tmp/home` each put back alone ("ci.yml's container job holds `--user`", "...
 ## `GITHUB_WORKSPACE:`", "... `HOME=`"; all three failed on the file before this change); and
 ## each of its build line, its `nim test all` line and its `nim winRelease` line deleted alone
-## ("ci.yml's container job does not ...").
+## ("ci.yml's container job does not ..."). The runtime directory check fails when the
+## Dockerfile's `RUN install -d` instruction is missing.
 
 import std/[assertions, json, os, sequtils, strutils]
 
@@ -58,6 +60,12 @@ let
   workflow = readFile(root / ".github" / "workflows" / "ci.yml")
   linux = workflow.between("\n  linux:\n", "\n  container:\n")
   container = workflow.between("\n  container:\n", "\n  windows:\n")
+
+let imageUser = dockerfile.between("\nUSER ", "\n")
+let runtimeDir = "RUN install -d -m 0700 -o " & imageUser & " -g \"$(id -g " & imageUser &
+  ")\" \"/run/user/$(id -u " & imageUser & ")\""
+doAssert "\n" & runtimeDir & "\n\nUSER " & imageUser & "\n" in dockerfile,
+  "the Dockerfile does not create /run/user/<uid> owned by the image user with mode 0700"
 
 for (arg, ci, address) in [
     ("NIM_VERSION", linux.between("nim-version: '", "'"),

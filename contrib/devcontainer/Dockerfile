@@ -34,5 +34,7 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove curl python3-pip xz-utils \
  && rm -r /var/lib/apt/lists/*
 
-# The base image's own non-root user.
+# Give the base image's non-root user the private runtime directory Wine expects.
+RUN install -d -m 0700 -o ubuntu -g "$(id -g ubuntu)" "/run/user/$(id -u ubuntu)"
+
 USER ubuntu
