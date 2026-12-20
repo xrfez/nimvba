@@ -17,6 +17,8 @@
 ## after the kill keeps the runner, dropping the fallback reports the first as unstoppable.
 ## The limit line is printed and flushed before the kill attempts (printing it after them,
 ## or not flushing, fails); with CI set each step prints a start line, without it none does.
+## Unchecked parseInt, clamping zero jobs, accepting open quotes or forwarding run
+## switches lets bad options reach test selection or print a traceback.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
@@ -101,6 +103,31 @@ echo "retry passed"
   putEnv("XDG_CACHE_HOME", fx / "cache")
   let cache = fx / "cache" / "nim" / "nimvba-tests"
   let quotedFlags = " \t--path:\"" & spaced & "\"  -d:label='C:\\dir with \"spaces\"'"
+
+  block argumentErrors:
+    var errors: seq[string] = @[]
+    for (arg, message) in [
+        ("--jobs:many", "--jobs needs a whole number, not 'many'"),
+        ("--jobs:bad\nvalue", "--jobs needs a whole number, not 'bad\\nvalue'"),
+        ("--jobs:0", "--jobs needs 1 or more, not 0"),
+        ("-j:-1", "--j needs 1 or more, not -1"),
+        ("--timeout:", "--timeout needs a whole number, not ''"),
+        ("--timeout:1.5", "--timeout needs a whole number, not '1.5'"),
+        ("--timeout:999999999999999999999",
+          "--timeout needs a whole number, not '999999999999999999999'"),
+        ("--timeout:-1", "--timeout needs 0 or more, not -1"),
+        ("--flags:-r", "--flags must not contain -r"),
+        ("--flags:--run", "--flags must not contain --run"),
+        ("--flags:-d:x --run:on", "--flags must not contain --run:on"),
+        ("--flags:'--R=on'", "--flags must not contain --R=on"),
+        ("--flags:--r_uN", "--flags must not contain --r_uN"),
+        ("--flags:--path:'missing quote",
+          "--flags has an unterminated quote: --path:'missing quote")]:
+      # Argument errors must precede even the unknown test diagnostic.
+      let (output, code) = invoke(runner, @["tmissing", "--compile-only", arg])
+      if code != 2 or not output.startsWith("tester: " & message) or '\n' in output:
+        errors.add arg & " expected one argument error (exit " & $code & "): " & output
+    doAssert errors.len == 0, errors.join("\n")
 
   block timeoutAndExit:
     let exitProbe = tests / "t124.nim"
