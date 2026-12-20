@@ -18,6 +18,15 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 sys.dont_write_bytecode = True
+# A test passes a non-ASCII path. UTF-8 mode lets that argument through. -X utf8 is not an
+# environment variable, so a child that sets PYTHONIOENCODING=cp1252 keeps that override.
+if not sys.flags.utf8_mode:
+    os.execv(sys.executable, [sys.executable, "-X", "utf8", "-B", *sys.argv])
+# The scripts print UTF-8. text=True alone decodes a pipe in the parent code page, so cp1252
+# reads Jörg as JÃ¶rg. The subprocesses below pass encoding="utf-8"; this stand-in is that
+# code page, so a missing encoding fails here the same way.
+if hasattr(subprocess, "_text_encoding"):
+    subprocess._text_encoding = lambda: "cp1252"
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 RESULTS = HERE / "results.py"
@@ -77,6 +86,11 @@ def xml_book(path, sheets, shared=False):
             package.writestr(name, text)
 
 
+def utf8_path(path):
+    """``path`` as the scripts print it: filesystem bytes read as UTF-8, not the code page."""
+    return os.fsencode(path).decode("utf-8")
+
+
 def lf(text):
     """``text`` with each line ended by one LF, whatever ended it: LF, CRLF as on Windows, or
     a CR added again before a CRLF (left as CRLF by ``text=True``). No empty line is kept."""
@@ -98,7 +112,7 @@ class ResultsTest(unittest.TestCase):
         path = self.tmp / "book.xlsm"
         xml_book(path, sheets, shared)
         return subprocess.run([sys.executable, "-B", str(RESULTS), str(path), *options],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, encoding="utf-8")
 
     def test_every_status(self):
         """Seen to fail with the passing guard returning True."""
@@ -202,13 +216,13 @@ class ResultsTest(unittest.TestCase):
         path = self.tmp / "plain.xlsm"
         path.write_text("not a zip")
         run = subprocess.run([sys.executable, "-B", str(RESULTS), str(path)],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(run.returncode, 1)
         self.assertIn("results.py:", run.stderr)
 
     def test_usage(self):
         run = subprocess.run([sys.executable, "-B", str(RESULTS)], capture_output=True,
-                             text=True)
+                             text=True, encoding="utf-8")
         self.assertEqual(run.returncode, 2)
         self.assertIn("BOOK [--work]", run.stderr)
 
@@ -241,7 +255,7 @@ class ResultsTest(unittest.TestCase):
         path = self.tmp / "openpyxl.xlsx"
         book.save(path)
         run = subprocess.run([sys.executable, "-B", str(RESULTS), str(path), "--work"],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         lines = run.stdout.splitlines()
         self.assertEqual(lines[0], "sheets: Results, Work")
@@ -260,32 +274,53 @@ class ResultsTest(unittest.TestCase):
         (ROOT / "dist").mkdir(exist_ok=True)
         inside = Path(tempfile.mkdtemp(prefix="read-", dir=ROOT / "dist"))
         self.addCleanup(shutil.rmtree, inside)
-        good = inside / "good.xlsm"
+        books = inside
+        try:
+            jorg = inside / "J\u00f6rg"
+            jorg.mkdir()
+            books = jorg
+        except UnicodeEncodeError:
+            pass
+        good = books / "good.xlsm"
         xml_book(good, [("Results", results_rows(["ok", "fact"])), ("Work", [["w"]])], True)
-        bad = inside / "bad.xlsm"
+        bad = books / "bad.xlsm"
         xml_book(bad, [("Results", results_rows(["ok", "NOT RUN"]))], True)
         for path, code in [(good, 0), (bad, 1)]:
             run = subprocess.run([nim, "--hints:off", "acceptanceRead",
                                   os.path.relpath(path, ROOT / "dist"), "--work"],
-                                 cwd=ROOT / "dist", capture_output=True, text=True)
+                                 cwd=ROOT / "dist", capture_output=True, text=True,
+                                 encoding="utf-8")
             self.assertEqual(run.returncode, code, run.stdout + run.stderr)
             self.assertTrue(run.stdout.startswith("sheets: Results"), run.stdout)
             self.assertIn("\nr-1  ok ", run.stdout)
         # bad.xlsm has no second sheet: the table comes first, then the error. The lines are
-        # compared, not what ends them (CRLF on Windows).
-        self.assertTrue(lf(run.stdout).endswith("about to run 0\nresults.py: " + str(bad) +
-                                                ": no second sheet; the sheets are Results\n"),
-                        repr(run.stdout))
+        # compared, not what ends them (CRLF on Windows). The path is UTF-8, as the script
+        # prints it.
+        self.assertTrue(lf(run.stdout).endswith(
+            "about to run 0\nresults.py: " + utf8_path(bad) +
+            ": no second sheet; the sheets are Results\n"), repr(run.stdout))
         self.assertIn("Work sheet:\nw\n", lf(subprocess.run(
             [nim, "--hints:off", "acceptanceRead", str(good), "--work"], cwd=ROOT,
-            capture_output=True, text=True).stdout))
+            capture_output=True, text=True, encoding="utf-8").stdout))
 
     def test_utf8_on_any_code_page(self):
         """Each script of the kit prints UTF-8 when the console's code page is cp1252, as on
         Windows (PYTHONIOENCODING=cp1252 stands in for it): results.py and readbook.py a cell
         holding U+1F600, zipkit.py and xlsm.py an error naming a folder that holds it. Seen to
         fail with the reconfigure removed from each script alone: UnicodeEncodeError on stdout,
-        or on stderr cp1252 bytes and the character written as \\U0001f600."""
+        or on stderr cp1252 bytes and the character written as \\U0001f600. Seen to fail with
+        the parent left in an ASCII locale: UnicodeEncodeError passing the folder, before the
+        script ran. The child keeps PYTHONIOENCODING=cp1252."""
+        if os.name == "posix" and os.environ.get("NIMVBA_ASCII_PARENT") != "1":
+            env = os.environ.copy()
+            env["LC_ALL"] = "C"
+            env["PYTHONUTF8"] = "0"
+            env["PYTHONCOERCECLOCALE"] = "0"
+            env["NIMVBA_ASCII_PARENT"] = "1"
+            parent = subprocess.run(
+                [sys.executable, "-B", __file__, "ResultsTest.test_utf8_on_any_code_page"],
+                capture_output=True, text=True, encoding="utf-8", env=env)
+            self.assertEqual(parent.returncode, 0, parent.stdout + parent.stderr)
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
         env["PYTHONIOENCODING"] = "cp1252"
         cell = "hello, J\u00f6rg \U0001f600"
@@ -299,8 +334,8 @@ class ResultsTest(unittest.TestCase):
                 (HERE / "book" / "xlsm.py", [missing / "o.xlsm", "a", "b", missing / "M.bas"],
                  "stderr")]:
             run = subprocess.run([sys.executable, "-B", str(script), *map(str, args)],
-                                 capture_output=True, env=env)
-            self.assertIn(cell, getattr(run, stream).decode("utf-8", "replace"),
+                                 capture_output=True, text=True, encoding="utf-8", env=env)
+            self.assertIn(cell, getattr(run, stream),
                           f"{script.name}: {run.stdout!r} {run.stderr!r}")
 
     def test_line_ends(self):
