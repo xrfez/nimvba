@@ -18,11 +18,12 @@
 ## server and remove the prefix (exit 143); SIGINT and SIGHUP share its handler. Dropping
 ## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
 ## loop's stop check with `discard` keeps the runner until the test's timeout.
-## The nested runners reuse the caller's Zig global cache. Reverting to a fixture-local Zig
-## cache fails the cache selection probe. Dropping `ZIG_GLOBAL_CACHE_DIR` from a nested
+## The nested runners reuse the caller's Zig global cache. A nested runner's
+## `ZIG_GLOBAL_CACHE_DIR` equals the caller's, so reverting to a fixture-local Zig cache
+## fails the cache selection probe. Dropping `ZIG_GLOBAL_CACHE_DIR` from a nested
 ## runner's environment leaves a `zig` directory in its private cache.
 ## Expired waits report their limit and output tail. A missed start also reports the startup
-## stage and its log tail. Omitting these details fails the timeout and startup probes.
+## stage and its log tail.
 ## A pipe and `readLines` for child output hangs the file until the outer limit.
 ## The runner built for Windows and run by Wine (a stand-in compiler copies prebuilt programs)
 ## stops a test that loops past its limit and ends with it reported, prints the limit line and,
@@ -227,6 +228,12 @@ while true: sleep 100
     let required = buildRunner("required", @["-d:testerRequiredFlags=-d:required"])
     let (output, code) = invoke(required, @["twpass"])
     doAssert code == 0 and "SKIP   twpass (the required flags" in output, output
+
+  block cacheSelection:
+    let callerCache = absolutePath(getEnv("ZIG_GLOBAL_CACHE_DIR", zigDefault))
+    let (got, code) = capture(findExe("printenv"), @["ZIG_GLOBAL_CACHE_DIR"])
+    doAssert code == 0 and got == callerCache,
+      "nested ZIG_GLOBAL_CACHE_DIR is not the caller's " & callerCache & " but " & got
 
   if not haveWine:
     echo "ttesterwine: zig, wine or wineserver is missing; the Wine runs were not checked"
