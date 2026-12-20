@@ -18,6 +18,12 @@
 ## server and remove the prefix (exit 143); SIGINT and SIGHUP share its handler. Dropping
 ## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
 ## loop's stop check with `discard` keeps the runner until the test's timeout.
+## The nested runners reuse the caller's Zig global cache. Reverting to a fixture-local Zig
+## cache fails the cache selection probe. Dropping `ZIG_GLOBAL_CACHE_DIR` from a nested
+## runner's environment leaves a `zig` directory in its private cache.
+## Expired waits report their limit and output tail. A missed start also reports the startup
+## stage and its log tail. Omitting these details fails the timeout and startup probes.
+## A pipe and `readLines` for child output hangs the file until the outer limit.
 ## The runner built for Windows and run by Wine (a stand-in compiler copies prebuilt programs)
 ## stops a test that loops past its limit and ends with it reported, prints the limit line and,
 ## with GITHUB_ACTIONS set, a line per step, keeps taskkill's output out of its own, passes a
@@ -28,7 +34,7 @@
 ## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
-import std/[assertions, os, osproc, posix, strtabs, strutils, tempfiles]
+import std/[assertions, monotimes, os, osproc, posix, strtabs, strutils, tempfiles, times]
 import runnerenv
 
 proc wineProcesses(prefix: string): seq[(int, string)] =
@@ -59,10 +65,67 @@ proc prefixesNamed(root: string): seq[string] =
       else:
         result.add prefixesNamed(path)
 
+proc logTail(path, output: string): string =
+  let lines = output.strip.splitLines
+  "\n" & path.extractFilename & ":\n" & lines[max(0, lines.len - 7) .. ^1].join("\n")
+
+proc logTail(path: string): string =
+  try:
+    result = logTail(path, readFile(path))
+  except IOError:
+    result = ""
+
+proc startupDetails(root, outputFile: string): string =
+  let output = if fileExists(outputFile): readFile(outputFile) else: ""
+  var stage = "compiling"
+  var details = ""
+  for run in walkDirs(root / "run-*"):
+    let prefixLog = run / "wineprefix.log"
+    if "START  run twloop" in output:
+      stage = "running"
+      details = logTail(run / "twloop.log")
+    elif fileExists(prefixLog) or dirExists(run / "tmp" / "wineprefix") or
+        "wineserver did not start" in output:
+      stage = "creating the prefix"
+      details = logTail(prefixLog)
+    else:
+      details = logTail(run / "twloop.compile.log")
+  result = "\nWine startup stage: " & stage & logTail(outputFile) & details
+
 proc main() =
-  let testDir = currentSourcePath().parentDir
   let fx = createTempDir("nimvba-ttesterwine-", "")
   defer: removeDir(fx)
+
+  # Leave 30 s of the outer 300 s for cleanup, even when several steps run slowly.
+  const sharedLimit = 270
+  let deadline = getMonoTime() + initDuration(seconds = sharedLimit)
+
+  # Resolve relative paths before launching children in the fixture's working directory.
+  let xdgCache = getEnv("XDG_CACHE_HOME")
+  let zigDefault = (if xdgCache.len > 0: xdgCache else: getHomeDir() / ".cache") / "zig"
+  let zigCache = absolutePath(getEnv("ZIG_GLOBAL_CACHE_DIR", zigDefault))
+
+  template poll(child: Process; limit: int; step, diagnostics: string; observe: untyped) =
+    let own = getMonoTime() + initDuration(seconds = limit)
+    let until = min(deadline, own)
+    while child.running:
+      doAssert getMonoTime() < until, "timed out waiting for " & step & ": " &
+        (if own <= deadline: "its own limit of " & $limit & " s ran out"
+          else: "the shared deadline of " & $sharedLimit & " s ran out") & diagnostics
+      observe
+      sleep(50)
+
+  proc finish(child: Process) =
+    if child.running:
+      discard posix.kill(child.processID.Pid, SIGKILL)
+      for p in wineProcesses(fx):
+        discard posix.kill(p[0].Pid, SIGKILL)
+      for _ in 1 .. 40:
+        if not child.running: break
+        sleep(50)
+    child.close()
+
+  let testDir = currentSourcePath().parentDir
   let tests = fx / "tests"
   let windows = tests / "windows"
   for d in [windows, fx / "tools", fx / "nowhere", fx / "zigonly", fx / "zigbash"]:
@@ -91,12 +154,31 @@ while true: sleep 100
 """)
   writeFile(windows / "helper.nim", "## Under Wine: not a test\nquit 1\n")
 
+  # A descendant can hold a pipe open after its parent exits. Read a file instead.
+  # exec keeps the PID we monitor and signal.
+  proc launch(exe: string; args: seq[string]; env: StringTableRef; output: string;
+      dir = fx): Process =
+    let childEnv = if env == nil: plainEnv() else: env
+    childEnv["ZIG_GLOBAL_CACHE_DIR"] = zigCache
+    startProcess("/bin/sh", workingDir = dir, env = childEnv, options = {poParentStreams},
+      args = @["-c", "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", output, exe] & args)
+
+  proc capture(exe: string; args: seq[string]; env: StringTableRef = nil): (string, int) =
+    let output = fx / "command.out"
+    let child = launch(exe, args, env, output)
+    defer: finish(child)
+    poll(child, 120, exe & " " & args.join(" "), logTail(output)):
+      discard
+    var text = readFile(output)
+    text.stripLineEnd()
+    result = (text, child.peekExitCode())
+
   proc buildRunner(name: string; flags: seq[string] = @[]): string =
     result = fx / name.addFileExt(ExeExt)
-    let (output, code) = execCmdEx(quoteShellCommand(@[getCurrentCompilerExe(), "c",
+    let (output, code) = capture(getCurrentCompilerExe(), @["c",
       "--skipParentCfg:on", "--skipUserCfg:on", "--hints:off", "--warnings:off",
       "--nimcache:" & fx / "runner-cache" / name, "-o:" & result] & flags &
-      @[tests / "tester.nim"]))
+      @[tests / "tester.nim"])
     doAssert code == 0, output
 
   proc invoke(exe: string; args: seq[string]; path = getEnv("PATH"); hang = "";
@@ -107,11 +189,7 @@ while true: sleep 100
     if overrides.len > 0: env["WINEDLLOVERRIDES"] = overrides
     else: env.del("WINEDLLOVERRIDES")
     env["XDG_CACHE_HOME"] = if cacheHome.len > 0: cacheHome else: fx / "cache"
-    let child = startProcess(exe, workingDir = fx, args = args, env = env,
-      options = {poStdErrToStdOut})
-    defer: child.close()
-    let (lines, code) = child.readLines()
-    result = (lines.join("\n"), code)
+    result = capture(exe, args, env)
 
   let runner = buildRunner("tester")
   let zig = findExe("zig")
@@ -185,17 +263,15 @@ while true: sleep 100
     env["DISPLAY"] = ":4242" # must not reach Wine
     # Output into a file: a leftover process holding a pipe would hang this test.
     let outFile = fx / "wine-run.out"
-    let child = startProcess("/bin/sh", workingDir = fx, env = env, options = {poParentStreams},
-      args = ["-c", quoteShellCommand([runner, "twpass", "twfail", "twloop", "--jobs:3",
-      "--once", "--timeout:15"]) & " >" & quoteShell(outFile) & " 2>&1"])
+    let child = launch(runner, @["twpass", "twfail", "twloop", "--jobs:3",
+      "--once", "--timeout:15"], env, outFile)
+    defer: finish(child)
     # Every process seen in the run's prefix while it runs; none may outlive the runner.
     var seen: seq[(int, string)]
-    while child.running:
+    poll(child, 120, "the three Wine tests", logTail(outFile)):
       for p in wineProcesses(fx):
         if p notin seen: seen.add p
-      sleep(50)
-    let code = child.waitForExit
-    child.close
+    let code = child.peekExitCode()
     var left: seq[(int, string)]
     for _ in 1 .. 100:
       left.setLen(0)
@@ -252,25 +328,24 @@ while true: sleep 100
       createDir(cacheHome)
       let env = plainEnv()
       env["XDG_CACHE_HOME"] = cacheHome
-      let child = startProcess(runner, workingDir = fx,
-        args = ["twloop", "--once", "--timeout:180"], env = env,
-        options = {poStdErrToStdOut})
+      env["GITHUB_ACTIONS"] = "true" # START lines distinguish running from setup failures.
+      let root = cacheHome / "nim" / "nimvba-tests"
+      let outFile = fx / "stop.out"
+      let child = launch(runner, @["twloop", "--once", "--timeout:180"], env, outFile)
       var prefix = ""
       defer:
-        if child.running:
-          discard posix.kill(child.processID.Pid, SIGKILL)
-          discard child.waitForExit()
-        child.close()
-        let root = cacheHome / "nim" / "nimvba-tests"
+        finish(child)
         for pdir in prefixesNamed(root):
           for p in wineProcesses(pdir):
             discard posix.kill(p[0].Pid, SIGKILL)
       # Signal while the Wine test runs, not while the prefix is created: only then does the
       # stop go through the run loop.
       var looping = false
-      for _ in 1 .. 1200:
-        if not child.running: break
-        let root = cacheHome / "nim" / "nimvba-tests"
+      # On 4 CPUs (2 cores, 2 threads each; Zig 0.17, Wine 8), a cold compile took 112 s
+      # and startup took 118.6 s cold or 7.3 s with the caller's warm Zig cache.
+      # Allow 120 s for startup and 30 s for exit, both within the shared deadline.
+      poll(child, 120, "WINE-LOOP-STARTED before signal " & $sig.int,
+          startupDetails(root, outFile)):
         let found = prefixesNamed(root)
         if found.len > 0: prefix = found[0]
         for run in walkDirs(root / "run-*"):
@@ -279,15 +354,13 @@ while true: sleep 100
           except IOError:
             discard
         if looping and prefix.len > 0: break
-        sleep(100)
       doAssert looping and prefix.len > 0 and child.running,
-        "the looping Wine test did not start before signal " & $sig.int
+        "the looping Wine test did not start before signal " & $sig.int &
+        startupDetails(root, outFile)
       discard posix.kill(child.processID.Pid, sig)
-      for _ in 1 .. 300:
-        if not child.running: break
-        sleep(100)
-      doAssert not child.running, "runner did not exit after signal " & $sig.int
-      let code = child.waitForExit()
+      poll(child, 30, "runner exit after signal " & $sig.int, logTail(outFile)):
+        discard
+      let code = child.peekExitCode()
       doAssert code == 128 + sig.int, "signal " & $sig.int & " exited " & $code
       var left: seq[(int, string)]
       for _ in 1 .. 50:
@@ -333,10 +406,10 @@ else:
     let (flagLines, flagsCode) = invoke(getCurrentCompilerExe(), @["--hints:off", "winFlags"])
     doAssert flagsCode == 0, flagLines
     proc cross(source, exe: string; flags: seq[string] = @[]) =
-      let (output, code) = execCmdEx(quoteShellCommand(@[getCurrentCompilerExe(), "c",
+      let (output, code) = capture(getCurrentCompilerExe(), @["c",
         "--skipParentCfg:on", "--skipUserCfg:on", "--hints:off", "--warnings:off",
         "--nimcache:" & win / "cache" / exe.extractFilename, "-o:" & exe] &
-        flagLines.splitLines & flags & @[source]))
+        flagLines.splitLines & flags & @[source])
       doAssert code == 0, output
     let fakeNim = win / "fakenim.exe"
     cross(win / "fixture.nim", fakeNim)
@@ -355,24 +428,19 @@ else:
     env["XDG_CACHE_HOME"] = win / "xdg"
     # Into a file, not a pipe: processes left in the prefix would hold a pipe open.
     let outFile = win / "runner.out"
-    let child = startProcess("/bin/sh", workingDir = win, env = env, args = ["-c",
-      "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", outFile, findExe("wine"),
-      runnerExe, "tloop", "tgrand", "--once", "--timeout:4"], options = {})
-    for _ in 1 .. 1800:
-      if not child.running: break
-      sleep(100)
-    let ended = not child.running
-    if not ended:
-      discard posix.kill(child.processID.Pid, SIGKILL)
-    let code = child.waitForExit()
-    child.close()
+    let child = launch(findExe("wine"), @[runnerExe, "tloop", "tgrand", "--once",
+      "--timeout:4"], env, outFile, win)
+    defer: finish(child)
+    poll(child, 180, "the Windows runner after a timeout", logTail(outFile)):
+      discard
+    let code = child.peekExitCode()
     # tloop (Wine's taskkill has no /T before Wine 9) and tgrand's child are still up.
     let stop = startProcess(findExe("wineserver"), args = ["-k"], env = env,
       options = {poParentStreams})
-    discard stop.waitForExit()
-    stop.close()
+    defer: finish(stop)
+    poll(stop, 10, "wineserver -k", ""):
+      discard
     let output = readFile(outFile)
-    doAssert ended, "the Windows runner did not end after a timeout:\n" & output
     doAssert code == 1 and "1 of 2 passed, 1 FAILED, 0 flaky" in output, output
     doAssert "START  compile tloop" in output and "START  run tloop" in output,
       "no step lines with GITHUB_ACTIONS set:\n" & output
@@ -385,5 +453,10 @@ else:
     for run in walkDirs(win / "xdg" / "nim" / "nimvba-tests" / "run-*"):
       for f in walkFiles(run / "kill-*.log"): inc killLogs
     doAssert killLogs == 1, "taskkill's output was not kept in the run's directory"
+
+  # Zig puts its global cache under XDG_CACHE_HOME unless ZIG_GLOBAL_CACHE_DIR names one, so a
+  # nested runner that did not get the shared folder leaves a `zig` folder in its own cache.
+  for home in [fx / "cache", fx / "cache-sig" & $SIGTERM.int]:
+    doAssert not dirExists(home / "zig"), "a nested runner built its own Zig cache: " & home
 
 main()

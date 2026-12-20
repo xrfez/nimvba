@@ -364,6 +364,9 @@ concurrent checker to verify that it can still report its result.
 `nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
 before printing its diagnostic.
 
+The nested builds in `ttesterwine` use the caller's Zig global cache. Its timeouts
+include available output tails, and a missed Wine start names its startup stage.
+
 `nim docs` builds the API reference from the source comments into the folder `htmldocs`
 beside `config.nims`, which it empties first, whatever the working directory. If that
 path is a link or a placeholder, not a plain folder, or exists and is not a folder, the task stops with one line naming it

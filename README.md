@@ -726,6 +726,8 @@ The tests cover:
 - `tformat`: the formatting of Nim files.
 - `ttester`: the test runner.
 - `ttesterwine`: the runner's `## Under Wine` tests, and the runner built for Windows under Wine.
+  Its nested builds reuse the caller's Zig global cache, and a missed start reports the
+  startup stage and available log tails.
 - `trunnercli`: the `nim test`, `nim asan` and `nimble test` tasks.
 - `trefuse`: the compile-time refusals of export types.
 - `tabi`, `tforms`, `tmylib` (`tests/windows/`): the stubs of built DLLs, called under Wine
