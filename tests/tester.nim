@@ -11,8 +11,9 @@
 ##   --jobs:N          parallel files, N >= 1 (default: half the cores)
 ##   --timeout:S       seconds before a file counts as hung, S >= 0 (default 300).
 ##                     --timeout:0 turns the limit off
-##   --flags:'...'     extra compiler flags for every file, excluding -r, --run
-##                     and a single-dash switch that begins with -r
+##   --flags:'...'     extra compiler flags for every file, excluding -r, --r,
+##                     --run and a single-dash word whose letters before ':' or
+##                     '=' include r (case is ignored)
 ##                     --flags:'--path:"dir with space"' keeps the path in one argument
 ##                     bad numbers, open quotes and run switches exit with status 2
 ##   --no-display      leave out files marked `## Needs display` (CI on Windows, servers)
@@ -236,8 +237,8 @@ proc compilerFlags(value: string): seq[string] =
   for flag in result:
     var switchName = ""
     discard parseUntil(flag, switchName, {':', '='})
-    let bundledRun = flag.len >= 2 and flag[0] == '-' and flag[1] != '-' and
-      flag[1].toLowerAscii == 'r'
+    let bundledRun = switchName.len >= 2 and switchName[0] == '-' and
+      switchName[1] != '-' and ('r' in switchName or 'R' in switchName)
     if bundledRun or switchName.normalize() in ["-r", "--r", "--run"]:
       optionError("--flags must not contain " & flag & ": the tester runs the tests itself")
 
