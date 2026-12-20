@@ -14,10 +14,10 @@
 ## a map whose cleanup does not cover its input's unlock leaves the result in `dest`
 ## (`mapLeavesResultEmpty`); not freeing the replaced value leaks it (`everyUse`, without a
 ## failure); keeping the new value as the old one is a double free (`everyUse`).
-## A lock that succeeds and yields no data pointer, forced through the `calls` slot as real
-## Windows gives it for a descriptor without data, is refused with the lock's message and
-## unlocked (`noDataAfterLock`). Saw fail first: without marshal's nil-data check, "returned: "
-## (the borrow ran its body); without its unlock before the raise, "locks left: 1".
+## A lock that succeeds and yields no data pointer, forced through the `calls` slot, is
+## refused with the lock's message and unlocked (`noDataAfterLock`). Saw fail first: without
+## marshal's nil-data check, "returned: " (the borrow ran its body); without its unlock
+## before the raise, "locks left: 1".
 import std/[assertions, dynlib, os, strutils, tables]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, exports, faults, marshal, registry]
@@ -52,7 +52,7 @@ block seam:
   calls = realCalls()
 
 proc lockWithoutData(sa: ptr SAFEARRAY; data: ptr pointer): HRESULT {.stdcall, raises: [].} =
-  # Locks the array and yields no data pointer, as Windows can for a descriptor with no data.
+  # Locks the array and yields no data pointer.
   result = realCalls().safeArrayAccessData(sa, data)
   data[] = nil
 
