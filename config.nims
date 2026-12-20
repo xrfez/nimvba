@@ -1,6 +1,7 @@
 # Library configuration and development tasks. Run tasks as `nim <task>`.
 
 import std/[os, strutils]
+from system {.all.} import rawExec
 import "tools/zigcommand"
 
 switch("path", thisDir() & "/src")
@@ -127,7 +128,7 @@ task acceptanceRead, "Print a returned workbook's result table (--work: the seco
   # The exit status is the reader's: 0 only when every row reads ok or fact.
   quit code
 
-proc runTests(taskName: string; extraCompilerArgs = "") =
+proc runTests(taskName: string; extraCompilerArgs = ""): int =
   ## Build the runner with private artifacts and forward the task arguments. `all` as the
   ## first argument stands for "no test name": runner options follow it.
   for name in ["all", "tall"]:
@@ -174,18 +175,22 @@ proc runTests(taskName: string; extraCompilerArgs = "") =
     raise newException(OSError, "could not create a temporary test runner directory: " & output)
   let privateDir = output.strip
   defer: rmDir(privateDir)
-  selfExec "c -r --hints:off --warnings:off" & compilerArgs & extraCompilerArgs &
+  let runner = quoteShell(privateDir / toExe("tester"))
+  selfExec "c --hints:off --warnings:off" & compilerArgs & extraCompilerArgs &
     " --nimcache:" & quoteShell(privateDir / "cache") &
-    " -o:" & quoteShell(privateDir / toExe("tester")) & " tests/tester.nim" &
-    testArgs
+    " -o:" & runner & " tests/tester.nim"
+  # Use the NimScript primitive behind selfExec to stream output and keep the runner's status.
+  result = rawExec(runner & testArgs)
 
 task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it, or all <options>)":
-  runTests("test")
+  hint("QuitCalled", false)
+  quit runTests("test")
 
 task asan, "Run the tests under AddressSanitizer (clang; names narrow it, or all <options>)":
   let flags = "--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
     "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address"
-  runTests("asan", " " & quoteShell("-d:testerRequiredFlags=" & flags))
+  hint("QuitCalled", false)
+  quit runTests("asan", " " & quoteShell("-d:testerRequiredFlags=" & flags))
 
 task fmt, "Format every Nim file with nimpretty":
   exec "find src tests tools -name '*.nim' -exec nimpretty --indent:2 --maxLineLen:100 {} +"

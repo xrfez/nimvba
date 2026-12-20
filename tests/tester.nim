@@ -8,10 +8,11 @@
 ##   nim c -r tests/tester.nim [names] [options]
 ##
 ## Options:
-##   --jobs:N          parallel files (default: half the cores)
-##   --timeout:S       seconds before a file counts as hung (default 300)
-##   --flags:'...'     extra compiler flags for every file
+##   --jobs:N          parallel files, N >= 1 (default: half the cores)
+##   --timeout:S       seconds before a file counts as hung, S >= 0 (default 300)
+##   --flags:'...'     extra compiler flags for every file, excluding -r and --run
 ##                     --flags:'--path:"dir with space"' keeps the path in one argument
+##                     bad numbers, open quotes and run switches exit with status 2
 ##   --no-display      leave out files marked `## Needs display` (CI on Windows, servers)
 ##   --no-timing       leave out files marked `## Runs alone` (timing-sensitive)
 ##   --only-timing     run only those
@@ -73,7 +74,7 @@
 ## after <s>s and could not be stopped" and the runner goes on without it. A directory the
 ## runner cannot remove at the end (on Windows such a process keeps its files) is named and left.
 
-import std/[algorithm, os, osproc, parseopt, strtabs, strutils, tempfiles, times]
+import std/[algorithm, os, osproc, parseopt, parseutils, strtabs, strutils, tempfiles, times]
 when defined(windows):
   import std/streams
 else:
@@ -193,6 +194,17 @@ proc header(f: string): tuple[display, alone, notWindows, underWine: bool] =
     if l.startsWith("## not on windows"): result.notWindows = true
     if l.startsWith("## under wine"): result.underWine = true
 
+proc optionError(message: string) {.noreturn.} =
+  quit "tester: " & message.multiReplace(("\r", "\\r"), ("\n", "\\n")), 2
+
+proc wholeNumber(key, value: string; minimum: int): int =
+  try:
+    result = parseInt(value)
+  except ValueError:
+    optionError("--" & key & " needs a whole number, not '" & value & "'")
+  if result < minimum:
+    optionError("--" & key & " needs " & $minimum & " or more, not " & value)
+
 proc splitFlags(s: string): seq[string] =
   # Quotes may start anywhere in a word. Keep backslashes as written for Windows paths.
   var word = ""
@@ -211,7 +223,17 @@ proc splitFlags(s: string): seq[string] =
     else:
       word.add ch
       inWord = true
+  if quote != '\0':
+    optionError("--flags has an unterminated quote: " & s)
   if inWord: result.add word
+
+proc compilerFlags(value: string): seq[string] =
+  result = value.splitFlags
+  for flag in result:
+    var switchName = ""
+    discard parseUntil(flag, switchName, {':', '='})
+    if switchName.normalize() in ["-r", "--r", "--run"]:
+      optionError("--flags must not contain " & flag & ": the tester runs the tests itself")
 
 proc execMode() =
   ## tester --exec <log> <exe> [args]: run exe, save stdout and stderr to log, and exit
@@ -268,7 +290,7 @@ proc main() =
     installStopHandlers()
   var
     jobs = max(1, countProcessors() div 2)
-    flags = ""
+    flags: seq[string] = @[]
     timeout = 300
     noDisplay, noTiming, onlyTiming, once, compileOnly = false
     names: seq[string]
@@ -276,9 +298,9 @@ proc main() =
     case kind
     of cmdLongOption, cmdShortOption:
       case key
-      of "jobs", "j": jobs = max(1, parseInt(val))
-      of "flags": flags = val
-      of "timeout": timeout = parseInt(val)
+      of "jobs", "j": jobs = wholeNumber(key, val, 1)
+      of "flags": flags = compilerFlags(val)
+      of "timeout": timeout = wholeNumber(key, val, 0)
       of "no-display": noDisplay = true
       of "no-timing": noTiming = true
       of "only-timing": onlyTiming = true
@@ -355,7 +377,7 @@ proc main() =
   let cache = createTempDir("run-", "", cacheRoot)
   let build = cache / "build"
   let tempRoot = cache / "tmp"
-  let extraFlags = flags.splitFlags & testerRequiredFlags.splitFlags
+  let extraFlags = flags & testerRequiredFlags.splitFlags
   createDir(tempRoot)
   for t in tests.mitems:
     t.log = cache / t.name & ".log"
