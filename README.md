@@ -770,7 +770,8 @@ prints the second sheet. A returned workbook on any path, including one outside 
 folder, is read with `python3 -B examples/acceptance/results.py <path> [--work]`,
 run from the project folder.
 `nim acceptanceRead` is that same reading for a workbook inside the project folder,
-such as `dist/`.
+such as `dist/`. It starts the reader in Python's UTF-8 mode so diagnostics preserve UTF-8
+workbook paths even under an ASCII locale.
 
 ---
 
