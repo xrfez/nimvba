@@ -54,12 +54,21 @@
 ## renamed parameter.
 ## Saw fail first: counting and killing by executable name included a concurrent checker.
 ## Its processes appeared to survive the parent kill, and global cleanup killed its reporter.
+## Counting only this test's direct children missed a checker child that outlived its tool:
+## with that child left running the descendant count was not zero, and a checker started
+## under a parent this test had already stopped was not counted. A process snapshot that
+## fails is not zero processes; the test stops with that error instead of reporting them gone.
 import std/[assertions, json, os, osproc, streams, strutils, tempfiles, widestrs]
 import ../../tools/nimvbacheck/retry
 import checkhelp
-from winim/inc/windef import DWORD, FALSE, LPCCH, PROCESS_TERMINATE,
-  SYNCHRONIZE
-from winim/inc/winbase import CloseHandle, GetCurrentProcessId, OpenProcess, TerminateProcess,
+from winim/inc/windef import DWORD, DWORD_PTR, FALSE, HANDLE, LPCCH, LPWSTR,
+  PROCESS_TERMINATE, SIZE_T, SYNCHRONIZE
+from winim/inc/winbase import CloseHandle, CREATE_SUSPENDED, CreateProcessW,
+  DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcessId,
+  GetLastError, InitializeProcThreadAttributeList, INVALID_HANDLE_VALUE,
+  LPPROC_THREAD_ATTRIBUTE_LIST, LPSTARTUPINFOW, OpenProcess, PeekNamedPipe,
+  PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, ReadFile,
+  STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute,
   WaitForSingleObject, WAIT_OBJECT_0
 from winim/inc/winnls import CP_UTF8, MB_ERR_INVALID_CHARS, MultiByteToWideChar
 from winim/inc/tlhelp32 import CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW,
@@ -76,26 +85,201 @@ const
   usageText = staticRead(fixtures & "CheckLib_Usage.bas")
   brokenText = staticRead(fixtures & "CheckLib_Broken.bas")
 
-proc run(args: varargs[string]): Outcome = runTool(toolExe, args)
+var startedByTest: seq[DWORD] = @[]
+var heldProcesses: seq[HANDLE] = @[]
+
+proc rememberStarted(pid: DWORD) =
+  ## Holds `pid` so Windows cannot reuse it, and records a checker this test started.
+  let h = OpenProcess(SYNCHRONIZE, FALSE, pid)
+  let err = GetLastError()
+  doAssert h != 0, "could not hold process " & $pid & ": error " & $err & ", " &
+    osErrorMsg(OSErrorCode(err)).strip
+  heldProcesses.add h
+  startedByTest.add pid
+
+proc releaseStarted() =
+  ## Closes the handles that kept started process ids from being reused.
+  for h in heldProcesses:
+    discard CloseHandle(h)
+  heldProcesses.setLen(0)
+  startedByTest.setLen(0)
+
+proc pipeAvailable(h: HANDLE): string =
+  ## Bytes already in a pipe. Does not wait for a child that inherited the write end.
+  result = ""
+  var avail: DWORD = 0
+  if PeekNamedPipe(h, nil, 0, nil, addr avail, nil) != 0 and avail > 0:
+    result = newString(int(avail))
+    var got: DWORD = 0
+    if ReadFile(h, addr result[0], avail, addr got, nil) != 0:
+      result.setLen(int(got))
+    else:
+      result.setLen(0)
+
+proc run(args: varargs[string]): Outcome =
+  ## Starts the tool, remembers its process id, and reads one JSON object. A child that
+  ## inherited the standard-output pipe does not keep this waiting after the tool exits.
+  var p: Process = nil
+  for attempt in 1 .. startAttempts:
+    try:
+      p = startProcess(getAppDir() / toolExe, args = @args, options = {poUsePath})
+      break
+    except OSError as e:
+      if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
+        raise
+      stderr.writeLine getAppFilename().splitFile.name &
+        ": start of the tool retried after error 1359 (attempt " & $attempt & ")"
+      sleep(startRetryPauseMs)
+  doAssert p != nil, "the tool did not start"
+  rememberStarted(DWORD(p.processID))
+  var output = ""
+  var code = -1
+  while code == -1:
+    output.add pipeAvailable(HANDLE(p.outputHandle))
+    discard pipeAvailable(HANDLE(p.errorHandle))
+    code = peekExitCode(p)
+    if code == -1:
+      sleep(10)
+  output.add pipeAvailable(HANDLE(p.outputHandle))
+  close(p)
+  var cmd = toolExe
+  for a in args:
+    cmd.add " "
+    cmd.add a
+  let j =
+    try:
+      parseJson(output)
+    except JsonParsingError:
+      raiseAssert "not one JSON object from " & cmd & ":\n" & output
+  doAssert j.kind == JObject, cmd & ": " & output
+  Outcome(code: code, text: output, json: j)
 
 proc isUtf8(s: string): bool =
   ## Whether Windows' strict decoder takes `s`, which is not empty.
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cast[LPCCH](addr s[0]),
     int32(s.len), nil, 0) > 0
 
+proc refuseBadSnapshot(snap: HANDLE; err: DWORD) =
+  ## A snapshot that was not taken is a failure, not an empty process list.
+  doAssert snap != INVALID_HANDLE_VALUE, "CreateToolhelp32Snapshot failed: error " &
+    $err & ", " & osErrorMsg(OSErrorCode(err)).strip
+
 proc toolChildren(parentId: DWORD): int =
-  ## Counts checker processes started by this parent.
+  ## Counts checker processes descended from `parentId`. A child whose parent has
+  ## already exited is still counted when this test started that parent.
   let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+  let snapError = GetLastError()
+  refuseBadSnapshot(snap, snapError)
   var e = PROCESSENTRY32W(dwSize: DWORD(sizeof(PROCESSENTRY32W)))
+  var live: seq[tuple[pid, parent: DWORD]] = @[]
   var more = Process32FirstW(snap, addr e) != 0
   while more:
-    if e.th32ParentProcessID == parentId and
-        cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
-      inc result
+    if cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
+      live.add (e.th32ProcessID, e.th32ParentProcessID)
     more = Process32NextW(snap, addr e) != 0
   discard CloseHandle(snap)
 
+  proc reaches(pid, root: DWORD): bool =
+    var cur = pid
+    var steps = 0
+    while cur != 0 and steps < 32 and not result:
+      if cur == root:
+        result = true
+      else:
+        var parent: DWORD = 0
+        var found = false
+        for item in live:
+          if item.pid == cur and not found:
+            parent = item.parent
+            found = true
+        if not found:
+          for started in startedByTest:
+            if started == cur and not found:
+              parent = GetCurrentProcessId()
+              found = true
+        if found:
+          cur = parent
+        else:
+          cur = 0
+      inc steps
+
+  for item in live:
+    if item.pid != parentId and reaches(item.parent, parentId):
+      inc result
+
+proc countOutlivedChild() =
+  ## A suspended checker whose parent this test started and then stopped. Only the
+  ## record of that parent connects the child to this test.
+  let exe = quoteShellWindows(getAppDir() / toolExe)
+  var parentPi, childPi: PROCESS_INFORMATION
+  var parentOpen = false
+  var childOpen = false
+  defer:
+    if childOpen:
+      discard TerminateProcess(childPi.hProcess, 1)
+      discard WaitForSingleObject(childPi.hProcess, 5000)
+      discard CloseHandle(childPi.hThread)
+      discard CloseHandle(childPi.hProcess)
+    if parentOpen:
+      discard TerminateProcess(parentPi.hProcess, 1)
+      discard WaitForSingleObject(parentPi.hProcess, 5000)
+      discard CloseHandle(parentPi.hThread)
+      discard CloseHandle(parentPi.hProcess)
+  let parentCmd = newWideCString(exe)
+  var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))
+  let started = CreateProcessW(nil, cast[LPWSTR](toWideCString(parentCmd)), nil, nil,
+    FALSE, CREATE_SUSPENDED, nil, nil, addr si, addr parentPi)
+  let startErr = GetLastError()
+  doAssert started != 0, "could not start a suspended checker: error " & $startErr &
+    ", " & osErrorMsg(OSErrorCode(startErr)).strip
+  parentOpen = true
+  rememberStarted(parentPi.dwProcessId)
+  var attrSize: SIZE_T = 0
+  discard InitializeProcThreadAttributeList(nil, 1, 0, addr attrSize)
+  doAssert attrSize > 0, "no process attribute list"
+  var attrBuf = newString(int(attrSize))
+  let attrs = cast[LPPROC_THREAD_ATTRIBUTE_LIST](addr attrBuf[0])
+  let inited = InitializeProcThreadAttributeList(attrs, 1, 0, addr attrSize)
+  let initErr = GetLastError()
+  doAssert inited != 0, "could not prepare a parent process: error " & $initErr &
+    ", " & osErrorMsg(OSErrorCode(initErr)).strip
+  defer: DeleteProcThreadAttributeList(attrs)
+  var parentHandle = parentPi.hProcess
+  let updated = UpdateProcThreadAttribute(attrs, 0,
+    DWORD_PTR(PROC_THREAD_ATTRIBUTE_PARENT_PROCESS), addr parentHandle,
+    SIZE_T(sizeof(HANDLE)), nil, nil)
+  let updateErr = GetLastError()
+  doAssert updated != 0, "could not set the parent process: error " & $updateErr &
+    ", " & osErrorMsg(OSErrorCode(updateErr)).strip
+  var siex: STARTUPINFOEXW
+  siex.StartupInfo.cb = DWORD(sizeof(STARTUPINFOEXW))
+  siex.lpAttributeList = attrs
+  let childCmd = newWideCString(exe)
+  let flags = DWORD(CREATE_SUSPENDED or EXTENDED_STARTUPINFO_PRESENT)
+  let childStarted = CreateProcessW(nil, cast[LPWSTR](toWideCString(childCmd)), nil,
+    nil, FALSE, flags, nil, nil, cast[LPSTARTUPINFOW](addr siex), addr childPi)
+  let childErr = GetLastError()
+  doAssert childStarted != 0,
+    "could not start a checker under a stopped parent: error " & $childErr & ", " &
+    osErrorMsg(OSErrorCode(childErr)).strip
+  childOpen = true
+  rememberStarted(childPi.dwProcessId)
+  discard TerminateProcess(parentPi.hProcess, 1)
+  discard WaitForSingleObject(parentPi.hProcess, 5000)
+  let left = toolChildren(GetCurrentProcessId())
+  doAssert left == 1, "a checker child that outlived its tool was not counted: " & $left
+
 proc main() =
+  defer: releaseStarted()
+  block badSnapshot:
+    var cause = ""
+    try:
+      refuseBadSnapshot(INVALID_HANDLE_VALUE, 6)
+    except AssertionDefect as e:
+      cause = e.msg
+    doAssert "CreateToolhelp32Snapshot failed: error 6" in cause,
+      "a failed snapshot counted as no processes"
+  countOutlivedChild()
   let dir = getAppDir()
   let dll = dir / checkDll
   writeFile(dir / "CheckLib.json", manifestText)
@@ -670,7 +854,9 @@ proc main() =
     for kind, path in walkDir(temp):
       left.add path
     doAssert left.len == 0, $left
-    doAssert toolChildren(GetCurrentProcessId()) == 0
+    let leftTools = toolChildren(GetCurrentProcessId())
+    doAssert leftTools == 0, "a checker this test started, or its child, is still running: " &
+      $leftTools
 
   block childOption:
     # `--child` is the tool's own spelling for its child: typed by hand it needs a handle the
@@ -704,6 +890,7 @@ proc main() =
         try:
           result = startProcess(getAppDir() / toolExe, args = @[dll, "call", "waitForRelease",
             "--timeout", "40", "--manifest", manifest])
+          rememberStarted(DWORD(result.processID))
           break
         except OSError as e:
           if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
