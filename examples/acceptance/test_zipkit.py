@@ -21,6 +21,17 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import zipkit  # noqa: E402
 
+# The scripts print UTF-8. text=True alone decodes a pipe in the parent code page, so cp1252
+# reads Jörg as JÃ¶rg. The subprocesses below pass encoding="utf-8"; this stand-in is that
+# code page, so a missing encoding fails here the same way.
+if hasattr(subprocess, "_text_encoding"):
+    subprocess._text_encoding = lambda: "cp1252"
+
+
+def utf8_path(path):
+    """``path`` as the scripts print it: filesystem bytes read as UTF-8, not the code page."""
+    return os.fsencode(path).decode("utf-8")
+
 
 def pe(machine):
     """The headers of a PE file for ``machine``: enough for ``zipkit.machine``."""
@@ -44,8 +55,16 @@ def incompressible(size, seed=7):
 class KitTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="zipkit-"))
-        self.build = self.tmp / "build"
-        self.out = self.tmp / "out"
+        # A non-ASCII folder: the refusal checks compare this path in the script's UTF-8.
+        work = self.tmp
+        try:
+            jorg = self.tmp / "J\u00f6rg"
+            jorg.mkdir()
+            work = jorg
+        except UnicodeEncodeError:
+            pass
+        self.build = work / "build"
+        self.out = work / "out"
         (self.build / "sidenew").mkdir(parents=True)
         for name, machine in zipkit.DLLS.items():
             (self.build / name).write_bytes(pe(machine))
@@ -260,7 +279,8 @@ class KitTest(unittest.TestCase):
         names the file and says to move it, non-zero, no traceback, and every file under the
         output folder is byte-for-byte as before.
         Seen to fail before the returned guard: the command exited 0 and printed
-        ``zipkit.py: checked ... 14 files as built``."""
+        ``zipkit.py: checked ... 14 files as built``. Seen to fail with the pipe decoded as
+        cp1252: the path compared as JÃ¶rg."""
         self.make()
         book = self.folder / "Acceptance.xlsm"
         book.write_bytes(book.read_bytes() + b"saved-in-excel")
@@ -269,14 +289,15 @@ class KitTest(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, "-B", str(Path(zipkit.__file__).resolve()),
              str(self.build), str(self.out), "c0ffee"],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8")
         text = proc.stdout + proc.stderr
         self.assertNotEqual(proc.returncode, 0, text)
         self.assertNotEqual(proc.returncode, 2, text)
         self.assertNotIn("Traceback", text)
         lines = [line for line in text.splitlines() if line.strip()]
         self.assertEqual(lines, [
-            f"zipkit.py: {book} was changed after the kit was built; move it to build again"],
+            "zipkit.py: " + utf8_path(book) +
+            " was changed after the kit was built; move it to build again"],
             text)
         self.assertEqual(self.tree_bytes(self.out), before)
 
@@ -309,7 +330,8 @@ class KitTest(unittest.TestCase):
 
     def test_keep_returned_writes_nothing(self):
         """``--keep-returned`` refuses a changed workbook and writes nothing.
-        Seen to fail with the --keep-returned print removed: the command exited 0."""
+        Seen to fail with the --keep-returned print removed: the command exited 0. Seen to
+        fail with the pipe decoded as cp1252: the path compared as JÃ¶rg."""
         folder = self.out / zipkit.KIT
         folder.mkdir(parents=True)
         book = folder / "Acceptance.xlsm"
@@ -321,19 +343,21 @@ class KitTest(unittest.TestCase):
         proc = subprocess.run(
             [sys.executable, "-B", str(Path(zipkit.__file__).resolve()),
              "--keep-returned", str(self.out)],
-            capture_output=True, text=True)
+            capture_output=True, text=True, encoding="utf-8")
         text = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 1, text)
         self.assertNotIn("Traceback", text)
         lines = [line for line in text.splitlines() if line.strip()]
         self.assertEqual(lines, [
-            f"zipkit.py: {book} was changed after the kit was built; move it to build again"],
+            "zipkit.py: " + utf8_path(book) +
+            " was changed after the kit was built; move it to build again"],
             text)
         self.assertEqual(self.tree_bytes(self.out), before)
 
     def test_nim_acceptance_kit_refuses_before_build(self):
         """``nim acceptanceKit`` refuses a changed workbook before it creates ``build/``.
-        Seen to fail with the returned-quit guard removed: the task created ``build/``."""
+        Seen to fail with the returned-quit guard removed: the task created ``build/``. Seen
+        to fail with the pipe decoded as cp1252: the path compared as JÃ¶rg."""
         folder = self.out / zipkit.KIT
         folder.mkdir(parents=True)
         book = folder / "Acceptance.xlsm"
@@ -353,7 +377,8 @@ class KitTest(unittest.TestCase):
         env.pop("WAYLAND_DISPLAY", None)
         proc = subprocess.Popen(
             ["nim", "--hints:off", "--warnings:off", "acceptanceKit"],
-            cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8")
         try:
             deadline = time.time() + 60
             while proc.poll() is None and time.time() < deadline:
@@ -378,7 +403,8 @@ class KitTest(unittest.TestCase):
         self.assertNotIn("Error: unhandled exception", text)
         lines = [line for line in text.splitlines() if line.strip()]
         self.assertEqual(lines, [
-            f"zipkit.py: {book} was changed after the kit was built; move it to build again"],
+            "zipkit.py: " + utf8_path(book) +
+            " was changed after the kit was built; move it to build again"],
             text)
         self.assertFalse((self.out / "build").exists())
         self.assertEqual(self.tree_bytes(self.out), before)

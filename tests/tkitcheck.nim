@@ -15,9 +15,13 @@
 ## readme-handled, readme-render, returned, returned-stop, returned-flag) and with the
 ## padding left out of the expected module text, its planted defect passed and its
 ## Python test failed.
-## On POSIX the file runs a second time with Python's default file encoding ASCII, not UTF-8,
-## as cp1252 is on Windows: a file written without `encoding="utf-8"` fails there. Saw fail
-## first: with `test_readme_limits_follow_rows` writing rows.nim without it, UnicodeEncodeError.
+## On POSIX `KitTest.test_readme_limits_follow_rows` runs again with Python's default file
+## encoding ASCII, not UTF-8, and that one test is the whole rerun. A file written without
+## `encoding="utf-8"` fails there. The other tests are not rerun: a temporary path holding
+## Jörg becomes J??rg under that locale, and the workbook-refusal checks then fail.
+## Saw fail first: with `test_readme_limits_follow_rows` writing rows.nim without
+## `encoding="utf-8"`, UnicodeEncodeError; with the rerun covering every test and TMPDIR
+## holding Jörg, the refusal checks failed with J??rg.
 
 import std/[assertions, os, osproc, strtabs, strutils]
 
@@ -39,14 +43,23 @@ proc main() =
   passes(output, code, "")
   when defined(posix):
     # The C locale without UTF-8 mode or locale coercion: Python's default encoding is ASCII.
+    # Only the locale test: the refusal checks compare a path, and Jörg in it becomes J??rg.
     let env = newStringTable(modeCaseSensitive)
     for key, value in envPairs():
       env[key] = value
     env["LC_ALL"] = "C"
     env["PYTHONUTF8"] = "0"
     env["PYTHONCOERCECLOCALE"] = "0"
-    let (ascii, asciiCode) = execCmdEx(command, env = env)
-    passes(ascii, asciiCode, " with an ASCII locale")
+    let jorg = getTempDir() / "nimvba-kit-Jörg"
+    createDir(jorg)
+    env["TMPDIR"] = jorg
+    let asciiCommand = quoteShellCommand([
+      python, "-B", script, "KitTest.test_readme_limits_follow_rows"])
+    let (ascii, asciiCode) = execCmdEx(asciiCommand, env = env)
+    doAssert asciiCode == 0, "test_zipkit.py failed with an ASCII locale:\n" & ascii
+    doAssert "Ran 1 test in " in ascii,
+      "test_zipkit.py did not run 1 test with an ASCII locale:\n" & ascii
+    doAssert "\nOK" in ascii, ascii
 
 when isMainModule:
   main()
