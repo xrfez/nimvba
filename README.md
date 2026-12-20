@@ -734,7 +734,8 @@ The tests cover:
 - `tmarshal_fail` (`tests/windows/`): each Windows call of the reading and writing failing in
   turn, built with the fault seam `-d:nimvbaFaults`.
 - `tcheck` (`tests/windows/`): `nimvbacheck` against a test DLL and hand-written
-  manifest and modules (`fixtures/check/`), run under Wine on Linux.
+  manifest and modules (`fixtures/check/`), run under Wine on Linux. Verifies that killing one
+  checker removes its child and temporary files while a concurrent checker still reports JSON.
 - `treadme` (`tests/windows/`): builds this README's [Quick Start](#quick-start) from its own
   code blocks and calls the DLL.
 

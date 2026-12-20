@@ -26,7 +26,7 @@ proc touch() {.vbaExport.} = inc touched
 # hand (`VARIANT *` arguments, then `VARIANT *result`), so the checker's Variant arguments
 # and results have a stub to reach. Like a generated stub, each starts the runtime first:
 # the winim procs they call are loaded by it.
-import std/[exitprocs, widestrs]
+import std/[exitprocs, os, widestrs]
 import winim/inc/[objbase, windef, winbase]
 import nimvba/abi
 
@@ -161,6 +161,15 @@ proc hang(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   discard startNim()
   while true:
     Sleep(50)
+
+proc waitForRelease(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
+  ## Signals that the tool's child reached the stub, then waits for the test to release it.
+  discard startNim()
+  let temp = getTempDir()
+  writeFile(temp / "ready", "")
+  while not fileExists(temp / "release"):
+    Sleep(50)
+  0
 
 proc negate(values, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Write-back: replaces a number with its negation.
