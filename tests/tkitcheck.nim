@@ -15,6 +15,10 @@
 ## readme-handled, readme-render, returned, returned-stop, returned-flag) and with the
 ## padding left out of the expected module text, its planted defect passed and its
 ## Python test failed.
+## On POSIX the first run sets `PYTHONUTF8=1` for itself and its children, so a caller in an
+## ASCII locale with Jörg in TMPDIR does not hand the refusal checks J??rg. Saw fail first:
+## without that setting, under LC_ALL=C, PYTHONUTF8=0, PYTHONCOERCECLOCALE=0 and TMPDIR
+## holding Jörg, `test_keep_returned_writes_nothing` failed with J??rg.
 ## On POSIX `KitTest.test_readme_limits_follow_rows` runs again with Python's default file
 ## encoding ASCII, not UTF-8, and that one test is the whole rerun. A file written without
 ## `encoding="utf-8"` fails there. The other tests are not rerun: a temporary path holding
@@ -39,8 +43,17 @@ proc main() =
   let script = root / "examples" / "acceptance" / "test_zipkit.py"
   # -B: no __pycache__ beside the scripts.
   let command = quoteShellCommand([python, "-B", script])
-  let (output, code) = execCmdEx(command)
-  passes(output, code, "")
+  when defined(posix):
+    # UTF-8 mode for this run and every child it starts. The ASCII rerun below stays ASCII.
+    let utf8Env = newStringTable(modeCaseSensitive)
+    for key, value in envPairs():
+      utf8Env[key] = value
+    utf8Env["PYTHONUTF8"] = "1"
+    let (output, code) = execCmdEx(command, env = utf8Env)
+    passes(output, code, "")
+  else:
+    let (output, code) = execCmdEx(command)
+    passes(output, code, "")
   when defined(posix):
     # The C locale without UTF-8 mode or locale coercion: Python's default encoding is ASCII.
     # Only the locale test: the refusal checks compare a path, and Jörg in it becomes J??rg.
