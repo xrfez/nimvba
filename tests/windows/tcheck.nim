@@ -58,17 +58,22 @@
 ## with that child left running the descendant count was not zero, and a checker started
 ## under a parent this test had already stopped was not counted. A process snapshot that
 ## fails is not zero processes; the test stops with that error instead of reporting them gone.
+## Saw fail first: without the creation-time comparison, reusedParentPid counts an older checker.
+## Without registration in startTool, outlivedChild finds zero children. Without snapshot
+## validation in toolChildren, badSnapshot counts an invalid snapshot as zero processes.
+## Without the missing-time check, unknownParentTime attributes a child to an unverified parent.
 import std/[assertions, json, os, osproc, streams, strutils, tempfiles, widestrs]
 import ../../tools/nimvbacheck/retry
 import checkhelp
-from winim/inc/windef import DWORD, DWORD_PTR, FALSE, HANDLE, LPCCH, LPWSTR,
-  PROCESS_TERMINATE, SIZE_T, SYNCHRONIZE
+from winim/inc/windef import DWORD, DWORD_PTR, FALSE, FILETIME, HANDLE, LPCCH, LPWSTR,
+  PROCESS_CREATE_PROCESS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, SIZE_T, SYNCHRONIZE
 from winim/inc/winbase import CloseHandle, CREATE_SUSPENDED, CreateProcessW,
-  DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcessId,
-  GetLastError, InitializeProcThreadAttributeList, INVALID_HANDLE_VALUE,
+  DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+      GetCurrentProcessId,
+  GetLastError, GetProcessTimes, InitializeProcThreadAttributeList, INVALID_HANDLE_VALUE,
   LPPROC_THREAD_ATTRIBUTE_LIST, LPSTARTUPINFOW, OpenProcess, PeekNamedPipe,
   PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, ReadFile,
-  STARTUPINFOEXW, STARTUPINFOW, TerminateProcess, UpdateProcThreadAttribute,
+  STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
   WaitForSingleObject, WAIT_OBJECT_0
 from winim/inc/winnls import CP_UTF8, MB_ERR_INVALID_CHARS, MultiByteToWideChar
 from winim/inc/tlhelp32 import CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW,
@@ -85,17 +90,25 @@ const
   usageText = staticRead(fixtures & "CheckLib_Usage.bas")
   brokenText = staticRead(fixtures & "CheckLib_Broken.bas")
 
-var startedByTest: seq[DWORD] = @[]
+type ProcessRow = tuple[pid, parent: DWORD, created: uint64]
+
+var startedByTest: seq[ProcessRow] = @[]
 var heldProcesses: seq[HANDLE] = @[]
+
+proc creationTime(h: HANDLE): uint64 =
+  ## Returns the creation FILETIME, or zero when the process cannot be queried.
+  var created, exited, kernel, user: FILETIME
+  if GetProcessTimes(h, addr created, addr exited, addr kernel, addr user) != 0:
+    result = (uint64(created.dwHighDateTime) shl 32) or uint64(created.dwLowDateTime)
 
 proc rememberStarted(pid: DWORD) =
   ## Holds `pid` so Windows cannot reuse it, and records a checker this test started.
-  let h = OpenProcess(SYNCHRONIZE, FALSE, pid)
+  let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)
   let err = GetLastError()
   doAssert h != 0, "could not hold process " & $pid & ": error " & $err & ", " &
     osErrorMsg(OSErrorCode(err)).strip
   heldProcesses.add h
-  startedByTest.add pid
+  startedByTest.add (pid, GetCurrentProcessId(), creationTime(h))
 
 proc releaseStarted() =
   ## Closes the handles that kept started process ids from being reused.
@@ -116,13 +129,12 @@ proc pipeAvailable(h: HANDLE): string =
     else:
       result.setLen(0)
 
-proc run(args: varargs[string]): Outcome =
-  ## Starts the tool, remembers its process id, and reads one JSON object. A child that
-  ## inherited the standard-output pipe does not keep this waiting after the tool exits.
-  var p: Process = nil
+proc startTool(args: openArray[string]): Process =
+  ## Starts and registers a checker before handing it to the caller.
+  result = nil
   for attempt in 1 .. startAttempts:
     try:
-      p = startProcess(getAppDir() / toolExe, args = @args, options = {poUsePath})
+      result = startProcess(getAppDir() / toolExe, args = @args, options = {poUsePath})
       break
     except OSError as e:
       if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
@@ -130,8 +142,12 @@ proc run(args: varargs[string]): Outcome =
       stderr.writeLine getAppFilename().splitFile.name &
         ": start of the tool retried after error 1359 (attempt " & $attempt & ")"
       sleep(startRetryPauseMs)
-  doAssert p != nil, "the tool did not start"
-  rememberStarted(DWORD(p.processID))
+  doAssert result != nil, "the tool did not start"
+  rememberStarted(DWORD(result.processID))
+
+proc run(args: varargs[string]): Outcome =
+  ## Reads one JSON object. An inherited output pipe does not keep this waiting after exit.
+  let p = startTool(args)
   var output = ""
   var code = -1
   while code == -1:
@@ -164,76 +180,71 @@ proc refuseBadSnapshot(snap: HANDLE; err: DWORD) =
   doAssert snap != INVALID_HANDLE_VALUE, "CreateToolhelp32Snapshot failed: error " &
     $err & ", " & osErrorMsg(OSErrorCode(err)).strip
 
-proc toolChildren(parentId: DWORD): int =
-  ## Counts checker processes descended from `parentId`. A child whose parent has
-  ## already exited is still counted when this test started that parent.
-  let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-  let snapError = GetLastError()
+proc countDescendants(live, started: openArray[ProcessRow]; root: ProcessRow): int =
+  ## Walks a checker snapshot, including recorded parents that have already exited.
+  for item in live:
+    if item.pid != root.pid:
+      var child = item
+      for step in 0..<32:
+        var parent: ProcessRow
+        if child.parent == root.pid:
+          parent = root
+        else:
+          for row in live:
+            if row.pid == child.parent:
+              parent = row
+              break
+          if parent.pid == 0:
+            for row in started:
+              if row.pid == child.parent:
+                parent = row
+                break
+        if parent.created == 0 or child.created < parent.created:
+          break
+        if parent.pid == root.pid:
+          inc result
+          break
+        child = parent
+
+proc toolChildren(parentId: DWORD; snap: HANDLE; snapError: DWORD): int =
+  ## Counts checker descendants of a test-owned process using the supplied snapshot.
   refuseBadSnapshot(snap, snapError)
+  defer: discard CloseHandle(snap)
   var e = PROCESSENTRY32W(dwSize: DWORD(sizeof(PROCESSENTRY32W)))
-  var live: seq[tuple[pid, parent: DWORD]] = @[]
+  var live: seq[ProcessRow] = @[]
   var more = Process32FirstW(snap, addr e) != 0
   while more:
     if cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
-      live.add (e.th32ProcessID, e.th32ParentProcessID)
+      let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID)
+      if h != 0:
+        let created = creationTime(h)
+        discard CloseHandle(h)
+        live.add (e.th32ProcessID, e.th32ParentProcessID, created)
     more = Process32NextW(snap, addr e) != 0
-  discard CloseHandle(snap)
 
-  proc reaches(pid, root: DWORD): bool =
-    var cur = pid
-    var steps = 0
-    while cur != 0 and steps < 32 and not result:
-      if cur == root:
-        result = true
-      else:
-        var parent: DWORD = 0
-        var found = false
-        for item in live:
-          if item.pid == cur and not found:
-            parent = item.parent
-            found = true
-        if not found:
-          for started in startedByTest:
-            if started == cur and not found:
-              parent = GetCurrentProcessId()
-              found = true
-        if found:
-          cur = parent
-        else:
-          cur = 0
-      inc steps
+  var parent: ProcessRow
+  if parentId == GetCurrentProcessId():
+    parent = (parentId, 0.DWORD, creationTime(GetCurrentProcess()))
+  else:
+    for row in startedByTest:
+      if row.pid == parentId:
+        parent = row
+        break
+  countDescendants(live, startedByTest, parent)
 
-  for item in live:
-    if item.pid != parentId and reaches(item.parent, parentId):
-      inc result
+proc toolChildren(parentId: DWORD): int =
+  let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+  let snapError = GetLastError()
+  toolChildren(parentId, snap, snapError)
 
-proc countOutlivedChild() =
-  ## A suspended checker whose parent this test started and then stopped. Only the
-  ## record of that parent connects the child to this test.
+proc countOutlivedChild(parent: Process; temp: string) =
+  ## Starts a suspended checker under the running fixture and counts it after the fixture exits.
   let exe = quoteShellWindows(getAppDir() / toolExe)
-  var parentPi, childPi: PROCESS_INFORMATION
-  var parentOpen = false
-  var childOpen = false
+  var parentHandle = OpenProcess(PROCESS_CREATE_PROCESS, FALSE, DWORD(parent.processID))
   defer:
-    if childOpen:
-      discard TerminateProcess(childPi.hProcess, 1)
-      discard WaitForSingleObject(childPi.hProcess, 5000)
-      discard CloseHandle(childPi.hThread)
-      discard CloseHandle(childPi.hProcess)
-    if parentOpen:
-      discard TerminateProcess(parentPi.hProcess, 1)
-      discard WaitForSingleObject(parentPi.hProcess, 5000)
-      discard CloseHandle(parentPi.hThread)
-      discard CloseHandle(parentPi.hProcess)
-  let parentCmd = newWideCString(exe)
-  var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))
-  let started = CreateProcessW(nil, cast[LPWSTR](toWideCString(parentCmd)), nil, nil,
-    FALSE, CREATE_SUSPENDED, nil, nil, addr si, addr parentPi)
-  let startErr = GetLastError()
-  doAssert started != 0, "could not start a suspended checker: error " & $startErr &
-    ", " & osErrorMsg(OSErrorCode(startErr)).strip
-  parentOpen = true
-  rememberStarted(parentPi.dwProcessId)
+    if parentHandle != 0:
+      discard CloseHandle(parentHandle)
+  var childPi: PROCESS_INFORMATION
   var attrSize: SIZE_T = 0
   discard InitializeProcThreadAttributeList(nil, 1, 0, addr attrSize)
   doAssert attrSize > 0, "no process attribute list"
@@ -244,7 +255,6 @@ proc countOutlivedChild() =
   doAssert inited != 0, "could not prepare a parent process: error " & $initErr &
     ", " & osErrorMsg(OSErrorCode(initErr)).strip
   defer: DeleteProcThreadAttributeList(attrs)
-  var parentHandle = parentPi.hProcess
   let updated = UpdateProcThreadAttribute(attrs, 0,
     DWORD_PTR(PROC_THREAD_ATTRIBUTE_PARENT_PROCESS), addr parentHandle,
     SIZE_T(sizeof(HANDLE)), nil, nil)
@@ -262,10 +272,13 @@ proc countOutlivedChild() =
   doAssert childStarted != 0,
     "could not start a checker under a stopped parent: error " & $childErr & ", " &
     osErrorMsg(OSErrorCode(childErr)).strip
-  childOpen = true
-  rememberStarted(childPi.dwProcessId)
-  discard TerminateProcess(parentPi.hProcess, 1)
-  discard WaitForSingleObject(parentPi.hProcess, 5000)
+  defer:
+    discard TerminateProcess(childPi.hProcess, 1)
+    discard WaitForSingleObject(childPi.hProcess, 5000)
+    discard CloseHandle(childPi.hThread)
+    discard CloseHandle(childPi.hProcess)
+  writeFile(temp / "release", "")
+  doAssert waitForExit(parent, 5000) == 0, "the checker parent did not exit successfully"
   let left = toolChildren(GetCurrentProcessId())
   doAssert left == 1, "a checker child that outlived its tool was not counted: " & $left
 
@@ -274,12 +287,27 @@ proc main() =
   block badSnapshot:
     var cause = ""
     try:
-      refuseBadSnapshot(INVALID_HANDLE_VALUE, 6)
+      discard toolChildren(GetCurrentProcessId(), INVALID_HANDLE_VALUE, 6)
     except AssertionDefect as e:
       cause = e.msg
     doAssert "CreateToolhelp32Snapshot failed: error 6" in cause,
       "a failed snapshot counted as no processes"
-  countOutlivedChild()
+  block reusedParentPid:
+    let root: ProcessRow = (100.DWORD, 0.DWORD, 10'u64)
+    let parent: ProcessRow = (200.DWORD, root.pid, 30'u64)
+    let foreign: ProcessRow = (300.DWORD, parent.pid, 20'u64)
+    for liveParent in [false, true]:
+      let live = if liveParent: @[parent, foreign] else: @[foreign]
+      let started = if liveParent: @[] else: @[parent]
+      let count = countDescendants(live, started, root)
+      let expected = ord(liveParent)
+      doAssert count == expected, "an older checker was counted under a reused parent PID: " &
+        $count & ", expected " & $expected
+  block unknownParentTime:
+    let root: ProcessRow = (100.DWORD, 0.DWORD, 0'u64)
+    let child: ProcessRow = (200.DWORD, root.pid, 20'u64)
+    let count = countDescendants([child], [], root)
+    doAssert count == 0, "a checker was counted without its parent's creation time: " & $count
   let dir = getAppDir()
   let dll = dir / checkDll
   writeFile(dir / "CheckLib.json", manifestText)
@@ -886,18 +914,7 @@ proc main() =
       defer:
         putEnv("TMP", oldTemp[0])
         putEnv("TEMP", oldTemp[1])
-      for attempt in 1 .. startAttempts:
-        try:
-          result = startProcess(getAppDir() / toolExe, args = @[dll, "call", "waitForRelease",
-            "--timeout", "40", "--manifest", manifest])
-          rememberStarted(DWORD(result.processID))
-          break
-        except OSError as e:
-          if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
-            raise
-          stderr.writeLine "tcheck: start of the tool retried after error 1359 (attempt " &
-            $attempt & ")"
-          sleep(startRetryPauseMs)
+      startTool([dll, "call", "waitForRelease", "--timeout", "40", "--manifest", manifest])
 
     proc waitForStub(temp: string) =
       let ready = temp / "ready"
@@ -918,6 +935,13 @@ proc main() =
         close(p)
       # Release a child even if the job failed to kill it.
       writeFile(temp / "release", "")
+
+    block outlivedChild:
+      let temp = createTempDir("outlived-", "", work)
+      let parent = startChecker(temp)
+      defer: stopChecker(parent, temp)
+      waitForStub(temp)
+      countOutlivedChild(parent, temp)
 
     let peerTemp = createTempDir("peertemp-", "", work)
     let peer = startChecker(peerTemp)
