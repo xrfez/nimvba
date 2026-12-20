@@ -19,6 +19,7 @@
 ## or not flushing, fails); with CI set each step prints a start line, without it none does.
 ## Unchecked parseInt, clamping zero jobs, accepting open quotes or forwarding run
 ## switches lets bad options reach test selection or print a traceback.
+## Leaving NIM_TEST_FLAGS inherited or moving required flags before caller flags fails tflags.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
@@ -103,6 +104,32 @@ echo "retry passed"
   putEnv("XDG_CACHE_HOME", fx / "cache")
   let cache = fx / "cache" / "nim" / "nimvba-tests"
   let quotedFlags = " \t--path:\"" & spaced & "\"  -d:label='C:\\dir with \"spaces\"'"
+
+  block nestedBuildFlags:
+    let probe = tests / "tflags.nim"
+    defer: removeFile(probe)
+    writeFile(probe, """
+import std/os
+const compiled = getEnv("NIM_TEST_FLAGS")
+let expected = getEnv("FX_FLAGS")
+doAssert getEnv("NIM_TEST_FLAGS") == expected, "wrong runtime NIM_TEST_FLAGS"
+doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
+""")
+    putEnv("NIM_TEST_FLAGS", "-d:stale")
+    putEnv("FX_FLAGS", "--cc:gcc")
+    let (plain, plainCode) = invoke(runner, @["tflags", "--once"])
+    doAssert plainCode == 0 and "PASS   tflags" in plain, plain
+
+    let releaseRunner = fx / "releaseTester".addFileExt(ExeExt)
+    let (built, code) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
+      "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx / "release-cache",
+      "-d:release", "-d:testerRequiredFlags=-d:required", "-o:" & releaseRunner, tests / "tester.nim"])
+    doAssert code == 0, built
+    putEnv("FX_FLAGS", quoteShellCommand(["--cc:gcc", "-d:release", "--path:" & spaced,
+      "-d:caller", "-d:required"]))
+    let (output, runCode) = invoke(releaseRunner, @["tflags", "--once",
+      "--flags:--path:\"" & spaced & "\" -d:caller"])
+    doAssert runCode == 0 and "PASS   tflags" in output, output
 
   block argumentErrors:
     var errors: seq[string] = @[]
