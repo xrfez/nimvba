@@ -18,8 +18,13 @@
 ## server and remove the prefix (exit 143); SIGINT and SIGHUP share its handler. Dropping
 ## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
 ## loop's stop check with `discard` keeps the runner until the test's timeout.
-## Reducing the startup poll to 100 ms misses WINE-LOOP-STARTED during compilation.
-## A stalled child must hit the fixture deadline even if it keeps its output open.
+## Each nested runner shares one Zig cache (`ZIG_GLOBAL_CACHE_DIR`); without it every fresh
+## `XDG_CACHE_HOME` rebuilds Zig's cache and the stop test starts several times slower. A start
+## that is missed prints the runner's output and the test's log. Going back to a pipe and
+## `readLines` for a child output hangs the file until the outer limit.
+## Each breaks a probe: dropping `ZIG_GLOBAL_CACHE_DIR` from one runner's environment leaves a `zig`
+## folder in its cache, a startup limit of 1 s or a shared deadline of 40 s names which ran out,
+## and a runner that exits at once puts its output in the assertion.
 ## The runner built for Windows and run by Wine (a stand-in compiler copies prebuilt programs)
 ## stops a test that loops past its limit and ends with it reported, prints the limit line and,
 ## with GITHUB_ACTIONS set, a line per step, keeps taskkill's output out of its own, passes a
@@ -30,7 +35,8 @@
 ## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
-import std/[assertions, monotimes, os, osproc, posix, strtabs, strutils, tempfiles, times]
+import std/[assertions, monotimes, os, osproc, posix, sequtils, strtabs, strutils, tempfiles,
+  times]
 import runnerenv
 
 proc wineProcesses(prefix: string): seq[(int, string)] =
@@ -68,10 +74,17 @@ proc main() =
   # Leave 30 s of the outer 300 s for cleanup, even when several steps run slowly.
   let deadline = getMonoTime() + initDuration(seconds = 270)
 
+  # One Zig cache for every nested runner of this file: only the first compile is cold.
+  let zigCache = fx / "zig-cache"
+  createDir(zigCache)
+
   template poll(child: Process; limit: int; step: string; observe: untyped) =
-    let until = min(deadline, getMonoTime() + initDuration(seconds = limit))
+    let own = getMonoTime() + initDuration(seconds = limit)
+    let until = min(deadline, own)
     while child.running:
-      doAssert getMonoTime() < until, "timed out waiting for " & step
+      doAssert getMonoTime() < until, "timed out waiting for " & step & ": " &
+        (if own <= deadline: "its own limit of " & $limit & " s ran out"
+          else: "the shared deadline of 270 s ran out")
       observe
       sleep(50)
 
@@ -147,6 +160,7 @@ while true: sleep 100
     if overrides.len > 0: env["WINEDLLOVERRIDES"] = overrides
     else: env.del("WINEDLLOVERRIDES")
     env["XDG_CACHE_HOME"] = if cacheHome.len > 0: cacheHome else: fx / "cache"
+    env["ZIG_GLOBAL_CACHE_DIR"] = zigCache
     result = capture(exe, args, env)
 
   let runner = buildRunner("tester")
@@ -217,6 +231,7 @@ while true: sleep 100
     setFilePermissions(slow / "wineserver", {fpUserRead, fpUserWrite, fpUserExec})
     let env = plainEnv()
     env["XDG_CACHE_HOME"] = fx / "cache"
+    env["ZIG_GLOBAL_CACHE_DIR"] = zigCache
     env["PATH"] = slow & PathSep & getEnv("PATH")
     env["DISPLAY"] = ":4242" # must not reach Wine
     # Output into a file: a leftover process holding a pipe would hang this test.
@@ -286,6 +301,7 @@ while true: sleep 100
       createDir(cacheHome)
       let env = plainEnv()
       env["XDG_CACHE_HOME"] = cacheHome
+      env["ZIG_GLOBAL_CACHE_DIR"] = zigCache
       let child = launch(runner, @["twloop", "--once", "--timeout:180"], env, fx / "stop.out")
       var prefix = ""
       defer:
@@ -297,9 +313,14 @@ while true: sleep 100
       # Signal while the Wine test runs, not while the prefix is created: only then does the
       # stop go through the run loop.
       var looping = false
-      # The runner gives a cold prefix 180 s after compiling. Allow 30 s for
-      # compilation and the first line of output, within the shared deadline.
-      poll(child, 210, "WINE-LOOP-STARTED before signal " & $sig.int):
+      # Measured here (Zig 0.17, Wine 8): compiling the test takes 24 s with a cold Zig cache
+      # and 3 s with the shared one; creating the Wine prefix and the first line of output
+      # take about 5 s: the start took 25 s with a fresh Zig cache per run and 6 s with the shared
+      # one, so 29 s is the worst case (first compile).
+      # The limit is 120 s: four times the cold sum, for a container with a cold fontconfig
+      # cache, and with 30 s for the next step and cleanup it stays inside the shared
+      # deadline of 270 s, itself inside the runner's 300 s.
+      poll(child, 120, "WINE-LOOP-STARTED before signal " & $sig.int):
         let root = cacheHome / "nim" / "nimvba-tests"
         let found = prefixesNamed(root)
         if found.len > 0: prefix = found[0]
@@ -309,8 +330,13 @@ while true: sleep 100
           except IOError:
             discard
         if looping and prefix.len > 0: break
-      doAssert looping and prefix.len > 0 and child.running,
-        "the looping Wine test did not start before signal " & $sig.int
+      if not (looping and prefix.len > 0 and child.running):
+        var cause = "the looping Wine test did not start before signal " & $sig.int &
+          "\nstop.out:\n" & readFile(fx / "stop.out")
+        for run in walkDirs(cacheHome / "nim" / "nimvba-tests" / "run-*"):
+          if fileExists(run / "twloop.log"):
+            cause.add "\ntwloop.log:\n" & readFile(run / "twloop.log")
+        doAssert false, cause
       discard posix.kill(child.processID.Pid, sig)
       poll(child, 30, "runner exit after signal " & $sig.int):
         discard
@@ -380,6 +406,7 @@ else:
     env["WINEPREFIX"] = win / "prefix"
     env["WINEDEBUG"] = "-all"
     env["XDG_CACHE_HOME"] = win / "xdg"
+    env["ZIG_GLOBAL_CACHE_DIR"] = zigCache
     # Into a file, not a pipe: processes left in the prefix would hold a pipe open.
     let outFile = win / "runner.out"
     let child = launch(findExe("wine"), @[runnerExe, "tloop", "tgrand", "--once",
@@ -407,5 +434,13 @@ else:
     for run in walkDirs(win / "xdg" / "nim" / "nimvba-tests" / "run-*"):
       for f in walkFiles(run / "kill-*.log"): inc killLogs
     doAssert killLogs == 1, "taskkill's output was not kept in the run's directory"
+
+  # Zig puts its global cache under XDG_CACHE_HOME unless ZIG_GLOBAL_CACHE_DIR names one, so a
+  # nested runner that did not get the shared folder leaves a `zig` folder in its own cache.
+  for home in [fx / "cache", fx / "cache-sig" & $SIGTERM.int, fx / "win" / "xdg"]:
+    doAssert not dirExists(home / "zig"), "a nested runner built its own Zig cache: " & home
+  if zig.len > 0:
+    doAssert dirExists(zigCache) and toSeq(walkDir(zigCache)).len > 0,
+      "no nested runner used the shared Zig cache " & zigCache
 
 main()
