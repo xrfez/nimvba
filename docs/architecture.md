@@ -305,7 +305,8 @@ Quoted spans in `--flags` keep spaces inside compiler arguments and preserve
 backslashes in Windows paths.
 The runner exits with status 2 before compiling tests if `--jobs` or `--timeout`
 is outside its whole-number range (at least 1 and 0, respectively), or if
-`--flags` contains an unterminated quote or a compiler run switch (`-r` or `--run`).
+`--flags` contains an unterminated quote or a compiler run switch (`-r`, `--run`,
+or a single-dash switch that begins with `-r`). `--timeout:0` turns the limit off.
 Before retrying a failure, the runner saves its
 output in `<name>.fail.log` and reports it alongside the retry result.
 Timeouts are recorded when the runner terminates a process. Programs that

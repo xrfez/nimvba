@@ -22,6 +22,10 @@
 ## or not flushing, fails); with CI set each step prints a start line, without it none does.
 ## Unchecked parseInt, clamping zero jobs, accepting open quotes or forwarding run
 ## switches lets bad options reach test selection or print a traceback.
+## Accepting a bundled short switch that begins with -r (Nim reads -rd:x as -r -d:x
+## and runs) lets that switch reach test selection. Reporting -j as --j, or dropping
+## "--timeout:0 turns the limit off" from the usage line, README or docs/architecture.md,
+## fails these probes.
 ## Leaving NIM_TEST_FLAGS inherited or moving required flags before caller flags fails tflags.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
@@ -140,12 +144,17 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
         ("--jobs:many", "--jobs needs a whole number, not 'many'"),
         ("--jobs:bad\nvalue", "--jobs needs a whole number, not 'bad\\nvalue'"),
         ("--jobs:0", "--jobs needs 1 or more, not 0"),
-        ("-j:-1", "--j needs 1 or more, not -1"),
+        ("-j:0", "-j needs 1 or more, not 0"),
+        ("-j:-1", "-j needs 1 or more, not -1"),
         ("--timeout:", "--timeout needs a whole number, not ''"),
         ("--timeout:1.5", "--timeout needs a whole number, not '1.5'"),
         ("--timeout:999999999999999999999",
           "--timeout needs a whole number, not '999999999999999999999'"),
         ("--timeout:-1", "--timeout needs 0 or more, not -1"),
+        ("--flags:-rd:x",
+          "--flags must not contain -rd:x: the tester runs the tests itself"),
+        ("--flags:-Rd:x",
+          "--flags must not contain -Rd:x: the tester runs the tests itself"),
         ("--flags:-r", "--flags must not contain -r: the tester runs the tests itself"),
         ("--flags:--run", "--flags must not contain --run: the tester runs the tests itself"),
         ("--flags:-d:x --run:on",
@@ -159,6 +168,20 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
       if code != 2 or output != "tester: " & message:
         errors.add arg & " expected one argument error (exit " & $code & "): " & output
     doAssert errors.len == 0, errors.join("\n")
+    for arg in ["--flags:-d:r", "--flags:--hints:-r"]:
+      let (output, code) = invoke(runner, @["tmissing", "--compile-only", arg])
+      doAssert code == 2 and output == "tester: no test named tmissing",
+        arg & " was refused or did not reach selection: " & output
+
+  block timeoutZeroOff:
+    let root = testDir.parentDir
+    let phrase = "--timeout:0 turns the limit off"
+    for (name, path) in [
+        ("usage", testDir / "tester.nim"),
+        ("README", root / "README.md"),
+        ("architecture", root / "docs" / "architecture.md")]:
+      doAssert phrase in readFile(path).replace("`", ""),
+        name & " does not say " & phrase
 
   block timeoutAndExit:
     let exitProbe = tests / "t124.nim"

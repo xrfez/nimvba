@@ -694,7 +694,8 @@ Use quotes inside `--flags` to keep spaces in a compiler argument. For example,
 `nim test tcodegen --flags:'--path:"dir with space"'` passes one path argument.
 The runner exits with status 2 before compiling tests if `--jobs` or `--timeout`
 is outside its whole-number range (at least 1 and 0, respectively), or if
-`--flags` contains an unterminated quote or a compiler run switch (`-r` or `--run`).
+`--flags` contains an unterminated quote or a compiler run switch (`-r`, `--run`,
+or a single-dash switch that begins with `-r`). `--timeout:0` turns the limit off.
 When the runner retries a failed test, it saves the first failure as
 `<name>.fail.log` and writes the retry to `<name>.log`. It exits with status 1 for
 failures, including tests that pass on retry. A test stopped by the runner's
