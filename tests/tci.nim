@@ -40,6 +40,9 @@
 ## The index holds no gitlink (mode 160000), so a checkout's submodule cleanup has nothing to
 ## fail on. Saw fail first: with the four `.references/` gitlinks still tracked, "the index
 ## holds gitlinks: .references/Nim, ...".
+## A newer push waits for the running CI run instead of cancelling it: `cancel-in-progress`
+## is false. Saw fail first: on the file with `cancel-in-progress: true`, "ci.yml:
+## cancel-in-progress is not false".
 
 import std/[assertions, os, osproc, sequtils, strutils]
 
@@ -84,6 +87,8 @@ doAssert triggers(workflow, "push") == @["main", "devel"],
   "ci.yml: push does not name exactly `main` and `devel`"
 doAssert triggers(workflow, "pull_request") == @["main", "devel"],
   "ci.yml: pull_request does not name exactly `main` and `devel`"
+doAssert "\n  cancel-in-progress: false\n" in workflow,
+  "ci.yml: cancel-in-progress is not false"
 
 const
   step = "\n      - name: "
