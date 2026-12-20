@@ -5,10 +5,13 @@
 ## the image from the folder and runs `nim test all` and `nim winRelease` in it;
 ## `devcontainer.json` is JSON and names the Dockerfile; and the folder's README gives a
 ## `docker build` command for the folder, lists no Clang and says that `nim asan` needs Clang,
-## which the image leaves out. The Dockerfile creates Wine's private runtime directory before
-## switching to the image's user. `/run/user` is mode 1777 and root-owned, and
-## `postStartCommand` creates `/run/user/$(id -u)` mode 0700 when it is missing, so the
-## directory exists for any uid. Those checks pin the exact text.
+## which the image leaves out. The Dockerfile creates Wine's private runtime directory for
+## the image user before switching to that user. `/run/user` is mode 1777 and root-owned.
+## The top-level `postStartCommand` creates `/run/user/$(id -u)` mode 0700 when it is missing.
+## The README says the image makes `/run/user/1000` for `ubuntu` at build time, and the
+## devcontainer's start makes `/run/user/<uid>` for the current uid if it is missing; a plain
+## `docker run --user <other uid>` does not. The text checks pin the exact text; the hook is
+## read from the parsed JSON.
 ## Saw fail first: without the folder, "contrib/devcontainer holds @[]". Then, one at a time:
 ## a fourth file in the folder; the Dockerfile's `NIM_VERSION`, its `ZIG_VERSION` and each of
 ## the two versions in ci.yml changed alone; a version written into a download address;
@@ -24,9 +27,10 @@
 ## ("ci.yml's container job does not ..."). The runtime directory check fails when the
 ## Dockerfile's `RUN install -d` instruction is missing. With the `1777` line removed,
 ## "the Dockerfile does not make /run/user mode 1777 and root-owned". With the
-## `postStartCommand` line removed, "devcontainer.json has no postStartCommand creating
-## /run/user/$(id -u) mode 0700 when absent". With the README sentence back to `ubuntu`
-## only, "the README does not say the runtime directory holds for any uid".
+## `postStartCommand` key moved under `customizations`, "devcontainer.json has no top-level
+## postStartCommand creating /run/user/$(id -u) mode 0700 when absent". With the README
+## sentence back to a private directory for any uid, "the README does not say the image
+## makes /run/user/1000 for ubuntu at build time".
 
 import std/[assertions, json, os, sequtils, strutils]
 
@@ -89,10 +93,10 @@ let devcontainer = readFile(dir / "devcontainer.json")
 let config = parseJson(devcontainer)
 doAssert config{"build", "dockerfile"}.getStr == "Dockerfile",
   "devcontainer.json does not build the Dockerfile"
-const postStart = "\"postStartCommand\": \"if [ ! -d /run/user/$(id -u) ]; " &
-  "then mkdir -m 0700 /run/user/$(id -u); fi\""
-doAssert postStart in devcontainer,
-  "devcontainer.json has no postStartCommand creating /run/user/$(id -u) mode 0700 when absent"
+const postStart = "if [ ! -d /run/user/$(id -u) ]; then mkdir -m 0700 /run/user/$(id -u); fi"
+doAssert config{"postStartCommand"}.getStr == postStart,
+  "devcontainer.json has no top-level postStartCommand creating /run/user/$(id -u) " &
+  "mode 0700 when absent"
 
 let readme = readFile(dir / "README.md")
 doAssert readme.splitLines.anyIt(
@@ -102,10 +106,11 @@ const asanSentence = "The image runs `nim test all`. The sanitizer run, `nim asa
   "Clang with its AddressSanitizer runtime, which the image leaves out."
 doAssert asanSentence in readme.splitWhitespace.join(" "),
   "the README does not say: " & asanSentence
-const runtimeSentence = "The image creates a private `/run/user/<uid>` directory for any uid, " &
-  "including `ubuntu`, so Wine can use it."
+const runtimeSentence = "The image makes `/run/user/1000` for `ubuntu` at build time, and " &
+  "the devcontainer's start makes `/run/user/<uid>` for the current uid if it is missing " &
+  "(a plain `docker run --user <other uid>` does not), so Wine can use it."
 doAssert runtimeSentence in readme.splitWhitespace.join(" "),
-  "the README does not say the runtime directory holds for any uid"
+  "the README does not say the image makes /run/user/1000 for ubuntu at build time"
 let listed = readme.between("## What the image contains\n", "\n## ").splitLines
 doAssert not listed.anyIt(it.startsWith("- ") and "clang" in it.toLowerAscii),
   "the README lists Clang among the image's contents"
