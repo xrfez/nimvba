@@ -9,8 +9,10 @@
 ##
 ## Options:
 ##   --jobs:N          parallel files, N >= 1 (default: half the cores)
-##   --timeout:S       seconds before a file counts as hung, S >= 0 (default 300)
-##   --flags:'...'     extra compiler flags for every file, excluding -r and --run
+##   --timeout:S       seconds before a file counts as hung, S >= 0 (default 300).
+##                     --timeout:0 turns the limit off
+##   --flags:'...'     extra compiler flags for every file, excluding -r, --run
+##                     and a single-dash switch that begins with -r
 ##                     --flags:'--path:"dir with space"' keeps the path in one argument
 ##                     bad numbers, open quotes and run switches exit with status 2
 ##   --no-display      leave out files marked `## Needs display` (CI on Windows, servers)
@@ -198,13 +200,14 @@ proc header(f: string): tuple[display, alone, notWindows, underWine: bool] =
 proc optionError(message: string) {.noreturn.} =
   quit "tester: " & message.multiReplace(("\r", "\\r"), ("\n", "\\n")), 2
 
-proc wholeNumber(key, value: string; minimum: int): int =
+proc wholeNumber(kind: CmdLineKind; key, value: string; minimum: int): int =
+  let name = if kind == cmdShortOption: "-" & key else: "--" & key
   try:
     result = parseInt(value)
   except ValueError:
-    optionError("--" & key & " needs a whole number, not '" & value & "'")
+    optionError(name & " needs a whole number, not '" & value & "'")
   if result < minimum:
-    optionError("--" & key & " needs " & $minimum & " or more, not " & value)
+    optionError(name & " needs " & $minimum & " or more, not " & value)
 
 proc splitFlags(s: string): seq[string] =
   # Quotes may start anywhere in a word. Keep backslashes as written for Windows paths.
@@ -233,7 +236,9 @@ proc compilerFlags(value: string): seq[string] =
   for flag in result:
     var switchName = ""
     discard parseUntil(flag, switchName, {':', '='})
-    if switchName.normalize() in ["-r", "--r", "--run"]:
+    let bundledRun = flag.len >= 2 and flag[0] == '-' and flag[1] != '-' and
+      flag[1].toLowerAscii == 'r'
+    if bundledRun or switchName.normalize() in ["-r", "--r", "--run"]:
       optionError("--flags must not contain " & flag & ": the tester runs the tests itself")
 
 proc execMode() =
@@ -299,9 +304,9 @@ proc main() =
     case kind
     of cmdLongOption, cmdShortOption:
       case key
-      of "jobs", "j": jobs = wholeNumber(key, val, 1)
+      of "jobs", "j": jobs = wholeNumber(kind, key, val, 1)
       of "flags": flags = compilerFlags(val)
-      of "timeout": timeout = wholeNumber(key, val, 0)
+      of "timeout": timeout = wholeNumber(kind, key, val, 0)
       of "no-display": noDisplay = true
       of "no-timing": noTiming = true
       of "only-timing": onlyTiming = true
