@@ -14,8 +14,9 @@ extension is optional.
 - Python 3 with openpyxl and oletools, which some tests use to read spreadsheet files
 - a non-root user, `ubuntu` (user id 1000)
 
-The image creates a private `/run/user/<uid>` directory for any uid, including `ubuntu`, so
-Wine can use it.
+The image makes `/run/user/1000` for `ubuntu` at build time, and the devcontainer's start
+makes `/run/user/<uid>` for the current uid if it is missing (a plain `docker run --user
+<other uid>` does not), so Wine can use it.
 
 It cannot run Excel: take the DLL and its `.bas` file to a Windows machine with 64-bit Excel.
 
