@@ -335,18 +335,16 @@ class ResultsTest(unittest.TestCase):
         """``nim acceptanceRead`` run from the project folder on a workbook inside it, by a
         relative and an absolute path: nim finds the task only in a config.nims of the
         workbook's folder or one above it. Seen to fail with the task passing a relative
-        path on unchanged (its command runs in config.nims's folder, not the caller's)."""
+        path on unchanged (its command runs in config.nims's folder, not the caller's)
+        and with Python's -X utf8 omitted (J??rg in the diagnostic under an ASCII locale)."""
+        skip_if_ascii_and_not_rerun(self)
         nim = os.environ.get("NIMVBA_NIM", "nim")
+        env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
         (ROOT / "dist").mkdir(exist_ok=True)
         inside = Path(tempfile.mkdtemp(prefix="read-", dir=ROOT / "dist"))
         self.addCleanup(shutil.rmtree, inside)
-        books = inside
-        try:
-            jorg = inside / "J\u00f6rg"
-            jorg.mkdir()
-            books = jorg
-        except UnicodeEncodeError:
-            pass
+        books = inside / "J\u00f6rg"
+        books.mkdir()
         good = books / "good.xlsm"
         xml_book(good, [("Results", results_rows(["ok", "fact"])), ("Work", [["w"]])], True)
         bad = books / "bad.xlsm"
@@ -355,7 +353,7 @@ class ResultsTest(unittest.TestCase):
             run = subprocess.run([nim, "--hints:off", "acceptanceRead",
                                   os.path.relpath(path, ROOT / "dist"), "--work"],
                                  cwd=ROOT / "dist", capture_output=True, text=True,
-                                 encoding="utf-8")
+                                 encoding="utf-8", env=env)
             self.assertEqual(run.returncode, code, run.stdout + run.stderr)
             self.assertTrue(run.stdout.startswith("sheets: Results"), run.stdout)
             self.assertIn("\nr-1  ok ", run.stdout)
@@ -367,7 +365,12 @@ class ResultsTest(unittest.TestCase):
             ": no second sheet; the sheets are Results\n"), repr(run.stdout))
         self.assertIn("Work sheet:\nw\n", lf(subprocess.run(
             [nim, "--hints:off", "acceptanceRead", str(good), "--work"], cwd=ROOT,
-            capture_output=True, text=True, encoding="utf-8").stdout))
+            capture_output=True, text=True, encoding="utf-8", env=env).stdout))
+        absolute = subprocess.run([nim, "--hints:off", "acceptanceRead", str(bad), "--work"],
+                                  cwd=ROOT, capture_output=True, text=True,
+                                  encoding="utf-8", env=env)
+        self.assertEqual(absolute.returncode, 1, absolute.stdout + absolute.stderr)
+        self.assertEqual(lf(absolute.stdout), lf(run.stdout))
 
     def test_utf8_on_any_code_page(self):
         """Each script of the kit prints UTF-8 when the console's code page is cp1252, as on

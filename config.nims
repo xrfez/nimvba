@@ -117,7 +117,8 @@ task acceptanceKit, "Build the Excel acceptance kit into dist/ (or NIMVBA_KIT_OU
     quoteShell(build) & " " & quoteShell(output) & " " & quoteShell(commit)
 
 task acceptanceRead, "Print a returned workbook's result table (--work: the second sheet)":
-  var cmd = (when defined(windows): "python" else: "python3") & " -B " &
+  # Decode UTF-8 workbook arguments at Python startup, even under an ASCII locale.
+  var cmd = (when defined(windows): "python" else: "python3") & " -X utf8 -B " &
     quoteShell(thisDir() / "examples/acceptance/results.py")
   for arg in taskArgs("acceptanceRead"):
     # gorgeEx runs in this file's folder: a workbook path is made absolute here.
