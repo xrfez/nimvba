@@ -16,8 +16,10 @@
 ## within its bounded waits and reports the run as "could not be stopped": an unbounded wait
 ## after the kill keeps the runner, dropping the fallback reports the first as unstoppable.
 ## On Linux, a timed-out test that starts a child which starts a grandchild leaves none of
-## that tree: the grandchild writes its pid, and that pid is dead after the run. Replacing
-## killTree's group kill with a kill of the test process alone leaves the grandchild running.
+## that tree: each level appends its pid before starting the next, and every pid in that
+## list is dead after the run. Replacing killTree's group kill with a kill of the test
+## process alone leaves the grandchild running. Recording pids only after the grandchild
+## starts leaves the test and child untracked when the limit fires first.
 ## The limit line is printed and flushed before the kill attempts (printing it after them,
 ## or not flushing, fails); with CI set each step prints a start line, without it none does.
 ## Unchecked parseInt, clamping zero jobs, accepting open quotes or forwarding run
@@ -353,9 +355,10 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
           doAssert limitFirst, "the limit line was not in the log before the kill attempts"
 
     block grandchildTimeout:
-      # Test starts a child which starts a grandchild, then hangs. The grandchild writes
-      # its pid. After the short timeout that pid is dead. Extra descriptors are closed
-      # so a survivor cannot hold the runner's output open or die on a closed pipe.
+      # Test starts a child which starts a grandchild, then hangs. Each level appends
+      # its pid before starting the next, so a limit that fires early still names what
+      # to kill. After the short timeout every recorded pid is dead. Extra descriptors
+      # are closed once, so a survivor cannot hold the runner's output open.
       let pids = state / "grand.pid"
       let grand = tests / "tgrand.nim"
       writeFile(grand, """
@@ -363,21 +366,22 @@ import std/[os, osproc, posix]
 proc closeExtra() =
   for fd in 3 .. 64:
     discard posix.close(fd.cint)
+proc notePid(state: string) =
+  let f = open(state / "grand.pid", fmAppend)
+  f.write($getCurrentProcessId() & " ")
+  f.close()
 let state = getEnv("FX_STATE")
 closeExtra()
 if paramCount() == 0:
-  discard startProcess(getAppFilename(), args = ["child", $getCurrentProcessId()])
+  notePid(state)
+  discard startProcess(getAppFilename(), args = ["child"])
   sleep 120_000
 elif paramStr(1) == "child":
-  closeExtra()
-  discard startProcess(getAppFilename(),
-    args = ["grand", paramStr(2), $getCurrentProcessId()])
+  notePid(state)
+  discard startProcess(getAppFilename(), args = ["grand"])
   sleep 120_000
 else:
-  closeExtra()
-  let tmp = state / "grand.pid.tmp"
-  writeFile(tmp, paramStr(2) & " " & paramStr(3) & " " & $getCurrentProcessId())
-  moveFile(tmp, state / "grand.pid")
+  notePid(state)
   sleep 120_000
 """)
       defer:
@@ -407,9 +411,10 @@ else:
       doAssert "FAIL   tgrand (timed out after 2s," in output,
         "hanging tree was not reported as timed out:\n" & output
       doAssert "could not be stopped" notin output, output
-      doAssert fileExists(pids), "grandchild never started:\n" & output
+      doAssert fileExists(pids), "no pid recorded before the limit:\n" & output
       let tree = readFile(pids).splitWhitespace.mapIt(parseInt(it))
-      doAssert tree.len == 3, "tree pids incomplete"
+      doAssert tree.len == 3, "grandchild had not recorded its pid when the limit fired (have " &
+        $tree & "):\n" & output
       var left: seq[int] = @[]
       for _ in 1 .. 50:
         left = tree.filterIt(alive(it))
