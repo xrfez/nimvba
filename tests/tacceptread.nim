@@ -7,7 +7,7 @@
 ## workbook written by openpyxl (skipped with its reason when openpyxl does not import), and
 ## `nim acceptanceRead` itself on workbooks inside the project folder, and the UTF-8 re-run of
 ## `test_results.py` with the caller's command line, exit code and interpreter path
-## (`ReexecTest`: POSIX only, a `-m` rebuild without `orig_argv`, no re-run of stdin).
+## (`ReexecTest`: POSIX only, one re-run, no re-run of stdin or `-c`).
 ## Saw fail first: with every result passing, `test_every_status` failed; with an empty body
 ## passing, `test_header_only` failed; with the task passing a relative path on unchanged,
 ## `test_nim_task` failed; with the reader requiring a sheet named Results,

@@ -17,6 +17,8 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+if sys.version_info < (3, 10):
+    sys.exit("test_results.py needs Python 3.10 or newer (sys.orig_argv)")
 sys.dont_write_bytecode = True
 
 
@@ -31,72 +33,40 @@ def should_reexec(os_name, utf8_mode):
     return os_name == "posix" and not utf8_mode
 
 
-def _module_name(spec):
-    """The ``-m`` name for ``spec``: ``unittest.__main__`` is ``unittest``."""
-    name = spec.name
-    parent = getattr(spec, "parent", None) or ""
-    if name.endswith(".__main__"):
-        return parent or name[: -len(".__main__")]
-    return name
+def replay_args(orig_argv):
+    """The arguments after the interpreter for a UTF-8 re-run, or None for no re-run.
 
-
-def _invocation_kind(args):
-    """``module``, ``script``, or None for stdin, ``-c`` and an interactive start.
-
-    ``args`` is the command line after the interpreter. ``-W``, ``-X`` and
-    ``--check-hash-based-pycs`` take the next argument.
+    Only a script path or ``-m`` is replayed, with the interpreter's own options before it.
+    Stdin (``-``), ``-c`` in any form (``-c``, ``-Bc``, ``-cCODE``), an interactive start
+    and an embedding are not: a restart would discard the code the caller supplied.
     """
+    args = list(orig_argv[1:])
+    result = None
     i = 0
-    while i < len(args):
+    while result is None and i < len(args):
         arg = args[i]
-        if arg == "-" or arg == "-c":
-            return None
-        if arg == "-m":
-            return "module" if i + 1 < len(args) else None
-        if arg in ("-W", "-X", "--check-hash-based-pycs"):
-            i += 2
-            continue
-        if arg.startswith("-"):
-            i += 1
-            continue
-        return "script"
-    return None
-
-
-def _is_module_spec(spec):
-    name = getattr(spec, "name", None) if spec is not None else None
-    return name not in (None, "", "__main__")
-
-
-def replay_args(argv, orig_argv, main_spec):
-    """Arguments after the interpreter for a UTF-8 re-run, or None if not replayable.
-
-    A script path and ``-m`` can be replayed. Stdin (``python -``), ``-c`` and an
-    interactive start cannot: restarting would discard the runner. With ``orig_argv``
-    (Python 3.10 and later) the caller's own command line is kept. Without it, unittest
-    has rewritten ``sys.argv[0]`` to ``python -m unittest``, which is not a file; ``-m``
-    is rebuilt from the ``__main__`` module's spec.
-    """
-    if orig_argv is not None:
-        kind = _invocation_kind(orig_argv[1:])
-        source = list(orig_argv[1:])
-    elif _is_module_spec(main_spec):
-        kind = "module"
-        source = ["-m", _module_name(main_spec), *argv[1:]]
-    else:
-        kind = _invocation_kind(argv)
-        source = list(argv)
-    # stdin, -c, interactive: not a script path or -m. Go on without re-running.
-    if kind is None:
-        return None
-    return source
-
-
-def _main_spec():
-    main = sys.modules.get("__main__")
-    if main is None:
-        return None
-    return getattr(main, "__spec__", None)
+        if arg == "-" or not arg.startswith("-"):
+            # stdin is not replayable; anything else is the script path.
+            if arg != "-":
+                result = args
+            i = len(args)
+        elif arg.startswith("--"):
+            i += 2 if arg == "--check-hash-based-pycs" else 1
+        else:
+            # A cluster such as -Bc or -BXutf8: the first option that takes a value ends it.
+            for j, flag in enumerate(arg[1:], 1):
+                if flag in "cm":
+                    # -c: code, not replayable. -m: replayable when it names a module.
+                    if flag == "m" and (j + 1 < len(arg) or i + 1 < len(args)):
+                        result = args
+                    i = len(args)
+                    break
+                if flag in "WXQ":
+                    i += 1 if j + 1 < len(arg) else 2
+                    break
+            else:
+                i += 1
+    return result
 
 
 def skip_if_ascii_and_not_rerun(test):
@@ -114,9 +84,8 @@ def skip_if_ascii_and_not_rerun(test):
 # subprocess.call gives the re-run's exit code. sys.executable is one argument, so a
 # path holding a space is not split.
 if should_reexec(os.name, sys.flags.utf8_mode):
-    command = replay_args(sys.argv, getattr(sys, "orig_argv", None), _main_spec())
-    # Checked again so a re-run stops after one restart.
-    if command is not None and not sys.flags.utf8_mode:
+    command = replay_args(sys.orig_argv)
+    if command is not None:
         sys.exit(subprocess.call([sys.executable, "-X", "utf8", "-B", *command]))
 # The scripts print UTF-8. text=True alone decodes a pipe in the parent code page, so cp1252
 # reads Jörg as JÃ¶rg. The subprocesses below pass encoding="utf-8"; this stand-in is that
@@ -417,7 +386,8 @@ class ResultsTest(unittest.TestCase):
             env["PYTHONCOERCECLOCALE"] = "0"
             env["NIMVBA_ASCII_PARENT"] = "1"
             parent = subprocess.run(
-                [sys.executable, "-B", __file__, "ResultsTest.test_utf8_on_any_code_page"],
+                [sys.executable, "-B", str(HERE / "test_results.py"),
+                 "ResultsTest.test_utf8_on_any_code_page"],
                 capture_output=True, text=True, encoding="utf-8", env=env)
             self.assertEqual(parent.returncode, 0, parent.stdout + parent.stderr)
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
@@ -495,36 +465,46 @@ class ReexecTest(unittest.TestCase):
         self.assertTrue(hasattr(subprocess, "_text_encoding"))
         self.assertEqual(subprocess._text_encoding(), "cp1252")
 
-    def test_module_form_without_orig_argv(self):
-        """Without sys.orig_argv (Python before 3.10), ``-m unittest`` is still re-run as
-        ``-m unittest``. Seen to fail with the fallback ``[sys.executable, *sys.argv]``: the
-        child tried to open ``python3 -m unittest`` and exited 2."""
+    def _starts(self, args, **kwargs):
+        """Run ``python args`` under an ASCII locale; return (result, UTF-8 modes at start).
+        A sitecustomize in a scratch folder appends sys.flags.utf8_mode to a file at each
+        interpreter start, so the file shows how many times the program was started."""
         with tempfile.TemporaryDirectory() as tmp:
-            site = Path(tmp) / "sitecustomize.py"
-            site.write_text("import sys\n"
-                            "if hasattr(sys, 'orig_argv'):\n"
-                            "    del sys.orig_argv\n")
-            env = dict(self.ASCII)
+            Path(tmp, "sitecustomize.py").write_text(
+                "import os, sys\n"
+                "with open(os.environ['NIMVBA_STARTS'], 'a') as f:\n"
+                "    f.write(str(sys.flags.utf8_mode) + '\\n')\n")
+            log = Path(tmp) / "starts.txt"
+            env = dict(self.ASCII, NIMVBA_STARTS=str(log))
             env["PYTHONPATH"] = tmp + os.pathsep + env.get("PYTHONPATH", "")
-            run = subprocess.run(
-                [sys.executable, "-B", "-m", "unittest",
-                 "test_results.ResultsTest.test_line_ends"],
-                cwd=HERE, capture_output=True, encoding="utf-8", env=env)
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertIn("\nOK", run.stderr)
+            run = subprocess.run([sys.executable, *args], cwd=HERE, capture_output=True,
+                                 encoding="utf-8", env=env, **kwargs)
+            modes = log.read_text().split() if log.exists() else []
+        return run, modes
 
-    def test_stdin_is_not_replayed(self):
-        """A runner fed on stdin cannot be replayed, so code after the import still runs.
-        Seen to fail with the re-run always restarting: this exits 0, SystemExit(9) never runs."""
+    def test_rerun_happens_once(self):
+        """A script path is started twice: UTF-8 mode 0, then 1, and never a third time.
+        Seen to fail with the re-run removed: modes ['0'] only."""
+        run, modes = self._starts(["-B", str(HERE / "test_results.py"),
+                                   "ResultsTest.test_line_ends"])
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(modes, ["0", "1"], run.stderr)
+
+    @unittest.skipUnless(os.name == "posix", "stdin and -c are checked on POSIX only")
+    def test_stdin_and_c_are_not_rerun(self):
+        """Code fed on stdin or given with -c, also in a cluster (-Bc), is not restarted:
+        one start, and the code after the import runs (exit 9). Seen to fail with the
+        -c check removed from the cluster loop: python3 -Bc started twice and exited 0."""
         code = "import test_results\nraise SystemExit(9)\n"
-        run = subprocess.run([sys.executable, "-B", "-"], input=code, cwd=HERE,
-                             capture_output=True, encoding="utf-8", env=self.ASCII)
-        self.assertEqual(run.returncode, 9, run.stdout + run.stderr)
+        for args, kwargs in [(["-B", "-"], {"input": code}), (["-B", "-c", code], {}),
+                             (["-Bc", code], {}), (["-c" + code], {})]:
+            run, modes = self._starts(args, **kwargs)
+            self.assertEqual((run.returncode, modes), (9, ["0"]), f"{args[:2]}: {run.stderr}")
 
+    @unittest.skipUnless(os.name == "posix", "stdin is checked on POSIX only")
     def test_utf8_skips_when_stdin_stays_ascii(self):
         """Fed on stdin under an ASCII locale, the test that passes a non-ASCII path skips
-        with a reason instead of UnicodeEncodeError. Seen to fail with the re-run discarding
-        stdin (exit 0, no skip) and, once that stopped, with the skip removed."""
+        with a reason instead of UnicodeEncodeError. Seen to fail with the skip removed."""
         script = (HERE / "test_results.py").read_text(encoding="utf-8")
         run = subprocess.run(
             [sys.executable, "-B", "-", "ResultsTest.test_utf8_on_any_code_page"],
@@ -544,22 +524,20 @@ class ReexecTest(unittest.TestCase):
         self.assertFalse(should_reexec("posix", True), "posix with UTF-8 on must not re-run")
 
     def test_replay_script_or_module_only(self):
-        """A script path and -m are replayed. Without orig_argv, -m unittest is rebuilt from
-        __main__.__spec__, not from the rewritten argv[0]. stdin and -c are not replayed.
-        Seen to fail with the spec rebuild removed: the command was ['python3 -m unittest',
-        'T.test']. Seen to fail with the not-replayable return removed: stdin gave ['-']."""
-        spec = type("Spec", (), {"name": "unittest.__main__", "parent": "unittest"})()
-        self.assertEqual(replay_args(["python3 -m unittest", "T.test"], None, spec),
-                         ["-m", "unittest", "T.test"])
-        plain = type("Spec", (), {"name": "test_results", "parent": ""})()
-        self.assertEqual(replay_args(["/tmp/test_results.py", "T"], None, plain),
-                         ["-m", "test_results", "T"])
-        self.assertEqual(
-            replay_args(["/tmp/t.py", "T"], ["/usr/bin/python3", "-B", "/tmp/t.py", "T"], None),
-            ["-B", "/tmp/t.py", "T"])
-        self.assertIsNone(replay_args(["-"], ["/usr/bin/python3", "-B", "-"], None))
-        self.assertIsNone(replay_args(["-c"], ["/usr/bin/python3", "-c", "code"], None))
-        self.assertIsNone(replay_args(["-"], None, None))
+        """A script path and -m are replayed with the interpreter's options kept; stdin, -c in
+        any form and an embedding are not. Seen to fail with the -c check removed: ['-Bc',
+        'code'] was replayed; with the -m branch removed: ['-m', 'unittest'] gave None."""
+        py = "/usr/bin/python3"
+        for argv, want in [
+                ([py, "-B", "/tmp/t.py", "T"], ["-B", "/tmp/t.py", "T"]),
+                ([py, "-X", "dev", "-W", "error", "/t.py"], ["-X", "dev", "-W", "error", "/t.py"]),
+                ([py, "-Xdev", "-m", "unittest", "T"], ["-Xdev", "-m", "unittest", "T"]),
+                ([py, "-Bm", "unittest"], ["-Bm", "unittest"]),
+                ([py, "-m"], None), ([py], None), ([], None), ([py, "-"], None),
+                ([py, "-B", "-"], None), ([py, "-c", "code"], None),
+                ([py, "-Bc", "code"], None), ([py, "-cprint(1)"], None),
+                ([py, "-W", "error", "-c", "x"], None)]:
+            self.assertEqual(replay_args(argv), want, argv)
 
 
 if __name__ == "__main__":
