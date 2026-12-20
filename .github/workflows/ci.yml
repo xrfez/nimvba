@@ -52,6 +52,7 @@ jobs:
           dpkg -l | grep -i -E 'wine|libc6'
           ulimit -a
           cat /proc/sys/kernel/yama/ptrace_scope 2>&1
+          ls -ld /run/user/$(id -u)
           df -h /tmp
           mount | grep -E ' /tmp | / '
           env | sort | grep -v -i -E 'token|secret|key|password|credential'
@@ -120,46 +121,53 @@ jobs:
           docker exec -u 0 dev chown -R ubuntu:ubuntu /work
       - name: Say why Wine does not start, if it does not
         continue-on-error: true
+        timeout-minutes: 12
         run: |
           docker exec dev id
           docker exec -i dev bash -s <<'DIAG'
-          set +e  # print everything whatever fails
-          echo "== as the image's user"
-          timeout --kill-after=5 120 wineboot --init 2>&1; echo "wineboot --init (default prefix) exit code: $?"
-          echo "== machine"
-          timeout --kill-after=5 30 wine --version
-          dpkg -l | grep -i -E 'wine|libc6'
-          ulimit -a
-          cat /proc/sys/kernel/yama/ptrace_scope 2>&1
-          df -h /tmp
-          mount | grep -E ' /tmp | / '
-          env | sort | grep -v -i -E 'token|secret|key|password|credential'
-          echo "== what the runner does: its own wineserver and prefix, then wineboot and a command"
-          dir=$(mktemp -d /tmp/winediag.XXXXXX)
-          export WINEPREFIX="$dir/wineprefix" TMPDIR="$dir/wine" WINEDLLOVERRIDES='winedbg.exe=d'
-          unset DISPLAY WAYLAND_DISPLAY WINEDEBUG
-          mkdir -p "$WINEPREFIX" "$TMPDIR"
-          timeout --kill-after=5 600 wineserver -f -p >"$dir/server.out" 2>"$dir/server.err" &
-          server=$!
-          for _ in $(seq 150); do
-            kill -0 "$server" 2>/dev/null || break
-            [ -n "$(find "$TMPDIR" -type s 2>/dev/null)" ] && break
-            sleep 0.2
-          done
-          if kill -0 "$server" 2>/dev/null; then echo "wineserver is running"; else
-            wait "$server"; echo "wineserver exited with $?"; fi
-          find "$TMPDIR" "$WINEPREFIX" -maxdepth 2 2>&1 | head -n 30
-          timeout --kill-after=5 120 wineboot --init; echo "wineboot --init exit code: $?"
-          timeout --kill-after=5 120 wine cmd /c echo ok; echo "wine cmd /c echo ok exit code: $?"
-          echo "-- wineserver stdout"; cat "$dir/server.out"
-          echo "-- wineserver stderr"; cat "$dir/server.err"
-          timeout --kill-after=5 30 wineserver -k; echo "wineserver -k exit code: $?"
-          for _ in $(seq 50); do kill -0 "$server" 2>/dev/null || break; sleep 0.2; done
-          if kill -0 "$server" 2>/dev/null; then
-            echo "wineserver still running after -k: killing pid $server"
-            kill -9 -- "-$server"
-          fi
-          wait "$server"; echo "wineserver exit code: $?"
+          set +e
+          ls -ld /run/user/$(id -u)
+          scratch=$(mktemp -d "${DIAG_ROOT:-/tmp}/winediag.XXXXXX") || exit 1
+          trap 'rm -r "${scratch:?}"' EXIT
+          strip=(env -u WINEPREFIX -u TMPDIR -u WINEDLLOVERRIDES -u WINEDEBUG -u DISPLAY -u WAYLAND_DISPLAY)
+          variant() {
+            name=$1; shift
+            # Leave time for a full last variant and cleanup within the 12-minute step.
+            if [ "$SECONDS" -gt 360 ]; then echo "VARIANT $name: not run, out of time"; return; fi
+            dir="$scratch/$name"; mkdir -p "$dir/prefix" "$dir/tmp" "$dir/log"
+            run=("${strip[@]}" WINEPREFIX="$dir/prefix"); server=""; code=-
+            for word in "$@"; do
+              case $word in
+                tmpdir) run+=(TMPDIR="$dir/tmp") ;;
+                overrides) run+=(WINEDLLOVERRIDES=winedbg.exe=d) ;;
+                quiet) run+=(WINEDEBUG=-all) ;;
+              esac
+            done
+            case " $* " in *" server "*)
+              "${run[@]}" timeout --kill-after=5 300 wineserver -f -p >/dev/null 2>"$dir/log/server" &
+              server=$!; sleep 3 ;;
+            esac
+            "${run[@]}" timeout --kill-after=5 120 wineboot --init >/dev/null 2>"$dir/log/wineboot"; boot=$?
+            "${run[@]}" timeout --kill-after=5 60 wine cmd /c echo ok >/dev/null 2>"$dir/log/echo"; ok=$?
+            "${run[@]}" timeout --kill-after=5 30 wineserver -k >/dev/null 2>&1
+            "${run[@]}" timeout --kill-after=5 30 wineserver -w >/dev/null 2>&1
+            if [ -n "$server" ]; then
+              kill -0 "$server" 2>/dev/null && sleep 5
+              kill -9 -- "-$server" 2>/dev/null
+              wait "$server"; code=$?
+            fi
+            echo "VARIANT $name ($*): wineboot $boot, echo $ok, own server $code"
+            case "$boot $ok $code" in "0 0 0"|"0 0 -") ;; *)
+              # Keep all stderr except the Debian wrapper's banner about 32-bit Wine.
+              grep -H -v -e wine32 -e multiarch -e dpkg -e 'apt-get install' "$dir"/log/* ;;
+            esac
+            rm -r "${dir:?}"
+          }
+          variant runner server tmpdir overrides quiet
+          variant no-server tmpdir overrides quiet
+          variant no-tmpdir server overrides quiet
+          variant no-overrides server tmpdir quiet
+          variant prefix
           DIAG
       - name: Show the tools
         run: |
