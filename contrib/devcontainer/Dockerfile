@@ -34,6 +34,10 @@ RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove curl python3-pip xz-utils \
  && rm -r /var/lib/apt/lists/*
 
+# /run/user is mode 1777 and root-owned, like /tmp, so a container start can create
+# a private directory for whatever uid it runs as. The image user gets one now.
+RUN install -d -m 1777 -o root -g root /run/user
+
 # Give the base image's non-root user the private runtime directory Wine expects.
 RUN install -d -m 0700 -o ubuntu -g "$(id -g ubuntu)" "/run/user/$(id -u ubuntu)"
 
