@@ -65,7 +65,8 @@
 ## inherit the runner's build mode and C compiler (Zig for `## Under Wine`) before applying
 ## `--flags`. The `nim asan` task supplies required sanitizer flags that are applied after
 ## `--flags`. Compilers and tests receive these flags in order through NIM_TEST_FLAGS
-## for nested builds.
+## for nested builds. The runner replaces any inherited value with one shell-quoted
+## command line. `quoteShellCommand` uses POSIX quoting on Linux and Windows quoting on Windows.
 ## A process stopped by the runner's deadline is reported as timed out. A test
 ## that returns status 124 is reported as "exit 124".
 ## When a run passes its time limit the runner prints, flushed, `LIMIT  run <name> passed its
@@ -409,8 +410,8 @@ proc main() =
       # process of this run shares one TMPDIR.
       result["TMPDIR"] = wineTemp
 
-  proc effectiveFlags(t: Test): seq[string] =
-    if t.wine:
+  proc effectiveFlags(wine: bool): seq[string] =
+    if wine:
       result.add crossFlags
     else:
       result.add "--cc:" & cCompiler
@@ -420,13 +421,14 @@ proc main() =
       result.add "-d:release"
     result.add extraFlags
 
-  proc wrapped(t: Test; log, exe: string; args: seq[string]; wine = false): Process =
+  proc wrapped(name: string; flags: seq[string]; log, exe: string; args: seq[string];
+      wine = false): Process =
     # This program again, in --exec mode: it runs exe and saves its output to log, so this
     # loop holds no pipes and never blocks on a test's output.
     let env = environment(wine)
-    env["NIM_TEST_FLAGS"] = quoteShellCommand(t.effectiveFlags)
+    env["NIM_TEST_FLAGS"] = quoteShellCommand(flags)
     # VBA declaration generation also uses a temporary file during compilation.
-    let temp = createTempDir(t.name & "-", "", tempRoot)
+    let temp = createTempDir(name & "-", "", tempRoot)
     for key in ["TMPDIR", "TEMP", "TMP"]:
       if not (wine and key == "TMPDIR"): env[key] = temp
     let mode = if wine: "--exec-direct" else: "--exec"
@@ -439,18 +441,20 @@ proc main() =
   proc compile(t: Test): Process =
     var args = @["c", "--hints:off", "--warnings:off", "--nimcache:" & build / t.name,
       "-o:" & t.binary]
-    args.add t.effectiveFlags
+    let flags = effectiveFlags(t.wine)
+    args.add flags
     args.add t.file
-    wrapped(t, cache / t.name & ".compile.log", nim, args)
+    wrapped(t.name, flags, cache / t.name & ".compile.log", nim, args)
 
   proc run(t: Test): Process =
+    let flags = effectiveFlags(t.wine)
     if t.wine:
-      wrapped(t, t.log, wineExe, @[t.binary], wine = true)
+      wrapped(t.name, flags, t.log, wineExe, @[t.binary], wine = true)
     elif t.display and xvfb.len > 0:
       # Its own virtual display; no WAYLAND_DISPLAY, so no window reaches a desktop.
-      wrapped(t, t.log, xvfb, @["-a", "-s", "-screen 0 1920x1080x24", t.binary])
+      wrapped(t.name, flags, t.log, xvfb, @["-a", "-s", "-screen 0 1920x1080x24", t.binary])
     else:
-      wrapped(t, t.log, t.binary, @[])
+      wrapped(t.name, flags, t.log, t.binary, @[])
 
   proc killTree(p: Process): bool =
     ## Kills p and what it started. False when p still runs after the kill, its fallback
@@ -552,8 +556,8 @@ proc main() =
       wineError = "wineserver did not start for " & winePrefix
       return
     # Create the prefix once; the timeout bounds the server start and this together.
-    let boot = wrapped(Test(name: "wineboot", wine: true), wineLog, wineExe, @["wineboot",
-        "--init"], wine = true)
+    let boot = wrapped("wineboot", effectiveFlags(true), wineLog, wineExe,
+      @["wineboot", "--init"], wine = true)
     while boot.running and inTime():
       if stopped(): break
       sleep(50)

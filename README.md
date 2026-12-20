@@ -659,9 +659,12 @@ except `## Under Wine`, which always uses Zig. `nim asan` applies the caller's
 `--flags` and then the task's required Clang AddressSanitizer flags.
 For nested builds, the runner sets `NIM_TEST_FLAGS` for each compiler and test
 process with the C compiler or Wine cross-build flags, build mode, caller's
-`--flags` and required flags, in that order. Both tasks
-build the runner with a private executable and compiler cache. Each invocation
-has private build and log directories. Every test compile and run, including
+`--flags` and required flags, in that order. The runner replaces any inherited
+value with one shell-quoted command line. It uses `quoteShellCommand` with
+POSIX quoting on Linux and Windows quoting on Windows.
+Both tasks build the runner with a private executable and compiler cache.
+Each invocation has private build and log directories.
+Every test compile and run, including
 retries, gets a fresh temporary directory that the runner removes at the end and
 when it dies from an unhandled exception. On Linux, when the runner or its
 process group receives SIGTERM, SIGINT or SIGHUP (Ctrl-C and `timeout` signal
