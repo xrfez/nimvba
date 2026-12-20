@@ -15,6 +15,9 @@
 ## ends the `--exec` wrapper by its fallback, and one whose fallback does nothing too (2) ends
 ## within its bounded waits and reports the run as "could not be stopped": an unbounded wait
 ## after the kill keeps the runner, dropping the fallback reports the first as unstoppable.
+## On Linux, a timed-out test that starts a child which starts a grandchild leaves none of
+## that tree: the grandchild writes its pid, and that pid is dead after the run. Replacing
+## killTree's group kill with a kill of the test process alone leaves the grandchild running.
 ## The limit line is printed and flushed before the kill attempts (printing it after them,
 ## or not flushing, fails); with CI set each step prints a start line, without it none does.
 ## Unchecked parseInt, clamping zero jobs, accepting open quotes or forwarding run
@@ -307,5 +310,72 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
           doAssert "START  compile tstuck" in output and "START  run tstuck" in output,
             "no step lines with CI set:\n" & output
           doAssert limitFirst, "the limit line was not in the log before the kill attempts"
+
+    block grandchildTimeout:
+      # Test starts a child which starts a grandchild, then hangs. The grandchild writes
+      # its pid. After the short timeout that pid is dead. Extra descriptors are closed
+      # so a survivor cannot hold the runner's output open or die on a closed pipe.
+      let pids = state / "grand.pid"
+      let grand = tests / "tgrand.nim"
+      writeFile(grand, """
+import std/[os, osproc, posix]
+proc closeExtra() =
+  for fd in 3 .. 64:
+    discard posix.close(fd.cint)
+let state = getEnv("FX_STATE")
+closeExtra()
+if paramCount() == 0:
+  discard startProcess(getAppFilename(), args = ["child", $getCurrentProcessId()])
+  sleep 120_000
+elif paramStr(1) == "child":
+  closeExtra()
+  discard startProcess(getAppFilename(),
+    args = ["grand", paramStr(2), $getCurrentProcessId()])
+  sleep 120_000
+else:
+  closeExtra()
+  let tmp = state / "grand.pid.tmp"
+  writeFile(tmp, paramStr(2) & " " & paramStr(3) & " " & $getCurrentProcessId())
+  moveFile(tmp, state / "grand.pid")
+  sleep 120_000
+""")
+      defer:
+        if fileExists(grand): removeFile(grand)
+        if fileExists(pids):
+          for word in readFile(pids).splitWhitespace:
+            let pid = parseInt(word)
+            if alive(pid): discard posix.kill(pid.Pid, SIGKILL)
+          removeFile(pids)
+      # Into a file, not a pipe: a grandchild that outlives the runner would hold a pipe open.
+      let outFile = fx / "grand.out"
+      let child = startProcess("/bin/sh", workingDir = fx, env = plainEnv(), args = ["-c",
+        "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", outFile, runner, "tgrand",
+        "--once", "--timeout:2"], options = {})
+      var ended = false
+      for _ in 1 .. 900:
+        if not child.running:
+          ended = true
+          break
+        sleep(100)
+      if not ended: discard posix.kill(child.processID.Pid, SIGKILL)
+      let code = child.waitForExit()
+      child.close()
+      let output = if fileExists(outFile): readFile(outFile) else: ""
+      doAssert ended, "runner did not end after the grandchild timeout:\n" & output
+      doAssert code == 1 and "0 of 1 passed, 1 FAILED, 0 flaky" in output, output
+      doAssert "FAIL   tgrand (timed out after 2s," in output,
+        "hanging tree was not reported as timed out:\n" & output
+      doAssert "could not be stopped" notin output, output
+      doAssert fileExists(pids), "grandchild never started:\n" & output
+      let tree = readFile(pids).splitWhitespace.mapIt(parseInt(it))
+      doAssert tree.len == 3, "tree pids incomplete"
+      var left: seq[int] = @[]
+      for _ in 1 .. 50:
+        left = tree.filterIt(alive(it))
+        if left.len == 0: break
+        sleep(100)
+      # tree is test, child, grandchild. A kill of the test process alone leaves the last.
+      doAssert tree[2] notin left, "grandchild still running after the timeout"
+      doAssert left.len == 0, "a process of the timed-out tree is still running"
 
 main()
