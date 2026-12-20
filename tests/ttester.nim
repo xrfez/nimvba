@@ -23,9 +23,11 @@
 ## Unchecked parseInt, clamping zero jobs, accepting open quotes or forwarding run
 ## switches lets bad options reach test selection or print a traceback.
 ## Accepting a bundled short switch that begins with -r (Nim reads -rd:x as -r -d:x
-## and runs) lets that switch reach test selection. Reporting -j as --j, or dropping
-## "--timeout:0 turns the limit off" from the usage line, README or docs/architecture.md,
-## fails these probes.
+## and runs) lets that switch reach test selection. Accepting a run letter later in
+## the bundle (Nim reads -fr as -f -r and runs; -dr is -d then -r, and Nim 2.4.2
+## errors on the missing -d argument rather than defining r) does the same.
+## Reporting -j as --j, or dropping "--timeout:0 turns the limit off" from the usage
+## line, README or docs/architecture.md, fails these probes.
 ## Leaving NIM_TEST_FLAGS inherited or moving required flags before caller flags fails tflags.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
@@ -155,6 +157,10 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
           "--flags must not contain -rd:x: the tester runs the tests itself"),
         ("--flags:-Rd:x",
           "--flags must not contain -Rd:x: the tester runs the tests itself"),
+        ("--flags:-fr",
+          "--flags must not contain -fr: the tester runs the tests itself"),
+        ("--flags:-dr",
+          "--flags must not contain -dr: the tester runs the tests itself"),
         ("--flags:-r", "--flags must not contain -r: the tester runs the tests itself"),
         ("--flags:--run", "--flags must not contain --run: the tester runs the tests itself"),
         ("--flags:-d:x --run:on",
