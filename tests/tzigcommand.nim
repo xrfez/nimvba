@@ -5,7 +5,8 @@
 ## Saw fail first: with `zigCc`'s Windows branch removed, `windows_host` failed; with its other
 ## branch giving `zig cc`, `other_host` failed. With `winX64Flags`' Windows branch removed,
 ## `windows_host_flags` failed; with `config.nims` passing `true` on every host, `config_flags`
-## failed.
+## failed. Without `--skipParentCfg:on` on `nim winFlags`, a checkout nested under another Nim
+## project made `config_flags` fail on the outer tree's `tools/zigcc` path.
 import std/[assertions, os, osproc, strutils]
 import ../tools/zigcommand
 
@@ -30,9 +31,9 @@ block other_host_flags:
     "--passL:-target x86_64-windows-gnu"], $flags
 
 block config_flags:
-  # `nim winFlags` prints what `config.nims` gives this host.
-  let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) & " --hints:off winFlags",
-    workingDir = root)
+  # `nim --skipParentCfg:on winFlags` prints what this tree's `config.nims` gives this host.
+  let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+    " --skipParentCfg:on --hints:off winFlags", workingDir = root)
   doAssert code == 0, output
   doAssert output.strip.splitLines == winX64Flags(root, defined(windows)), output
 
