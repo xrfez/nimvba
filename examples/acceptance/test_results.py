@@ -18,14 +18,106 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 sys.dont_write_bytecode = True
-# A test passes a non-ASCII path. UTF-8 mode lets that argument through. -X utf8 is not an
-# environment variable, so a child that sets PYTHONIOENCODING=cp1252 keeps that override.
-# Only POSIX re-runs: Windows passes arguments as UTF-16 whatever the code page, and its
-# os.execv joins arguments without quotes, so a path holding a space breaks. The child gets
-# the caller's own command line (flags, -m unittest), and subprocess.call gives its exit code.
-if os.name == "posix" and not sys.flags.utf8_mode:
-    command = getattr(sys, "orig_argv", [sys.executable, *sys.argv])
-    sys.exit(subprocess.call([sys.executable, "-X", "utf8", "-B", *command[1:]]))
+
+
+def should_reexec(os_name, utf8_mode):
+    """True when this process should restart in UTF-8 mode.
+
+    Only POSIX, and only when UTF-8 mode is off. Windows passes arguments as UTF-16
+    whatever the code page, and its os.execv joins arguments without quotes, so a path
+    holding a space breaks. ``-X utf8`` is not an environment variable, so a child that
+    sets PYTHONIOENCODING=cp1252 keeps that override.
+    """
+    return os_name == "posix" and not utf8_mode
+
+
+def _module_name(spec):
+    """The ``-m`` name for ``spec``: ``unittest.__main__`` is ``unittest``."""
+    name = spec.name
+    parent = getattr(spec, "parent", None) or ""
+    if name.endswith(".__main__"):
+        return parent or name[: -len(".__main__")]
+    return name
+
+
+def _invocation_kind(args):
+    """``module``, ``script``, or None for stdin, ``-c`` and an interactive start.
+
+    ``args`` is the command line after the interpreter. ``-W``, ``-X`` and
+    ``--check-hash-based-pycs`` take the next argument.
+    """
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "-" or arg == "-c":
+            return None
+        if arg == "-m":
+            return "module" if i + 1 < len(args) else None
+        if arg in ("-W", "-X", "--check-hash-based-pycs"):
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        return "script"
+    return None
+
+
+def _is_module_spec(spec):
+    name = getattr(spec, "name", None) if spec is not None else None
+    return name not in (None, "", "__main__")
+
+
+def replay_args(argv, orig_argv, main_spec):
+    """Arguments after the interpreter for a UTF-8 re-run, or None if not replayable.
+
+    A script path and ``-m`` can be replayed. Stdin (``python -``), ``-c`` and an
+    interactive start cannot: restarting would discard the runner. With ``orig_argv``
+    (Python 3.10 and later) the caller's own command line is kept. Without it, unittest
+    has rewritten ``sys.argv[0]`` to ``python -m unittest``, which is not a file; ``-m``
+    is rebuilt from the ``__main__`` module's spec.
+    """
+    if orig_argv is not None:
+        kind = _invocation_kind(orig_argv[1:])
+        source = list(orig_argv[1:])
+    elif _is_module_spec(main_spec):
+        kind = "module"
+        source = ["-m", _module_name(main_spec), *argv[1:]]
+    else:
+        kind = _invocation_kind(argv)
+        source = list(argv)
+    # stdin, -c, interactive: not a script path or -m. Go on without re-running.
+    if kind is None:
+        return None
+    return source
+
+
+def _main_spec():
+    main = sys.modules.get("__main__")
+    if main is None:
+        return None
+    return getattr(main, "__spec__", None)
+
+
+def skip_if_ascii_and_not_rerun(test):
+    """Skip a test that passes a non-ASCII path when this process stayed in an ASCII
+    locale (stdin or ``-c``: not replayed into UTF-8 mode)."""
+    if os.name != "posix" or sys.flags.utf8_mode:
+        return
+    encoding = sys.getfilesystemencoding().lower()
+    if encoding in ("ascii", "ansi_x3.4-1968", "us-ascii"):
+        test.skipTest(
+            "ASCII locale and this invocation cannot be re-run into UTF-8 mode")
+
+
+# A test passes a non-ASCII path. UTF-8 mode lets that argument through.
+# subprocess.call gives the re-run's exit code. sys.executable is one argument, so a
+# path holding a space is not split.
+if should_reexec(os.name, sys.flags.utf8_mode):
+    command = replay_args(sys.argv, getattr(sys, "orig_argv", None), _main_spec())
+    # Checked again so a re-run stops after one restart.
+    if command is not None and not sys.flags.utf8_mode:
+        sys.exit(subprocess.call([sys.executable, "-X", "utf8", "-B", *command]))
 # The scripts print UTF-8. text=True alone decodes a pipe in the parent code page, so cp1252
 # reads Jörg as JÃ¶rg. The subprocesses below pass encoding="utf-8"; this stand-in is that
 # code page, so a missing encoding fails here the same way. It patches subprocess._text_encoding,
@@ -315,7 +407,9 @@ class ResultsTest(unittest.TestCase):
         fail with the reconfigure removed from each script alone: UnicodeEncodeError on stdout,
         or on stderr cp1252 bytes and the character written as \\U0001f600. Seen to fail with
         the parent left in an ASCII locale: UnicodeEncodeError passing the folder, before the
-        script ran. The child keeps PYTHONIOENCODING=cp1252."""
+        script ran. The child keeps PYTHONIOENCODING=cp1252. When this process cannot be
+        re-run (stdin or -c) and the locale is ASCII, the test skips instead."""
+        skip_if_ascii_and_not_rerun(self)
         if os.name == "posix" and os.environ.get("NIMVBA_ASCII_PARENT") != "1":
             env = os.environ.copy()
             env["LC_ALL"] = "C"
@@ -354,11 +448,12 @@ class ResultsTest(unittest.TestCase):
 
 class ReexecTest(unittest.TestCase):
     """The UTF-8 re-run (at import) keeps the caller's command line, exit code and interpreter.
-    Each test starts a child under an ASCII locale with UTF-8 mode off, so the re-run happens.
+    On POSIX only: Windows skips it (should_reexec). A child starts under an ASCII locale with
+    UTF-8 mode off, so the re-run happens, unless the invocation is not a script path or -m.
     Saw fail first: with the re-run passing only sys.argv, test_module_form failed (the child
-    ran `python3 -m unittest` as a file: exit 2). The other three passed before the fix as
-    well, since Linux's os.execv never split arguments; they guard the exit code, the space in
-    the interpreter path and the cp1252 stand-in, and are checked one guard at a time below."""
+    ran `python3 -m unittest` as a file: exit 2). The exit code, the space in the interpreter
+    path and the cp1252 stand-in passed before that fix as well, since Linux's os.execv never
+    split arguments; they are checked one guard at a time below."""
 
     ASCII = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
 
@@ -399,6 +494,72 @@ class ReexecTest(unittest.TestCase):
             self.skipTest("subprocess._text_encoding is from Python 3.11")
         self.assertTrue(hasattr(subprocess, "_text_encoding"))
         self.assertEqual(subprocess._text_encoding(), "cp1252")
+
+    def test_module_form_without_orig_argv(self):
+        """Without sys.orig_argv (Python before 3.10), ``-m unittest`` is still re-run as
+        ``-m unittest``. Seen to fail with the fallback ``[sys.executable, *sys.argv]``: the
+        child tried to open ``python3 -m unittest`` and exited 2."""
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / "sitecustomize.py"
+            site.write_text("import sys\n"
+                            "if hasattr(sys, 'orig_argv'):\n"
+                            "    del sys.orig_argv\n")
+            env = dict(self.ASCII)
+            env["PYTHONPATH"] = tmp + os.pathsep + env.get("PYTHONPATH", "")
+            run = subprocess.run(
+                [sys.executable, "-B", "-m", "unittest",
+                 "test_results.ResultsTest.test_line_ends"],
+                cwd=HERE, capture_output=True, encoding="utf-8", env=env)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("\nOK", run.stderr)
+
+    def test_stdin_is_not_replayed(self):
+        """A runner fed on stdin cannot be replayed, so code after the import still runs.
+        Seen to fail with the re-run always restarting: this exits 0, SystemExit(9) never runs."""
+        code = "import test_results\nraise SystemExit(9)\n"
+        run = subprocess.run([sys.executable, "-B", "-"], input=code, cwd=HERE,
+                             capture_output=True, encoding="utf-8", env=self.ASCII)
+        self.assertEqual(run.returncode, 9, run.stdout + run.stderr)
+
+    def test_utf8_skips_when_stdin_stays_ascii(self):
+        """Fed on stdin under an ASCII locale, the test that passes a non-ASCII path skips
+        with a reason instead of UnicodeEncodeError. Seen to fail with the re-run discarding
+        stdin (exit 0, no skip) and, once that stopped, with the skip removed."""
+        script = (HERE / "test_results.py").read_text(encoding="utf-8")
+        run = subprocess.run(
+            [sys.executable, "-B", "-", "ResultsTest.test_utf8_on_any_code_page"],
+            input=script, cwd=HERE, capture_output=True, encoding="utf-8", env=self.ASCII)
+        text = run.stdout + run.stderr
+        self.assertEqual(run.returncode, 0, text)
+        self.assertIn("cannot be re-run into UTF-8 mode", text)
+
+    def test_windows_skips_reexec(self):
+        """The re-run decision takes os.name and the UTF-8 flag. Windows (nt) never re-runs,
+        even with UTF-8 mode off; POSIX re-runs only then. Seen to fail with the POSIX check
+        removed: should_reexec('nt', False) was True. Seen to fail with the UTF-8 check
+        removed: should_reexec('posix', True) was True."""
+        self.assertFalse(should_reexec("nt", False), "nt with UTF-8 off must not re-run")
+        self.assertFalse(should_reexec("nt", True), "nt with UTF-8 on must not re-run")
+        self.assertTrue(should_reexec("posix", False), "posix with UTF-8 off must re-run")
+        self.assertFalse(should_reexec("posix", True), "posix with UTF-8 on must not re-run")
+
+    def test_replay_script_or_module_only(self):
+        """A script path and -m are replayed. Without orig_argv, -m unittest is rebuilt from
+        __main__.__spec__, not from the rewritten argv[0]. stdin and -c are not replayed.
+        Seen to fail with the spec rebuild removed: the command was ['python3 -m unittest',
+        'T.test']. Seen to fail with the not-replayable return removed: stdin gave ['-']."""
+        spec = type("Spec", (), {"name": "unittest.__main__", "parent": "unittest"})()
+        self.assertEqual(replay_args(["python3 -m unittest", "T.test"], None, spec),
+                         ["-m", "unittest", "T.test"])
+        plain = type("Spec", (), {"name": "test_results", "parent": ""})()
+        self.assertEqual(replay_args(["/tmp/test_results.py", "T"], None, plain),
+                         ["-m", "test_results", "T"])
+        self.assertEqual(
+            replay_args(["/tmp/t.py", "T"], ["/usr/bin/python3", "-B", "/tmp/t.py", "T"], None),
+            ["-B", "/tmp/t.py", "T"])
+        self.assertIsNone(replay_args(["-"], ["/usr/bin/python3", "-B", "-"], None))
+        self.assertIsNone(replay_args(["-c"], ["/usr/bin/python3", "-c", "code"], None))
+        self.assertIsNone(replay_args(["-"], None, None))
 
 
 if __name__ == "__main__":
