@@ -288,8 +288,11 @@ Zig. The ASan task adds required Clang sanitizer flags after the caller's
 `--flags` in each test compilation.
 For nested builds, the runner sets `NIM_TEST_FLAGS` for each compiler and test
 process with the C compiler or Wine cross-build flags, build mode, caller's
-`--flags` and required flags, in that order. Each invocation has private
-binaries, compiler caches, and logs. Each compilation and execution gets a fresh
+`--flags` and required flags, in that order. The runner replaces any inherited
+value with one shell-quoted command line. It uses `quoteShellCommand` with
+POSIX quoting on Linux and Windows quoting on Windows.
+Each invocation has private binaries, compiler caches, and logs.
+Each compilation and execution gets a fresh
 temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
 through which Wine finds its server). This isolates files written during each retry. The
 runner removes these temporary directories at the end of the invocation and when

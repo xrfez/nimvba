@@ -29,6 +29,7 @@
 ## Reporting -j as --j, or dropping "--timeout:0 turns the limit off" from the usage
 ## line, README or docs/architecture.md, fails these probes.
 ## Leaving NIM_TEST_FLAGS inherited or moving required flags before caller flags fails tflags.
+## Hard-coding GCC breaks tflags under Clang. Omitting cleanup leaks the probe's flags.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
@@ -114,18 +115,25 @@ echo "retry passed"
   let cache = fx / "cache" / "nim" / "nimvba-tests"
   let quotedFlags = " \t--path:\"" & spaced & "\"  -d:label='C:\\dir with \"spaces\"'"
 
+  const keys = ["NIM_TEST_FLAGS", "FX_FLAGS"]
+  let saved = plainEnv()
   block nestedBuildFlags:
+    defer:
+      for key in keys:
+        if saved.hasKey(key): putEnv(key, saved[key])
+        else: delEnv(key)
     let probe = tests / "tflags.nim"
     defer: removeFile(probe)
     writeFile(probe, """
 import std/os
 const compiled = getEnv("NIM_TEST_FLAGS")
-let expected = getEnv("FX_FLAGS")
+const compiler = when defined(clang): "--cc:clang" else: "--cc:gcc"
+let expected = compiler & getEnv("FX_FLAGS")
 doAssert getEnv("NIM_TEST_FLAGS") == expected, "wrong runtime NIM_TEST_FLAGS"
 doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
 """)
     putEnv("NIM_TEST_FLAGS", "-d:stale")
-    putEnv("FX_FLAGS", "--cc:gcc")
+    putEnv("FX_FLAGS", "")
     let (plain, plainCode) = invoke(runner, @["tflags", "--once"])
     doAssert plainCode == 0 and "PASS   tflags" in plain, plain
 
@@ -134,11 +142,15 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
       "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx / "release-cache",
       "-d:release", "-d:testerRequiredFlags=-d:required", "-o:" & releaseRunner, tests / "tester.nim"])
     doAssert code == 0, built
-    putEnv("FX_FLAGS", quoteShellCommand(["--cc:gcc", "-d:release", "--path:" & spaced,
+    putEnv("FX_FLAGS", " " & quoteShellCommand(["-d:release", "--path:" & spaced,
       "-d:caller", "-d:required"]))
     let (output, runCode) = invoke(releaseRunner, @["tflags", "--once",
       "--flags:--path:\"" & spaced & "\" -d:caller"])
     doAssert runCode == 0 and "PASS   tflags" in output, output
+
+  for key in keys:
+    doAssert existsEnv(key) == saved.hasKey(key) and getEnv(key) == saved.getOrDefault(key),
+      "leaked " & key
 
   block argumentErrors:
     var errors: seq[string] = @[]
