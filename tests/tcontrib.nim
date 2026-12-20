@@ -5,7 +5,10 @@
 ## the image from the folder and runs `nim test all` and `nim winRelease` in it;
 ## `devcontainer.json` is JSON and names the Dockerfile; and the folder's README gives a
 ## `docker build` command for the folder, lists no Clang and says that `nim asan` needs Clang,
-## which the image leaves out.
+## which the image leaves out. The Dockerfile creates Wine's private runtime directory before
+## switching to the image's user. `/run/user` is mode 1777 and root-owned, and
+## `postStartCommand` creates `/run/user/$(id -u)` mode 0700 when it is missing, so the
+## directory exists for any uid. Those checks pin the exact text.
 ## Saw fail first: without the folder, "contrib/devcontainer holds @[]". Then, one at a time:
 ## a fourth file in the folder; the Dockerfile's `NIM_VERSION`, its `ZIG_VERSION` and each of
 ## the two versions in ci.yml changed alone; a version written into a download address;
@@ -18,7 +21,12 @@
 ## `-e HOME=/tmp/home` each put back alone ("ci.yml's container job holds `--user`", "...
 ## `GITHUB_WORKSPACE:`", "... `HOME=`"; all three failed on the file before this change); and
 ## each of its build line, its `nim test all` line and its `nim winRelease` line deleted alone
-## ("ci.yml's container job does not ...").
+## ("ci.yml's container job does not ..."). The runtime directory check fails when the
+## Dockerfile's `RUN install -d` instruction is missing. With the `1777` line removed,
+## "the Dockerfile does not make /run/user mode 1777 and root-owned". With the
+## `postStartCommand` line removed, "devcontainer.json has no postStartCommand creating
+## /run/user/$(id -u) mode 0700 when absent". With the README sentence back to `ubuntu`
+## only, "the README does not say the runtime directory holds for any uid".
 
 import std/[assertions, json, os, sequtils, strutils]
 
@@ -59,6 +67,15 @@ let
   linux = workflow.between("\n  linux:\n", "\n  container:\n")
   container = workflow.between("\n  container:\n", "\n  windows:\n")
 
+let imageUser = dockerfile.between("\nUSER ", "\n")
+let runtimeDir = "RUN install -d -m 0700 -o " & imageUser & " -g \"$(id -g " & imageUser &
+  ")\" \"/run/user/$(id -u " & imageUser & ")\""
+doAssert "\n" & runtimeDir & "\n\nUSER " & imageUser & "\n" in dockerfile,
+  "the Dockerfile does not create /run/user/<uid> owned by the image user with mode 0700"
+const runtimeParent = "RUN install -d -m 1777 -o root -g root /run/user"
+doAssert "\n" & runtimeParent & "\n" in dockerfile,
+  "the Dockerfile does not make /run/user mode 1777 and root-owned"
+
 for (arg, ci, address) in [
     ("NIM_VERSION", linux.between("nim-version: '", "'"),
       "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz"),
@@ -68,9 +85,14 @@ for (arg, ci, address) in [
   doAssert image == ci, arg & ": the Dockerfile has " & image & ", ci.yml's Linux job " & ci
   doAssert address in dockerfile, "the Dockerfile does not download " & address
 
-let config = parseJson(readFile(dir / "devcontainer.json"))
+let devcontainer = readFile(dir / "devcontainer.json")
+let config = parseJson(devcontainer)
 doAssert config{"build", "dockerfile"}.getStr == "Dockerfile",
   "devcontainer.json does not build the Dockerfile"
+const postStart = "\"postStartCommand\": \"if [ ! -d /run/user/$(id -u) ]; " &
+  "then mkdir -m 0700 /run/user/$(id -u); fi\""
+doAssert postStart in devcontainer,
+  "devcontainer.json has no postStartCommand creating /run/user/$(id -u) mode 0700 when absent"
 
 let readme = readFile(dir / "README.md")
 doAssert readme.splitLines.anyIt(
@@ -80,6 +102,10 @@ const asanSentence = "The image runs `nim test all`. The sanitizer run, `nim asa
   "Clang with its AddressSanitizer runtime, which the image leaves out."
 doAssert asanSentence in readme.splitWhitespace.join(" "),
   "the README does not say: " & asanSentence
+const runtimeSentence = "The image creates a private `/run/user/<uid>` directory for any uid, " &
+  "including `ubuntu`, so Wine can use it."
+doAssert runtimeSentence in readme.splitWhitespace.join(" "),
+  "the README does not say the runtime directory holds for any uid"
 let listed = readme.between("## What the image contains\n", "\n## ").splitLines
 doAssert not listed.anyIt(it.startsWith("- ") and "clang" in it.toLowerAscii),
   "the README lists Clang among the image's contents"

@@ -8,5 +8,6 @@
       "extensions": ["nimlang.nimlang"]
     }
   },
+  "postStartCommand": "if [ ! -d /run/user/$(id -u) ]; then mkdir -m 0700 /run/user/$(id -u); fi",
   "postCreateCommand": "if [ -f nimvba.nimble ] && [ -f atlas.lock ]; then nim depsSync; fi"
 }
