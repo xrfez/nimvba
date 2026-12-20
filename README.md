@@ -686,6 +686,8 @@ temporary directory when that is unset. This needs `zig`, `wine` and `wineserver
 `SKIP` with the missing tool, counted as skipped in the summary, and the exit
 status does not change. `nim asan` skips these tests.
 
+The Python test files need Python 3.10 or newer.
+
 Use `--compile-only` to build the selected tests without running them. Omit the
 names to build every test eligible on the platform and under the requested filters.
 Use quotes inside `--flags` to keep spaces in a compiler argument. For example,

@@ -425,7 +425,8 @@ class ReexecTest(unittest.TestCase):
     path and the cp1252 stand-in passed before that fix as well, since Linux's os.execv never
     split arguments; they are checked one guard at a time below."""
 
-    ASCII = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+    ASCII = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0",
+             "PYTHONDONTWRITEBYTECODE": "1"}
 
     def test_module_form(self):
         """`python -m unittest` re-runs in the same module form, and its tests pass."""
@@ -482,6 +483,7 @@ class ReexecTest(unittest.TestCase):
             modes = log.read_text().split() if log.exists() else []
         return run, modes
 
+    @unittest.skipUnless(os.name == "posix", "the re-run is POSIX only")
     def test_rerun_happens_once(self):
         """A script path is started twice: UTF-8 mode 0, then 1, and never a third time.
         Seen to fail with the re-run removed: modes ['0'] only."""
