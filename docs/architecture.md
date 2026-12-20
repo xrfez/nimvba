@@ -356,6 +356,10 @@ self-check export (`tselfcheck`), the checker on a fixture DLL (`tcheck`) and on
 borrowed Variant reads (`tmarshal_read`), result writes (`tmarshal_write`) and each
 Windows call of both failing in turn (`tmarshal_fail`).
 
+`tcheck` waits for the DLL stub before killing its checker, so the child is already in the
+job and holds the temporary files. It tracks the child by parent process ID and releases a
+concurrent checker to verify that it can still report its result.
+
 `tacceptread` checks relative and absolute UTF-8 workbook paths under an ASCII locale.
 `nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
 before printing its diagnostic.

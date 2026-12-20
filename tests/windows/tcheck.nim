@@ -36,7 +36,7 @@
 ## hanging child keeps the test waiting. With the doubled-quote rule always true, the
 ## defaults `"a"b"` and `"ab""` are accepted.
 ## Without the job (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigned before the child
-## runs), killing the parent of `call hang --timeout 40` leaves the child and its
+## runs), killing the parent of `call waitForRelease --timeout 40` leaves the child and its
 ## `nvc*` files, and the suspended cmd.exe that `spawns` starts holds the test's pipe
 ## open, so the test hangs there. With a `validateUtf8` loop as the replacement, a stub that writes
 ## `ok\xff\xfe\x80 mid\xed\xa0\x80 end` does not report `ok??? mid??? end`, and the
@@ -52,12 +52,14 @@
 ## Comparing the result slot's name refuses `nvl_result`; skipping its `ByRef` or type check
 ## accepts `ByVal x As Variant` or `ByRef x As Long` there; skipping every name accepts a
 ## renamed parameter.
-import std/[assertions, json, os, osproc, strutils, widestrs]
+## Saw fail first: counting and killing by executable name included a concurrent checker.
+## Its processes appeared to survive the parent kill, and global cleanup killed its reporter.
+import std/[assertions, json, os, osproc, streams, strutils, tempfiles, widestrs]
 import ../../tools/nimvbacheck/retry
 import checkhelp
 from winim/inc/windef import DWORD, FALSE, LPCCH, PROCESS_TERMINATE,
   SYNCHRONIZE
-from winim/inc/winbase import CloseHandle, OpenProcess, TerminateProcess,
+from winim/inc/winbase import CloseHandle, GetCurrentProcessId, OpenProcess, TerminateProcess,
   WaitForSingleObject, WAIT_OBJECT_0
 from winim/inc/winnls import CP_UTF8, MB_ERR_INVALID_CHARS, MultiByteToWideChar
 from winim/inc/tlhelp32 import CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW,
@@ -81,28 +83,15 @@ proc isUtf8(s: string): bool =
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, cast[LPCCH](addr s[0]),
     int32(s.len), nil, 0) > 0
 
-proc toolProcesses(): int =
-  ## How many processes of the tool's executable are running.
+proc toolChildren(parentId: DWORD): int =
+  ## Counts checker processes started by this parent.
   let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
   var e = PROCESSENTRY32W(dwSize: DWORD(sizeof(PROCESSENTRY32W)))
   var more = Process32FirstW(snap, addr e) != 0
   while more:
-    if cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
+    if e.th32ParentProcessID == parentId and
+        cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
       inc result
-    more = Process32NextW(snap, addr e) != 0
-  discard CloseHandle(snap)
-
-proc killToolProcesses() =
-  ## Stops every process of the tool, so a failed check does not leave a hang.
-  let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
-  var e = PROCESSENTRY32W(dwSize: DWORD(sizeof(PROCESSENTRY32W)))
-  var more = Process32FirstW(snap, addr e) != 0
-  while more:
-    if cmpIgnoreCase($cast[WideCString](addr e.szExeFile[0]), toolExe) == 0:
-      let h = OpenProcess(PROCESS_TERMINATE, FALSE, e.th32ProcessID)
-      if h != 0:
-        discard TerminateProcess(h, 1)
-        discard CloseHandle(h)
     more = Process32NextW(snap, addr e) != 0
   discard CloseHandle(snap)
 
@@ -681,7 +670,7 @@ proc main() =
     for kind, path in walkDir(temp):
       left.add path
     doAssert left.len == 0, $left
-    doAssert toolProcesses() == 0
+    doAssert toolChildren(GetCurrentProcessId()) == 0
 
   block childOption:
     # `--child` is the tool's own spelling for its child: typed by hand it needs a handle the
@@ -697,63 +686,83 @@ proc main() =
     doAssert o.code == 0 and o.json["result"].getInt == 5, $o.json
 
   block parentKilled:
-    # The child is in a job that dies with the parent. Kill the parent; the child and its
-    # nvc* files are gone within a few seconds.
-    let temp = work / "jobtemp"
-    createDir(temp)
-    let oldTemp = (getEnv("TMP"), getEnv("TEMP"))
-    putEnv("TMP", temp)
-    putEnv("TEMP", temp)
+    # Kill one checker after its child has entered the stub. Its job must remove the child
+    # and nvc* files while another checker is still waiting to print its result.
     let manifest = work / "hang-parent.json"
     writeFile(manifest,
-      """{"exports":[{"name":"hang","symbol":"hang","form":"sub","cell":false,"params":[]}]}""")
-    var parent: Process = nil
-    for attempt in 1 .. startAttempts:
-      try:
-        parent = startProcess(getAppDir() / toolExe, args = @[dll, "call", "hang",
-          "--timeout", "40", "--manifest", manifest])
-        break
-      except OSError as e:
-        if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
-          raise
-        stderr.writeLine "tcheck: start of the tool retried after error 1359 (attempt " &
-          $attempt & ")"
-        sleep(startRetryPauseMs)
-    defer:
-      putEnv("TMP", oldTemp[0])
-      putEnv("TEMP", oldTemp[1])
-      close(parent)
-      killToolProcesses()
-    var seen = false
-    for i in 1 .. 100:
-      if toolProcesses() >= 2:
-        seen = true
-        break
-      sleep(100)
-    doAssert seen, "call hang --timeout 40 did not start a child"
-    var held: seq[string]
-    for kind, path in walkDir(temp):
-      if path.extractFilename.toLowerAscii.startsWith("nvc"):
-        held.add path
-    doAssert held.len > 0, "the child left no nvc* file in " & temp
-    let h = OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(parent.processID))
-    doAssert h != 0, "could not open the parent to kill it"
-    discard TerminateProcess(h, 1)
-    discard CloseHandle(h)
-    var leftProcs = 0
-    var leftFiles: seq[string]
-    var gone = false
-    for i in 1 .. 50:
-      leftProcs = toolProcesses()
-      leftFiles.setLen(0)
-      for kind, path in walkDir(temp):
+      """{"exports":[{"name":"waitForRelease","symbol":"waitForRelease","form":"sub",""" &
+      """"cell":false,"params":[]}]}""")
+
+    proc startChecker(temp: string): Process =
+      let oldTemp = (getEnv("TMP"), getEnv("TEMP"))
+      putEnv("TMP", temp)
+      putEnv("TEMP", temp)
+      defer:
+        putEnv("TMP", oldTemp[0])
+        putEnv("TEMP", oldTemp[1])
+      for attempt in 1 .. startAttempts:
+        try:
+          result = startProcess(getAppDir() / toolExe, args = @[dll, "call", "waitForRelease",
+            "--timeout", "40", "--manifest", manifest])
+          break
+        except OSError as e:
+          if e.errorCode != int32(errorInternalError) or attempt == startAttempts:
+            raise
+          stderr.writeLine "tcheck: start of the tool retried after error 1359 (attempt " &
+            $attempt & ")"
+          sleep(startRetryPauseMs)
+
+    proc waitForStub(temp: string) =
+      let ready = temp / "ready"
+      for i in 1 .. 100:
+        if fileExists(ready):
+          break
+        sleep(100)
+      doAssert fileExists(ready), "the checker did not reach waitForRelease in " & temp
+
+    proc tempFiles(temp: string): seq[string] =
+      for _, path in walkDir(temp):
         if path.extractFilename.toLowerAscii.startsWith("nvc"):
-          leftFiles.add path
-      if leftProcs == 0 and leftFiles.len == 0:
-        gone = true
-        break
-      sleep(100)
-    doAssert gone, "after the parent was killed: " & $leftProcs &
-      " tool processes, nvc files " & $leftFiles
+          result.add path
+
+    proc stopChecker(p: Process; temp: string) =
+      defer:
+        terminate(p)
+        close(p)
+      # Release a child even if the job failed to kill it.
+      writeFile(temp / "release", "")
+
+    let peerTemp = createTempDir("peertemp-", "", work)
+    let peer = startChecker(peerTemp)
+    defer: stopChecker(peer, peerTemp)
+    waitForStub(peerTemp)
+    block:
+      let temp = createTempDir("jobtemp-", "", work)
+      let parent = startChecker(temp)
+      defer: stopChecker(parent, temp)
+      waitForStub(temp)
+      doAssert tempFiles(temp).len > 0, "the child left no nvc* file in " & temp
+      let parentId = DWORD(parent.processID)
+      let h = OpenProcess(PROCESS_TERMINATE, FALSE, parentId)
+      doAssert h != 0, "could not open the parent to kill it"
+      discard TerminateProcess(h, 1)
+      discard CloseHandle(h)
+      var leftProcs = 0
+      var leftFiles: seq[string] = @[]
+      var gone = false
+      for i in 1 .. 50:
+        leftProcs = toolChildren(parentId)
+        leftFiles = tempFiles(temp)
+        if leftProcs == 0 and leftFiles.len == 0:
+          gone = true
+          break
+        sleep(100)
+      doAssert gone, "after the parent was killed: " & $leftProcs &
+        " tool processes, nvc files " & $leftFiles
+    writeFile(peerTemp / "release", "")
+    let code = waitForExit(peer, 5000)
+    let output = peer.outputStream.readAll()
+    doAssert output.len > 0, "not one JSON object from the concurrent checker"
+    doAssert code == 0 and parseJson(output)["status"].getInt == 0, output
 
 main()
