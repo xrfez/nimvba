@@ -20,11 +20,16 @@ from xml.sax.saxutils import escape
 sys.dont_write_bytecode = True
 # A test passes a non-ASCII path. UTF-8 mode lets that argument through. -X utf8 is not an
 # environment variable, so a child that sets PYTHONIOENCODING=cp1252 keeps that override.
-if not sys.flags.utf8_mode:
-    os.execv(sys.executable, [sys.executable, "-X", "utf8", "-B", *sys.argv])
+# Only POSIX re-runs: Windows passes arguments as UTF-16 whatever the code page, and its
+# os.execv joins arguments without quotes, so a path holding a space breaks. The child gets
+# the caller's own command line (flags, -m unittest), and subprocess.call gives its exit code.
+if os.name == "posix" and not sys.flags.utf8_mode:
+    command = getattr(sys, "orig_argv", [sys.executable, *sys.argv])
+    sys.exit(subprocess.call([sys.executable, "-X", "utf8", "-B", *command[1:]]))
 # The scripts print UTF-8. text=True alone decodes a pipe in the parent code page, so cp1252
 # reads Jörg as JÃ¶rg. The subprocesses below pass encoding="utf-8"; this stand-in is that
-# code page, so a missing encoding fails here the same way.
+# code page, so a missing encoding fails here the same way. It patches subprocess._text_encoding,
+# which exists from Python 3.11; on older Pythons this is a no-op (test_stand_in_is_live skips).
 if hasattr(subprocess, "_text_encoding"):
     subprocess._text_encoding = lambda: "cp1252"
 HERE = Path(__file__).resolve().parent
@@ -345,6 +350,55 @@ class ResultsTest(unittest.TestCase):
             text = end.join(["ok 1, about to run 0", "results.py: x.xlsm: no second sheet", ""])
             self.assertEqual(lf(text), "ok 1, about to run 0\nresults.py: x.xlsm: no second "
                                        "sheet\n", repr(text))
+
+
+class ReexecTest(unittest.TestCase):
+    """The UTF-8 re-run (at import) keeps the caller's command line, exit code and interpreter.
+    Each test starts a child under an ASCII locale with UTF-8 mode off, so the re-run happens.
+    Saw fail first: with the re-run passing only sys.argv, test_module_form failed (the child
+    ran `python3 -m unittest` as a file: exit 2). The other three passed before the fix as
+    well, since Linux's os.execv never split arguments; they guard the exit code, the space in
+    the interpreter path and the cp1252 stand-in, and are checked one guard at a time below."""
+
+    ASCII = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
+
+    def test_module_form(self):
+        """`python -m unittest` re-runs in the same module form, and its tests pass."""
+        run = subprocess.run([sys.executable, "-B", "-m", "unittest",
+                              "test_results.ResultsTest.test_line_ends"],
+                             cwd=HERE, capture_output=True, encoding="utf-8", env=self.ASCII)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("\nOK", run.stderr)
+
+    def test_exit_code(self):
+        """A failing selection gives this run's exit code 1, and the re-run's tests run once."""
+        run = subprocess.run([sys.executable, str(HERE / "test_results.py"),
+                              "ResultsTest.nosuch"],
+                             capture_output=True, encoding="utf-8", env=self.ASCII)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(run.stderr.count("Ran "), 1, run.stderr)
+
+    def test_interpreter_path_with_a_space(self):
+        """The re-run starts an interpreter whose path holds a space (Windows' Program Files)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "py dir"
+            folder.mkdir()
+            link = folder / Path(sys.executable).name
+            try:
+                os.symlink(sys.executable, link)
+            except OSError as error:
+                self.skipTest(f"no symlinks here: {error}")
+            run = subprocess.run([str(link), str(HERE / "test_results.py"),
+                                  "ResultsTest.test_line_ends"],
+                                 capture_output=True, encoding="utf-8", env=self.ASCII)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_stand_in_is_live(self):
+        """subprocess._text_encoding (Python 3.11 and later) gives cp1252 in this file."""
+        if sys.version_info < (3, 11):
+            self.skipTest("subprocess._text_encoding is from Python 3.11")
+        self.assertTrue(hasattr(subprocess, "_text_encoding"))
+        self.assertEqual(subprocess._text_encoding(), "cp1252")
 
 
 if __name__ == "__main__":

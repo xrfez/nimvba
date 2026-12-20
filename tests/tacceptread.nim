@@ -5,7 +5,8 @@
 ## significant digits, a first sheet read by position (Sheet1/Sheet2, and an error when another
 ## sheet is first), a wrong header naming the sheet and A1:C1, `--work` on the second sheet, a
 ## workbook written by openpyxl (skipped with its reason when openpyxl does not import), and
-## `nim acceptanceRead` itself on workbooks inside the project folder.
+## `nim acceptanceRead` itself on workbooks inside the project folder, and the UTF-8 re-run of
+## `test_results.py` with the caller's command line, exit code and interpreter path (`ReexecTest`).
 ## Saw fail first: with every result passing, `test_every_status` failed; with an empty body
 ## passing, `test_header_only` failed; with the task passing a relative path on unchanged,
 ## `test_nim_task` failed; with the reader requiring a sheet named Results,
@@ -24,7 +25,7 @@
 
 import std/[assertions, os, osproc, strtabs, strutils]
 
-const expectedTests = 17
+const expectedTests = 21
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir
