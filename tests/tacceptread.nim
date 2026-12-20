@@ -6,7 +6,8 @@
 ## sheet is first), a wrong header naming the sheet and A1:C1, `--work` on the second sheet, a
 ## workbook written by openpyxl (skipped with its reason when openpyxl does not import), and
 ## `nim acceptanceRead` itself on workbooks inside the project folder, and the UTF-8 re-run of
-## `test_results.py` with the caller's command line, exit code and interpreter path (`ReexecTest`).
+## `test_results.py` with the caller's command line, exit code and interpreter path
+## (`ReexecTest`: POSIX only, one re-run, no re-run of stdin or `-c`).
 ## Saw fail first: with every result passing, `test_every_status` failed; with an empty body
 ## passing, `test_header_only` failed; with the task passing a relative path on unchanged,
 ## `test_nim_task` failed; with the reader requiring a sheet named Results,
@@ -17,7 +18,8 @@
 ## `lf()` splitting on LF alone, `test_line_ends` failed.
 ## results.py, readbook.py, zipkit.py and xlsm.py print UTF-8 whatever the console's code page
 ## (`test_utf8_on_any_code_page`, with PYTHONIOENCODING=cp1252). The tests read that output as
-## UTF-8, and the interpreter is in UTF-8 mode before a non-ASCII path is passed; the child
+## UTF-8, and on POSIX the interpreter is in UTF-8 mode before a non-ASCII path is passed
+## (an invocation that cannot be re-run skips that test under an ASCII locale); the child
 ## keeps PYTHONIOENCODING=cp1252. Saw fail first: with the reconfigure removed from each
 ## script alone, that test failed for that script; with the pipe left to cp1252, a path
 ## holding Jörg compared as JÃ¶rg; with the UTF-8 re-exec removed under an ASCII locale,
@@ -25,7 +27,7 @@
 
 import std/[assertions, os, osproc, strtabs, strutils]
 
-const expectedTests = 21
+const expectedTests = 26
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir
