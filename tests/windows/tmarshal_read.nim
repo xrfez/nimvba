@@ -6,7 +6,7 @@
 ## OLE implementation reaches first (`noData`). Saw fail first: `cbElements = 0`
 ## made the old exact lock-message check fail with "returned: the worksheet array
 ## element size is wrong".
-import std/[assertions, monotimes, times]
+import std/[assertions, monotimes, strutils, times]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, marshal]
 
@@ -896,17 +896,11 @@ proc borrowRefusal(msg: string): bool =
     "the worksheet array bounds could not be read",
     "the worksheet array is too large",
     "the worksheet array could not be locked"]
-  if msg in fixed:
-    result = true
-  else:
-    const head = "the worksheet array has "
-    const tail = " dimensions"
-    if msg.len > head.len + tail.len and msg[0 ..< head.len] == head and
-        msg[msg.len - tail.len ..< msg.len] == tail:
-      result = true
-      for i in head.len ..< msg.len - tail.len:
-        if msg[i] notin {'0' .. '9'}:
-          result = false
+  const head = "the worksheet array has "
+  const tail = " dimensions"
+  msg in fixed or (msg.len > head.len + tail.len and msg.startsWith(head) and
+    msg.endsWith(tail) and
+    msg[head.len ..< msg.len - tail.len].allCharsInSet(Digits))
 
 block noData:
   # A descriptor with no data is refused and left unlocked and unchanged. Which
