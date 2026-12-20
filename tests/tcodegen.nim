@@ -15,6 +15,9 @@
 ## A module variable `nv_path` duplicates Declare `nv_path` when the export is `path`.
 ## Recording a `Cell` element as `float64` gives `summarize` the symbol of a number table
 ## (`the_example_builds_a_module_and_a_manifest`).
+## Without `--skipParentCfg:on` on `nim winFlags`, a checkout nested under another Nim
+## project made `build_writes_both_files_beside_the_output` fail: the flags named the outer
+## tree's `tools/zigcc`.
 
 import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, registry, selfcheck, types]
@@ -1361,8 +1364,11 @@ block build_writes_both_files_beside_the_output:
   var cross = ""
   when not defined(windows):
     if findExe("zig").len > 0:
-      let (flags, code) = execCmdEx(nim & " --hints:off winFlags", workingDir = root)
+      # This tree only: a parent config.nims names the outer tree's tools/zigcc.
+      let (flags, code) = execCmdEx(nim &
+        " --skipParentCfg:on --hints:off winFlags", workingDir = root)
       doAssert code == 0, flags
+      doAssert root / "tools" / "zigcc" in flags, flags
       for flag in flags.splitLines:
         if flag.len > 0:
           cross.add " " & quoteShell(flag)
