@@ -656,7 +656,10 @@ the same way. `all` is reserved: both tasks stop when `tests/all.nim`,
 the whole suite and takes no arguments; give test names and options to `nim
 test`. The runner carries the build mode and compiler through to each test,
 except `## Under Wine`, which always uses Zig. `nim asan` applies the caller's
-`--flags` and then the task's required Clang AddressSanitizer flags. Both tasks
+`--flags` and then the task's required Clang AddressSanitizer flags.
+For nested builds, the runner sets `NIM_TEST_FLAGS` for each compiler and test
+process with the C compiler or Wine cross-build flags, build mode, caller's
+`--flags` and required flags, in that order. Both tasks
 build the runner with a private executable and compiler cache. Each invocation
 has private build and log directories. Every test compile and run, including
 retries, gets a fresh temporary directory that the runner removes at the end and

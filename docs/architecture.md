@@ -285,7 +285,10 @@ name under `tests/windows` exists. `nimble test` runs the whole suite through
 `tests/tester.nim` builds each test separately using the runner's build mode and C
 compiler, except a file marked `## Under Wine`, which is always cross-compiled with
 Zig. The ASan task adds required Clang sanitizer flags after the caller's
-`--flags` in each test compilation. Each invocation has private
+`--flags` in each test compilation.
+For nested builds, the runner sets `NIM_TEST_FLAGS` for each compiler and test
+process with the C compiler or Wine cross-build flags, build mode, caller's
+`--flags` and required flags, in that order. Each invocation has private
 binaries, compiler caches, and logs. Each compilation and execution gets a fresh
 temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
 through which Wine finds its server). This isolates files written during each retry. The
