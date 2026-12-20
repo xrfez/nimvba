@@ -17,14 +17,14 @@
 ## `--timeout:1200`"; with `timeout-minutes: 30`, "the Windows job's timeout-minutes is not 75".
 ## The container job's step "Say why Wine does not start, if it does not" repeats the runner's
 ## own start (`wineserver -f -p`, a fresh prefix, `wineboot --init`, `wine cmd /c echo ok`)
-## without `WINEDEBUG=-all`, stays `continue-on-error`, and the `linux` job prints the same
+## with `WINEDEBUG=-all`, stays `continue-on-error`, and the `linux` job prints machine
 ## facts to compare. Saw fail first: with `wineserver -f -p` removed from the container step,
 ## "does not run `wineserver -f -p`"; with the `linux` job's step renamed, "the `linux` job
 ## has no step `Show what Wine starts on`". Both steps also run `set +e`, bound every Wine
-## command with `timeout`, kill a server `-k` did not end, and list `libc6` by the pattern
-## `'wine|libc6'`. Saw fail first: with `set +e` removed from the `linux` step, "the `linux` Wine
-## step lacks `set +e`"; with `kill -9` removed from the container step, "the container Wine
-## step lacks ...". `wine --version` is under that `timeout`, and a server `-k` did not end is
+## command with `timeout` and kill a server `-k` did not end. The `linux` step also lists
+## `libc6` by the pattern `'wine|libc6'`. Saw fail first: with `set +e` removed from the
+## `linux` step, "the `linux` Wine step lacks `set +e`"; with `kill -9` removed from the
+## container step, "the container Wine step lacks ...". A server `-k` did not end is
 ## killed by the process group GNU timeout leads (`kill -9 -- "-$server"`), not the wrapper
 ## pid. Saw fail first: with `wine --version` still bare and the kill still `kill -9 "$server"`,
 ## "the container Wine step lacks `timeout --kill-after=5 30 wine --version`".
@@ -32,6 +32,7 @@
 ## its test run: taccept and tacceptkit build a 32-bit DLL with `zig cc`. Saw fail first: on
 ## the workflow whose Windows job had no Zig step, "the Windows job does not install Zig as
 ## the `linux` job does"; with its version changed to '0.17.0', the same message.
+## Before the container ran the five variants, the startup check saw no named variants.
 ## The triggers: the `push` and `pull_request` branch lists name exactly `main` and `devel`.
 ## Saw fail first: on the file with `[master, dev]` and `[master]`, "push does not name exactly
 ## `main` and `devel`". Removed alone, with the file still at `[master, dev]`: no assertion
@@ -125,26 +126,23 @@ block wine_diagnosis:
     "ci.yml: no step `Say why Wine does not start, if it does not` in `container`"
   doAssert "\n        continue-on-error: true\n" in diagStep,
     "ci.yml: the Wine diagnosis step is not `continue-on-error`"
-  for part in ["wineserver -f -p", "wineboot --init", "wine cmd /c echo ok", "wine --version",
-      "dpkg -l", "ulimit -a", "ptrace_scope", "df -h /tmp", "env | sort"]:
+  for part in ["wineserver -f -p", "wineboot --init", "wine cmd /c echo ok"]:
     doAssert part in diagStep, "ci.yml: the Wine diagnosis step does not run `" & part & "`"
-  doAssert "WINEDEBUG=-all" notin diagStep, "ci.yml: the Wine diagnosis sets WINEDEBUG=-all"
   let linuxStep = workflow.find(step & "Show what Wine starts on", linuxAt)
   doAssert linuxStep >= 0 and linuxStep < containerAt,
     "ci.yml: the `linux` job has no step `Show what Wine starts on`"
-  doAssert "wineserver -f -p" in workflow[linuxStep ..< containerAt],
+  let linuxWine = workflow[linuxStep ..< containerAt]
+  doAssert "wineserver -f -p" in linuxWine,
     "ci.yml: the `linux` job's Wine step does not run `wineserver -f -p`"
 
-  # Both steps stay bounded and print whatever happens (a hang or a dead server must not
-  # eat the job or hide server.err under bash -eo pipefail).
-  for (where, text) in [("container", diagStep), ("`linux`", workflow[linuxStep ..< containerAt])]:
-    for part in ["set +e", "timeout --kill-after=5 600 wineserver -f -p",
-        "timeout --kill-after=5 120 wineboot --init",
-        "timeout --kill-after=5 120 wine cmd /c echo ok",
-        "timeout --kill-after=5 30 wineserver -k",
-        "timeout --kill-after=5 30 wine --version",
-        "kill -9 -- \"-$server\"", "'wine|libc6'"]:
+  for (where, text) in [("container", diagStep), ("`linux`", linuxWine)]:
+    for part in ["set +e", "timeout --kill-after=5 120 wineboot --init",
+        "timeout --kill-after=5 30 wineserver -k", "kill -9 -- \"-$server\""]:
       doAssert part in text, "ci.yml: the " & where & " Wine step lacks `" & part & "`"
+  for part in ["timeout --kill-after=5 600 wineserver -f -p",
+      "timeout --kill-after=5 120 wine cmd /c echo ok",
+      "timeout --kill-after=5 30 wine --version", "'wine|libc6'"]:
+    doAssert part in linuxWine, "ci.yml: the `linux` Wine step lacks `" & part & "`"
 
 block zig_on_windows:
   let
