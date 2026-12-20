@@ -10,10 +10,17 @@
 ## passing, `test_header_only` failed; with the task passing a relative path on unchanged,
 ## `test_nim_task` failed; with the reader requiring a sheet named Results,
 ## `test_first_sheet_by_position` failed.
+## `nim acceptanceRead`'s output is compared by its lines, not what ends them (CRLF on
+## Windows). Saw fail first: with the comparison back at `run.stdout.endswith(...)` and the
+## task's lines ended by CR CR LF (a wrapper named by NIMVBA_NIM), `test_nim_task` failed; with
+## `lf()` splitting on LF alone, `test_line_ends` failed.
+## results.py, readbook.py, zipkit.py and xlsm.py print UTF-8 whatever the console's code page
+## (`test_utf8_on_any_code_page`, with PYTHONIOENCODING=cp1252). Saw fail first: with the
+## reconfigure removed from each script alone, that test failed for that script.
 
 import std/[assertions, os, osproc, strtabs, strutils]
 
-const expectedTests = 15
+const expectedTests = 17
 
 proc main() =
   let root = currentSourcePath().parentDir.parentDir

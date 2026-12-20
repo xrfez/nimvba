@@ -7,7 +7,10 @@
 ## forwarding `--` after a name or after `all` makes the runner reject it; dropping the
 ## refusal of names after `all` runs one file instead of all; dropping the refusal of a
 ## leading option lets `nim test -- <option>` run (and wait for input); dropping the
-## reserved-name check lets a test file called all or tall be run or ignored silently.
+## reserved-name check lets a test file called all or tall be run or ignored silently. The
+## check expects the file named with the platform's separator (tests\all.nim on Windows).
+## Saw fail first: with the task naming the file with `\` on Linux, the check comparing the
+## file as written failed with "nim test did not stop for tests/all.nim".
 ## Dropping the argument check of the Nimble task, or matching only lowercase `test`
 ## there, runs the suite and ignores what follows; running fewer than all tests there
 ## changes its summary.
@@ -174,8 +177,10 @@ when defined(expectClang):
       createDir(root / file.parentDir)
       writeFile(root / file, "")
       let (output, code) = run(task & @["test"], root)
-      if code != 2 or "`all` is a reserved word of this task; rename " & file notin output:
-        errors.add "nim test did not stop for " & file & ": " & output
+      # The task names the file with the platform's separator: tests\all.nim on Windows.
+      let named = file.replace('/', DirSep)
+      if code != 2 or "`all` is a reserved word of this task; rename " & named notin output:
+        errors.add "nim test did not stop for " & named & ": " & output
       removeFile(root / file)
     # The package's own Nimble task, without the requirement the probes do not use.
     createDir(root / "src")

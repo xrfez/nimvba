@@ -7,6 +7,7 @@ as Excel saves them).
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -74,6 +75,12 @@ def xml_book(path, sheets, shared=False):
     with zipfile.ZipFile(path, "w") as package:
         for name, text in parts.items():
             package.writestr(name, text)
+
+
+def lf(text):
+    """``text`` with each line ended by one LF, whatever ended it: LF, CRLF as on Windows, or
+    a CR added again before a CRLF (left as CRLF by ``text=True``). No empty line is kept."""
+    return "".join(line + "\n" for line in re.split(r"[\r\n]+", text) if line)
 
 
 def results_rows(statuses):
@@ -264,13 +271,45 @@ class ResultsTest(unittest.TestCase):
             self.assertEqual(run.returncode, code, run.stdout + run.stderr)
             self.assertTrue(run.stdout.startswith("sheets: Results"), run.stdout)
             self.assertIn("\nr-1  ok ", run.stdout)
-        # bad.xlsm has no second sheet: the table comes first, then the error.
-        self.assertTrue(run.stdout.endswith("about to run 0\nresults.py: " + str(bad) +
-                                            ": no second sheet; the sheets are Results\n"),
-                        run.stdout)
-        self.assertIn("Work sheet:\nw\n", subprocess.run(
+        # bad.xlsm has no second sheet: the table comes first, then the error. The lines are
+        # compared, not what ends them (CRLF on Windows).
+        self.assertTrue(lf(run.stdout).endswith("about to run 0\nresults.py: " + str(bad) +
+                                                ": no second sheet; the sheets are Results\n"),
+                        repr(run.stdout))
+        self.assertIn("Work sheet:\nw\n", lf(subprocess.run(
             [nim, "--hints:off", "acceptanceRead", str(good), "--work"], cwd=ROOT,
-            capture_output=True, text=True).stdout)
+            capture_output=True, text=True).stdout))
+
+    def test_utf8_on_any_code_page(self):
+        """Each script of the kit prints UTF-8 when the console's code page is cp1252, as on
+        Windows (PYTHONIOENCODING=cp1252 stands in for it): results.py and readbook.py a cell
+        holding U+1F600, zipkit.py and xlsm.py an error naming a folder that holds it. Seen to
+        fail with the reconfigure removed from each script alone: UnicodeEncodeError on stdout,
+        or on stderr cp1252 bytes and the character written as \\U0001f600."""
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+        env["PYTHONIOENCODING"] = "cp1252"
+        cell = "hello, J\u00f6rg \U0001f600"
+        path = self.tmp / "book.xlsm"
+        xml_book(path, [("Results", results_rows(["ok"]) + [["r-2", "ok", cell]])])
+        missing = self.tmp / cell
+        for script, args, stream in [
+                (RESULTS, [path], "stdout"),
+                (HERE / "book" / "readbook.py", [path], "stdout"),
+                (HERE / "zipkit.py", ["--check", missing, missing, "c"], "stderr"),
+                (HERE / "book" / "xlsm.py", [missing / "o.xlsm", "a", "b", missing / "M.bas"],
+                 "stderr")]:
+            run = subprocess.run([sys.executable, "-B", str(script), *map(str, args)],
+                                 capture_output=True, env=env)
+            self.assertIn(cell, getattr(run, stream).decode("utf-8", "replace"),
+                          f"{script.name}: {run.stdout!r} {run.stderr!r}")
+
+    def test_line_ends(self):
+        """lf() reads output with Windows line ends as the same lines with LF. Seen to fail
+        with lf() splitting on LF alone: each line kept its CR."""
+        for end in ("\n", "\r\n", "\r\r\n"):
+            text = end.join(["ok 1, about to run 0", "results.py: x.xlsm: no second sheet", ""])
+            self.assertEqual(lf(text), "ok 1, about to run 0\nresults.py: x.xlsm: no second "
+                                       "sheet\n", repr(text))
 
 
 if __name__ == "__main__":

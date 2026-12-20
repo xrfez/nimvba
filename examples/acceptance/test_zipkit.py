@@ -202,7 +202,8 @@ class KitTest(unittest.TestCase):
         scratch = self.tmp / "rows.nim"
         old = 'id: "z-put", kind: rkRisky, budget: 300'
         self.assertIn(old, source)
-        scratch.write_text(source.replace(old, 'id: "z-put", kind: rkRisky, budget: 600', 1))
+        scratch.write_text(source.replace(old, 'id: "z-put", kind: rkRisky, budget: 600', 1),
+                           encoding="utf-8")
         out2 = self.tmp / "out2"
         zipkit.stage(self.build, out2, "c0ffee", scratch)
         changed = (out2 / zipkit.KIT / "README.txt").read_text(encoding="ascii")

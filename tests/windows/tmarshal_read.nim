@@ -886,7 +886,8 @@ block readPointer:
   clear(grid)
 
 block noData:
-  # Fails when a lock that yields no data raises without unlocking first.
+  # Fails when a lock that yields no data raises without unlocking first. The assertion
+  # prints the message the borrow raised.
   var sa: ptr SAFEARRAY
   doAssert SafeArrayAllocDescriptorEx(VT_R8, 1, addr sa) == 0, "descriptor"
   sa.rgsabound[0] = SAFEARRAYBOUND(cElements: 2, lLbound: 0)
@@ -895,7 +896,8 @@ block noData:
   input.vt = VT_ARRAY or VT_R8
   input.parray = sa
   keeps(input, "no data"):
-    doAssert borrowFails(addr input) == "the worksheet array could not be locked"
+    let returned = borrowFails(addr input)
+    doAssert returned == "the worksheet array could not be locked", "returned: " & returned
     doAssert sa.cLocks == 0
   doAssert SafeArrayDestroyDescriptor(sa) == 0
 
