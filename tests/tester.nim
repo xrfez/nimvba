@@ -74,7 +74,7 @@
 ## after <s>s and could not be stopped" and the runner goes on without it. A directory the
 ## runner cannot remove at the end (on Windows such a process keeps its files) is named and left.
 
-import std/[algorithm, os, osproc, parseopt, strtabs, strutils, tempfiles, times]
+import std/[algorithm, os, osproc, parseopt, parseutils, strtabs, strutils, tempfiles, times]
 when defined(windows):
   import std/streams
 else:
@@ -230,8 +230,9 @@ proc splitFlags(s: string): seq[string] =
 proc compilerFlags(value: string): seq[string] =
   result = value.splitFlags
   for flag in result:
-    let switchName = flag.split({':', '='}, maxsplit = 1)[0].normalize()
-    if switchName in ["-r", "--r", "--run"]:
+    var switchName = ""
+    discard parseUntil(flag, switchName, {':', '='})
+    if switchName.normalize() in ["-r", "--r", "--run"]:
       optionError("--flags must not contain " & flag & ": the tester runs the tests itself")
 
 proc execMode() =

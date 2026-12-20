@@ -300,8 +300,9 @@ With `--compile-only`, the runner builds the same selection it would normally
 run and skips execution.
 Quoted spans in `--flags` keep spaces inside compiler arguments and preserve
 backslashes in Windows paths.
-The runner exits with status 2 unless `--jobs` and `--timeout` are whole numbers
-of at least 1 and 0 respectively and `--flags` has balanced quotes and no `-r` or `--run`.
+The runner exits with status 2 before compiling tests if `--jobs` or `--timeout`
+is outside its whole-number range (at least 1 and 0, respectively), or if
+`--flags` contains an unterminated quote or a compiler run switch (`-r` or `--run`).
 Before retrying a failure, the runner saves its
 output in `<name>.fail.log` and reports it alongside the retry result.
 Timeouts are recorded when the runner terminates a process. Programs that

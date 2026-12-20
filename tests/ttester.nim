@@ -116,16 +116,17 @@ echo "retry passed"
         ("--timeout:999999999999999999999",
           "--timeout needs a whole number, not '999999999999999999999'"),
         ("--timeout:-1", "--timeout needs 0 or more, not -1"),
-        ("--flags:-r", "--flags must not contain -r"),
-        ("--flags:--run", "--flags must not contain --run"),
-        ("--flags:-d:x --run:on", "--flags must not contain --run:on"),
-        ("--flags:'--R=on'", "--flags must not contain --R=on"),
-        ("--flags:--r_uN", "--flags must not contain --r_uN"),
+        ("--flags:-r", "--flags must not contain -r: the tester runs the tests itself"),
+        ("--flags:--run", "--flags must not contain --run: the tester runs the tests itself"),
+        ("--flags:-d:x --run:on",
+          "--flags must not contain --run:on: the tester runs the tests itself"),
+        ("--flags:'--R=on'", "--flags must not contain --R=on: the tester runs the tests itself"),
+        ("--flags:--r_uN", "--flags must not contain --r_uN: the tester runs the tests itself"),
         ("--flags:--path:'missing quote",
           "--flags has an unterminated quote: --path:'missing quote")]:
       # Argument errors must precede even the unknown test diagnostic.
       let (output, code) = invoke(runner, @["tmissing", "--compile-only", arg])
-      if code != 2 or not output.startsWith("tester: " & message) or '\n' in output:
+      if code != 2 or output != "tester: " & message:
         errors.add arg & " expected one argument error (exit " & $code & "): " & output
     doAssert errors.len == 0, errors.join("\n")
 

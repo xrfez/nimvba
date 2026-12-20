@@ -19,6 +19,7 @@
 ## Restoring the standalone `asan` build shares the runner executable and cache and
 ## drops the selected tests. Skipping reservation failure handling lets `asan` build.
 ## Replacing caller flags with the ASan flags makes tFlags fail to compile.
+## Using selfExec to build and run in one step turns status 2 into status 1 with a traceback.
 ## Removing selection checks accepts a typo or an empty run. Removing the compile-only
 ## return executes the deliberately failing artifact probe.
 ## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
@@ -171,6 +172,15 @@ when defined(expectClang):
       let (output, code) = run(task & words, root)
       if code != 2 or output.strip != message:
         errors.add "nim " & words.join(" ") & " was not refused with one line: " & output
+
+    for (words, message) in [
+        (@["test", "all", "--jobs:many"], "--jobs needs a whole number, not 'many'"),
+        (@["test", "tModeProbe", "--timeout:-1"], "--timeout needs 0 or more, not -1"),
+        (@["asan", "all", "--flags:--run"], "--flags must not contain --run: " &
+          "the tester runs the tests itself")]:
+      let (output, code) = run(task & words, root)
+      if code != 2 or output.strip != "tester: " & message:
+        errors.add "nim " & words.join(" ") & " returned " & $code & ": " & output
 
     for file in ["tests/all.nim", "tests/tall.nim", "tests/windows/all.nim",
         "tests/windows/tall.nim"]:
