@@ -367,6 +367,8 @@ runner, the helper stops that run's Wine server and processes, then removes its
 private prefix and Wine `TMPDIR`. It keeps the run's logs and
 records cleanup errors in `winecleanup.log`. If the helper does not become ready,
 every Wine test fails with that reason and the other tests still run.
+If the helper cannot open `winecleanup.log`, that failure is an early exit on the
+readiness pipe, not a missing log.
 The prefix is
 `nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
 temporary directory when that is unset. Without `zig`, `wine` or `wineserver` on

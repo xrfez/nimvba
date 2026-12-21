@@ -49,7 +49,8 @@
 ## stops that run's server and Wine processes, removes its prefix and TMPDIR once idle,
 ## and keeps the logs. If the helper does not become ready, every Wine test fails with that
 ## reason and the other tests still run. Cleanup errors go to `winecleanup.log` in the run
-## directory. The prefix is
+## directory. A failure to open that log is an early exit on the readiness pipe, not a
+## missing log. The prefix is
 ## `nim/nimvba-tests/run-*/tmp/wineprefix` under XDG_CACHE_HOME (else the temp directory).
 ## A failing file is retried once unless `--once` is set. The first failure is saved
 ## as `<name>.fail.log`, and the retry writes `<name>.log`. A successful retry is
@@ -234,13 +235,27 @@ when defined(linux):
       if count == 0: return -1
       if osLastError().cint != EINTR: raiseOSError(osLastError())
 
+  proc drainPipe(fd: cint): string =
+    var buf: array[512, char]
+    while true:
+      var pfd = TPollfd(fd: fd, events: POLLIN)
+      let ready = poll(addr pfd, 1, 50)
+      if ready < 0 and osLastError().cint != EINTR: break
+      elif ready == 0: break
+      elif ready > 0:
+        let count = posix.read(fd, addr buf[0], buf.len)
+        if count <= 0: break
+        for i in 0 ..< count.int: result.add buf[i]
+
   proc wineCleanupMode() =
     let cache = paramStr(2)
     let prefix = cache / "tmp" / "wineprefix"
     let temp = cache / "tmp" / "wine"
-    let log = open(cache / "winecleanup.log", fmAppend)
-    defer: log.close()
+    var log: File = nil
     try:
+      log = open(cache / "winecleanup.log", fmAppend)
+      defer:
+        if log != nil: log.close()
       if setsid() == -1: raiseOSError(osLastError(), "detaching Wine cleanup helper")
       if dup2(log.getFileHandle, STDERR_FILENO) < 0: raiseOSError(osLastError())
       putEnv("WINEPREFIX", prefix)
@@ -279,8 +294,14 @@ when defined(linux):
         removeDir(prefix)
         removeDir(temp)
     except CatchableError as e:
-      log.writeLine("tester: Wine cleanup failed for " & prefix & ": " & e.msg)
-      log.flushFile()
+      let line = "tester: Wine cleanup failed for " & prefix & ": " & e.msg
+      if log != nil:
+        log.writeLine(line)
+        log.flushFile()
+      else:
+        # stdout is the readiness pipe until the runner has seen the ready byte.
+        stdout.writeLine(line)
+        stdout.flushFile()
       quit 1
 
   proc startWineCleanup(cache: string; env: StringTableRef): Process =
@@ -296,13 +317,22 @@ when defined(linux):
         if fcntl(fd, F_SETFD, FD_CLOEXEC) == -1: raiseOSError(osLastError())
       var fd = TPollfd(fd: p.outputHandle.cint, events: POLLIN)
       let deadline = getMonoTime() + initDuration(seconds = killWait)
+      var early = ""
+      var failed = false
       while not stopped() and getMonoTime() < deadline:
         if poll(addr fd, 1, 50) > 0:
-          if readPipe(fd.fd) == ord(wineCleanupReady):
+          let n = readPipe(fd.fd)
+          if n == ord(wineCleanupReady):
             result = p
             return
+          failed = true
+          if n >= 0: early.add char(n)
           break
         checkOwner()
+      if not stopped() and (failed or not p.running):
+        discard p.exitsWithin(1)
+        early.add drainPipe(fd.fd)
+        raise newException(IOError, "Wine cleanup helper exited early: " & early.strip)
       if not stopped():
         raise newException(IOError, "Wine cleanup helper did not become ready. See " &
           cache / "winecleanup.log")

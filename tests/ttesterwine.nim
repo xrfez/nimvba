@@ -31,6 +31,9 @@
 ## A helper that never becomes ready (`-d:testerCleanupHold` sleeps before the ready byte)
 ## must fail only the Wine tests, once, as a wineserver setup failure does. Letting that
 ## IOError escape ends the runner with a traceback and no FAIL line.
+## Opening `winecleanup.log` outside the helper's try, or reporting that failure as a
+## missing log, leaves the early exit unreported. A log that cannot be opened must fail
+## the Wine test with the helper's message from the readiness pipe.
 ## A second looping run and its server must survive the first run's cleanup.
 ## Disarming at receipt of the release byte leaks Wine if the runner dies in teardown.
 ## During Wine setup a stalled `wineserver -k` must be ended and the remaining processes
@@ -316,6 +319,35 @@ while true: sleep 100
       let log = run / "winecleanup.log"
       if fileExists(log): holds += count(readFile(log), "not signalling ready")
     doAssert holds == 1, "helper readiness was attempted " & $holds & " times"
+
+  block helperLogUnopenable:
+    # The log path is a directory, so open fails. The helper must say so on the
+    # readiness pipe, and the runner must report that early exit, not a missing log.
+    let cacheHome = fx / "cache-nolog"
+    createDir(cacheHome)
+    let env = plainEnv()
+    env["XDG_CACHE_HOME"] = cacheHome
+    let outFile = fx / "nolog.out"
+    let child = launch(runner, @["twpass", "--once"], env, outFile)
+    defer: finish(child)
+    var planted = false
+    let runs = cacheHome / "nim" / "nimvba-tests"
+    poll(child, 120, "a helper that cannot open its log", logTail(outFile)):
+      if not planted and dirExists(runs):
+        for run in walkDirs(runs / "run-*"):
+          let log = run / "winecleanup.log"
+          if not fileExists(log) and not dirExists(log):
+            createDir(log)
+            planted = true
+    let code = child.peekExitCode()
+    let output = readFile(outFile)
+    doAssert planted, "the run directory never appeared" & logTail(outFile)
+    doAssert "unhandled exception" notin output, output
+    doAssert "exited early" in output, output
+    doAssert "Wine cleanup failed for" in output, output
+    doAssert "did not become ready" notin output, output
+    doAssert code == 1 and "FAIL   twpass (exit 1," in output, output
+    doAssert "0 of 1 passed, 1 FAILED, 0 flaky" in output, output
 
   block runUnderWine:
     # A wineserver that starts late: the runner must wait until it listens, or the first
