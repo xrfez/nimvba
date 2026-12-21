@@ -2,6 +2,7 @@ Public Sub HostCheck_Run()
 #If Win64 Then
     Dim rows As Variant, row As Variant, detail As String, outcome As String
     Dim report As String, fs As Object, stream As Object
+    Dim written As Long, failed As Long
 
     rows = Array("SelfCheck", "Number", "Text", "List", "Table", "Cell", _
                  "WriteBack", "Sub", "Default", "Error", "Unload", "Reload")
@@ -23,7 +24,10 @@ Public Sub HostCheck_Run()
         Set stream = fs.OpenTextFile(report, 8, False, -1) ' Append Unicode.
         stream.WriteLine row & vbTab & outcome & vbTab & detail
         stream.Close
+        written = written + 1
+        If outcome = "FAIL" Then failed = failed + 1
     Next row
+    MsgBox written & " rows written, " & failed & " failed." & vbCrLf & report
 #Else
     Dim detail As Variant
     detail = HostCheck_SelfCheck()
@@ -41,7 +45,7 @@ Private Function hcReportPath(ByVal detail As String) As String
     If length = 0 Then
         Err.Raise 20001, "HostCheck", "Cannot write HostCheck-results.txt beside the DLL. " & detail
     End If
-    hcReportPath = Left$(path, length - Len(dllName)) & "HostCheck-results.txt"
+    hcReportPath = Left$(path, InStrRev(path, "\", length)) & "HostCheck-results.txt"
 End Function
 
 Private Function hcProbe(ByVal row As String, ByRef outcome As String) As String

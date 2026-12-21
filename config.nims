@@ -133,6 +133,8 @@ task hostcheckKit, "Build the Word host check kit into dist/word":
   if taskArgs("hostcheckKit") != @["word"]:
     quit "usage: nim hostcheckKit word", 2
   let kitOut = getEnv("NIMVBA_KIT_OUT", "dist")
+  if kitOut.len == 0:
+    quit "nim hostcheckKit: NIMVBA_KIT_OUT is empty", 2
   let output = if isAbsolute(kitOut): kitOut else: thisDir() / kitOut
   let source = thisDir() / "examples" / "hostcheck"
   let build = thisDir() / ".nimcache" / "hostcheck" / $hash(output)
