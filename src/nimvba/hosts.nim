@@ -15,7 +15,7 @@ type
     program*: string      ## Program name used in messages.
     fileNoun*: string     ## The host's term for the file containing the module.
     folderExpr*: string   ## VBA expression for the folder containing the code.
-    canHaveWebPath*: bool ## Whether the folder expression can return a web address.
+    canHaveWebPath*: bool ## Whether the folder can be a web address. False omits OneDrive lookup.
 
 const
   ExcelHost* = HostSpec(program: "Excel", fileNoun: "workbook",

@@ -966,6 +966,21 @@ block word_module:
   doAssert blockProblem(text).len == 0, blockProblem(text)
   checkGolden("MyLib.Word.bas", text)
 
+block a_host_without_web_paths_skips_onedrive:
+  ## Saw fail first: the http branch and `OneDriveDll` were emitted for every host, so
+  ## this failed with `http branch in a host that has no web path`.
+  let spec = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path",
+    canHaveWebPath: false)
+  let text = renderBas("MyLib", goldenExports(), spec)
+  doAssert "Like \"http" notin text, "http branch in a host that has no web path"
+  doAssert "UrlDecode" notin text, "UrlDecode in a host that has no web path"
+  doAssert "OneDriveDll" notin text, "OneDrive lookup in a host that has no web path"
+  doAssert "nvl_path = Container.Path" in text
+  doAssert "nvl_path = nvl_path & \"\\MyLib.dll\"" in text
+  doAssert blockProblem(text).len == 0, blockProblem(text)
+  doAssert renderBas("MyLib", goldenExports(), ExcelHost) ==
+    renderBas("MyLib", goldenExports())
+
 block unsupported_module_host:
   ## Saw fail first: rendering a reserved host with the Word spec raised no ValueError.
   for host in [vhAccess, vhPowerPoint, vhOutlook, vhOther]:
