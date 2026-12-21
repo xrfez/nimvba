@@ -380,6 +380,12 @@ still report its result.
 `nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
 before printing its diagnostic.
 
+`nim hostcheckKit word` writes the Word kit to `dist/word/`. Set `NIMVBA_KIT_OUT` to
+change the parent folder. An empty setting is an error. The VBA runner finds the folder
+of the loaded DLL by its last backslash and closes the report after each row. The final
+message gives the row count, the number marked FAIL and the full report path.
+`nim hostcheckRead -- <file>` (run from the repository root; the report may lie anywhere) prints the report and requires a PASS for each row.
+
 The nested builds in `ttesterwine` use the caller's Zig global cache. Its timeouts
 include available output tails, and a missed Wine start names its startup stage.
 
