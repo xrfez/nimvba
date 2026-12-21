@@ -746,6 +746,7 @@ The tests cover:
   Its nested builds reuse the caller's Zig global cache, and a missed start reports the
   startup stage and available log tails.
 - `trunnercli`: the `nim test`, `nim asan` and `nimble test` tasks.
+  Its nested runners use a private `XDG_CACHE_HOME` cleaned up with the test's temporary directory.
 - `trefuse`: the compile-time refusals of export types.
 - `tabi`, `tforms`, `tmylib` (`tests/windows/`): the stubs of built DLLs, called under Wine
   on Linux; `tmylib` builds the example.

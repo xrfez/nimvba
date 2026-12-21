@@ -23,6 +23,7 @@
 ## Removing selection checks accepts a typo or an empty run. Removing the compile-only
 ## return executes the deliberately failing artifact probe.
 ## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
+## Saw fail first: inheriting XDG_CACHE_HOME leaves a run-* folder in the outer cache.
 ## Runs alone: the pipe probes measure the child deadline after the task probes finish.
 ## Reading only after exit stalls the 1 MiB writer. An unbounded readAll waits for
 ## inherited stdout. Stopping on exit loses late output, and stopping on EOF loses
@@ -40,7 +41,8 @@
 ## not show two guards: its GetProcessHandleCount reads 0, so removing `p.close()` passes the
 ## handle check, and removing the reap loop passes the exit check in every run.
 
-import std/[assertions, monotimes, os, osproc, sequtils, strbasics, strutils, sugar, tempfiles, times]
+import std/[assertions, monotimes, os, osproc, sequtils, strbasics, strtabs, strutils, sugar,
+  tempfiles, times]
 import runnerenv
 
 when defined(windows):
@@ -54,10 +56,10 @@ else:
 
 const childSeconds = 120
 
-proc start(command: seq[string]; workingDir = ""): Process =
+proc start(command: seq[string]; workingDir = ""; env = plainEnv()): Process =
   ## Starts a child whose input stays open and is never written.
   startProcess(command[0], workingDir = workingDir, args = command[1..^1],
-    env = plainEnv(), options = {poStdErrToStdOut})
+    env = env, options = {poStdErrToStdOut})
 
 proc finish(p: Process; command: seq[string]; seconds = childSeconds):
     tuple[output: string; code: int] =
@@ -99,8 +101,9 @@ proc finish(p: Process; command: seq[string]; seconds = childSeconds):
   raise newException(IOError, "still running or holding output after " & $seconds &
     "s: " & $command)
 
-proc run(command: seq[string]; workingDir = ""): tuple[output: string; code: int] =
-  start(command, workingDir).finish(command)
+proc run(command: seq[string]; workingDir: string; env: StringTableRef):
+    tuple[output: string; code: int] =
+  start(command, workingDir, env).finish(command)
 
 when defined(windows):
   if paramCount() >= 1 and paramStr(1) == "--child":
@@ -122,14 +125,14 @@ when defined(windows):
 type Probe = tuple[command: seq[string]; dir: string;
   check: proc(output: string; code: int)]
 
-proc runProbes(probes: seq[Probe]; errors: var seq[string]) =
+proc runProbes(probes: seq[Probe]; env: StringTableRef; errors: var seq[string]) =
   const batchSize = 12
   for first in countup(0, probes.high, batchSize):
     var started: seq[tuple[probe: Probe; child: Process]]
     for i in first..<min(first + batchSize, probes.len):
       let probe = probes[i]
       try:
-        started.add (probe, start(probe.command, probe.dir))
+        started.add (probe, start(probe.command, probe.dir, env))
       except OSError as e:
         errors.add $probe.command & ": " & e.msg
     var completed: seq[tuple[probe: Probe; output: string; code: int]]
@@ -145,8 +148,10 @@ proc runProbes(probes: seq[Probe]; errors: var seq[string]) =
 proc main() =
   let testDir = currentSourcePath().parentDir
   let source = testDir / "tester.nim"
-  let root = createTempDir("nimvba-tester-probes-", "")
+  let root = absolutePath(createTempDir("nimvba-tester-probes-", ""))
   defer: removeDir(root)
+  let nestedEnv = plainEnv()
+  nestedEnv["XDG_CACHE_HOME"] = root / "xdg-cache"
   let runnerSource = root / "tester.nim"
   copyFile(source, runnerSource)
 
@@ -239,6 +244,20 @@ when defined(expectClang):
     copyFile(testDir.parentDir / "tools" / "zigcommand.nim", taskRoot / "tools" / "zigcommand.nim")
     copyFile(source, taskTests / "tester.nim")
     copyFile(root / "tModeProbe.nim", taskTests / "tModeProbe.nim")
+    block privateCache:
+      let dir = taskFixture()
+      let name = "tCacheProbe" & $getCurrentProcessId()
+      writeFile(dir / "tests" / name.addFileExt("nim"), "")
+      let outer = absolutePath(getEnv("XDG_CACHE_HOME", getTempDir())) / "nim" / "nimvba-tests"
+      let before = toSeq(walkDirs(outer / "run-*"))
+      let (output, code) = run(@[nim, "--skipParentCfg:on", "--hints:off", "test", name],
+        dir, nestedEnv)
+      doAssert code == 0 and "1 of 1 passed, 0 FAILED, 0 flaky" in output, output
+      for folder in walkDirs(outer / "run-*"):
+        # The log identifies this probe even if another runner uses the outer cache.
+        doAssert folder in before or not fileExists(folder / name & ".log"),
+          "nested nim test left a run-* folder in the outer cache"
+
     for (taskName, mode) in [("Test", "release"), ("te_ST", "danger")]:
       let compiler = if mode == "release" and clang: @["--cc:clang"] else: @[]
       let extra = if compiler.len > 0: " -d:expectClang" else: ""
@@ -345,7 +364,7 @@ static:
           errors.add "nim asan did not pass caller and sanitizer flags to tFlags: " & output
 
   # Start the independent task builds alongside the standalone runners.
-  runProbes(firstProbes, errors)
+  runProbes(firstProbes, nestedEnv, errors)
   block selection:
     for (args, diagnostic) in [
       (@["tArtifactProbe", "typo", "--compile-only"], "no test named typo"),
@@ -380,7 +399,7 @@ for arg in commandLineParams(): echo arg
         queueIn(artifactProbes, command, taskRoot):
           taskArtifacts[taskIndex][i] = (output, code)
 
-  runProbes(artifactProbes & probes, errors)
+  runProbes(artifactProbes & probes, nestedEnv, errors)
   block concurrentArtifacts:
     let (aOutput, aCode) = artifacts[0]
     let (bOutput, bCode) = artifacts[1]
@@ -414,12 +433,11 @@ for arg in commandLineParams(): echo arg
       createDir(unreserved)
       writeFile(reserve, "#!/bin/sh\nprintf '%s\\n' " & quoteShell(unreserved) & "\nexit 1\n")
       setFilePermissions(reserve, {fpUserRead, fpUserWrite, fpUserExec})
-      let path = getEnv("PATH")
-      putEnv("PATH", bin & PathSep & path)
-      defer: putEnv("PATH", path)
+      nestedEnv["PATH"] = bin & PathSep & getEnv("PATH")
       for taskName in ["test", "asan"]:
         let (output, code) = run(
-          @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", taskName], taskRoot)
+          @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", taskName],
+          taskRoot, nestedEnv)
         if code == 0 or "could not create a temporary test runner directory" notin output:
           errors.add "nim " & taskName & " ignored a failed runner directory reservation: " & output
 
