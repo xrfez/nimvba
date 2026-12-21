@@ -38,19 +38,18 @@ const
   WrapperNames = ["application", "bind", "err", "fail", "isobject", "mid",
     "needsvariable", "rangevalues", "ready", "strptr", "typename"]
 
-  # The rest of the module's own procedures and the VBA, Excel and Word names they use:
-  # an export of the same name would hide them from the module. `macrocontainer` is
-  # Word's folder expression, as `thisworkbook` is Excel's.
-  ModuleNames = ["chrw", "environ", "freelibrary", "getfileattributesw",
+  # The rest of the generated procedures and the names they use. An export of the
+  # same name would hide them from the module.
+  ModuleNames = ["chrw", "freelibrary", "getfileattributesw",
     "getmodulefilenamew", "getmodulehandlew", "getprocaddress", "instr", "instrrev",
     "isarray", "islist", "lcase", "left", "loadlibraryw", "loadtext", "locationtext",
     "missingtext", "onedrivedll", "othercopytext", "range", "right", "split", "staletext",
-    "strcomp", "thisworkbook", "macrocontainer", "toolongtext", "urldecode", "vbnullchar",
+    "strcomp", "toolongtext", "urldecode", "vbnullchar",
     "vbtextcompare"]
 
   # A module of this name shadows the host global Bind calls. Refused as the DLL's
   # base name, in any letter case.
-  FolderObjects = ["thisworkbook", "macrocontainer"]
+  FolderObjects = ["thisworkbook", "macrocontainer", "codeproject", "activepresentation", "environ"]
 
 func isIdentifier(s: string): bool =
   s.len > 0 and s[0] in Letters and s.allCharsInSet(IdentChars)
@@ -108,8 +107,7 @@ func problem(name, module: string): string =
 
 func moduleNameProblem*(module: string): string =
   ## Why a DLL of base name `module` gets no VBA module of that name, "" when it does.
-  ## A host's folder object (`ThisWorkbook`, `MacroContainer`) is refused: Bind would
-  ## call the module instead of the host's global.
+  ## The name used in a host's folder lookup is refused because it would shadow the lookup.
   if not isIdentifier(module) or module.len > MaxModuleName:
     "the DLL name '" & module & "' (from -o) is not a VBA module name: a letter first, " &
       "then letters, digits and underscores, at most " & $MaxModuleName & " characters"
@@ -127,7 +125,8 @@ func exportNameProblem*(e: ExportInfo; module: string): string =
   var why = problem(e.name, module)
   if why.len == 0 and e.name.toLowerAscii in WrapperNames:
     why = "is the name of a procedure or value the generated module uses"
-  if why.len == 0 and e.name.toLowerAscii in ModuleNames:
+  if why.len == 0 and (e.name.toLowerAscii in ModuleNames or
+      e.name.toLowerAscii in FolderObjects):
     why = "is the name of a procedure or value the generated module uses"
   if why.len > 0:
     return "'" & e.name & "' " & why & "; rename the proc"

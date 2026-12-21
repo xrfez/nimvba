@@ -25,6 +25,7 @@ template internalNames*(check: untyped) =
   # hosts
   check VbaHost, compiles(default(VbaHost))
   check HostSpec, compiles(default(HostSpec))
+  check spec, compiles(spec(vhAccess))
   # codegen
   check NimvbaVersion, compiles(NimvbaVersion.len)
   check vbaSignature, compiles(vbaSignature(default(ExportInfo)))

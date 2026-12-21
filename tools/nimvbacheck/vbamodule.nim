@@ -642,7 +642,7 @@ iterator refusalProblems*(data: string; line: int; name: string; host: VbaHost;
       yield " is \"cell\": false, but its function does not first refuse a call from a " &
         "worksheet cell"
   elif body.anyIt(raisesRefusal(it, name)):
-    if host == vhWord:
-      yield " refuses a call from a worksheet cell in Word"
+    if host in vhWord..vhOutlook:
+      yield " refuses a call from a worksheet cell in " & spec(host).program
     else:
       yield " refuses a call from a worksheet cell, but is not a function with \"cell\": false"

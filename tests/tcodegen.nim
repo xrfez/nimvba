@@ -25,7 +25,7 @@
 ## Excel changed MyLib.Word.json at the host field.
 ## Without the header check a mismatched module passed. Applying the Excel refusal
 ## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
-## Without build host validation, bogus and access compiled at the first export.
+## Without build host validation, bogus and other compiled at the first export.
 
 import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, hosts, registry, selfcheck, types]
@@ -93,7 +93,7 @@ const goldenDir = currentSourcePath().parentDir / "golden"
 block a_headerless_module_is_refused:
   ## Saw fail first: formatProblems accepted a module with no generated header for Excel.
   const bare = "Attribute VB_Name = \"MyLib\"\r\nOption Explicit\r\n"
-  for host in [vhExcel, vhWord]:
+  for host in vhExcel..vhOutlook:
     let problems = formatProblems(bare, "Bare.bas", host)
     doAssert problems.len == 1, $host & " accepted a headerless module"
     doAssert problems[0].line == 2
@@ -101,26 +101,30 @@ block a_headerless_module_is_refused:
       problems[0].message
 
 block module_host_and_refusals:
-  for host in [vhExcel, vhWord]:
+  ## Saw fail first: rendering the Access module raised ValueError.
+  for host in vhExcel..vhOutlook:
     let data = renderBas("MyLib", goldenExports(), host = host)
     let m = parseManifest(renderManifest("MyLib", goldenExports(), host), "MyLib.json")
     doAssert m.host == host, "wrong manifest host for " & $host
-    let other = if host == vhExcel: vhWord else: vhExcel
     doAssert formatProblems(data, "MyLib.bas", host).len == 0
-    doAssert formatProblems(data, "MyLib.bas", other).len == 1, "accepted mismatched host"
     let p = publicProcs(data).filterIt(it.name == "greet")[0]
     doAssert toSeq(refusalProblems(data, p.line, p.name, host, true)).len == 0,
       "wrong refusal for " & $host
-    let problem = toSeq(refusalProblems(data, p.line, p.name, other, true)).join
-    doAssert "worksheet cell" in problem, "accepted refusal rules for " & $other
-    if other == vhWord:
-      doAssert "Word" in problem, problem
+    for mismatch in vhExcel..vhOutlook:
+      if mismatch != host:
+        doAssert formatProblems(data, "MyLib.bas", mismatch).len == 1,
+          $mismatch & " accepted a " & $host & " header"
+        if host == vhExcel or mismatch == vhExcel:
+          let problem = toSeq(refusalProblems(data, p.line, p.name, mismatch, true)).join
+          doAssert "worksheet cell" in problem, "accepted refusal rules for " & $mismatch
+          if host == vhExcel:
+            doAssert "in " & spec(mismatch).program in problem, problem
 
 block required_manifest_host:
   for (content, reason) in [
       ("""{"exports":[]}""", "is missing"),
       ("""{"exports":[],"host":false}""", "is not text"),
-      ("""{"exports":[],"host":"access"}""", "expected excel or word")]:
+      ("""{"exports":[],"host":"other"}""", "expected excel, word, access, powerpoint or outlook")]:
     try:
       discard parseManifest(content, "Bad.json")
       doAssert false, "accepted " & content
@@ -765,7 +769,7 @@ func publicProcNames(text: string): seq[string] =
     if line.startsWith("Public Function ") or line.startsWith("Public Sub "):
       result.add procStart(line)
 
-func elseProblem(text: string): string =
+func elseProblem(text: string; program = "Excel"): string =
   ## "" when the `#Else` of `#If Win64` is only Variant stubs that raise 20001, with no
   ## `LongLong`, `LongPtr`, `PtrSafe` or `Declare`, and the same public names as `#If`.
   let win = conditionalBranch(text, "#If Win64", false)
@@ -775,7 +779,7 @@ func elseProblem(text: string): string =
   for banned in ["LongLong", "LongPtr", "PtrSafe", "Declare"]:
     if banned in other:
       return "#Else contains " & banned
-  let message = "MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows."
+  let message = "MyLib.dll is a 64-bit library and needs 64-bit " & program & " for Windows."
   if message notin other:
     return "missing 20001 text"
   let want = publicProcNames(win)
@@ -1086,9 +1090,8 @@ block a_host_without_web_paths_skips_onedrive:
 
 block unsupported_module_host:
   ## Saw fail first: rendering a reserved host with the Word spec raised no ValueError.
-  for host in [vhAccess, vhPowerPoint, vhOutlook, vhOther]:
-    doAssertRaises ValueError:
-      discard renderBas("MyLib", [], host = host)
+  doAssertRaises ValueError:
+    discard renderBas("MyLib", [], host = vhOther)
 
 block custom_host_text_is_single_line_ascii:
   ## Saw fail first: program = "\u00C9diteur" was rendered, putting UTF-8 in the header.
@@ -1121,6 +1124,10 @@ block custom_host_text_is_single_line_ascii:
     spec = base
     spec.folderExpr = bad
     refused(spec, "folderExpr", bad.escape)
+  spec = base
+  spec.locationAdvice = "a\"b"
+  # Without its guard the double quote became part of the VBA string.
+  refused(spec, "locationAdvice", spec.locationAdvice.escape)
   doAssert "nvl_path = Container.Path" in renderBas("MyLib", [], base)
 
 block another_copy_is_the_bound_file:
@@ -1362,12 +1369,16 @@ block cell_references_keywords_and_module_names:
   doAssert moduleNameProblem("m" & repeat('y', 30)) == ""
 
 block folder_objects_cannot_name_the_module:
-  ## Saw fail first: moduleNameProblem accepted MacroContainer and ThisWorkbook.
+  ## Saw fail first: removing a folder name from FolderObjects allowed that module name.
   const why = "is a host's folder object and cannot name the module"
-  for module in ["MacroContainer", "ThisWorkbook", "MACROCONTAINER", "thisworkbook"]:
+  for module in ["MacroContainer", "ThisWorkbook", "MACROCONTAINER", "thisworkbook",
+      "CodeProject", "codePROJECT", "ActivePresentation", "activePRESENTATION", "Environ",
+      "ENVIRON"]:
     let problem = moduleNameProblem(module)
     doAssert why in problem, module & " was accepted: " & problem
     doAssert "the DLL name '" & module & "' (from -o)" in problem, problem
+    doAssert "the generated module uses" in exportNameProblem(anExport(module, @[]), "MyLib"),
+      module & " was accepted as an export"
   doAssert moduleNameProblem("MyLib") == ""
 
 block parameter_names:
@@ -1407,9 +1418,9 @@ block refusals_at_the_proc_line:
   const ok = "proc fine(a: int32) {.vbaExport.} = discard\n"
   for (name, source, flags, needle, line) in [
       ("unknownHost", ok, "--app:lib -d:nimvbaHost=bogus",
-        "nimvbaHost=bogus, expected excel or word", 2),
-      ("unsupportedHost", ok, "--app:lib -d:nimvbaHost=access",
-        "nimvbaHost=access, expected excel or word", 2),
+        "nimvbaHost=bogus, expected excel, word, access, powerpoint or outlook", 2),
+      ("unsupportedHost", ok, "--app:lib -d:nimvbaHost=other",
+        "nimvbaHost=other, expected excel, word, access, powerpoint or outlook", 2),
       ("keyword", ok & "proc `end`(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'end' is a VBA keyword", 3),
       ("cell", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
@@ -1439,6 +1450,14 @@ block refusals_at_the_proc_line:
     doAssert code != 0, name & " compiled:\n" & output
     doAssert needle in output, name & ":\n" & output
     doAssert name & ".nim(" & $line & ", " in output, name & ":\n" & output
+  # Saw fail first: without each folder lookup name in FolderObjects, the DLL name passed.
+  for (host, module) in [("access", "CodeProject"), ("powerpoint", "ActivePresentation"),
+      ("outlook", "Environ")]:
+    let name = host & "Folder"
+    let flags = "--app:lib -d:nimvbaHost=" & host & " -o:" & module & ".dll"
+    let (output, code) = nimCheck(dir, name, ok, flags)
+    doAssert code != 0 and "is a host's folder object" in output and
+      name & ".nim(2, " in output, module & " was accepted or failed elsewhere:\n" & output
   # Outside a library no module is written, so no name is refused.
   let (output, code) = nimCheck(dir, "exe", "proc total(b2: int32) {.vbaExport.} = discard\n", "")
   doAssert code == 0, output
@@ -1743,9 +1762,33 @@ block the_example_builds_a_module_and_a_manifest:
   build("-d:nimvbaHost=excel")
   doAssert readFile(dir / "MyLib.bas") == bas
   doAssert readFile(dir / "MyLib.json") == excel
-  build("-d:nimvbaHost=word")
-  checkGolden("MyLib.Word.bas", readFile(dir / "MyLib.bas"))
-  let word = readFile(dir / "MyLib.json")
-  checkGolden("MyLib.Word.json", word)
-  doAssert word == excel.replace("\"host\": \"excel\"", "\"host\": \"word\"")
+  # Without parseHost support the first export of each new host fails to compile.
+  const folderNames = ["ThisWorkbook", "MacroContainer", "CodeProject", "ActivePresentation",
+    "VbaProject.otm"]
+  const folders = ["MacroContainer.Path", "CodeProject.Path", "ActivePresentation.Path",
+    "Environ$(\"APPDATA\") & \"\\Microsoft\\Outlook\""]
+  const locationAdvice = ["save this document or template", "use the local database folder",
+    "save the active presentation", "put it beside VbaProject.otm"]
+  for host in vhWord..vhOutlook:
+    build("-d:nimvbaHost=" & $host)
+    let text = readFile(dir / "MyLib.bas")
+    let index = ord(host)
+    doAssert "nvl_path = " & folders[index - 1] in text, $host & " used the wrong folder"
+    doAssert locationAdvice[index - 1] in text, $host & " used the wrong location error"
+    doAssert ("OneDriveDll" in text) == (host in {vhWord, vhPowerPoint}),
+      $host & " used the wrong OneDrive rule"
+    doAssert excelOnlyName(text).len == 0, $host & " module contains " & excelOnlyName(text)
+    doAssert folderNames[index] notin bas, "Excel module contains " & folderNames[index]
+    for other, folder in folderNames:
+      if other != index:
+        doAssert folder notin text, $host & " module contains " & folder
+    doAssert blockProblem(text) == "", blockProblem(text)
+    let program = ["Word", "Access", "PowerPoint", "Outlook"][index - 1]
+    doAssert elseProblem(text, program) == "", elseProblem(text, program)
+    assertClean("mylib.nim", text)
+    let golden = "MyLib." & program
+    checkGolden(golden & ".bas", text)
+    let manifest = readFile(dir / "MyLib.json")
+    checkGolden(golden & ".json", manifest)
+    doAssert manifest == excel.replace("\"host\": \"excel\"", "\"host\": \"" & $host & "\"")
   removeDir(dir)

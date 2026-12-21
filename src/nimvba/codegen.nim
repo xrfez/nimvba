@@ -321,10 +321,14 @@ func messageLines(module: string; spec: HostSpec): seq[string] =
   ## The texts of `Bind`'s errors. `OtherCopyText` names the folder of the loaded copy.
   ## `TooLongText` names a path of 260 characters or more, with its length.
   let dll = module & ".dll"
+  let advice =
+    if spec.locationAdvice.len == 0:
+      "save this " & spec.fileNoun & " beside it in a local folder"
+    else:
+      spec.locationAdvice
   @[
     "Private Function LocationText(ByVal path As String) As String",
-    "    LocationText = \"" & dll & " cannot be located: save this " & spec.fileNoun &
-    " beside it in a local folder (\" & _",
+    "    LocationText = \"" & dll & " cannot be located: " & advice & " (\" & _",
     "        path & \").\"",
     "End Function",
     "Private Function MissingText(ByVal path As String) As String",
@@ -713,9 +717,9 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
     source = ""): string {.raises: [ValueError].} =
   ## Renders the module `<name>` for the host `spec` describes, with ASCII and CRLF.
   ## `program`, `fileNoun` and `folderExpr` must be nonempty printable ASCII without
-  ## double quotes. Invalid text raises `ValueError` before a line is rendered. `canHaveWebPath` false omits the
-  ## OneDrive lookup. `worksheet` false omits Range adaptation, worksheet helpers and
-  ## the Excel header.
+  ## double quotes. A nonempty `locationAdvice` follows the same rule. Invalid text raises
+  ## `ValueError` before a line is rendered. `canHaveWebPath` false omits the OneDrive
+  ## lookup. `worksheet` false omits Range adaptation, worksheet helpers and the Excel header.
   var why = ""
   if not singleLineAscii(spec.program):
     why = "host program is not single-line ASCII"
@@ -723,15 +727,17 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
     why = "host fileNoun is not single-line ASCII"
   elif not singleLineAscii(spec.folderExpr):
     why = "host folderExpr is not single-line ASCII"
+  elif spec.locationAdvice.len > 0 and not singleLineAscii(spec.locationAdvice):
+    why = "host locationAdvice is not single-line ASCII"
   if why.len > 0:
     raise newException(ValueError, why)
   result = moduleText(name, exports, source, spec)
 
 func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     host = vhExcel): string {.raises: [ValueError].} =
-  ## Renders the module `<name>` for `<name>.dll` in Excel or Word, with ASCII and CRLF.
-  ## Excel adapts Range arguments and supplies worksheet helpers. Word passes arguments
-  ## directly and looks beside the document or template that contains the module.
+  ## Renders the module `<name>` for `<name>.dll` in the selected VBA host, with ASCII and CRLF.
+  ## Excel adapts Range arguments and supplies worksheet helpers. The other hosts pass
+  ## arguments directly. Each host supplies the folder where the module looks for its DLL.
   ## A host whose folder cannot be a web address gets no OneDrive lookup.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
   ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host or VBA line.
@@ -846,7 +852,8 @@ proc writeVbaFiles*(procDef: NimNode; pragma = "{.vbaExport.}") {.compileTime.} 
   ## With no output name (`nim check` without `-o`) only the rules on `<Name>` itself, and
   ## on names made from it, wait. Nothing is checked or written unless the output is a
   ## library, and `nim check` writes nothing. A path that cannot be written is a compile
-  ## error at that same line. `-d:nimvbaHost` selects excel (default) or word.
+  ## error at that same line. `-d:nimvbaHost` selects excel (default), word, access,
+  ## powerpoint or outlook.
   if appType != "lib":
     return
   var host: VbaHost

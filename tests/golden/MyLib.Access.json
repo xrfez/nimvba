@@ -1,0 +1,145 @@
+{
+  "dll": "MyLib.dll",
+  "module": "MyLib",
+  "host": "access",
+  "nimvba": "1.0.1",
+  "exports": [
+    {
+      "name": "addInts",
+      "symbol": "addInts_1a011fbc",
+      "form": "function",
+      "cell": true,
+      "doc": "Adds two whole numbers.",
+      "params": [
+        {
+          "name": "a",
+          "nim": "int32",
+          "vba": "Long",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "b",
+          "nim": "int32",
+          "vba": "Long",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "int32",
+        "vba": "Long"
+      },
+      "vbaSignature": "Public Function addInts(ByVal a As Long, ByVal b As Long) As Long"
+    },
+    {
+      "name": "scaleBy",
+      "symbol": "scaleBy_9cee3ff1",
+      "form": "function",
+      "cell": true,
+      "doc": "Multiplies every number.",
+      "params": [
+        {
+          "name": "values",
+          "nim": "seq[seq[float64]]",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        },
+        {
+          "name": "factor",
+          "nim": "float64",
+          "vba": "Double",
+          "writeBack": false,
+          "default": "2"
+        }
+      ],
+      "result": {
+        "nim": "seq[seq[float64]]",
+        "vba": "Variant"
+      },
+      "vbaSignature": "Public Function scaleBy(ByRef values As Variant, Optional ByVal factor As Double = 2) As Variant"
+    },
+    {
+      "name": "summarize",
+      "symbol": "summarize_3e3ab5b8",
+      "form": "function",
+      "cell": true,
+      "doc": "Counts the numbers; the answer has its own shape.",
+      "params": [
+        {
+          "name": "cells",
+          "nim": "seq[seq[Cell]]",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "seq[seq[Cell]]",
+        "vba": "Variant"
+      },
+      "vbaSignature": "Public Function summarize(ByRef cells As Variant) As Variant"
+    },
+    {
+      "name": "greet",
+      "symbol": "greet_929d7ea8",
+      "form": "function",
+      "cell": false,
+      "doc": "Text in, text out.",
+      "params": [
+        {
+          "name": "name",
+          "nim": "string",
+          "vba": "String",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "string",
+        "vba": "String"
+      },
+      "vbaSignature": "Public Function greet(ByVal name As String) As String"
+    },
+    {
+      "name": "normalizeRows",
+      "symbol": "normalizeRows_eadbda71",
+      "form": "sub",
+      "cell": false,
+      "doc": "Rewrites the caller's variable: every row sums to 1.",
+      "params": [
+        {
+          "name": "values",
+          "nim": "var seq[seq[float64]]",
+          "vba": "Variant",
+          "writeBack": true,
+          "default": ""
+        }
+      ],
+      "result": null,
+      "vbaSignature": "Public Sub normalizeRows(ByRef values As Variant)"
+    },
+    {
+      "name": "twice",
+      "symbol": "twice_08945281",
+      "form": "map",
+      "cell": true,
+      "doc": "Called once per cell of whatever VBA passes; same shape back. The form for very big ranges.",
+      "params": [
+        {
+          "name": "c",
+          "nim": "Cell",
+          "vba": "Variant",
+          "writeBack": false,
+          "default": ""
+        }
+      ],
+      "result": {
+        "nim": "Cell",
+        "vba": "Variant"
+      },
+      "vbaSignature": "Public Function twice(ByRef c As Variant) As Variant"
+    }
+  ]
+}
