@@ -21,6 +21,8 @@ import formhelp, hostrun
 proc acceptanceKit(env: string; args: openArray[string]): tuple[output: string;
     exitCode: int] {.compileTime.} =
   ## `nim acceptanceKit args`, run in the project folder with NIMVBA_KIT_OUT set to `env`.
+  ## `--skipParentCfg:on` matters only in a git worktree nested inside the main checkout:
+  ## no test in a flat clone fails without it.
   runIn(root, @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off",
     "acceptanceKit"] & @args,
     ["NIMVBA_KIT_OUT=" & env])

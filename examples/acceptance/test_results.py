@@ -338,7 +338,9 @@ class ResultsTest(unittest.TestCase):
         path on unchanged (its command runs in config.nims's folder, not the caller's)
         and with Python's -X utf8 omitted (J??rg in the diagnostic under an ASCII locale).
         It does not pass --skipParentCfg:on because nim then looks for the task only in the
-        workbook's own folder."""
+        workbook's own folder. Without the flag, a git worktree nested inside the main
+        checkout runs the enclosing checkout's acceptanceRead and results.py, not the
+        worktree's; a flat clone (as CI's) runs its own."""
         skip_if_ascii_and_not_rerun(self)
         nim = os.environ.get("NIMVBA_NIM", "nim")
         env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
