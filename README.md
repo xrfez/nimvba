@@ -685,8 +685,8 @@ nim asan ttypes
 nimble test
 ```
 
-If a leading separator reaches `nim test`, the refusal suggests the test
-names (or `all`), followed by the runner options.
+If a leading separator reaches `nim test` or `nim asan`, the refusal suggests
+the test names (or `all`), followed by the runner options.
 
 Put compiler options such as `-d:release` and `--cc:clang` before `test`. Nim
 also accepts task spellings such as `Test`. Runner options follow the test

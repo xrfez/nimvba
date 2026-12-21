@@ -217,19 +217,18 @@ proc runTests(taskName: string; extraCompilerArgs = ""): int =
           taskName & " " & quoteShell(arg), 2
   elif args.len > 0 and args[0].startsWith("-"):
     var names, options: string
-    if taskName == "test":
-      for arg in args:
-        if arg notin ["-", "--", "all"]:
-          if arg.startsWith("-"):
-            options.add " " & quoteShell(arg)
-          else:
-            names.add " " & quoteShell(arg)
-    else:
-      for arg in args:
-        if arg notin ["-", "--"]: options.add " " & quoteShell(arg)
+    for arg in args:
+      if arg notin ["-", "--", "all"]:
+        if arg.startsWith("-"):
+          options.add " " & quoteShell(arg)
+        else:
+          names.add " " & quoteShell(arg)
     let selection = if names.len == 0: " all" else: names
     let line = "nim " & taskName & selection & options
-    quit "nim " & taskName & ": options without a test name follow `all`: " & line, 2
+    let reason =
+      if names.len == 0: "options without a test name follow `all`: "
+      else: "options follow the test names: "
+    quit "nim " & taskName & ": " & reason & line, 2
 
   var testArgs: string
   for arg in args:
