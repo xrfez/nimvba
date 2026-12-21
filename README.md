@@ -672,7 +672,8 @@ the group), it kills every running compile and test, removes these directories
 and exits with status 128 + the signal. If only the outer `nim test` or
 `nim asan` process exits, the Linux runner detects the loss at startup or on
 its next wait tick and performs the same cleanup with status 143 (SIGTERM).
-An earlier signal to the runner keeps its status. An ignored signal, such as
+There is no watch while the runner itself is being built, or during the
+blocking `winFlags` read. An earlier signal to the runner keeps its status. An ignored signal, such as
 SIGINT while Nim waits for its shell, leaves Nim running. A directly started
 runner has no such watch. On Windows a stop does none of this.
 
