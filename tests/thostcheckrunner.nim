@@ -1,7 +1,7 @@
 ## Word runs the VBA. Check the runner text and the kit's output setting here.
 ## Saw fail first with the fixed DLL name length, no completion message and no
 ## rejection of an empty output folder. Removing the FAIL check broke the tally.
-import std/[assertions, os, osproc, strtabs, strutils]
+import std/[assertions, algorithm, os, osproc, strtabs, strutils]
 
 const root = currentSourcePath().parentDir.parentDir
 let runner = readFile(root / "examples/hostcheck/runner.bas").replace("\r\n", "\n")
@@ -29,3 +29,16 @@ block emptyOutput:
   let (log, code) = execCmdEx(cmd, workingDir = root, env = env)
   doAssert code == 2 and "nim hostcheckKit: NIMVBA_KIT_OUT is empty" in log,
     "empty kit output was not refused: " & log
+
+block kitReadme:
+  let readme = "\n" & readFile(root / "examples/hostcheck/README.txt").replace("\r\n", "\n")
+  var starts: seq[int]
+  for step in 1 .. 5:
+    doAssert readme.count("\n" & $step & ". ") == 1, "README step " & $step & " not exactly once"
+    starts.add readme.find("\n" & $step & ". ")
+  doAssert starts == sorted(starts), "README steps are out of order"
+  let step2 = readme[starts[1] ..< starts[2]]
+  for words in ["HostCheck.bas", "Import File", "Debug > Compile"]:
+    doAssert words in step2, "step 2 lacks " & words
+  doAssert "completion message" in readme[starts[3] ..< starts[4]],
+    "step 4 must describe the completion message"
