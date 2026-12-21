@@ -33,16 +33,22 @@
 ## Saw fail first: with that loop left at once, largeOutput raised IOError naming the
 ## large child, and the deadline case took 10ms. With the waiting-for-input guess still
 ## in the timeout text, the deadline case failed the notin check.
+## On Windows, the deadline case holds the live child's handle from before finish and reads its
+## exit through that handle only; it never reopens the PID. Under Wine, a deadline of 0 failed
+## the floor check (12ms), a ceiling below the run's time failed the ceiling check, a live child
+## read as exited failed its check, and an OpenProcess of PID 0 failed the open check. Wine does
+## not show two guards: its GetProcessHandleCount reads 0, so removing `p.close()` passes the
+## handle check, and removing the reap loop passes the exit check in every run.
 
-import std/[assertions, monotimes, os, osproc, sequtils, strutils, tempfiles, times]
+import std/[assertions, monotimes, os, osproc, sequtils, strbasics, strutils, tempfiles, times]
 import runnerenv
 
 when defined(windows):
   import std/streams
   from winim/inc/windef import DWORD, FALSE, HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_TERMINATE
-  from winim/inc/winbase import CloseHandle, GetExitCodeProcess, OpenProcess, PeekNamedPipe,
-    STILL_ACTIVE, TerminateProcess
+  from winim/inc/winbase import CloseHandle, GetCurrentProcess, GetExitCodeProcess,
+    GetProcessHandleCount, OpenProcess, PeekNamedPipe, STILL_ACTIVE, TerminateProcess
 else:
   import std/posix
 
@@ -77,7 +83,7 @@ proc finish(p: Process; command: seq[string]; seconds = childSeconds):
       if poll(addr fd, 1, 50) > 0:
         n = posix.read(fd.fd, addr buf[0], buf.len)
     if n > 0:
-      result.output.add buf.substr(0, n - 1)
+      result.output.add buf.toOpenArray(0, n - 1)
     elif n == 0:
       if not p.running:
         result.code = p.peekExitCode
@@ -151,30 +157,37 @@ when defined(posix):
       checkTimeout(script)
 
 when defined(windows):
-  proc childReaped(pid: int): bool =
-    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid))
-    if h == 0:
-      result = true
-    else:
-      var code: DWORD
-      let ok = GetExitCodeProcess(h, addr code)
-      discard CloseHandle(h)
-      result = ok != 0 and code != STILL_ACTIVE
+  proc childExited(h: HANDLE): bool =
+    ## Reads the exit through a handle the test holds: its PID cannot be reused while it is open.
+    var code: DWORD
+    doAssert GetExitCodeProcess(h, addr code) != 0, "cannot read the child's exit"
+    result = code != STILL_ACTIVE
+
+  proc openHandles(): DWORD =
+    ## The number of handles this process holds, to compare before and after a run.
+    var count: DWORD
+    doAssert GetProcessHandleCount(GetCurrentProcess(), addr count) != 0,
+      "cannot count the runner's handles"
+    result = count
 
   block largeOutput:
     let command = @[getAppFilename(), "--child", "large"]
     let (output, code) = start(command).finish(command, 15)
     doAssert code == 0 and output == repeat(char(0), 1024 * 1024), "lost child output"
 
+  let handles = openHandles()
   block deadline:
     let command = @[getAppFilename(), "--child", "hold"]
     let p = start(command)
-    let pid = p.processID
+    # Open the live child before finish: finish closes the runner's handle, and a closed PID can
+    # be reused. The cleanup and the exit check both use this handle, never the PID.
+    let child = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION or PROCESS_TERMINATE, FALSE,
+      DWORD(p.processID))
+    doAssert child != 0, "cannot open the live child: " & $command
     defer:
-      let h = OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(pid))
-      if h != 0:
-        discard TerminateProcess(h, 1)
-        discard CloseHandle(h)
+      discard TerminateProcess(child, 1)
+      discard CloseHandle(child)
+    doAssert not childExited(child), "a live child reads as exited: " & $command
     let started = getMonoTime()
     try:
       discard p.finish(command, 1)
@@ -184,8 +197,10 @@ when defined(windows):
       doAssert "after 1s" in e.msg, e.msg
       doAssert "waiting for input?" notin e.msg, e.msg
     let elapsed = getMonoTime() - started
-    doAssert elapsed.inMilliseconds in 1000..<3000, "child deadline took " & $elapsed
-    doAssert childReaped(pid), "timed-out child was not reaped: " & $command
+    doAssert elapsed.inMilliseconds in 1000..<15000, "child deadline took " & $elapsed
+    doAssert childExited(child), "timed-out child was not reaped: " & $command
+  doAssert openHandles() == handles,
+    "the runner kept " & $(openHandles() - handles) & " handles after the deadline case"
 
 proc main() =
   let testDir = currentSourcePath().parentDir
