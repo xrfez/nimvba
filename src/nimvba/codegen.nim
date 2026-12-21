@@ -320,16 +320,20 @@ func bindLines(module: string; exports: openArray[ExportInfo]; spec: HostSpec): 
 func messageLines(module: string; spec: HostSpec): seq[string] =
   ## The texts of `Bind`'s errors. `OtherCopyText` names the folder of the loaded copy.
   ## `TooLongText` names a path of 260 characters or more, with its length. When the file
-  ## is `VbaProject.otm`, it advises a shorter module name, because that file cannot be
-  ## moved. Otherwise it advises moving the file and the DLL to a shorter folder.
+  ## is `VbaProject.otm`, it advises a shorter module name and says the APPDATA folder
+  ## itself is too long (a redirected or roaming profile): a module name is at most 31
+  ## characters and that file cannot be moved. Otherwise it advises moving the file and
+  ## the DLL to a shorter folder.
   let dll = module & ".dll"
   let advice =
     if spec.locationAdvice.len == 0:
       "save this " & spec.fileNoun & " beside it in a local folder"
     else:
       spec.locationAdvice
+  const otmTooLong = "Use a shorter module name. A module name is at most 31 characters, " &
+    "so the APPDATA folder itself is too long (a redirected or roaming profile)."
   let tooLong =
-    if spec.fileNoun == "VbaProject.otm": "Use a shorter module name."
+    if spec.fileNoun == "VbaProject.otm": otmTooLong
     else: "Move the " & spec.fileNoun & " and " & dll & " to a shorter folder."
   @[
     "Private Function LocationText(ByVal path As String) As String",

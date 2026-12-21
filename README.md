@@ -1000,8 +1000,9 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   and `{.vbaMap.}` exports are ordinary VBA functions. The module finds the DLL beside the
   Word document or template, the Access database that holds the code, the active PowerPoint
   presentation or Outlook's `VbaProject.otm`, respectively. Outlook cannot move or open
-  that file: a path of 260 characters or more asks for a shorter module name, and a second
-  error 453 asks to restart Outlook.
+  that file: a path of 260 characters or more asks for a shorter module name and says the
+  APPDATA folder itself is too long (a redirected or roaming profile; a module name is at
+  most 31 characters), and a second error 453 asks to restart Outlook.
 
 ---
 

@@ -1157,9 +1157,15 @@ block every_builtin_spec_renders:
 block outlook_otm_is_not_moved_or_reopened:
   ## Saw fail first: TooLongText said `Move the VbaProject.otm and MyLib.dll to a shorter folder.`
   ## and the second 453 said `open the VbaProject.otm again.`
+  ## Also saw fail first: TooLongText advised only a shorter module name, which is at most
+  ## 31 characters, so it did not say the APPDATA folder itself is too long.
   let text = renderBas("MyLib", [], spec(vhOutlook))
   doAssert "Use a shorter module name." in text,
     "too-long text does not advise a shorter module name"
+  doAssert "at most 31 characters" in text,
+    "too-long text does not name the module-name limit"
+  doAssert "APPDATA folder itself is too long (a redirected or roaming profile)." in text,
+    "too-long text does not name a too-long APPDATA folder"
   doAssert "Move the VbaProject.otm" notin text, "too-long text still moves VbaProject.otm"
   doAssert "Restart Outlook." in text, "second 453 does not advise restarting Outlook"
   doAssert "open the VbaProject.otm again" notin text, "second 453 still reopens VbaProject.otm"
