@@ -705,9 +705,10 @@ There is no watch while the runner itself is being built, or during the
 blocking `winFlags` read. An earlier signal to the runner keeps its status. An ignored signal, such as
 SIGINT while Nim waits for its shell, leaves Nim running. A directly started
 runner has no such watch. On Linux, even if SIGKILL ends the runner, its step
-wrappers die with it, along with the compilers and native tests they launch
-directly. The run's build and temporary directories can remain. On Windows
-a stop does none of this.
+wrappers die with it and kill their process groups: the compilers and native
+tests, and under xvfb-run also Xvfb. A process that leaves its group with its
+own `setsid` can survive, and the run's build and temporary directories can
+remain. On Windows a stop does none of this.
 
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`; a test name must
 be unique across both. A file whose first comment lines include `## Under Wine` is

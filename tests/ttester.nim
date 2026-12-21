@@ -13,6 +13,10 @@
 ## a stop without killing the running children leaves both.
 ## Without the Linux parent-death signal, SIGKILL to the runner alone leaves the sleeping
 ## native test and its wrapper running.
+## A wrapper whose parent-death handler does not SIGKILL its own process group (or a
+## wrapper armed with SIGKILL, which no handler sees) leaves a `## Needs display` test and
+## the server its xvfb-run started running after SIGKILL to the runner alone; a stub
+## xvfb-run stands in, because `xvfb-run -a` would take display :99.
 ## Signalling only the outer Nim left the runner, wrapper, sleeper and private directories
 ## behind. Reaping Nim first misses the zombie case. Dropping the start time check accepts
 ## a reused PID, treating a missing stat file as live accepts a nonexistent PID, and
@@ -460,18 +464,46 @@ sleep 120_000
         defer: stale.close()
         doAssert stale.waitForExit() == 143, "stale owner accepted at startup: " & marker
 
-    proc stopNativeRun(sig: cint) =
-      # The test records its pid and its parent's (the runner's `--exec` wrapper), then sleeps.
+    proc groupMembers(pgrp: int): seq[int] =
+      ## Live processes in process group pgrp.
+      for kind, path in walkDir("/proc"):
+        let name = path.extractFilename
+        if kind == pcDir and name.allCharsInSet(Digits):
+          var fields: seq[string] = @[]
+          try:
+            fields = readFile(path / "stat").rsplit(')', 1)[1].splitWhitespace()
+          except IOError, OSError:
+            fields = @[]
+          if fields.len > 2 and fields[2] == $pgrp and fields[0] != "Z":
+            result.add parseInt(name)
+
+    proc stopNativeRun(sig: cint; display = false) =
+      # The test records its pid and its parent's (the runner's `--exec` wrapper, or
+      # xvfb-run for a `## Needs display` test), then sleeps.
       let pids = state / "sleep.pids"
       removeFile(pids)
       let sleeper = tests / "tstopsleep.nim"
-      writeFile(sleeper, "import std/[os, posix]\n" &
+      let mark = if display: "## Needs display: a fixture under xvfb-run\n" else: ""
+      writeFile(sleeper, mark & "import std/[os, posix]\n" &
         "writeFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", " &
         "$getCurrentProcessId() & \" \" & $getppid())\n" &
         "moveFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", getEnv(\"FX_STATE\") / " &
         "\"sleep.pids\")\nsleep 120_000\n")
+      let env = plainEnv()
+      let server = state / "server.pid"
+      if display:
+        # Stands in for xvfb-run: a shell that starts its server in the background and the
+        # test (its last argument) in the foreground, in the group the wrapper leads. No X
+        # server: `xvfb-run -a` would take display :99.
+        let stubs = fx / "stubs"
+        createDir(stubs)
+        writeFile(stubs / "xvfb-run", "#!/bin/sh\nsleep 120 &\necho $! > \"$FX_STATE/" &
+          "server.pid\"\nfor arg; do exe=$arg; done\n\"$exe\"\n")
+        setFilePermissions(stubs / "xvfb-run", {fpUserRead, fpUserWrite, fpUserExec})
+        env["PATH"] = stubs & ":" & getEnv("PATH")
+        removeFile(server)
       let child = startProcess(runner, workingDir = fx, args = ["tstopsleep", "--once",
-        "--timeout:180"], env = plainEnv(), options = {poParentStreams})
+        "--timeout:180"], env = env, options = {poParentStreams})
       var children: seq[int] = @[]
       defer:
         if child.running:
@@ -486,6 +518,15 @@ sleep 120_000
       doAssert fileExists(pids) and child.running, "the sleeping test did not start"
       children = readFile(pids).splitWhitespace.mapIt(parseInt(it))
       doAssert children.len == 2 and children.allIt(alive(it)), "missing test or wrapper"
+      if display:
+        # The wrapper leads the group of xvfb-run, its server and the test.
+        let wrapper = parseInt(readFile("/proc/" & $children[0] & "/stat").rsplit(')', 1)[1].
+          splitWhitespace()[2])
+        children = groupMembers(wrapper)
+        doAssert fileExists(server), "the stub xvfb-run started no server"
+        let serverPid = parseInt(readFile(server).strip)
+        doAssert wrapper != child.processID and serverPid in children and
+          wrapper in children and children.len >= 4, "group of the display test: " & $children
       doAssert posix.kill(child.processID.Pid, sig) == 0
       if sig == SIGTERM:
         for _ in 1 .. 300:
@@ -502,6 +543,9 @@ sleep 120_000
 
     block killedRunnerLeavesNoStep:
       stopNativeRun(SIGKILL)
+
+    block killedRunnerLeavesNoDisplayStep:
+      stopNativeRun(SIGKILL, display = true)
 
     block stoppedNativeRun:
       stopNativeRun(SIGTERM)

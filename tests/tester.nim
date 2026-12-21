@@ -45,7 +45,8 @@
 ## kills the test's process group. At the end, on a stop (below), and when the runner dies from
 ## an unhandled exception, it stops that server with `wineserver -k` for this prefix, then by
 ## PID or process group for what remains (never by name), and removes the prefix. On Linux,
-## even if SIGKILL ends the runner, its step wrappers die with it. A detached helper
+## even if SIGKILL ends the runner, its step wrappers die with it and kill their process
+## groups (a process that leaves its group with its own setsid survives). A detached helper
 ## started before Wine setup takes over Wine cleanup in that case. It
 ## stops that run's server and Wine processes, removes its prefix and TMPDIR once idle,
 ## and keeps the logs. If the helper cannot start or does not become ready,
@@ -417,18 +418,25 @@ when defined(linux):
   proc prctl(option: cint): cint {.importc, cdecl, header: "<sys/prctl.h>", varargs.}
   var PR_SET_PDEATHSIG {.importc, header: "<sys/prctl.h>".}: cint
 
-  proc dieWithParent(parent: string) =
+  proc dieWithParent(parent: string; sig: cint) =
     ## Linux watches the launching thread, so keep launches on the runner's main thread.
     ## The parent can die before prctl, even before startup. Check its supplied PID after
     ## arming the signal. A test cannot deterministically hit that race.
-    if prctl(PR_SET_PDEATHSIG, SIGKILL.culong) != 0:
+    if prctl(PR_SET_PDEATHSIG, sig.culong) != 0:
       raiseOSError(osLastError(), "setting the parent-death signal")
     if $getppid() != parent: quit 1
+
+  proc killOwnGroup(sig: cint) {.noconv, gcsafe, raises: [], stackTrace: off.} =
+    # The wrapper's parent-death signal. The wrapper leads its group (setsid), which holds
+    # everything the step started that did not leave it: xvfb-run, Xvfb, the test. The kill
+    # ends the wrapper too; _exit only if it failed.
+    discard posix.kill(-getpid(), SIGKILL)
+    exitnow(1)
 
   proc execChild() =
     # Fork clears the signal. Arm it again for the wrapper's child, then replace this
     # process with the step. A normal exec preserves the signal and the child's PID.
-    dieWithParent(paramStr(2))
+    dieWithParent(paramStr(2), SIGKILL)
     let args = allocCStringArray(commandLineParams()[2..^1])
     defer: deallocCStringArray(args)
     discard execv(args[0], args)
@@ -437,7 +445,8 @@ when defined(linux):
 proc execMode() =
   ## tester --exec <log> <exe> [args]: run exe, save stdout and stderr to log, and exit
   ## with its exit code. On POSIX it first leads a new process group, so a timeout can kill
-  ## the whole tree (xvfb-run, Xvfb, the test).
+  ## the whole tree (xvfb-run, Xvfb, the test). On Linux it kills that group when the
+  ## runner dies.
   ## tester --exec-direct ... (POSIX): the same, but exe writes straight into log and the
   ## run ends when exe exits. Wine leaves background processes (services.exe, explorer.exe)
   ## that inherit its output; through a pipe they would hold the run open until they end.
@@ -445,7 +454,14 @@ proc execMode() =
   when not defined(windows):
     discard setsid()
   when defined(linux):
-    dieWithParent(getEnv("NIMVBA_TEST_PARENT"))
+    # SIGTERM, caught: fork clears the signal for xvfb-run's children (Xvfb, the test), so
+    # the handler kills this wrapper's whole group when the runner dies. sigaction cannot
+    # fail for SIGTERM.
+    var action: Sigaction
+    action.sa_handler = killOwnGroup
+    discard sigemptyset(action.sa_mask)
+    discard sigaction(SIGTERM, action)
+    dieWithParent(getEnv("NIMVBA_TEST_PARENT"), SIGTERM)
     delEnv("NIMVBA_TEST_PARENT")
     let exe = getAppFilename()
     var args = @["--exec-child", $getpid(), paramStr(3)]
