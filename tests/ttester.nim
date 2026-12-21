@@ -20,6 +20,8 @@
 ## Dropping the shell's TERM/INT/HUP trap leaves that directory.
 ## Assigning the shell variable `dir` overwrote an inherited exported `dir`, so a fixture
 ## printing getEnv("dir") saw the private runner path instead of the caller's value.
+## Assigning `nimvba_tester_dir` without unsetting it kept a caller export, so the fixture
+## saw that name set instead of absent.
 ## A removal that accepts an empty path is not the quoted `${nimvba_tester_dir:?}` form.
 ## Dropping `:?` runs the stub `rm` or the shell exits 0. Matching the diagnostic fails
 ## when /bin/sh is bash ("parameter null or not set", not "parameter not set or null").
@@ -279,13 +281,17 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
       copyFile(testDir.parentDir / "tools" / "zigcommand.nim",
         fx / "tools" / "zigcommand.nim")
       let probe = tests / "tinheriteddir.nim"
-      writeFile(probe, "import std/os\necho getEnv(\"dir\")\n")
+      writeFile(probe, "import std/os\n" &
+        "echo getEnv(\"dir\")\n" &
+        "if existsEnv(\"nimvba_tester_dir\"): echo getEnv(\"nimvba_tester_dir\")\n" &
+        "else: echo \"absent\"\n")
       defer: removeFile(probe)
       proc runTask(task: string) =
         let home = fx / ("direnv-" & task)
         createDir(home)
         let env = plainEnv()
         env["dir"] = "caller"
+        env["nimvba_tester_dir"] = "caller-export"
         env["XDG_CACHE_HOME"] = home
         let child = startProcess(getCurrentCompilerExe(), workingDir = fx, env = env,
           args = ["--skipParentCfg:on", task, "tinheriteddir", "--once"],
@@ -298,8 +304,9 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
         for path in walkDirRec(home):
           if path.endsWith("/tinheriteddir.log"): logs.add path
         doAssert logs.len == 1, task & ": expected one log, got " & $logs & "\n" & output
-        let printed = readFile(logs[0]).strip
-        doAssert printed == "caller", task & ": getEnv(\"dir\") printed " & printed
+        let printed = readFile(logs[0]).strip.splitLines
+        doAssert printed == @["caller", "absent"],
+          task & ": fixture printed " & printed.join(" | ")
       runTask("test")
       if findExe("clang").len > 0:
         runTask("asan")
