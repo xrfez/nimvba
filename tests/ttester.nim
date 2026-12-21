@@ -42,6 +42,8 @@
 ## ends the `--exec` wrapper by its fallback, and one whose fallback does nothing too (2) ends
 ## within its bounded waits and reports the run as "could not be stopped": an unbounded wait
 ## after the kill keeps the runner, dropping the fallback reports the first as unstoppable.
+## Removing the exec child's dieWithParent call leaves the sleeper alive after the fallback.
+## Removing the getppid recheck lets both wrapper modes and --exec-child launch with a stale PID.
 ## On Linux, a timed-out test that starts a child which starts a grandchild leaves none of
 ## that tree: each level appends its pid before starting the next, and every pid in that
 ## list is dead after the run. Replacing killTree's group kill with a kill of the test
@@ -641,7 +643,13 @@ __attribute__((constructor)) static void install_exit_probe(void) {
         if skip == 1:
           doAssert "FAIL   tstuck (timed out after 2s, log" in output and
             "could not be stopped" notin output, "the fallback kill did not stop it:\n" & output
-          doAssert left.len == 2 and not alive(left[1]), "the --exec wrapper still runs"
+          doAssert left.len == 2, "the sleeper did not record its PID and its wrapper's PID"
+          let deadline = getMonoTime() + initDuration(seconds = 2)
+          while getMonoTime() < deadline and left.anyIt(alive(it)):
+            sleep(20)
+          let survivors = left.filterIt(alive(it))
+          doAssert survivors.len == 0,
+            "processes left after the fallback kill (test, --exec): " & $survivors
           doAssert "START  " notin output, "step lines without CI set:\n" & output
         else:
           doAssert "FAIL   tstuck (timed out after 2s and could not be stopped, log" in
@@ -651,6 +659,20 @@ __attribute__((constructor)) static void install_exit_probe(void) {
           doAssert "START  compile tstuck" in output and "START  run tstuck" in output,
             "no step lines with CI set:\n" & output
           doAssert limitFirst, "the limit line was not in the log before the kill attempts"
+
+    block staleParentPreventsLaunch:
+      let env = plainEnv()
+      env["NIMVBA_TEST_PARENT"] = "0"
+      var launched: seq[string] = @[]
+      for mode in ["--exec", "--exec-direct", "--exec-child"]:
+        let marker = state / (mode & ".started")
+        let parentOrLog = if mode == "--exec-child": "0" else: state / "stale-parent.log"
+        let (output, code) = invoke(runner, @[mode, parentOrLog, "/bin/sh", "-c",
+          "printf started > \"$1\"; exit 1", "sh", marker], env)
+        doAssert code == 1, mode & " with a stale parent PID exited " & $code & "\n" & output
+        if fileExists(marker):
+          launched.add(mode)
+      doAssert launched.len == 0, "steps launched with a stale parent PID: " & $launched
 
     block failedPrctlIsNamed:
       # Fail the wrapper's or child's request before the compile step starts Nim.
