@@ -365,7 +365,8 @@ the runner dies from an unhandled exception. On Linux, a detached helper starts
 before Wine setup and waits on a pipe held by the runner. If SIGKILL ends the
 runner, the helper stops that run's Wine server and processes, then removes its
 private prefix and Wine `TMPDIR`. It keeps the run's logs and
-records cleanup errors in `winecleanup.log`.
+records cleanup errors in `winecleanup.log`. If the helper does not become ready,
+every Wine test fails with that reason and the other tests still run.
 The prefix is
 `nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
 temporary directory when that is unset. Without `zig`, `wine` or `wineserver` on

@@ -47,7 +47,9 @@
 ## PID or process group for what remains (never by name), and removes the prefix. On Linux,
 ## a detached helper started before Wine setup takes over if SIGKILL ends the runner. It
 ## stops that run's server and Wine processes, removes its prefix and TMPDIR once idle,
-## and keeps the logs. Cleanup errors go to `winecleanup.log` in the run directory. The prefix is
+## and keeps the logs. If the helper does not become ready, every Wine test fails with that
+## reason and the other tests still run. Cleanup errors go to `winecleanup.log` in the run
+## directory. The prefix is
 ## `nim/nimvba-tests/run-*/tmp/wineprefix` under XDG_CACHE_HOME (else the temp directory).
 ## A failing file is retried once unless `--once` is set. The first failure is saved
 ## as `<name>.fail.log`, and the retry writes `<name>.log`. A successful retry is
@@ -208,6 +210,7 @@ const testerRequiredFlags {.strdefine.} = ""
 # 2: also the fallback).
 const testerNim {.strdefine.} = ""
 const testerSkipKills {.intdefine.} = 0
+const testerCleanupHold {.booldefine.} = false
 
 const killWait = 5 # seconds a process may take to end after each kill attempt
 
@@ -241,6 +244,11 @@ when defined(linux):
       if setsid() == -1: raiseOSError(osLastError(), "detaching Wine cleanup helper")
       if dup2(log.getFileHandle, STDERR_FILENO) < 0: raiseOSError(osLastError())
       putEnv("WINEPREFIX", prefix)
+      when testerCleanupHold:
+        # Readiness is 5 s. A test build stays here so the helper never becomes ready.
+        log.writeLine("cleanup helper not signalling ready")
+        log.flushFile()
+        sleep(60_000)
       var ready = wineCleanupReady
       if posix.write(STDOUT_FILENO, addr ready, 1) != 1: raiseOSError(osLastError())
       let released = readPipe(STDIN_FILENO) == ord(wineCleanupRelease)
@@ -671,7 +679,11 @@ proc main() =
 
   proc startWine() =
     when defined(linux):
-      wineCleanup = startWineCleanup(cache, environment(true))
+      try:
+        wineCleanup = startWineCleanup(cache, environment(true))
+      except IOError as e:
+        wineError = e.msg
+        return
       if stopped(): return
     createDir(winePrefix)
     createDir(wineTemp)
@@ -745,7 +757,7 @@ proc main() =
     var runnable: seq[int]
     for i in ok:
       if stopped(): return
-      if tests[i].wine and wineServer == nil:
+      if tests[i].wine and wineServer == nil and wineError.len == 0:
         startWine()
       if stopped(): return
       if tests[i].wine and wineError.len > 0:
