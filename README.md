@@ -670,8 +670,8 @@ the locked and checked-out revisions.
 
 Run `nim test` or `nim asan` from any directory in the checkout on Linux or
 Windows. Both build and run the test runner from the checkout root. To select
-one test, pass its name. The runner ignores the directory and extension, so
-`tests/tcodegen.nim` and `tcodegen` select the same test.
+one test, pass its name. A path is relative to the folder you start from, and
+its folder must exist there; otherwise give the test's name (basename).
 
 ```sh
 nim test

@@ -310,7 +310,9 @@ blank or comment-only lines can appear inside multiline requirement lists.
 `nim depsSync` fetches the missing checkout at the locked revision.
 
 `nim test` and `nim asan` change to the checkout root before building and
-running the runner. Test selectors match by basename without the extension.
+running the runner. A path is relative to the folder you start from, and its
+folder must exist there; otherwise give the test's name (basename). The runner
+matches a selector by basename without the extension.
 Both tasks keep the executable and compiler cache in a private directory.
 They forward compiler options that precede the task name and
 follow Nim's convention of ignoring case and underscores in task names. Use
