@@ -1,3 +1,6 @@
+## Saw fail first: building in the caller's tests/ directory could not open tests/tester.nim.
+## Without --skipParentCfg:on in the Nimble fixture, a temporary directory inside
+## the checkout started the outer suite instead of running just the two fixture tests.
 ## Sharing the run directory, ignoring flaky exits, or dropping child compiler flags
 ## makes the corresponding probe fail. Restoring the task's default executable path
 ## or dropping options before `nim test` fails the task probes. Ignoring a failed
@@ -244,6 +247,14 @@ when defined(expectClang):
     copyFile(testDir.parentDir / "tools" / "zigcommand.nim", taskRoot / "tools" / "zigcommand.nim")
     copyFile(source, taskTests / "tester.nim")
     copyFile(root / "tModeProbe.nim", taskTests / "tModeProbe.nim")
+    # With parent configs disabled, point Nim at the fixture root via the selector.
+    # The runner selects the test by basename.
+    let subdir = taskFixture() / "tests"
+    let subdirCommand = @[nim, "--skipParentCfg:on", "--hints:off", "test",
+      ".." / "tModeProbe.nim", "--compile-only"]
+    let (log, status) = run(subdirCommand, subdir, nestedEnv)
+    doAssert status == 0 and "1 of 1 compiled, 0 FAILED" in log, log
+
     block privateCache:
       let dir = taskFixture()
       let name = "tCacheProbe" & $getCurrentProcessId()
@@ -321,6 +332,7 @@ when defined(expectClang):
     # The package's own Nimble task, without the requirement the probes do not use.
     createDir(taskRoot / "src")
     writeFile(taskRoot / "nimvba.nimble", readFile(testDir.parentDir / "nimvba.nimble")
+      .replace("selfExec \"", "selfExec \"--skipParentCfg:on ")
       .splitLines.filterIt(not it.startsWith("requires \"winim")).join("\n"))
     # Without a package list Nimble downloads one, `--offline` or not.
     createDir(taskRoot / "nimble")
@@ -358,8 +370,9 @@ static:
 """)
       # Compile instrumented objects even when the optional ASan runtime is unavailable.
       let command = @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "asan",
-        "tFlags", "--compile-only", "--flags:-d:probeFlag -d:probeText='with space' --noLinking:on"]
-      queueIn(firstProbes, command, taskFixture()):
+        ".." / "tFlags", "--compile-only",
+        "--flags:-d:probeFlag -d:probeText='with space' --noLinking:on"]
+      queueIn(firstProbes, command, taskFixture() / "tests"):
         if code != 0 or "1 of 1 compiled, 0 FAILED" notin output:
           errors.add "nim asan did not pass caller and sanitizer flags to tFlags: " & output
 

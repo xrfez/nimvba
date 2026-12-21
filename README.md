@@ -668,8 +668,10 @@ repository and owner. The check skips line and block comments and reads
 requirement lists across blank and comment lines. Use `nim depsStatus` to compare
 the locked and checked-out revisions.
 
-Run the native tests on Linux or Windows. Pass a test filename without the
-extension to run it individually.
+Run `nim test` or `nim asan` from any directory in the checkout on Linux or
+Windows. Both build and run the test runner from the checkout root. To select
+one test, pass its name. A path is relative to the folder you start from, and
+its folder must exist there; otherwise give the test's name (basename).
 
 ```sh
 nim test
