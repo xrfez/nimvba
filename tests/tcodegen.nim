@@ -1076,6 +1076,28 @@ block unsupported_module_host:
     doAssertRaises ValueError:
       discard renderBas("MyLib", [], host = host)
 
+block custom_host_text_is_single_line_ascii:
+  ## Saw fail first: program = "\u00C9diteur" was rendered, putting UTF-8 in the header.
+  let base = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path")
+  proc refused(spec: HostSpec; field: string) =
+    var raised = false
+    try:
+      discard renderBas("MyLib", [], spec)
+    except ValueError as e:
+      raised = true
+      doAssert field in e.msg and "single-line ASCII" in e.msg, e.msg
+    doAssert raised, field & " was rendered"
+  var spec = base
+  spec.program = "\u00C9diteur"
+  refused(spec, "program")
+  spec = base
+  spec.fileNoun = "file\nname"
+  refused(spec, "fileNoun")
+  spec = base
+  spec.folderExpr = "Container.Path\r"
+  refused(spec, "folderExpr")
+  doAssert "nvl_path = Container.Path" in renderBas("MyLib", [], base)
+
 block another_copy_is_the_bound_file:
   ## Saw fail first: comparing paths with SameFile, this fails with
   ## `handle comparison is missing`.
