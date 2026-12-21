@@ -310,15 +310,17 @@ blank or comment-only lines can appear inside multiline requirement lists.
 `nim depsSync` fetches the missing checkout at the locked revision.
 
 `nim test` and `nim asan` change to the checkout root before building and
-running the runner. If the first test argument is a path, its folder must
-exist relative to where you start. Later test arguments match by basename
-without the extension, regardless of their folders.
+running the runner. Nim opens the first test argument as a project file
+relative to the folder you start from, so a path that does not lead to a file
+there may be refused by Nim before the task runs; giving the test's name always
+works. Later test arguments match by basename without the extension, regardless
+of their folders.
 Both tasks keep the executable and compiler cache in a private directory.
 They forward compiler options that precede the task name and
 follow Nim's convention of ignoring case and underscores in task names. Use
 `nim test all` or `nim asan all` to pass runner options without naming a test.
-When `nim test` receives a leading separator, it refuses the command and
-suggests the test names (or `all`), followed by the runner options.
+When `nim test` or `nim asan` receives a leading separator, it refuses the
+command and suggests the test names (or `all`), followed by the runner options.
 `all` is reserved: the tasks stop when `tests/all.nim`, `tests/tall.nim` or either
 name under `tests/windows` exists. `nimble test` runs the whole suite through
 `nim test`. The nimble `test` task refuses arguments after `test`: it prints
