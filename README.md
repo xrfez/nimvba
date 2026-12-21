@@ -712,9 +712,12 @@ blocking `winFlags` read. An earlier signal to the runner keeps its status. An i
 SIGINT while Nim waits for its shell, leaves Nim running. A directly started
 runner has no such watch. On Linux, even if SIGKILL ends the runner, its step
 wrappers die with it and kill their process groups: the compilers and native
-tests, and under xvfb-run also Xvfb. A process that leaves its group with its
-own `setsid` can survive, and the run's build and temporary directories can
-remain. On Windows a stop does none of this.
+tests, and under xvfb-run also Xvfb. If the group kill fails, the wrapper exits
+immediately with status 1. If the wrapper or its child cannot set its
+parent-death signal, the runner reports a failed step with the reason in its
+log. A process that leaves its group with its own `setsid` can survive, and the
+run's build and temporary directories can remain. On Windows a stop does none
+of this.
 
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`; a test name must
 be unique across both. A file whose first comment lines include `## Under Wine` is

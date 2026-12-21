@@ -17,8 +17,11 @@
 ## wrapper armed with SIGKILL, which no handler sees) leaves a `## Needs display` test and
 ## the server its xvfb-run started running after SIGKILL to the runner alone; a stub
 ## xvfb-run stands in, because `xvfb-run -a` would take display :99.
+## Using C exit in the wrapper's SIGTERM handler runs an atexit callback when the
+## group kill fails. The callback changes the exit status to 97.
 ## Raising a failed prctl in the wrapper, or before the step log exists, printed a traceback
 ## instead of a named FAIL with the reason in the step's log.
+## Letting the exec child's failed prctl escape also printed a traceback.
 ## Signalling only the outer Nim left the runner, wrapper, sleeper and private directories
 ## behind. Reaping Nim first misses the zombie case. Dropping the start time check accepts
 ## a reused PID, treating a missing stat file as live accepts a nonexistent PID, and
@@ -39,6 +42,8 @@
 ## ends the `--exec` wrapper by its fallback, and one whose fallback does nothing too (2) ends
 ## within its bounded waits and reports the run as "could not be stopped": an unbounded wait
 ## after the kill keeps the runner, dropping the fallback reports the first as unstoppable.
+## Removing the exec child's dieWithParent call leaves the sleeper alive after the fallback.
+## Removing the getppid recheck lets both wrapper modes and --exec-child launch with a stale PID.
 ## On Linux, a timed-out test that starts a child which starts a grandchild leaves none of
 ## that tree: each level appends its pid before starting the next, and every pid in that
 ## list is dead after the run. Replacing killTree's group kill with a kill of the test
@@ -61,7 +66,7 @@
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
 import runnerenv
 when defined(linux):
-  import std/[monotimes, posix, times]
+  import std/[monotimes, posix, streams, times]
 
   proc alive(pid: int): bool =
     ## A zombie has ended; it only waits for its parent.
@@ -128,8 +133,8 @@ echo "retry passed"
 """)
 
   let runner = fx / "tester".addFileExt(ExeExt)
-  proc invoke(exe: string; args: seq[string]): (string, int) =
-    let child = startProcess(exe, workingDir = fx, args = args, env = plainEnv(),
+  proc invoke(exe: string; args: seq[string]; env = plainEnv()): (string, int) =
+    let child = startProcess(exe, workingDir = fx, args = args, env = env,
       options = {poStdErrToStdOut})
     defer: child.close()
     let (lines, code) = child.readLines()
@@ -552,6 +557,43 @@ sleep 120_000
     block stoppedNativeRun:
       stopNativeRun(SIGTERM)
 
+    block groupKillFailureExitsImmediately:
+      let exe = fx / "tester-kill-denied"
+      let source = tests / "killdenied.nim"
+      writeFile(source, """
+{.passL: "-Wl,--wrap=kill".}
+{.compile: "killdenied.c".}
+include tester
+""")
+      writeFile(tests / "killdenied.c", """
+#include <errno.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int __wrap_kill(pid_t pid, int sig) {
+  errno = EPERM;
+  return -1;
+}
+
+static void on_exit_probe(void) {
+  _exit(97);
+}
+
+__attribute__((constructor)) static void install_exit_probe(void) {
+  atexit(on_exit_probe);
+}
+""")
+      let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
+        "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
+        "runner-cache-kill-denied", "-o:" & exe, source])
+      doAssert buildCode == 0, build
+      let env = plainEnv()
+      env["NIMVBA_TEST_PARENT"] = $getCurrentProcessId()
+      for mode in ["--exec", "--exec-direct"]:
+        let (output, code) = invoke(exe, @[mode, state / "kill-denied.log", "/bin/sh", "-c",
+          "kill -TERM \"$PPID\" && exec sleep 5"], env)
+        doAssert code == 1, mode & " after denied group kill exited " & $code & "\n" & output
+
     block unstoppableRun:
       # Runners built with -d:testerSkipKills: 1 skips the kill of the process group, 2 also
       # its fallback. tstuck records its pid and its `--exec` wrapper's, then sleeps.
@@ -601,7 +643,13 @@ sleep 120_000
         if skip == 1:
           doAssert "FAIL   tstuck (timed out after 2s, log" in output and
             "could not be stopped" notin output, "the fallback kill did not stop it:\n" & output
-          doAssert left.len == 2 and not alive(left[1]), "the --exec wrapper still runs"
+          doAssert left.len == 2, "the sleeper did not record its PID and its wrapper's PID"
+          let deadline = getMonoTime() + initDuration(seconds = 2)
+          while getMonoTime() < deadline and left.anyIt(alive(it)):
+            sleep(20)
+          let survivors = left.filterIt(alive(it))
+          doAssert survivors.len == 0,
+            "processes left after the fallback kill (test, --exec): " & $survivors
           doAssert "START  " notin output, "step lines without CI set:\n" & output
         else:
           doAssert "FAIL   tstuck (timed out after 2s and could not be stopped, log" in
@@ -612,18 +660,49 @@ sleep 120_000
             "no step lines with CI set:\n" & output
           doAssert limitFirst, "the limit line was not in the log before the kill attempts"
 
+    block staleParentPreventsLaunch:
+      let env = plainEnv()
+      env["NIMVBA_TEST_PARENT"] = "0"
+      var launched: seq[string] = @[]
+      for mode in ["--exec", "--exec-direct", "--exec-child"]:
+        let marker = state / (mode & ".started")
+        let parentOrLog = if mode == "--exec-child": "0" else: state / "stale-parent.log"
+        let (output, code) = invoke(runner, @[mode, parentOrLog, "/bin/sh", "-c",
+          "printf started > \"$1\"; exit 1", "sh", marker], env)
+        doAssert code == 1, mode & " with a stale parent PID exited " & $code & "\n" & output
+        if fileExists(marker):
+          launched.add(mode)
+      doAssert launched.len == 0, "steps launched with a stale parent PID: " & $launched
+
     block failedPrctlIsNamed:
-      # A runner built with -d:testerFailPrctl: the wrapper's prctl fails, so the compile
-      # step ends before it starts the compiler.
-      let exe = fx / "tester-noprctl"
-      let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
-        "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
-        "runner-cache-noprctl", "-d:testerFailPrctl", "-o:" & exe, tests / "tester.nim"])
-      doAssert buildCode == 0, build
-      let (output, code) = invoke(exe, @["tquoted", "--once"])
-      doAssert code == 1 and "FAIL   tquoted (exit 1, log" in output and
-        "tester --exec: setting the parent-death signal: " in output and
-        "unhandled exception" notin output, output
+      # Fail the wrapper's or child's request before the compile step starts Nim.
+      for (fault, mode) in [("testerFailPrctl", "--exec"),
+          ("testerFailChildPrctl", "--exec-child")]:
+        let exe = fx / fault
+        let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
+          "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
+          (fault & "-cache"), "-d:" & fault, "-o:" & exe, tests / "tester.nim"])
+        doAssert buildCode == 0, build
+        let reason = "tester " & mode & ": setting the parent-death signal: "
+        let (output, code) = invoke(exe, @["tquoted", "--once"])
+        doAssert code == 1 and "FAIL   tquoted (exit 1, log" in output and
+          reason in output and "unhandled exception" notin output, output
+
+        let env = plainEnv()
+        env["NIMVBA_TEST_PARENT"] = $getCurrentProcessId()
+        let log = state / "failed-prctl.log"
+        let (directOutput, directCode) = invoke(exe, @["--exec-direct", log, "/bin/true"], env)
+        let diagnostic = readFile(log)
+        doAssert directCode == 1 and diagnostic.startsWith(reason) and
+          "unhandled exception" notin diagnostic, directOutput & diagnostic
+
+        if mode == "--exec-child":
+          let child = startProcess(exe, workingDir = fx, env = env,
+            args = [mode, $getCurrentProcessId(), "/bin/true"], options = {})
+          defer: child.close()
+          let error = child.errorStream.readAll()
+          doAssert child.waitForExit() == 1 and child.outputStream.readAll() == "" and
+            error.startsWith(reason) and "unhandled exception" notin error, error
 
     block grandchildTimeout:
       # Test starts a child which starts a grandchild, then hangs. Each level appends

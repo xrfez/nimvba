@@ -417,9 +417,9 @@ proc compilerFlags(value: string): seq[string] =
 when defined(linux):
   proc prctl(option: cint): cint {.importc, cdecl, header: "<sys/prctl.h>", varargs.}
   var PR_SET_PDEATHSIG {.importc, header: "<sys/prctl.h>".}: cint
-  # A runner built with -d:testerFailPrctl asks for an invalid signal, so the wrapper's
-  # prctl fails.
+  # These test builds request an invalid signal in the wrapper or in its child.
   const testerFailPrctl {.booldefine.} = false
+  const testerFailChildPrctl {.booldefine.} = false
 
   proc dieWithParent(parent: string; sig: cint) =
     ## Linux watches the launching thread, so keep launches on the runner's main thread.
@@ -435,12 +435,16 @@ when defined(linux):
     # everything the step started that did not leave it: xvfb-run, Xvfb, the test. The kill
     # ends the wrapper too; _exit only if it failed.
     discard posix.kill(-getpid(), SIGKILL)
-    exitnow(1)
+    posix.exitnow(1)
 
   proc execChild() =
-    # Fork clears the signal. Arm it again for the wrapper's child, then replace this
-    # process with the step. A normal exec preserves the signal and the child's PID.
-    dieWithParent(paramStr(2), SIGKILL)
+    ## Arm the signal in the wrapper's child because fork clears it. A normal exec
+    ## preserves the signal and the child's PID. Report request failures to stderr.
+    try:
+      dieWithParent(paramStr(2), when testerFailChildPrctl: 1000 else: SIGKILL)
+    except OSError as e:
+      stderr.writeLine "tester --exec-child: ", e.msg
+      quit 1
     let args = allocCStringArray(commandLineParams()[2..^1])
     defer: deallocCStringArray(args)
     discard execv(args[0], args)
@@ -450,7 +454,8 @@ proc execMode() =
   ## tester --exec <log> <exe> [args]: run exe, save stdout and stderr to log, and exit
   ## with its exit code. On POSIX it first leads a new process group, so a timeout can kill
   ## the whole tree (xvfb-run, Xvfb, the test). On Linux it kills that group when the
-  ## runner dies, and a failed request for that signal ends it with the reason in log.
+  ## runner dies. A failed parent-death request by the wrapper or its child ends the
+  ## step with the reason in log.
   ## tester --exec-direct ... (POSIX): the same, but exe writes straight into log and the
   ## run ends when exe exits. Wine leaves background processes (services.exe, explorer.exe)
   ## that inherit its output; through a pipe they would hold the run open until they end.
