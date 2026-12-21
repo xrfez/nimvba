@@ -1,26 +1,29 @@
 ## Under Wine: each kit contains a Windows x64 DLL and nimvbacheck loads it.
+## `nim hostcheckKit` is started with its arguments, folder and NIMVBA_KIT_OUT, through
+## `hostrun.nim`, not a shell line (`cd`, `set` or `&&`).
 ## Saw fail first: the kit task was absent, a wrong host broke --bas, and a changed
 ## number result broke the expected DLL calls. The Word-only task refused Access.
-import std/[assertions, compilesettings, hashes, json, os, strutils]
-import checkhelp
+## A shell line was not a program ("Requested command not found").
+import std/[assertions, hashes, json, os, strutils]
+import checkhelp, hostrun
 
 const
-  tool = build("tools/nimvbacheck.nim", "nimvbacheck.exe", "")
   kitHosts = ["word", "access", "powerpoint", "outlook"]
   readmeMarkers = [".docm", ".accdb", ".pptm", "VbaProject.otm"]
   kitOut = outDir & "/kit"
   cache = root & "/.nimcache/hostcheck/" & $hash(kitOut)
-  nim = quoteShell(getCurrentCompilerExe())
+
+proc hostcheckKit(host: string): tuple[output: string; exitCode: int] {.compileTime.} =
+  ## `nim hostcheckKit host` in the project folder, with NIMVBA_KIT_OUT set to the kit folder.
+  runIn(root, [getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "hostcheckKit",
+    host], ["NIMVBA_KIT_OUT=" & kitOut])
+
+const
+  tool = build("tools/nimvbacheck.nim", "nimvbacheck.exe", "")
 
 static:
-  let env =
-    if "--os:windows" notin querySetting(SingleValueSetting.commandLine):
-      "set \"NIMVBA_KIT_OUT=" & kitOut & "\" && "
-    else:
-      "NIMVBA_KIT_OUT=" & quoteShell(kitOut) & " "
-  let cmd = "cd " & quoteShell(root) & " && " & env & nim & " --skipParentCfg:on --hints:off hostcheckKit "
   for host in kitHosts:
-    let (log, code) = gorgeEx(cmd & host)
+    let (log, code) = hostcheckKit(host)
     doAssert code == 0, host & " kit build failed: " & log
 
 const
