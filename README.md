@@ -670,8 +670,9 @@ the locked and checked-out revisions.
 
 Run `nim test` or `nim asan` from any directory in the checkout on Linux or
 Windows. Both build and run the test runner from the checkout root. To select
-one test, pass its name. A path is relative to the folder you start from, and
-its folder must exist there; otherwise give the test's name (basename).
+tests, pass their names. If the first test argument is a path, its folder must
+exist relative to where you start. Later test arguments match by basename
+without the extension, regardless of their folders.
 
 ```sh
 nim test
@@ -683,6 +684,9 @@ nim test tcodegen --compile-only
 nim asan ttypes
 nimble test
 ```
+
+If a leading separator reaches `nim test`, the refusal suggests the test
+names (or `all`), followed by the runner options.
 
 Put compiler options such as `-d:release` and `--cc:clang` before `test`. Nim
 also accepts task spellings such as `Test`. Runner options follow the test
