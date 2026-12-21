@@ -1,8 +1,3 @@
-## Ignoring the Word define changed MyLib.Word.bas line 2. Defaulting its manifest to
-## Excel changed MyLib.Word.json at the host field.
-## Without the header check a mismatched module passed. Applying the Excel refusal
-## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
-## Without build host validation, bogus and access compiled at the first export.
 ## `renderBas` against golden files in tests/golden, built from `ExportInfo` values by hand,
 ## compared byte for byte. To regenerate them after an intended change, run
 ## `NIMVBA_UPDATE_GOLDEN=1 nim test tcodegen` and read the diff.
@@ -26,6 +21,11 @@
 ## Without `--skipParentCfg:on` on `nim winFlags`, a checkout nested under another Nim
 ## project made `build_writes_both_files_beside_the_output` fail: the flags named the outer
 ## tree's `tools/zigcc`.
+## Ignoring the Word define changed MyLib.Word.bas line 2. Defaulting its manifest to
+## Excel changed MyLib.Word.json at the host field.
+## Without the header check a mismatched module passed. Applying the Excel refusal
+## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
+## Without build host validation, bogus and access compiled at the first export.
 
 import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, hosts, registry, selfcheck, types]
@@ -89,6 +89,16 @@ func goldenExports(): seq[ExportInfo] =
       param("theFourthParameterWithAVeryLongName", etFloat64)], form = efSub)]
 
 const goldenDir = currentSourcePath().parentDir / "golden"
+
+block a_headerless_module_is_refused:
+  ## Saw fail first: formatProblems accepted a module with no generated header for Excel.
+  const bare = "Attribute VB_Name = \"MyLib\"\r\nOption Explicit\r\n"
+  for host in [vhExcel, vhWord]:
+    let problems = formatProblems(bare, "Bare.bas", host)
+    doAssert problems.len == 1, $host & " accepted a headerless module"
+    doAssert problems[0].line == 2
+    doAssert "module header does not match host " & $host in problems[0].message,
+      problems[0].message
 
 block module_host_and_refusals:
   for host in [vhExcel, vhWord]:
@@ -1006,7 +1016,7 @@ func hasWord(text, word: string): bool =
 
 func excelOnlyName(text: string): string =
   ## An Excel-only VBA form or whole word in `text`, or "".
-  for form in ["Application.Caller", "As Range", ".Value2"]:
+  for form in ["Application.Caller", ".Value2"]:
     if form.toLowerAscii in text.toLowerAscii:
       return form
   for word in ["Range", "ThisWorkbook", "Worksheet", "MyLib_Put", "Excel", "workbook",
@@ -1024,6 +1034,10 @@ block word_module:
   let notedText = renderBas("MyLib", noted, host = vhWord)
   doAssert "Arrange the Excelsior." in notedText
   doAssert excelOnlyName(notedText).len == 0, "Word module contains " & excelOnlyName(notedText)
+  noted[0].doc = "Returns intervals as ranges."
+  let ranges = renderBas("MyLib", noted, host = vhWord)
+  doAssert "Returns intervals as ranges." in ranges
+  doAssert excelOnlyName(ranges).len == 0, "Word module contains " & excelOnlyName(ranges)
   doAssert excelOnlyName(renderBas("MyLib", goldenExports())).len > 0
   doAssert "nvl_path = MacroContainer.Path" in text
   doAssert "save this document or template beside it" in text
@@ -1075,6 +1089,28 @@ block unsupported_module_host:
   for host in [vhAccess, vhPowerPoint, vhOutlook, vhOther]:
     doAssertRaises ValueError:
       discard renderBas("MyLib", [], host = host)
+
+block custom_host_text_is_single_line_ascii:
+  ## Saw fail first: program = "\u00C9diteur" was rendered, putting UTF-8 in the header.
+  let base = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path")
+  proc refused(spec: HostSpec; field: string) =
+    var raised = false
+    try:
+      discard renderBas("MyLib", [], spec)
+    except ValueError as e:
+      raised = true
+      doAssert field in e.msg and "single-line ASCII" in e.msg, e.msg
+    doAssert raised, field & " was rendered"
+  var spec = base
+  spec.program = "\u00C9diteur"
+  refused(spec, "program")
+  spec = base
+  spec.fileNoun = "file\nname"
+  refused(spec, "fileNoun")
+  spec = base
+  spec.folderExpr = "Container.Path\r"
+  refused(spec, "folderExpr")
+  doAssert "nvl_path = Container.Path" in renderBas("MyLib", [], base)
 
 block another_copy_is_the_bound_file:
   ## Saw fail first: comparing paths with SameFile, this fails with
@@ -1314,6 +1350,15 @@ block cell_references_keywords_and_module_names:
     doAssert moduleNameProblem(module).len > 0, module
   doAssert moduleNameProblem("m" & repeat('y', 30)) == ""
 
+block folder_objects_cannot_name_the_module:
+  ## Saw fail first: moduleNameProblem accepted MacroContainer and ThisWorkbook.
+  const why = "is a host's folder object and cannot name the module"
+  for module in ["MacroContainer", "ThisWorkbook", "MACROCONTAINER", "thisworkbook"]:
+    let problem = moduleNameProblem(module)
+    doAssert why in problem, module & " was accepted: " & problem
+    doAssert "the DLL name '" & module & "' (from -o)" in problem, problem
+  doAssert moduleNameProblem("MyLib") == ""
+
 block parameter_names:
   proc problemOf(params: seq[ExportParam]): string =
     exportNameProblem(anExport("f", params), "MyLib")
@@ -1374,7 +1419,11 @@ block refusals_at_the_proc_line:
       ("helper", "proc Kit_Put() {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'Kit_Put' is the name of a procedure the module generates", 2),
       ("module", ok & ok.replace("fine", "other"), "--app:lib -o:my-lib.dll",
-        "the DLL name 'my-lib' (from -o) is not a VBA module name", 2)]:
+        "the DLL name 'my-lib' (from -o) is not a VBA module name", 2),
+      ("folderMacro", ok, "--app:lib -o:MacroContainer.dll",
+        "the DLL name 'MacroContainer' (from -o) is a host's folder object", 2),
+      ("folderBook", ok, "--app:lib -o:ThisWorkbook.dll",
+        "the DLL name 'ThisWorkbook' (from -o) is a host's folder object", 2)]:
     let (output, code) = nimCheck(dir, name, source, flags)
     doAssert code != 0, name & " compiled:\n" & output
     doAssert needle in output, name & ":\n" & output

@@ -75,7 +75,9 @@ calls them.
 - `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
   DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export,
   `<Name>_SelfCheck` (its array rendered from selfcheck.nim's list by `selfCheckLines`),
-  `<Name>_Put`, `<Name>_Unload` and their private helpers, ASCII with CRLF line ends. Generated locals use the `nvl_` prefix,
+  `<Name>_Put`, `<Name>_Unload` and their private helpers, ASCII with CRLF line ends.
+  A custom `HostSpec` is refused before rendering unless `program`, `fileNoun` and
+  `folderExpr` are single-line ASCII. Generated locals use the `nvl_` prefix,
   which an export or a parameter cannot start with, so a local cannot hide a Declare or
   another name in the module. Declares, helpers and the real procedures are under
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise
@@ -107,7 +109,8 @@ calls them.
   desktop Excel refused in December 2026.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
-  that is not a VBA module name and an export or parameter that is a VBA keyword, a cell
+  that is not a VBA module name (a host's folder object, `ThisWorkbook` or `MacroContainer`,
+  included) and an export or parameter that is a VBA keyword, a cell
   reference (`XFD1048576` is the last cell; `XFE1` and `A1048577` are not), a name the
   module generates or uses (among them `Mid`, which its code calls) or one VBA reads as equal
   to another. The error names the pragma used. A parameter may still be `left`: that name is
@@ -249,7 +252,9 @@ code: check only a DLL you trust.
 `tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
 `Declare` statements (each parameter and the return type), `Attribute VB_Name` and the
-file rules (ASCII, CRLF, lines of at most 1,023 characters), the public procedures with
+file rules (ASCII, CRLF, lines of at most 1,023 characters), the generated header
+(compared with `headerLabel` of that host's spec, not a fixed Word phrase; a module
+with no generated header is refused for every host), the public procedures with
 their argument counts and parameter names, and the calls a hand-written module makes to
 them (`--usage`, including `name:=` and a call in `Dim`/`ReDim` bounds; what that scan
 cannot see is listed in the module's doc comment). `--bas` compares each

@@ -1,4 +1,3 @@
-## The portable checks caught a missing host and a mismatched module header.
 ## Under Wine: nimvbacheck is a Windows program that loads and calls a Windows DLL.
 ## Builds tools/nimvbacheck.nim and the example `examples/mylib/mylib.nim` as `MyLib.dll`,
 ## with the flags `nim winRelease` uses, and runs the tool on the files that build writes
@@ -9,6 +8,7 @@
 ## expected; with one planted into the module or usage file that must pass, it is not ok.
 ## Saw fail first: before the manifest had `cell`, the report had none; without the check of
 ## `cell`, a module that lost greet's refusal of a cell, or gave addInts one, passes.
+## The portable checks caught a missing host and a mismatched module header.
 import std/[assertions, json, os, strutils]
 import checkhelp
 

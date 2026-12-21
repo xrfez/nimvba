@@ -535,7 +535,8 @@ Each entry of `errors` has a `message` that names the file and what was expected
 `nimvbacheck MyLib.dll` reads the DLL's PE headers first: a 32-bit, non-PE or non-DLL
 file is reported in words, before any load. Loading the DLL runs its start code, so
 check only a DLL you trust. It then reads `MyLib.json` beside the DLL
-(or the `--manifest` file), loads the DLL and reports each export `ok`, or `missing`
+(or the `--manifest` file). The manifest's `host` is required and is `excel` or
+`word`. It loads the DLL and reports each export `ok`, or `missing`
 when `GetProcAddress` does not find its `symbol`. A forwarded symbol is `ok`: a VBA
 `Declare` follows it the same way. Each report also gives the manifest's `cell`, whether a
 worksheet cell may use the export. Every export entry of a manifest must have the boolean
@@ -571,7 +572,10 @@ A status-0 result whose Variant type is not the one the manifest's `result` name
 exit 1. Every Variant and string the tool made is freed.
 
 `--bas MyLib.bas` also checks the generated VBA module: it is ASCII, has CRLF line
-ends and lines under 1,024 characters, its `Attribute VB_Name` is the DLL's base name,
+ends and lines under 1,024 characters, its generated header matches the label for the
+manifest's host (`, for Word` after the DLL name for Word, none for Excel; a module
+with no generated header is refused for every host), its `Attribute VB_Name` is the
+DLL's base name,
 every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
 stale alias is reported with its line and export), and every manifest export has a
 `Declare`. An alias starting `nimvba_` is the library's own support symbol: it must be
@@ -604,7 +608,8 @@ name, or which `#If` branch applies. A line label that has the name of an export
 a jump to it, is read as a call of that export with no arguments; give the label
 another name.
 
-The manifest is a JSON object with an `exports` array. Per export: `name`, `symbol`,
+The manifest is a JSON object with a required `host` (`excel` or `word`) and an
+`exports` array. Per export: `name`, `symbol`,
 `form` (`function`, `sub` or `map`), `cell` (a Boolean: whether a worksheet cell may use
 it), `doc`, `params` (each `name`, `nim`, `vba`,
 `writeBack`, `default`), `result` and `vbaSignature`. `name`, `symbol`, `form`, `cell` and
@@ -951,12 +956,13 @@ It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a t
 passes fixed values to the DLL and returns its answer: `ok, nimvba <version>`, or the first
 value that did not arrive as sent.
 
-`MyLib.json` lists `dll`, `module`, the `nimvba` version and per export its name, symbol,
+`MyLib.json` lists `host` (`excel` or `word`), `dll`, `module`, the `nimvba` version and per export its name, symbol,
 form, `cell`, doc comment, parameters (Nim and VBA type, write-back, default), result and
 the VBA signature.
 
 A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
-of at most 31 characters, and an export or parameter that is a VBA keyword, a cell
+of at most 31 characters, or that is a host's folder object (`ThisWorkbook`,
+`MacroContainer`), and an export or parameter that is a VBA keyword, a cell
 reference such as `A1` or `R1C1`, a name the module itself uses (including a name starting
 `nv_`, `nvc_`, `nvs_` or `nvl_`, and the word `Mid`, which its code uses), or equal to another
 when case is ignored.
