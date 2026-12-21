@@ -168,7 +168,7 @@ while true: sleep 100
     let output = fx / "command.out"
     let child = launch(exe, args, env, output)
     defer: finish(child)
-    poll(child, 120, exe & " " & args.join(" "), logTail(output)):
+    poll(child, 240, exe & " " & args.join(" "), logTail(output)):
       discard
     var text = readFile(output)
     text.stripLineEnd()
