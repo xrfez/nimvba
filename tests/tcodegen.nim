@@ -1336,6 +1336,15 @@ block cell_references_keywords_and_module_names:
     doAssert moduleNameProblem(module).len > 0, module
   doAssert moduleNameProblem("m" & repeat('y', 30)) == ""
 
+block folder_objects_cannot_name_the_module:
+  ## Saw fail first: moduleNameProblem accepted MacroContainer and ThisWorkbook.
+  const why = "is a host's folder object and cannot name the module"
+  for module in ["MacroContainer", "ThisWorkbook", "MACROCONTAINER", "thisworkbook"]:
+    let problem = moduleNameProblem(module)
+    doAssert why in problem, module & " was accepted: " & problem
+    doAssert "the DLL name '" & module & "' (from -o)" in problem, problem
+  doAssert moduleNameProblem("MyLib") == ""
+
 block parameter_names:
   proc problemOf(params: seq[ExportParam]): string =
     exportNameProblem(anExport("f", params), "MyLib")
@@ -1396,7 +1405,11 @@ block refusals_at_the_proc_line:
       ("helper", "proc Kit_Put() {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'Kit_Put' is the name of a procedure the module generates", 2),
       ("module", ok & ok.replace("fine", "other"), "--app:lib -o:my-lib.dll",
-        "the DLL name 'my-lib' (from -o) is not a VBA module name", 2)]:
+        "the DLL name 'my-lib' (from -o) is not a VBA module name", 2),
+      ("folderMacro", ok, "--app:lib -o:MacroContainer.dll",
+        "the DLL name 'MacroContainer' (from -o) is a host's folder object", 2),
+      ("folderBook", ok, "--app:lib -o:ThisWorkbook.dll",
+        "the DLL name 'ThisWorkbook' (from -o) is a host's folder object", 2)]:
     let (output, code) = nimCheck(dir, name, source, flags)
     doAssert code != 0, name & " compiled:\n" & output
     doAssert needle in output, name & ":\n" & output

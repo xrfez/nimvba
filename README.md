@@ -956,7 +956,8 @@ form, `cell`, doc comment, parameters (Nim and VBA type, write-back, default), r
 the VBA signature.
 
 A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
-of at most 31 characters, and an export or parameter that is a VBA keyword, a cell
+of at most 31 characters, or that is a host's folder object (`ThisWorkbook`,
+`MacroContainer`), and an export or parameter that is a VBA keyword, a cell
 reference such as `A1` or `R1C1`, a name the module itself uses (including a name starting
 `nv_`, `nvc_`, `nvs_` or `nvl_`, and the word `Mid`, which its code uses), or equal to another
 when case is ignored.

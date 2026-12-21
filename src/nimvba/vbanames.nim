@@ -48,6 +48,10 @@ const
     "strcomp", "thisworkbook", "macrocontainer", "toolongtext", "urldecode", "vbnullchar",
     "vbtextcompare"]
 
+  # A module of this name shadows the host global Bind calls. Refused as the DLL's
+  # base name, in any letter case.
+  FolderObjects = ["thisworkbook", "macrocontainer"]
+
 func isIdentifier(s: string): bool =
   s.len > 0 and s[0] in Letters and s.allCharsInSet(IdentChars)
 
@@ -104,11 +108,15 @@ func problem(name, module: string): string =
 
 func moduleNameProblem*(module: string): string =
   ## Why a DLL of base name `module` gets no VBA module of that name, "" when it does.
+  ## A host's folder object (`ThisWorkbook`, `MacroContainer`) is refused: Bind would
+  ## call the module instead of the host's global.
   if not isIdentifier(module) or module.len > MaxModuleName:
     "the DLL name '" & module & "' (from -o) is not a VBA module name: a letter first, " &
       "then letters, digits and underscores, at most " & $MaxModuleName & " characters"
   elif isVbaKeyword(module):
     "the DLL name '" & module & "' (from -o) is a VBA keyword and cannot name the module"
+  elif module.toLowerAscii in FolderObjects:
+    "the DLL name '" & module & "' (from -o) is a host's folder object and cannot name the module"
   else:
     ""
 
