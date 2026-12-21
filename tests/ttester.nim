@@ -20,7 +20,11 @@
 ## Dropping the shell's TERM/INT/HUP trap leaves that directory.
 ## Assigning the shell variable `dir` overwrote an inherited exported `dir`, so a fixture
 ## printing getEnv("dir") saw the private runner path instead of the caller's value.
+## Assigning `nimvba_tester_dir` without unsetting it kept a caller export, so the fixture
+## saw that name set instead of absent.
 ## A removal that accepts an empty path is not the quoted `${nimvba_tester_dir:?}` form.
+## Dropping `:?` runs the stub `rm` or the shell exits 0. Matching the diagnostic fails
+## when /bin/sh is bash ("parameter null or not set", not "parameter not set or null").
 ## Stopping only Nim did not check the runner's status, so a watch that exited 0 or 1
 ## still passed. The shell exits with the runner's status; that status must be 143.
 ## On Linux, a runner whose kill of a timed-out run does nothing (-d:testerSkipKills=1) still
@@ -277,13 +281,17 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
       copyFile(testDir.parentDir / "tools" / "zigcommand.nim",
         fx / "tools" / "zigcommand.nim")
       let probe = tests / "tinheriteddir.nim"
-      writeFile(probe, "import std/os\necho getEnv(\"dir\")\n")
+      writeFile(probe, "import std/os\n" &
+        "echo getEnv(\"dir\")\n" &
+        "if existsEnv(\"nimvba_tester_dir\"): echo getEnv(\"nimvba_tester_dir\")\n" &
+        "else: echo \"absent\"\n")
       defer: removeFile(probe)
       proc runTask(task: string) =
         let home = fx / ("direnv-" & task)
         createDir(home)
         let env = plainEnv()
         env["dir"] = "caller"
+        env["nimvba_tester_dir"] = "caller-export"
         env["XDG_CACHE_HOME"] = home
         let child = startProcess(getCurrentCompilerExe(), workingDir = fx, env = env,
           args = ["--skipParentCfg:on", task, "tinheriteddir", "--once"],
@@ -296,8 +304,9 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
         for path in walkDirRec(home):
           if path.endsWith("/tinheriteddir.log"): logs.add path
         doAssert logs.len == 1, task & ": expected one log, got " & $logs & "\n" & output
-        let printed = readFile(logs[0]).strip
-        doAssert printed == "caller", task & ": getEnv(\"dir\") printed " & printed
+        let printed = readFile(logs[0]).strip.splitLines
+        doAssert printed == @["caller", "absent"],
+          task & ": fixture printed " & printed.join(" | ")
       runTask("test")
       if findExe("clang").len > 0:
         runTask("asan")
@@ -306,9 +315,25 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
       let wrapper = readFile(testDir.parentDir / "config.nims")
       const removal = "\\\"${nimvba_tester_dir:?}\\\""
       doAssert removal in wrapper, "private runner removal is not a quoted empty refusal"
-      let shell = "nimvba_tester_dir=; rm -r -- \"" & "${nimvba_tester_dir:?}" & "\""
-      let (refused, refusedCode) = execCmdEx("/bin/sh -c " & quoteShell(shell))
-      doAssert refusedCode != 0 and "parameter not set or null" in refused, refused
+      let stubDir = fx / "rm-stub"
+      createDir(stubDir)
+      let called = state / "rm-called"
+      writeFile(stubDir / "rm", "#!/bin/sh\necho called > " & quoteShell(called) & "\n")
+      inclFilePermissions(stubDir / "rm", {fpUserExec})
+      let shell = "PATH=" & quoteShell(stubDir) & ":$PATH; nimvba_tester_dir=; rm -r -- \"" &
+        "${nimvba_tester_dir:?}" & "\""
+      var shells = @["/bin/sh"]
+      let bash = findExe("bash")
+      if bash.len > 0:
+        let asSh = fx / "bash-as-sh" / "sh"
+        createDir(asSh.parentDir)
+        createSymlink(bash, asSh)
+        shells.add asSh
+      for sh in shells:
+        if fileExists(called): removeFile(called)
+        let (refused, refusedCode) = execCmdEx(quoteShell(sh) & " -c " & quoteShell(shell))
+        doAssert refusedCode != 0 and not fileExists(called),
+          sh & ": exit " & $refusedCode & ", rm called " & $fileExists(called) & "\n" & refused
 
     block stoppedOuterNim:
       let sleeper = tests / "touter.nim"
