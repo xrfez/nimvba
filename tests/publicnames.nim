@@ -22,10 +22,13 @@ template internalNames*(check: untyped) =
   check vbaType, compiles(vbaType(default(ExportType)))
   check supportedTypes, compiles(supportedTypes())
   check exportTypeOf, compiles(exportTypeOf(default(NimTypeKind)))
+  # hosts
+  check VbaHost, compiles(default(VbaHost))
+  check HostSpec, compiles(default(HostSpec))
   # codegen
   check NimvbaVersion, compiles(NimvbaVersion.len)
   check vbaSignature, compiles(vbaSignature(default(ExportInfo)))
-  check renderBas, compiles(renderBas("", []))
+  check renderBas, compiles(renderBas("", [])) and compiles(renderBas("", [], host = vhWord))
   check renderManifest, compiles(renderManifest("", []))
   check writeVbaFiles, compiles(writeVbaFiles(newEmptyNode()))
   # excelnames

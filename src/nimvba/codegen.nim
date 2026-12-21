@@ -1,21 +1,21 @@
 ## nimvba/codegen — the files generated from the compile-time list of `nimvba/registry`.
 ##
 ## `renderBas` gives the whole text of the VBA module of a DLL: private `Declare`s of the
-## stubs, one public `Function` or `Sub` per export, `<Name>_SelfCheck`, `<Name>_Put`,
-## `<Name>_Unload` and the private helpers they share.
+## stubs, one public `Function` or `Sub` per export, `<Name>_SelfCheck`, `<Name>_Unload`
+## and the private helpers they share. Excel modules also provide `<Name>_Put`.
 ## Generated locals use the `nvl_` prefix, which an export or a parameter cannot start with.
-## The function of an export no cell may use first refuses a call from a worksheet cell.
+## In Excel, the function of an export no cell may use refuses a call from a worksheet cell.
 ## A wrapper that gets error 453 from its Declare marks the module not ready, runs `Bind`
 ## and repeats that call once; a second 453 raises 20001.
-## `renderManifest` gives the JSON manifest of the same list. Both are pure functions of the
-## list, so they run at compile time and in tests.
+## `renderManifest` gives the JSON manifest of the same list. Both are pure functions of their
+## inputs, so they run at compile time and in tests.
 ##
 ## When a library is built, an export pragma writes `<Name>.bas` and `<Name>.json` beside the
 ## output file, named after it (`-o:out/MyLib.dll` gives `out/MyLib.bas` and
 ## `out/MyLib.json`), rewritten whole as each export is seen.
 
 import std/[compilesettings, json, macros, os, sequtils, strutils, unicode]
-import nimvba/[cell, registry, selfcheck, types, vbanames]
+import nimvba/[cell, hosts, registry, selfcheck, types, vbanames]
 
 const
   NimvbaVersion* = "1.0.1" ## the version the generated files name
@@ -208,26 +208,28 @@ func refusalLines(e: ExportInfo; module: string): seq[string] =
         " cannot be used in a cell: it is not marked vbaFormula\"",
       "    End If"]
 
-func wrapperLines(e: ExportInfo; module: string): seq[string]
+func wrapperLines(e: ExportInfo; module: string; excel: bool): seq[string]
     {.raises: [ValueError].} =
-  var params, names, objects: seq[string]
-  var variants: seq[int]
-  for i, p in e.params:
+  var params, names: seq[string]
+  for p in e.params:
     params.add wrapperParam(p)
     names.add p.name
-    if p.isVariant:
-      variants.add i
   let kind = if e.form == efSub: "Sub" else: "Function"
   let tail = if e.form == efSub: ")" else: ") As " & resultType(e)
+  result = commentLines(e.doc)
+  result.add statement("Public " & kind & " " & e.name & "(", params, tail)
+  var variants: seq[int] = @[]
+  if excel:
+    result.add refusalLines(e, module)
+    for i, p in e.params:
+      if p.isVariant:
+        variants.add i
   let reads = variants.filterIt(not e.params[it].writeBack)
   let res = freeName("r")
   let held = freeName("held")
   let status = freeName("c")
   let direct = not (reads.len > 0 and variants.len > 1)
 
-  result = commentLines(e.doc)
-  result.add statement("Public " & kind & " " & e.name & "(", params, tail)
-  result.add refusalLines(e, module)
   if reads.len == 1 and variants.len == 1:
     result.add "    Dim " & held & " As Variant"
   result.add "    Dim " & res & " As Variant"
@@ -269,8 +271,8 @@ func wrapperLines(e: ExportInfo; module: string): seq[string]
 # The module
 # ---------------------------------------------------------------------------
 
-func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
-  ## `Bind`: finds the DLL beside the workbook, loads it, refuses another copy already
+func bindLines(module: string; exports: openArray[ExportInfo]; spec: HostSpec): seq[string] =
+  ## `Bind`: finds the DLL beside the host file, loads it, refuses another copy already
   ## bound to the bare DLL name and checks that every export resolves. The copy check
   ## compares module handles: the handle of the bare name before `LoadLibraryW`, and the
   ## handle that call returned. A path of 260 characters or more is an error, not a load.
@@ -280,7 +282,7 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "Private Sub Bind()",
     "    Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String",
     "    Dim nvl_bare As String",
-    "    nvl_path = ThisWorkbook.Path",
+    "    nvl_path = " & spec.folderExpr,
     "    If LCase$(nvl_path) Like \"http://*\" Or LCase$(nvl_path) Like \"https://*\" Then",
     "        nvl_path = OneDriveDll(nvl_path)",
     "    Else",
@@ -306,22 +308,24 @@ func bindLines(module: string; exports: openArray[ExportInfo]): seq[string] =
     "    ready = True",
     "End Sub"]
 
-func messageLines(module: string): seq[string] =
+func messageLines(module: string; spec: HostSpec): seq[string] =
   ## The texts of `Bind`'s errors. `OtherCopyText` names the folder of the loaded copy.
   ## `TooLongText` names a path of 260 characters or more, with its length.
   let dll = module & ".dll"
   @[
     "Private Function LocationText(ByVal path As String) As String",
-    "    LocationText = \"" & dll & " cannot be located: save this workbook beside it in a local folder (\" & _",
+    "    LocationText = \"" & dll & " cannot be located: save this " & spec.fileNoun &
+    " beside it in a local folder (\" & _",
     "        path & \").\"",
     "End Function",
     "Private Function MissingText(ByVal path As String) As String",
-    "    MissingText = \"" & dll & " was not found beside this workbook (\" & path & _",
+    "    MissingText = \"" & dll & " was not found beside this " & spec.fileNoun &
+    " (\" & path & _",
     "        \"). Copy it into that folder.\"",
     "End Function",
     "Private Function TooLongText(ByVal path As String) As String",
     "    TooLongText = path & \" is too long (\" & Len(path) & _",
-    "        \" characters). Move the workbook and " & dll & " to a shorter folder.\"",
+    "        \" characters). Move the " & spec.fileNoun & " and " & dll & " to a shorter folder.\"",
     "End Function",
     "Private Function LoadText(ByVal path As String, ByVal code As Long) As String",
     "    If code = 193 Then",
@@ -337,7 +341,7 @@ func messageLines(module: string): seq[string] =
     "    If InStrRev(nvl_folder, \"\\\") > 0 Then nvl_folder = Left$(nvl_folder, " &
       "InStrRev(nvl_folder, \"\\\") - 1)",
     "    OtherCopyText = \"Another " & dll & " is already loaded from \" & nvl_folder & _",
-    "        \". Close Excel, or keep one copy.\"",
+    "        \". Close " & spec.program & ", or keep one copy.\"",
     "End Function",
     "Private Function StaleText(ByVal names As String) As String",
     "    Dim nvl_verb As String",
@@ -348,8 +352,8 @@ func messageLines(module: string): seq[string] =
     "        \" missing). Import the " & module & ".bas built with this DLL.\"",
     "End Function"]
 
-func oneDriveLines(module: string): seq[string] =
-  ## D34: for a workbook whose location is a web address, the DLL is looked for under each
+func oneDriveLines(module: string; spec: HostSpec): seq[string] =
+  ## D34: for a host file whose location is a web address, the DLL is looked for under each
   ## local OneDrive folder Windows names, at the longest tail of the address that exists.
   ## A candidate of 260 characters or more is an error; it is not skipped for a shorter one.
   let dll = module & ".dll"
@@ -400,13 +404,15 @@ func oneDriveLines(module: string): seq[string] =
     "    If Len(nvl_other) > 0 Then",
     "        Err.Raise 20001, " & m & ", \"" & dll &
     " was found in two OneDrive folders (\" & nvl_found & _",
-    "            \" and \" & nvl_other & \") for this workbook (\" & address & _",
-    "            \"). Move the workbook and " & dll & " to a folder outside OneDrive.\"",
+    "            \" and \" & nvl_other & \") for this " & spec.fileNoun & " (\" & address & _",
+    "            \"). Move the " & spec.fileNoun & " and " & dll &
+    " to a folder outside OneDrive.\"",
     "    End If",
     "    If nvl_longest < 0 Then",
     "        Err.Raise 20001, " & m & ", \"" & dll &
-    " could not be found for a workbook opened from \" & _",
-    "            \"OneDrive or SharePoint (\" & address & \"). Move the workbook and " & dll &
+    " could not be found for a " & spec.fileNoun & " opened from \" & _",
+    "            \"OneDrive or SharePoint (\" & address & \"). Move the " & spec.fileNoun &
+    " and " & dll &
     " \" & _",
     "            \"to a folder outside OneDrive.\"",
     "    End If",
@@ -453,7 +459,7 @@ func oneDriveLines(module: string): seq[string] =
     "    Loop",
     "End Function"]
 
-func againLines(module: string): seq[string] =
+func againLines(module: string; spec: HostSpec): seq[string] =
   ## `nvs_Again`: error 453 from a Declare marks the module not ready, runs `Bind` and
   ## returns, so `Resume` repeats that call once. A second 453 raises 20001. Any other
   ## error is re-raised with its number, source and description. `Bind`'s own error
@@ -461,8 +467,9 @@ func againLines(module: string): seq[string] =
   let tries = freeName("tries")
   let called = freeName("proc")
   let dll = module & ".dll"
-  let replaced = ": " & dll & " was replaced while Excel ran and VBA still holds the " &
-    "old copy. Close Excel and open the workbook again."
+  let replaced = ": " & dll & " was replaced while " & spec.program &
+      " ran and VBA still holds the " &
+    "old copy. Close " & spec.program & " and open the " & spec.fileNoun & " again."
   @[
     "' Error 453 from a Declare: bind again and repeat that call once.",
     "Private Sub nvs_Again(ByRef " & tries & " As Long, ByVal " & called & " As String)",
@@ -474,38 +481,38 @@ func againLines(module: string): seq[string] =
     "    Bind",
     "End Sub"]
 
-func helperLines(module: string): seq[string] =
+func helperLines(module: string; excel: bool): seq[string] =
   let m = "\"" & module & "\""
-  @[
+  result = @[
     "Private Sub Fail(ByVal name As String, ByRef message As Variant)",
     "    Dim nvl_text As String",
     "    nvl_text = message",
     "    If Left$(nvl_text, Len(name) + 2) <> name & \": \" Then nvl_text = name & \": \" & nvl_text",
     "    message = Empty",
     "    Err.Raise 20003, " & m & ", nvl_text",
-    "End Sub",
-    "Private Function RangeValues(ByRef source As Variant, ByVal name As String, _",
-    "    ByVal param As String) As Variant",
-    "    If TypeName(source) <> \"Range\" Then",
-    "        Err.Raise 20003, " & m & ", name & \": \" & param & \": a \" & TypeName(source) & _",
-    "            \" is not a value or a Range\"",
-    "    End If",
-    "    If source.Areas.Count > 1 Then",
-    "        Err.Raise 20003, " & m & ", name & \": \" & param & _",
-    "            \": a Range with more than one area\"",
-    "    End If",
-    "    RangeValues = source.Value2",
-    "End Function",
-    "Private Sub NeedsVariable(ByVal name As String, ByVal param As String)",
-    "    Err.Raise 20003, " & m & ", name & \": \" & param & _",
-    "        \": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)\"",
     "End Sub"]
+  if excel:
+    result.add [
+      "Private Function RangeValues(ByRef source As Variant, ByVal name As String, _",
+      "    ByVal param As String) As Variant",
+      "    If TypeName(source) <> \"Range\" Then",
+      "        Err.Raise 20003, " & m & ", name & \": \" & param & \": a \" & TypeName(source) & _",
+      "            \" is not a value or a Range\"",
+      "    End If",
+      "    If source.Areas.Count > 1 Then",
+      "        Err.Raise 20003, " & m & ", name & \": \" & param & _",
+      "            \": a Range with more than one area\"",
+      "    End If",
+      "    RangeValues = source.Value2",
+      "End Function",
+      "Private Sub NeedsVariable(ByVal name As String, ByVal param As String)",
+      "    Err.Raise 20003, " & m & ", name & \": \" & param & _",
+      "        \": is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)\"",
+      "End Sub"]
 
-func toolLines(module: string): seq[string] =
-  ## `<module>_Put` and `<module>_Unload`.
-  let dll = module & ".dll"
-  let m = "\"" & module & "\""
-  result = @[
+func putLines(module: string): seq[string] =
+  ## `<module>_Put` and its list check.
+  @[
     "Private Function IsList(ByRef value As Variant) As Boolean",
     "    Dim nvl_upper As Long",
     "    On Error Resume Next",
@@ -528,7 +535,12 @@ func toolLines(module: string): seq[string] =
     "        End If",
     "    End If",
     "    anchor.Resize(nvl_rows, nvl_columns).Value2 = value",
-    "End Sub",
+    "End Sub"]
+
+func unloadLines(module: string; spec: HostSpec): seq[string] =
+  let dll = module & ".dll"
+  let m = "\"" & module & "\""
+  @[
     "' Frees the DLL so that it can be rebuilt; the next call loads it again.",
     "Public Sub " & module & "_Unload()",
     "    Dim nvl_dll As LongPtr, nvl_i As Long, nvl_bare As String",
@@ -539,7 +551,8 @@ func toolLines(module: string): seq[string] =
     "        If nvl_dll = 0 Then Exit Sub",
     "        If FreeLibrary(nvl_dll) = 0 Then Exit For",
     "    Next nvl_i",
-    "    Err.Raise 20001, " & m & ", \"" & dll & " is still loaded. Close Excel to free it.\"",
+    "    Err.Raise 20001, " & m & ", \"" & dll & " is still loaded. Close " & spec.program &
+    " to free it.\"",
     "End Sub"]
 
 func vbaText(s: string): string =
@@ -611,16 +624,16 @@ func stubParam(p: ExportParam): string =
   if p.default.len > 0:
     result = "Optional " & result & " = " & p.default
 
-func publicStub(module, kind, name: string; params: openArray[string]): seq[string]
+func publicStub(module, kind, name: string; params: openArray[string]; spec: HostSpec): seq[string]
     {.raises: [ValueError].} =
-  ## A public procedure 32-bit Excel can compile, whose only act is to raise 20001.
+  ## A public procedure 32-bit VBA can compile, whose only act is to raise 20001.
   let tail = if kind == "Sub": ")" else: ") As Variant"
   result = statement("Public " & kind & " " & name & "(", params, tail)
   result.add "    Err.Raise 20001, \"" & module & "\", \"" & module &
-    ".dll is a 64-bit library and needs 64-bit Excel for Windows.\""
+    ".dll is a 64-bit library and needs 64-bit " & spec.program & " for Windows.\""
   result.add "End " & kind
 
-func bitnessStubs(module: string; exports: openArray[ExportInfo]): seq[string]
+func bitnessStubs(module: string; exports: openArray[ExportInfo]; spec: HostSpec; excel: bool): seq[string]
     {.raises: [ValueError].} =
   ## The `#Else` of `#If Win64`: the same public names, each only raising 20001.
   for e in exports:
@@ -628,24 +641,34 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo]): seq[string]
     for p in e.params:
       params.add stubParam(p)
     let kind = if e.form == efSub: "Sub" else: "Function"
-    result.add publicStub(module, kind, e.name, params)
-  result.add publicStub(module, "Function", module & "_SelfCheck", [])
-  result.add publicStub(module, "Sub", module & "_Put",
-    ["ByRef anchor As Variant", "ByRef value As Variant"])
-  result.add publicStub(module, "Sub", module & "_Unload", [])
+    result.add publicStub(module, kind, e.name, params, spec)
+  result.add publicStub(module, "Function", module & "_SelfCheck", [], spec)
+  if excel:
+    result.add publicStub(module, "Sub", module & "_Put",
+      ["ByRef anchor As Variant", "ByRef value As Variant"], spec)
+  result.add publicStub(module, "Sub", module & "_Unload", [], spec)
 
-func renderBas*(name: string; exports: openArray[ExportInfo]; source = ""): string =
-  ## The text of the VBA module `<name>` for `<name>.dll`, ASCII with CRLF line ends.
+func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
+    host = vhExcel): string =
+  ## Renders the module `<name>` for `<name>.dll` in Excel or Word, with ASCII and CRLF.
+  ## Excel adapts Range arguments and supplies worksheet helpers. Word passes arguments
+  ## directly and looks beside the document or template that contains the module.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
-  ## outside ASCII is written as `?`. Raises `ValueError` for a line VBA cannot hold.
+  ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host or VBA line.
   ## Declares, helpers and the real procedures are under `#If Win64`. The `#Else` repeats
-  ## every public name as a `Variant` stub that only raises 20001, so 32-bit Excel compiles.
+  ## every public name as a `Variant` stub that only raises 20001, so 32-bit VBA compiles.
   ## A wrapper's Declare call, and only that statement, retries once on error 453.
   let dll = name & ".dll"
+  let spec = case host
+    of vhExcel: ExcelHost
+    of vhWord: WordHost
+    else: raise newException(ValueError, "cannot render a VBA module for " & $host)
+  let excel = host == vhExcel
   let origin = if source.len > 0: " from " & asciiLine(source) else: ""
+  let hostLabel = if excel: "" else: ", for " & spec.program
   var lines = @[
     "Attribute VB_Name = \"" & name & "\"",
-    "' Generated by nimvba " & NimvbaVersion & origin & " for " & dll &
+    "' Generated by nimvba " & NimvbaVersion & origin & " for " & dll & hostLabel &
       ". Do not edit: remove the module, then import again.",
     "Option Explicit",
     "#If Win64 Then",
@@ -665,16 +688,18 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = ""): stri
   lines.add [
     "Private ready As Boolean"]
   for e in exports:
-    lines.add wrapperLines(e, name)
-  lines.add bindLines(name, exports)
-  lines.add messageLines(name)
-  lines.add oneDriveLines(name)
-  lines.add helperLines(name)
-  lines.add againLines(name)
-  lines.add toolLines(name)
+    lines.add wrapperLines(e, name, excel)
+  lines.add bindLines(name, exports, spec)
+  lines.add messageLines(name, spec)
+  lines.add oneDriveLines(name, spec)
+  lines.add helperLines(name, excel)
+  lines.add againLines(name, spec)
+  if excel:
+    lines.add putLines(name)
+  lines.add unloadLines(name, spec)
   lines.add selfCheckLines(name)
   lines.add "#Else"
-  lines.add bitnessStubs(name, exports)
+  lines.add bitnessStubs(name, exports, spec, excel)
   lines.add "#End If"
   for line in lines:
     if line.len > MaxLineLen:
