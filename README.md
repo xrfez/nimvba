@@ -480,6 +480,31 @@ Then: `nim c -d:dll -o:MyLib.dll mylib.nim`
 
 ---
 
+## Other Office programs
+
+Use `-d:nimvbaHost=<host>` to generate one VBA module per build (Excel by default)
+and build the library twice to use it in two programs.
+
+| Program | Define value | Where the DLL must be | Worksheet procs (`{.vbaFormula.}`, `{.vbaMap.}`) | Checked in |
+| --- | --- | --- | --- | --- |
+| Excel | `excel` | Folder of the workbook | Callable from Excel cells and VBA | Checked in Excel |
+| Word | `word` | Folder of the Word document or template | Ordinary VBA functions | Checked in Word |
+| Access | `access` | Folder of the Access database that holds the code | Ordinary VBA functions | not yet checked |
+| PowerPoint | `powerpoint` | Folder of the active presentation | Ordinary VBA functions | not yet checked |
+| Classic Outlook | `outlook` | Folder of Outlook's `VbaProject.otm` | Ordinary VBA functions | not yet checked |
+| Other VBA program | `other` | Folder given to `<Name>_Use` | Ordinary VBA functions | unproven outside Word |
+
+Enable macros in classic Outlook. Outlook uses a fixed location for `VbaProject.otm`,
+which you cannot move or open separately. If the DLL path is 260 characters or more,
+the error says a shorter module name may help and a redirected or roaming `APPDATA`
+folder may be too long by itself. If the retry also raises error 453, restart Outlook.
+
+With `other`, call `<Name>_Use "<folder>"` with a local or UNC folder before calling
+any exports. One trailing backslash is optional, so `C:\libs` and `C:\libs\` select
+the same folder. To switch folders after the DLL loads, call `<Name>_Unload` first.
+
+---
+
 ## Examples
 
 [`examples/mylib/`](examples/mylib/) has one proc of each form: scalars, a table of numbers, a
@@ -999,18 +1024,7 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   included, and returns status 2 or 3 with its message. What Nim has no check for (a nil
   dereference, a stack overflow, `quit()`) gives a wrong result or ends Excel.
 - **64-bit Office required** for `LongLong` parameters.
-- **VBA hosts** — build one generated module with `-d:nimvbaHost=excel|word|access|powerpoint|outlook|other`.
-  Excel is the default. In Word, Access, PowerPoint and classic Outlook, `{.vbaFormula.}`
-  and `{.vbaMap.}` exports are ordinary VBA functions. The module finds the DLL beside the
-  Word document or template, the Access database that holds the code, the active PowerPoint
-  presentation or Outlook's `VbaProject.otm`, respectively. Outlook cannot move or open
-  that file: a path of 260 characters or more says a shorter module name may help, and
-  that a redirected or roaming APPDATA folder may be too long by itself, and a second
-  error 453 asks to restart Outlook.
-  With `other` (unproven outside Word), call `<Name>_Use "<folder>"` once to set the DLL's
-  local or UNC folder before calling any exports. Repeating the call with `C:\libs`
-  or `C:\libs\` selects the same folder. To switch folders after the DLL loads, call
-  `<Name>_Unload` first.
+- **VBA hosts** — see [Other Office programs](#other-office-programs) for build options, DLL folders and verification status.
 
 ---
 
