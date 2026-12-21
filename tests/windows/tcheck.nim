@@ -380,8 +380,8 @@ proc main() =
     o.expectError(2, none & ": cannot read the manifest")
     doAssert o.json["errors"][0]["file"].getStr == none
     let broken = work / "Broken.json"
-    writeFile(broken, """{"exports": [{"name": "greet", "form": "function", "cell": true, """ &
-      """"params": []}]}""")
+    writeFile(broken, """{"host":"excel","exports": [{"name": "greet", "form": "function", """ &
+      """"cell": true, "params": []}]}""")
     run(dll, "--manifest", broken).expectError(2, broken &
       ": exports[0] (greet): field \"symbol\" is missing")
 
@@ -845,8 +845,8 @@ proc main() =
     putEnv("TEMP", temp)
     proc stub(name: string; options: varargs[string]): Outcome =
       let manifest = work / name & ".json"
-      writeFile(manifest, """{"exports":[{"name":"""" & name & """","symbol":"""" & name &
-        """","form":"sub","cell":false,"params":[]}]}""")
+      writeFile(manifest, """{"host":"excel","exports":[{"name":"""" & name & """","symbol":"""" &
+        name & """","form":"sub","cell":false,"params":[]}]}""")
       run(@[dll, "--manifest", manifest] & @options & @["call", name])
     proc crashed(o: Outcome; error: string; output = "") =
       doAssert o.code == 1 and o.json["status"].getStr == "crash", $o.json
@@ -904,8 +904,8 @@ proc main() =
     # and nvc* files while another checker is still waiting to print its result.
     let manifest = work / "hang-parent.json"
     writeFile(manifest,
-      """{"exports":[{"name":"waitForRelease","symbol":"waitForRelease","form":"sub",""" &
-      """"cell":false,"params":[]}]}""")
+      """{"host":"excel","exports":[{"name":"waitForRelease","symbol":"waitForRelease",""" &
+      """"form":"sub","cell":false,"params":[]}]}""")
 
     proc startChecker(temp: string): Process =
       let oldTemp = (getEnv("TMP"), getEnv("TEMP"))

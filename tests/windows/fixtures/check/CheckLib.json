@@ -1,4 +1,5 @@
 {
+  "host": "excel",
   "exports": [
     {
       "name": "greet",

@@ -771,9 +771,9 @@ proc manifestEntry(e: ExportInfo): JsonNode =
     "doc": validUtf8(e.doc),
     "params": params, "result": res, "vbaSignature": vbaSignature(e)}
 
-func renderManifest*(name: string; exports: openArray[ExportInfo]): string =
-  ## The text of `<name>.json`: `dll`, `module`, the `nimvba` version and per export `name`,
-  ## `symbol`, `form`, `cell` (whether a worksheet cell may use it), `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
+func renderManifest*(name: string; exports: openArray[ExportInfo]; host = vhExcel): string =
+  ## The text of `<name>.json`: `dll`, `module`, `host`, the `nimvba` version and per export `name`,
+  ## `symbol`, `form`, `cell` (whether an Excel cell may use it), `doc`, `params` (`name`, `nim`, `vba`, `writeBack`, `default`: the VBA
   ## literal, "" for none), `result` (`nim`, `vba`; null for a Sub) and `vbaSignature`, the
   ## wrapper's logical line: physical continuation lines joined with single spaces, not one
   ## physical `.bas` line. Keys are in that order; the text is ASCII (other
@@ -781,7 +781,8 @@ func renderManifest*(name: string; exports: openArray[ExportInfo]): string =
   var list = newJArray()
   for e in exports:
     list.add manifestEntry(e)
-  let root = %*{"dll": name & ".dll", "module": name, "nimvba": NimvbaVersion, "exports": list}
+  let root = %*{"dll": name & ".dll", "module": name, "host": $host,
+    "nimvba": NimvbaVersion, "exports": list}
   asciiJson(root.pretty).replace("\n", "\r\n") & "\r\n"
 
 # ---------------------------------------------------------------------------
@@ -853,7 +854,7 @@ proc writeVbaFiles*(procDef: NimNode; pragma = "{.vbaExport.}") {.compileTime.} 
   try:
     bas = renderBas(module, exports,
       querySetting(SingleValueSetting.projectFull).extractFilename, host)
-    manifest = renderManifest(module, exports)
+    manifest = renderManifest(module, exports, host)
   except ValueError as e:
     error(pragma & " " & e.msg, procDef)
   let dir = querySetting(SingleValueSetting.outDir)

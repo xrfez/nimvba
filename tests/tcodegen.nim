@@ -1,3 +1,5 @@
+## Without the header check a mismatched module passed. Applying the Excel refusal
+## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
 ## Without build host validation, bogus and access compiled at the first export.
 ## `renderBas` against golden files in tests/golden, built from `ExportInfo` values by hand,
 ## compared byte for byte. To regenerate them after an intended change, run
@@ -29,8 +31,9 @@ import nimvba/codegen
 import nimvba/vbanames
 from nimvba/vbanames {.all.} import Keywords
 import vbakeywords
+from ../tools/nimvbacheck/manifest import parseManifest, ManifestError
 from ../tools/nimvbacheck/vbamodule import Call, Signature, Token, TokenKind, calls, publicProcs,
-  tokens
+  tokens, formatProblems, refusalProblems
 
 # ---------------------------------------------------------------------------
 # Golden files
@@ -84,6 +87,33 @@ func goldenExports(): seq[ExportInfo] =
       param("theFourthParameterWithAVeryLongName", etFloat64)], form = efSub)]
 
 const goldenDir = currentSourcePath().parentDir / "golden"
+
+block module_host_and_refusals:
+  for host in [vhExcel, vhWord]:
+    let data = renderBas("MyLib", goldenExports(), host = host)
+    let m = parseManifest(renderManifest("MyLib", goldenExports(), host), "MyLib.json")
+    doAssert m.host == host, "wrong manifest host for " & $host
+    let other = if host == vhExcel: vhWord else: vhExcel
+    doAssert formatProblems(data, "MyLib.bas", host).len == 0
+    doAssert formatProblems(data, "MyLib.bas", other).len == 1, "accepted mismatched host"
+    let p = publicProcs(data).filterIt(it.name == "greet")[0]
+    doAssert toSeq(refusalProblems(data, p.line, p.name, host, true)).len == 0,
+      "wrong refusal for " & $host
+    let problem = toSeq(refusalProblems(data, p.line, p.name, other, true)).join
+    doAssert "worksheet cell" in problem, "accepted refusal rules for " & $other
+    if other == vhWord:
+      doAssert "Word" in problem, problem
+
+block required_manifest_host:
+  for (content, reason) in [
+      ("""{"exports":[]}""", "is missing"),
+      ("""{"exports":[],"host":false}""", "is not text"),
+      ("""{"exports":[],"host":"access"}""", "expected excel or word")]:
+    try:
+      discard parseManifest(content, "Bad.json")
+      doAssert false, "accepted " & content
+    except ManifestError as e:
+      doAssert "host" in e.msg and reason in e.msg, e.msg
 
 proc checkGolden(file, text: string) =
   let path = goldenDir / file

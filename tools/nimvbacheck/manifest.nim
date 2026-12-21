@@ -1,4 +1,5 @@
-## The manifest `<Name>.json` beside a DLL: a JSON object whose `exports` array holds, per
+## The manifest `<Name>.json` beside a DLL: a JSON object with a required `host`
+## (excel or word) whose `exports` array holds, per
 ## export, `name`, `symbol`, `form` (`function`, `sub` or `map`), `cell` (a Boolean:
 ## whether a worksheet cell may use it), `doc`, `params` (each
 ## `name`, `nim`, `vba`, `writeBack`, `default`), `result` (`{nim, vba}` or null) and
@@ -8,6 +9,7 @@
 ## malformed, exactly as one whose `cell` is not true or false.
 
 import std/[json, strutils]
+import ../../src/nimvba/hosts
 
 type
   ArgKind* = enum
@@ -44,6 +46,7 @@ type
     name*, typ*: string
 
   Manifest* = object ## The exports of one `<Name>.json`, and the path it was read from.
+    host*: VbaHost   ## The program for which the module was generated.
     path*: string
     exports*: seq[Export]
 
@@ -176,6 +179,10 @@ proc parseManifest*(content, path: string): Manifest =
   let list = if root.kind == JObject: root.getOrDefault("exports") else: nil
   if list == nil or list.kind != JArray:
     fail(path, "top level", "expected an object with an \"exports\" array")
-  result = Manifest(path: path)
+  let host = text(root, "host", path, "top level")
+  try:
+    result = Manifest(path: path, host: parseHost(host))
+  except ValueError as e:
+    fail(path, "top level", "invalid host " & e.msg)
   for i, e in list.elems:
     result.exports.add readExport(e, path, i)
