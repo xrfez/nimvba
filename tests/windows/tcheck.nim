@@ -62,6 +62,8 @@
 ## Without registration in startTool, outlivedChild finds zero children. Without snapshot
 ## validation in toolChildren, badSnapshot counts an invalid snapshot as zero processes.
 ## Without the missing-time check, unknownParentTime attributes a child to an unverified parent.
+## Saw fail first: widening winim's signed low word directly to uint64 made creationTimeRollover
+## count zero descendants when the low word wrapped.
 import std/[assertions, json, os, osproc, streams, strutils, tempfiles, widestrs]
 import ../../tools/nimvbacheck/retry
 import checkhelp
@@ -95,11 +97,15 @@ type ProcessRow = tuple[pid, parent: DWORD, created: uint64]
 var startedByTest: seq[ProcessRow] = @[]
 var heldProcesses: seq[HANDLE] = @[]
 
+proc fileTimeTicks(time: FILETIME): uint64 =
+  ## Winim's DWORD is signed. Widen the low word as unsigned so it cannot overwrite the high word.
+  (uint64(time.dwHighDateTime) shl 32) or uint64(uint32(time.dwLowDateTime))
+
 proc creationTime(h: HANDLE): uint64 =
   ## Returns the creation FILETIME, or zero when the process cannot be queried.
   var created, exited, kernel, user: FILETIME
   if GetProcessTimes(h, addr created, addr exited, addr kernel, addr user) != 0:
-    result = (uint64(created.dwHighDateTime) shl 32) or uint64(created.dwLowDateTime)
+    result = fileTimeTicks(created)
 
 proc rememberStarted(pid: DWORD) =
   ## Holds `pid` so Windows cannot reuse it, and records a checker this test started.
@@ -303,6 +309,15 @@ proc main() =
       let expected = ord(liveParent)
       doAssert count == expected, "an older checker was counted under a reused parent PID: " &
         $count & ", expected " & $expected
+  block creationTimeRollover:
+    let before = fileTimeTicks(FILETIME(dwHighDateTime: 1, dwLowDateTime: -1))
+    let after = fileTimeTicks(FILETIME(dwHighDateTime: 2))
+    let root: ProcessRow = (100.DWORD, 0.DWORD, before)
+    for created in [before, after]:
+      let parent: ProcessRow = (200.DWORD, root.pid, created)
+      let child: ProcessRow = (300.DWORD, parent.pid, after)
+      let count = countDescendants([child], [parent], root)
+      doAssert count == 1, "lost a checker across a FILETIME low word rollover: " & $count
   block unknownParentTime:
     let root: ProcessRow = (100.DWORD, 0.DWORD, 0'u64)
     let child: ProcessRow = (200.DWORD, root.pid, 20'u64)
