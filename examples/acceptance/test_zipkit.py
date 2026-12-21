@@ -376,7 +376,7 @@ class KitTest(unittest.TestCase):
         env["XDG_STATE_HOME"] = str(xdg / "state")
         env.pop("WAYLAND_DISPLAY", None)
         proc = subprocess.Popen(
-            ["nim", "--hints:off", "--warnings:off", "acceptanceKit"],
+            ["nim", "--skipParentCfg:on", "--hints:off", "--warnings:off", "acceptanceKit"],
             cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, encoding="utf-8")
         try:

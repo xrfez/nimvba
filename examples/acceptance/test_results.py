@@ -336,7 +336,9 @@ class ResultsTest(unittest.TestCase):
         relative and an absolute path: nim finds the task only in a config.nims of the
         workbook's folder or one above it. Seen to fail with the task passing a relative
         path on unchanged (its command runs in config.nims's folder, not the caller's)
-        and with Python's -X utf8 omitted (J??rg in the diagnostic under an ASCII locale)."""
+        and with Python's -X utf8 omitted (J??rg in the diagnostic under an ASCII locale).
+        It does not pass --skipParentCfg:on because nim then looks for the task only in the
+        workbook's own folder."""
         skip_if_ascii_and_not_rerun(self)
         nim = os.environ.get("NIMVBA_NIM", "nim")
         env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
