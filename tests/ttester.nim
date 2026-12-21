@@ -18,6 +18,9 @@
 ## A group SIGTERM to `nim test`, which is what `timeout` sends, left
 ## `$TMPDIR/nimvba-tester-*` behind: the waiting shell died before removing it.
 ## Dropping the shell's TERM/INT/HUP trap leaves that directory.
+## Assigning the shell variable `dir` overwrote an inherited exported `dir`, so a fixture
+## printing getEnv("dir") saw the private runner path instead of the caller's value.
+## A removal that accepts an empty path is not the quoted `${nimvba_tester_dir:?}` form.
 ## Stopping only Nim did not check the runner's status, so a watch that exited 0 or 1
 ## still passed. The shell exits with the runner's status; that status must be 143.
 ## On Linux, a runner whose kill of a timed-out run does nothing (-d:testerSkipKills=1) still
@@ -268,6 +271,45 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
     doAssert code == 0 and "1 of 1 compiled, 0 FAILED" in output, output
 
   when defined(linux):
+    block inheritedShellDir:
+      copyFile(testDir.parentDir / "config.nims", fx / "config.nims")
+      createDir(fx / "tools")
+      copyFile(testDir.parentDir / "tools" / "zigcommand.nim",
+        fx / "tools" / "zigcommand.nim")
+      let probe = tests / "tinheriteddir.nim"
+      writeFile(probe, "import std/os\necho getEnv(\"dir\")\n")
+      defer: removeFile(probe)
+      proc runTask(task: string) =
+        let home = fx / ("direnv-" & task)
+        createDir(home)
+        let env = plainEnv()
+        env["dir"] = "caller"
+        env["XDG_CACHE_HOME"] = home
+        let child = startProcess(getCurrentCompilerExe(), workingDir = fx, env = env,
+          args = ["--skipParentCfg:on", task, "tinheriteddir", "--once"],
+          options = {poStdErrToStdOut})
+        let (lines, code) = child.readLines()
+        child.close()
+        let output = lines.join("\n")
+        doAssert code == 0, task & " failed:\n" & output
+        var logs: seq[string] = @[]
+        for path in walkDirRec(home):
+          if path.endsWith("/tinheriteddir.log"): logs.add path
+        doAssert logs.len == 1, task & ": expected one log, got " & $logs & "\n" & output
+        let printed = readFile(logs[0]).strip
+        doAssert printed == "caller", task & ": getEnv(\"dir\") printed " & printed
+      runTask("test")
+      if findExe("clang").len > 0:
+        runTask("asan")
+
+    block emptyRemovalRefused:
+      let wrapper = readFile(testDir.parentDir / "config.nims")
+      const removal = "\\\"${nimvba_tester_dir:?}\\\""
+      doAssert removal in wrapper, "private runner removal is not a quoted empty refusal"
+      let shell = "nimvba_tester_dir=; rm -r -- \"" & "${nimvba_tester_dir:?}" & "\""
+      let (refused, refusedCode) = execCmdEx("/bin/sh -c " & quoteShell(shell))
+      doAssert refusedCode != 0 and "parameter not set or null" in refused, refused
+
     block stoppedOuterNim:
       let sleeper = tests / "touter.nim"
       let ready = state / "outer.pids"
