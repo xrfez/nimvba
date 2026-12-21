@@ -43,6 +43,8 @@ block emptyOutput:
       "hostcheckKit accepted " & $args & ": " & log
 
 block kitReadme:
+  ## Saw fail first: Outlook step 1 said to enable macros and reopen if asked, which
+  ## its default setting never does.
   for (file, hostSetup, runFrom) in [
       ("README.txt", ".docm", "Macros dialog"),
       ("README.access.txt", ".accdb", "Immediate window"),
@@ -55,8 +57,14 @@ block kitReadme:
       starts.add readme.find("\n" & $step & ". ")
     doAssert starts == sorted(starts), file & " steps are out of order"
     let step1 = readme[starts[0] ..< starts[1]]
-    for words in [hostSetup, "Enable macros", "reopen"]:
-      doAssert words in step1, file & " step 1 lacks " & words
+    if file == "README.outlook.txt":
+      for words in [hostSetup, "File > Options > Trust Center",
+          "Trust Center Settings > Macro Settings", "Notifications for all macros",
+          "disables unsigned macros without asking", "restart Outlook"]:
+        doAssert words in step1, file & " step 1 lacks " & words
+    else:
+      for words in [hostSetup, "Enable macros", "reopen"]:
+        doAssert words in step1, file & " step 1 lacks " & words
     let step2 = readme[starts[1] ..< starts[2]]
     for words in ["HostCheck.bas", "Import File", "Debug > Compile"]:
       doAssert words in step2, file & " step 2 lacks " & words
