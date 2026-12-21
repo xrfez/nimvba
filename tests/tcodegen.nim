@@ -3,6 +3,9 @@
 ## `NIMVBA_UPDATE_GOLDEN=1 nim test tcodegen` and read the diff.
 ## A build of a fixture library checks that the files appear beside `-o`: not creating the
 ## output folder fails it, and so does writing for an executable.
+## Saw fail first: adding the host label to Excel changed MyLib.bas line 2.
+## Emitting the Excel caller check, Range helpers, _Put, or its 32-bit stub for Word
+## made word_module report the Excel-only name.
 ## Saw fail first: leaving a wrapper's `Optional ... = <default>` out, or the Declare of an
 ## export, changes the golden text, and a block left open fails
 ## `every_module_closes_its_blocks`; so does a changed or missing Bind message, OneDrive search, `_Put` or `_Unload`.
@@ -20,7 +23,7 @@
 ## tree's `tools/zigcc`.
 
 import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
-import nimvba/[cell, registry, selfcheck, types]
+import nimvba/[cell, hosts, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
 from nimvba/vbanames {.all.} import Keywords
@@ -951,6 +954,23 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
 
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
+
+block word_module:
+  let text = renderBas("MyLib", goldenExports(), "mylib.nim", host = vhWord)
+  for name in ["Application.Caller", "Range", "ThisWorkbook", "Worksheet", "_Put",
+      "Excel", "workbook", "RangeValues", "NeedsVariable", "IsList"]:
+    doAssert name.toLowerAscii notin text.toLowerAscii, "Word module contains " & name
+  doAssert "nvl_path = MacroContainer.Path" in text
+  doAssert "save this document beside it" in text
+  doAssert "nvl_path = OneDriveDll(nvl_path)" in text
+  doAssert blockProblem(text).len == 0, blockProblem(text)
+  checkGolden("MyLib.Word.bas", text)
+
+block unsupported_module_host:
+  ## Saw fail first: rendering a reserved host with the Word spec raised no ValueError.
+  for host in [vhAccess, vhPowerPoint, vhOutlook, vhOther]:
+    doAssertRaises ValueError:
+      discard renderBas("MyLib", [], host = host)
 
 block another_copy_is_the_bound_file:
   ## Saw fail first: comparing paths with SameFile, this fails with
