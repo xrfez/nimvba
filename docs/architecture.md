@@ -114,20 +114,23 @@ calls them.
   define `nimvbaHost` and the manifest use these host values. Excel is the default
   and supplies worksheet adaptations.
 
-  | Host | `HostSpec.folderExpr` | `canHaveWebPath` | `fixedFile` | `suppliedFolder` |
-  | --- | --- | --- | --- | --- |
-  | `excel` | `ThisWorkbook.Path` | true | false | false |
-  | `word` | `MacroContainer.Path` | true | false | false |
-  | `access` | `CodeProject.Path` | false | false | false |
-  | `powerpoint` | `ActivePresentation.Path` | true | false | false |
-  | `outlook` | `Environ$("APPDATA") & "\Microsoft\Outlook"` | false | true | false |
-  | `other` | `nvs_folder` | false | false | true |
+  | Host | `program` | `fileNoun` | `HostSpec.folderExpr` | `locationAdvice` | `canHaveWebPath` | `worksheet` | `fixedFile` | `suppliedFolder` |
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+  | `excel` | `Excel` | `workbook` | `ThisWorkbook.Path` | `""` | true | true | false | false |
+  | `word` | `Word` | `document or template` | `MacroContainer.Path` | `""` | true | false | false | false |
+  | `access` | `Access` | `database` | `CodeProject.Path` | `use the local database folder` | false | false | false | false |
+  | `powerpoint` | `PowerPoint` | `active presentation` | `ActivePresentation.Path` | `save the active presentation beside it in a local folder` | true | false | false | false |
+  | `outlook` | `Outlook` | `VbaProject.otm` | `Environ$("APPDATA") & "\Microsoft\Outlook"` | `put it beside VbaProject.otm in the local Outlook profile folder` | false | false | true | false |
+  | `other` | `this program` | `specified folder` | `nvs_folder` | `""` | false | false | false | true |
 
-  `canHaveWebPath` enables OneDrive lookup. The miss text uses "an" before a file noun
-  that starts with a vowel, so PowerPoint reads "an active presentation". Outlook uses
-  the folder beside the fixed `VbaProject.otm` file. Its `fixedFile` flag selects the
-  advice about shorter module names and redirected or roaming `APPDATA` for DLL paths
-  of 260 characters or more, and the advice to restart Outlook on a second error 453.
+  `canHaveWebPath` enables OneDrive lookup. An empty `locationAdvice` uses save advice:
+  "save this " followed by the file noun and " beside it in a local folder". The miss
+  text uses "an" before a file noun that starts with a vowel, so
+  PowerPoint reads "an active presentation". Outlook uses the folder beside the fixed
+  `VbaProject.otm` file. `fixedFile`, not the file noun, selects the advice about
+  shorter module names and redirected or roaming `APPDATA` for DLL paths of 260
+  characters or more, and the advice to restart Outlook on a second error 453. The
+  file noun does not.
 
   With `other` (unproven outside Word), the author calls `<Name>_Use "<folder>"` once
   to set the local or UNC folder that `Bind` checks. `<Name>_Use` removes one trailing
