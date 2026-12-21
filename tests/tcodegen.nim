@@ -1,8 +1,3 @@
-## Ignoring the Word define changed MyLib.Word.bas line 2. Defaulting its manifest to
-## Excel changed MyLib.Word.json at the host field.
-## Without the header check a mismatched module passed. Applying the Excel refusal
-## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
-## Without build host validation, bogus and access compiled at the first export.
 ## `renderBas` against golden files in tests/golden, built from `ExportInfo` values by hand,
 ## compared byte for byte. To regenerate them after an intended change, run
 ## `NIMVBA_UPDATE_GOLDEN=1 nim test tcodegen` and read the diff.
@@ -26,6 +21,11 @@
 ## Without `--skipParentCfg:on` on `nim winFlags`, a checkout nested under another Nim
 ## project made `build_writes_both_files_beside_the_output` fail: the flags named the outer
 ## tree's `tools/zigcc`.
+## Ignoring the Word define changed MyLib.Word.bas line 2. Defaulting its manifest to
+## Excel changed MyLib.Word.json at the host field.
+## Without the header check a mismatched module passed. Applying the Excel refusal
+## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
+## Without build host validation, bogus and access compiled at the first export.
 
 import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, hosts, registry, selfcheck, types]
@@ -1016,7 +1016,7 @@ func hasWord(text, word: string): bool =
 
 func excelOnlyName(text: string): string =
   ## An Excel-only VBA form or whole word in `text`, or "".
-  for form in ["Application.Caller", "As Range", ".Value2"]:
+  for form in ["Application.Caller", ".Value2"]:
     if form.toLowerAscii in text.toLowerAscii:
       return form
   for word in ["Range", "ThisWorkbook", "Worksheet", "MyLib_Put", "Excel", "workbook",
@@ -1034,6 +1034,10 @@ block word_module:
   let notedText = renderBas("MyLib", noted, host = vhWord)
   doAssert "Arrange the Excelsior." in notedText
   doAssert excelOnlyName(notedText).len == 0, "Word module contains " & excelOnlyName(notedText)
+  noted[0].doc = "Returns intervals as ranges."
+  let ranges = renderBas("MyLib", noted, host = vhWord)
+  doAssert "Returns intervals as ranges." in ranges
+  doAssert excelOnlyName(ranges).len == 0, "Word module contains " & excelOnlyName(ranges)
   doAssert excelOnlyName(renderBas("MyLib", goldenExports())).len > 0
   doAssert "nvl_path = MacroContainer.Path" in text
   doAssert "save this document or template beside it" in text
