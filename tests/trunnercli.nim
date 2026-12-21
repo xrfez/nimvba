@@ -31,7 +31,8 @@
 ## that wait at once misses the deadline. A child that outlives the deadline is killed
 ## and reaped, and the failure names the command and the limit.
 ## Saw fail first: with that loop left at once, largeOutput raised IOError naming the
-## large child, and the deadline case took 10ms.
+## large child, and the deadline case took 10ms. With the waiting-for-input guess still
+## in the timeout text, the deadline case failed the notin check.
 
 import std/[assertions, monotimes, os, osproc, sequtils, strutils, tempfiles, times]
 import runnerenv
@@ -90,7 +91,7 @@ proc finish(p: Process; command: seq[string]; seconds = childSeconds):
       os.sleep(10)
       if not p.running: break
   raise newException(IOError, "still running or holding output after " & $seconds &
-    "s (waiting for input?): " & $command)
+    "s: " & $command)
 
 proc run(command: seq[string]; workingDir = ""): tuple[output: string; code: int] =
   start(command, workingDir).finish(command)
@@ -181,6 +182,7 @@ when defined(windows):
     except IOError as e:
       doAssert $command in e.msg, e.msg
       doAssert "after 1s" in e.msg, e.msg
+      doAssert "waiting for input?" notin e.msg, e.msg
     let elapsed = getMonoTime() - started
     doAssert elapsed.inMilliseconds in 1000..<3000, "child deadline took " & $elapsed
     doAssert childReaped(pid), "timed-out child was not reaped: " & $command
