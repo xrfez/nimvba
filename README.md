@@ -690,8 +690,10 @@ uses (`nim winFlags` prints them) before the build-mode flags and `--flags`,
 and runs it with Wine, without a display, in a private prefix that each invocation
 creates once and removes, after stopping its Wine server, at the end, on a stop
 as described above, and when the runner dies from an unhandled exception.
-The runner cannot handle SIGKILL. The Wine server, its processes and the prefix
-(about 0.7 GB) then stay until removed by hand. The prefix is
+On Linux, the runner starts a detached cleanup helper before Wine setup. If
+SIGKILL ends the runner, the helper stops that run's Wine server and processes,
+then removes its private prefix and Wine `TMPDIR`. It keeps
+the logs and records cleanup errors in `winecleanup.log`. The prefix is
 `nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
 temporary directory when that is unset. This needs `zig`, `wine` and `wineserver` on
 `PATH` (`--compile-only` needs only `zig`). Without them the test is reported as

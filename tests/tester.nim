@@ -44,9 +44,10 @@
 ## Wine version instead of looking like a normal exit. The timeout
 ## kills the test's process group. At the end, on a stop (below), and when the runner dies from
 ## an unhandled exception, it stops that server with `wineserver -k` for this prefix, then by
-## PID or process group for what remains (never by name), and removes the prefix. SIGKILL
-## cannot be handled: the wineserver, the Wine processes and the prefix of that run
-## (about 0.7 GB) stay until removed by hand; the prefix is
+## PID or process group for what remains (never by name), and removes the prefix. On Linux,
+## a detached helper started before Wine setup takes over if SIGKILL ends the runner. It
+## stops that run's server and Wine processes, removes its prefix and TMPDIR once idle,
+## and keeps the logs. Cleanup errors go to `winecleanup.log` in the run directory. The prefix is
 ## `nim/nimvba-tests/run-*/tmp/wineprefix` under XDG_CACHE_HOME (else the temp directory).
 ## A failing file is retried once unless `--once` is set. The first failure is saved
 ## as `<name>.fail.log`, and the retry writes `<name>.log`. A successful retry is
@@ -86,6 +87,8 @@ when defined(windows):
   import std/streams
 else:
   import std/posix
+when defined(linux):
+  import std/monotimes
 
 when not defined(windows):
   # One store, read by the main loop. Cleanup is not async-signal-safe, so it does not
@@ -112,9 +115,9 @@ when not defined(windows):
       if sigaction(sig, action) != 0:
         quit "tester: could not install a stop handler for signal " & $sig, 1
 
-  proc killRemainder(prefix: string) =
+  proc killRemainder(prefix: string): bool =
     ## Stop whatever of this prefix is still up, by PID and by process group when that
-    ## pid leads one. Never by process name, and never another prefix.
+    ## pid leads one. Report whether any process matched.
     when defined(linux):
       let selfPid = getCurrentProcessId()
       let marker = "\0WINEPREFIX=" & prefix & "\0"
@@ -129,6 +132,7 @@ when not defined(windows):
             except IOError, OSError:
               matched = false
             if matched:
+              result = true
               discard posix.kill(-pid.Pid, SIGKILL)
               discard posix.kill(pid.Pid, SIGKILL)
 
@@ -212,6 +216,93 @@ proc exitsWithin(p: Process; seconds: int): bool =
   while p.running and epochTime() < deadline:
     waitTick(50)
   result = not p.running
+
+when defined(linux):
+  const
+    wineCleanupArg = "--wine-cleanup"
+    wineCleanupReady = 'R'
+    wineCleanupRelease = 'D'
+
+  proc readPipe(fd: cint): int =
+    var message: char
+    while true:
+      let count = posix.read(fd, addr message, 1)
+      if count == 1: return ord(message)
+      if count == 0: return -1
+      if osLastError().cint != EINTR: raiseOSError(osLastError())
+
+  proc wineCleanupMode() =
+    let cache = paramStr(2)
+    let prefix = cache / "tmp" / "wineprefix"
+    let temp = cache / "tmp" / "wine"
+    let log = open(cache / "winecleanup.log", fmAppend)
+    defer: log.close()
+    try:
+      if setsid() == -1: raiseOSError(osLastError(), "detaching Wine cleanup helper")
+      if dup2(log.getFileHandle, STDERR_FILENO) < 0: raiseOSError(osLastError())
+      putEnv("WINEPREFIX", prefix)
+      var ready = wineCleanupReady
+      if posix.write(STDOUT_FILENO, addr ready, 1) != 1: raiseOSError(osLastError())
+      let released = readPipe(STDIN_FILENO) == ord(wineCleanupRelease)
+      # Release starts normal teardown. Wait for the writer to close so a death during
+      # that teardown still leaves the helper responsible for any remaining Wine state.
+      if released: discard readPipe(STDIN_FILENO)
+      if not released or dirExists(prefix) or dirExists(temp):
+        if dup2(log.getFileHandle, STDOUT_FILENO) < 0: raiseOSError(osLastError())
+        if dirExists(prefix):
+          try:
+            let k = startProcess(findExe("wineserver"), args = ["-k"],
+              options = {poParentStreams})
+            defer: k.close()
+            if not k.exitsWithin(killWait):
+              k.kill()
+              discard k.exitsWithin(killWait)
+              log.writeLine("wineserver -k timed out for " & prefix)
+            elif k.peekExitCode() != 0:
+              log.writeLine("wineserver -k exited " & $k.peekExitCode() & " for " & prefix)
+          except CatchableError as e:
+            log.writeLine("wineserver -k failed for " & prefix & ": " & e.msg)
+        let deadline = getMonoTime() + initDuration(seconds = killWait)
+        while killRemainder(prefix):
+          if getMonoTime() >= deadline:
+            raise newException(IOError, "processes still alive for " & prefix)
+          sleep(50)
+        log.flushFile()
+        removeDir(prefix)
+        removeDir(temp)
+    except CatchableError as e:
+      log.writeLine("tester: Wine cleanup failed for " & prefix & ": " & e.msg)
+      log.flushFile()
+      quit 1
+
+  proc startWineCleanup(cache: string; env: StringTableRef): Process =
+    # The helper sets this in its own environment after exec, so the runner's sweep of
+    # /proc/PID/environ cannot mistake it for a Wine process during normal teardown.
+    env.del("WINEPREFIX")
+    let p = startProcess(getAppFilename(), args = [wineCleanupArg, cache], env = env,
+      options = {poStdErrToStdOut})
+    try:
+      # Only the runner may hold the writer. In particular, the server and Wine step
+      # wrappers must not inherit it when they exec.
+      for fd in [p.inputHandle.cint, p.outputHandle.cint]:
+        if fcntl(fd, F_SETFD, FD_CLOEXEC) == -1: raiseOSError(osLastError())
+      var fd = TPollfd(fd: p.outputHandle.cint, events: POLLIN)
+      let deadline = getMonoTime() + initDuration(seconds = killWait)
+      while not stopped() and getMonoTime() < deadline:
+        if poll(addr fd, 1, 50) > 0:
+          if readPipe(fd.fd) == ord(wineCleanupReady):
+            result = p
+            return
+          break
+        checkOwner()
+      if not stopped():
+        raise newException(IOError, "Wine cleanup helper did not become ready. See " &
+          cache / "winecleanup.log")
+    finally:
+      if result == nil:
+        if p.running: p.kill()
+        discard p.exitsWithin(killWait)
+        p.close()
 
 proc say(line: string) =
   ## A line that is in the log at once, also when the runner is stopped from outside.
@@ -321,6 +412,10 @@ proc execMode() =
   quit code
 
 proc main() =
+  when defined(linux):
+    if paramCount() == 2 and paramStr(1) == wineCleanupArg:
+      wineCleanupMode()
+      return
   if paramCount() >= 3 and paramStr(1) in ["--exec", "--exec-direct"]:
     execMode()
   when not defined(windows):
@@ -556,6 +651,8 @@ proc main() =
   # end. It runs in the foreground (-f) as this program's child, so its PID is known, and
   # stays up between tests (-p) with the prefix's services.
   var wineServer: Process = nil
+  when defined(linux):
+    var wineCleanup: Process = nil
   var wineError = ""
   let wineLog = cache / "wineprefix.log"
 
@@ -573,6 +670,9 @@ proc main() =
       result = true
 
   proc startWine() =
+    when defined(linux):
+      wineCleanup = startWineCleanup(cache, environment(true))
+      if stopped(): return
     createDir(winePrefix)
     createDir(wineTemp)
     wineServer = startProcess(wineserverExe, args = ["-f", "-p"], env = environment(true),
@@ -629,7 +729,7 @@ proc main() =
       wineServer = nil
     when not defined(windows):
       if hadServer or dirExists(winePrefix):
-        killRemainder(winePrefix)
+        discard killRemainder(winePrefix)
 
   # Compile everything first (the timeout is for running, not compiling); a file that does
   # not compile fails with the compiler's output as its log.
@@ -662,6 +762,14 @@ proc main() =
   proc release() =
     if not released:
       released = true
+      when defined(linux):
+        if wineCleanup != nil:
+          var message = wineCleanupRelease
+          discard posix.write(wineCleanup.inputHandle.cint, addr message, 1)
+        defer:
+          if wineCleanup != nil:
+            wineCleanup.close()
+            discard wineCleanup.exitsWithin(killWait)
       stopWine()
       for d in [build, tempRoot]:
         try:
