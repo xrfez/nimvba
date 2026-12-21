@@ -27,14 +27,21 @@
 ## Reading only after exit stalls the 1 MiB writer. An unbounded readAll waits for
 ## inherited stdout. Stopping on exit loses late output, and stopping on EOF loses
 ## the exit code. Both waits must time out and leave no waitable child.
+## On Windows, not draining through PeekNamedPipe stalls the 1 MiB writer, and leaving
+## that wait at once misses the deadline. A child that outlives the deadline is killed
+## and reaped, and the failure names the command and the limit.
+## Saw fail first: with that loop left at once, largeOutput raised IOError naming the
+## large child, and the deadline case took 10ms.
 
 import std/[assertions, monotimes, os, osproc, sequtils, strbasics, strutils, tempfiles, times]
 import runnerenv
 
 when defined(windows):
   import std/streams
-  from winim/inc/windef import DWORD, HANDLE
-  from winim/inc/winbase import PeekNamedPipe
+  from winim/inc/windef import DWORD, FALSE, HANDLE, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE
+  from winim/inc/winbase import CloseHandle, GetExitCodeProcess, OpenProcess, PeekNamedPipe,
+    STILL_ACTIVE, TerminateProcess
 else:
   import std/posix
 
@@ -88,6 +95,23 @@ proc finish(p: Process; command: seq[string]; seconds = childSeconds):
 proc run(command: seq[string]; workingDir = ""): tuple[output: string; code: int] =
   start(command, workingDir).finish(command)
 
+when defined(windows):
+  if paramCount() >= 1 and paramStr(1) == "--child":
+    let kind = if paramCount() >= 2: paramStr(2) else: ""
+    if kind == "large":
+      let chunk = newString(8192)
+      var left = 1024 * 1024
+      while left > 0:
+        stdout.write chunk
+        left -= chunk.len
+      stdout.flushFile
+      quit 0
+    elif kind == "hold":
+      sleep(30000)
+      quit 0
+    else:
+      quit 2
+
 when defined(posix):
   proc checkTimeout(script: string) =
     let command = @["/bin/sh", "-c", script]
@@ -124,6 +148,42 @@ when defined(posix):
   block inheritedOutput:
     for script in ["sleep 4 &", "sleep 4 & wait"]:
       checkTimeout(script)
+
+when defined(windows):
+  proc childReaped(pid: int): bool =
+    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid))
+    if h == 0:
+      result = true
+    else:
+      var code: DWORD
+      let ok = GetExitCodeProcess(h, addr code)
+      discard CloseHandle(h)
+      result = ok != 0 and code != STILL_ACTIVE
+
+  block largeOutput:
+    let command = @[getAppFilename(), "--child", "large"]
+    let (output, code) = start(command).finish(command, 15)
+    doAssert code == 0 and output == repeat(char(0), 1024 * 1024), "lost child output"
+
+  block deadline:
+    let command = @[getAppFilename(), "--child", "hold"]
+    let p = start(command)
+    let pid = p.processID
+    defer:
+      let h = OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(pid))
+      if h != 0:
+        discard TerminateProcess(h, 1)
+        discard CloseHandle(h)
+    let started = getMonoTime()
+    try:
+      discard p.finish(command, 1)
+      doAssert false, "missed child deadline: " & $command
+    except IOError as e:
+      doAssert $command in e.msg, e.msg
+      doAssert "after 1s" in e.msg, e.msg
+    let elapsed = getMonoTime() - started
+    doAssert elapsed.inMilliseconds in 1000..<3000, "child deadline took " & $elapsed
+    doAssert childReaped(pid), "timed-out child was not reaped: " & $command
 
 proc main() =
   let testDir = currentSourcePath().parentDir
