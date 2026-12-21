@@ -1,7 +1,7 @@
 ## Word runs the VBA. Check the runner text and the kit's output setting here.
 ## Saw fail first with the fixed DLL name length, no completion message and no
 ## rejection of an empty output folder. Removing the FAIL check broke the tally.
-import std/[assertions, algorithm, os, osproc, strtabs, strutils]
+import std/[assertions, algorithm, os, osproc, strtabs, strutils, tempfiles]
 
 const root = currentSourcePath().parentDir.parentDir
 let runner = readFile(root / "examples/hostcheck/runner.bas").replace("\r\n", "\n")
@@ -24,9 +24,16 @@ block emptyOutput:
   for key, value in envPairs():
     env[key] = value
   env["NIMVBA_KIT_OUT"] = ""
+  # A copy of config.nims in a temporary folder: with the guard broken, the kit is written
+  # there (or the build fails there), never into <repo>/word.
+  let folder = createTempDir("hostcheck empty ", "")
+  defer: removeDir(folder)
+  copyFile(root / "config.nims", folder / "config.nims")
+  createDir(folder / "tools")
+  copyFile(root / "tools/zigcommand.nim", folder / "tools/zigcommand.nim")
   let cmd = quoteShellCommand([getCurrentCompilerExe(), "--skipParentCfg:on",
     "--hints:off", "hostcheckKit", "word"])
-  let (log, code) = execCmdEx(cmd, workingDir = root, env = env)
+  let (log, code) = execCmdEx(cmd, workingDir = folder, env = env)
   doAssert code == 2 and "nim hostcheckKit: NIMVBA_KIT_OUT is empty" in log,
     "empty kit output was not refused: " & log
 
