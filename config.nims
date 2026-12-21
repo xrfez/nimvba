@@ -188,9 +188,11 @@ proc runTests(taskName: string; extraCompilerArgs = ""): int =
       stat.substr(stat.rfind(')') + 2).splitWhitespace()[19]
     # The waiting shell removes the private runner if Nim cannot run its defer. A group
     # signal would also kill that shell, so it traps TERM, INT and HUP and still removes it.
-    let dir = quoteShell(privateDir)
-    result = rawExec("dir=" & dir &
-      "; cleanup() { s=$?; trap '' TERM INT HUP; rm -r -- \"$dir\"; exit $s; }; " &
+    # A name of its own, assigned without export, so an inherited `dir` reaches the tests.
+    let testerDir = quoteShell(privateDir)
+    result = rawExec("nimvba_tester_dir=" & testerDir &
+      "; cleanup() { s=$?; trap '' TERM INT HUP; " &
+      "rm -r -- \"${nimvba_tester_dir:?}\"; exit $s; }; " &
       "trap cleanup TERM INT HUP; " &
       "NIMVBA_TEST_OWNER=" & quoteShell(owner) & " " & runner & testArgs & "; cleanup")
   else:
