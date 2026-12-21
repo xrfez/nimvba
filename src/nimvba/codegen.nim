@@ -208,7 +208,7 @@ func refusalLines(e: ExportInfo; module: string): seq[string] =
         " cannot be used in a cell: it is not marked vbaFormula\"",
       "    End If"]
 
-func wrapperLines(e: ExportInfo; module: string; excel: bool): seq[string]
+func wrapperLines(e: ExportInfo; module: string; spec: HostSpec): seq[string]
     {.raises: [ValueError].} =
   var params, names: seq[string]
   for p in e.params:
@@ -219,7 +219,7 @@ func wrapperLines(e: ExportInfo; module: string; excel: bool): seq[string]
   result = commentLines(e.doc)
   result.add statement("Public " & kind & " " & e.name & "(", params, tail)
   var variants: seq[int] = @[]
-  if excel:
+  if spec.worksheet:
     result.add refusalLines(e, module)
     for i, p in e.params:
       if p.isVariant:
@@ -276,20 +276,29 @@ func bindLines(module: string; exports: openArray[ExportInfo]; spec: HostSpec): 
   ## bound to the bare DLL name and checks that every export resolves. The copy check
   ## compares module handles: the handle of the bare name before `LoadLibraryW`, and the
   ## handle that call returned. A path of 260 characters or more is an error, not a load.
+  ## `canHaveWebPath` false skips the web-address branch.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   result = @[
     "Private Sub Bind()",
     "    Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String",
     "    Dim nvl_bare As String",
-    "    nvl_path = " & spec.folderExpr,
-    "    If LCase$(nvl_path) Like \"http://*\" Or LCase$(nvl_path) Like \"https://*\" Then",
-    "        nvl_path = OneDriveDll(nvl_path)",
-    "    Else",
-    "        nvl_path = nvl_path & \"\\" & dll & "\"",
-    "        If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") Then " &
-      "Err.Raise 20001, " & m & ", LocationText(nvl_path)",
-    "    End If",
+    "    nvl_path = " & spec.folderExpr]
+  if spec.canHaveWebPath:
+    result.add [
+      "    If LCase$(nvl_path) Like \"http://*\" Or LCase$(nvl_path) Like \"https://*\" Then",
+      "        nvl_path = OneDriveDll(nvl_path)",
+      "    Else",
+      "        nvl_path = nvl_path & \"\\" & dll & "\"",
+      "        If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") Then " &
+        "Err.Raise 20001, " & m & ", LocationText(nvl_path)",
+      "    End If"]
+  else:
+    result.add [
+      "    nvl_path = nvl_path & \"\\" & dll & "\"",
+      "    If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") Then " &
+        "Err.Raise 20001, " & m & ", LocationText(nvl_path)"]
+  result.add [
     "    If Len(nvl_path) >= 260 Then Err.Raise 20001, " & m & ", TooLongText(nvl_path)",
     "    If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, " & m &
     ", MissingText(nvl_path)",
@@ -356,6 +365,7 @@ func oneDriveLines(module: string; spec: HostSpec): seq[string] =
   ## D34: for a host file whose location is a web address, the DLL is looked for under each
   ## local OneDrive folder Windows names, at the longest tail of the address that exists.
   ## A candidate of 260 characters or more is an error; it is not skipped for a shorter one.
+  ## Emitted only when `spec.canHaveWebPath`.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   @[
@@ -481,7 +491,7 @@ func againLines(module: string; spec: HostSpec): seq[string] =
     "    Bind",
     "End Sub"]
 
-func helperLines(module: string; excel: bool): seq[string] =
+func helperLines(module: string; spec: HostSpec): seq[string] =
   let m = "\"" & module & "\""
   result = @[
     "Private Sub Fail(ByVal name As String, ByRef message As Variant)",
@@ -491,7 +501,7 @@ func helperLines(module: string; excel: bool): seq[string] =
     "    message = Empty",
     "    Err.Raise 20003, " & m & ", nvl_text",
     "End Sub"]
-  if excel:
+  if spec.worksheet:
     result.add [
       "Private Function RangeValues(ByRef source As Variant, ByVal name As String, _",
       "    ByVal param As String) As Variant",
@@ -633,8 +643,8 @@ func publicStub(module, kind, name: string; params: openArray[string]; spec: Hos
     ".dll is a 64-bit library and needs 64-bit " & spec.program & " for Windows.\""
   result.add "End " & kind
 
-func bitnessStubs(module: string; exports: openArray[ExportInfo]; spec: HostSpec; excel: bool): seq[string]
-    {.raises: [ValueError].} =
+func bitnessStubs(module: string; exports: openArray[ExportInfo];
+    spec: HostSpec): seq[string] {.raises: [ValueError].} =
   ## The `#Else` of `#If Win64`: the same public names, each only raising 20001.
   for e in exports:
     var params: seq[string]
@@ -643,29 +653,16 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo]; spec: HostSpec
     let kind = if e.form == efSub: "Sub" else: "Function"
     result.add publicStub(module, kind, e.name, params, spec)
   result.add publicStub(module, "Function", module & "_SelfCheck", [], spec)
-  if excel:
+  if spec.worksheet:
     result.add publicStub(module, "Sub", module & "_Put",
       ["ByRef anchor As Variant", "ByRef value As Variant"], spec)
   result.add publicStub(module, "Sub", module & "_Unload", [], spec)
 
-func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
-    host = vhExcel): string =
-  ## Renders the module `<name>` for `<name>.dll` in Excel or Word, with ASCII and CRLF.
-  ## Excel adapts Range arguments and supplies worksheet helpers. Word passes arguments
-  ## directly and looks beside the document or template that contains the module.
-  ## `source` is the Nim file named in the header, when given. A character of a doc comment
-  ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host or VBA line.
-  ## Declares, helpers and the real procedures are under `#If Win64`. The `#Else` repeats
-  ## every public name as a `Variant` stub that only raises 20001, so 32-bit VBA compiles.
-  ## A wrapper's Declare call, and only that statement, retries once on error 453.
+func moduleText(name: string; exports: openArray[ExportInfo]; source: string;
+    spec: HostSpec): string {.raises: [ValueError].} =
   let dll = name & ".dll"
-  let spec = case host
-    of vhExcel: ExcelHost
-    of vhWord: WordHost
-    else: raise newException(ValueError, "cannot render a VBA module for " & $host)
-  let excel = host == vhExcel
   let origin = if source.len > 0: " from " & asciiLine(source) else: ""
-  let hostLabel = if excel: "" else: ", for " & spec.program
+  let hostLabel = if spec.worksheet: "" else: ", for " & spec.program
   var lines = @[
     "Attribute VB_Name = \"" & name & "\"",
     "' Generated by nimvba " & NimvbaVersion & origin & " for " & dll & hostLabel &
@@ -688,24 +685,49 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   lines.add [
     "Private ready As Boolean"]
   for e in exports:
-    lines.add wrapperLines(e, name, excel)
+    lines.add wrapperLines(e, name, spec)
   lines.add bindLines(name, exports, spec)
   lines.add messageLines(name, spec)
-  lines.add oneDriveLines(name, spec)
-  lines.add helperLines(name, excel)
+  if spec.canHaveWebPath:
+    lines.add oneDriveLines(name, spec)
+  lines.add helperLines(name, spec)
   lines.add againLines(name, spec)
-  if excel:
+  if spec.worksheet:
     lines.add putLines(name)
   lines.add unloadLines(name, spec)
   lines.add selfCheckLines(name)
   lines.add "#Else"
-  lines.add bitnessStubs(name, exports, spec, excel)
+  lines.add bitnessStubs(name, exports, spec)
   lines.add "#End If"
   for line in lines:
     if line.len > MaxLineLen:
       raise newException(ValueError, "a generated VBA line is longer than " & $MaxLineLen &
         " characters: " & line.substr(0, 60))
   lines.join("\r\n") & "\r\n"
+
+func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
+    source = ""): string {.raises: [ValueError].} =
+  ## Renders the module `<name>` for the host `spec` describes, with ASCII and CRLF.
+  ## `canHaveWebPath` false omits the OneDrive lookup. `worksheet` false omits Range
+  ## adaptation, worksheet helpers and the Excel header.
+  moduleText(name, exports, source, spec)
+
+func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
+    host = vhExcel): string {.raises: [ValueError].} =
+  ## Renders the module `<name>` for `<name>.dll` in Excel or Word, with ASCII and CRLF.
+  ## Excel adapts Range arguments and supplies worksheet helpers. Word passes arguments
+  ## directly and looks beside the document or template that contains the module.
+  ## A host whose folder cannot be a web address gets no OneDrive lookup.
+  ## `source` is the Nim file named in the header, when given. A character of a doc comment
+  ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host or VBA line.
+  ## Declares, helpers and the real procedures are under `#If Win64`. The `#Else` repeats
+  ## every public name as a `Variant` stub that only raises 20001, so 32-bit VBA compiles.
+  ## A wrapper's Declare call, and only that statement, retries once on error 453.
+  let spec = case host
+    of vhExcel: ExcelHost
+    of vhWord: WordHost
+    else: raise newException(ValueError, "cannot render a VBA module for " & $host)
+  moduleText(name, exports, source, spec)
 
 # ---------------------------------------------------------------------------
 # The manifest

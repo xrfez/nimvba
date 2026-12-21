@@ -38,13 +38,14 @@ const
   WrapperNames = ["application", "bind", "err", "fail", "isobject", "mid",
     "needsvariable", "rangevalues", "ready", "strptr", "typename"]
 
-  # The rest of the module's own procedures and the VBA and Excel names they use: an
-  # export of the same name would hide them from the module.
+  # The rest of the module's own procedures and the VBA, Excel and Word names they use:
+  # an export of the same name would hide them from the module. `macrocontainer` is
+  # Word's folder expression, as `thisworkbook` is Excel's.
   ModuleNames = ["chrw", "environ", "freelibrary", "getfileattributesw",
     "getmodulefilenamew", "getmodulehandlew", "getprocaddress", "instr", "instrrev",
     "isarray", "islist", "lcase", "left", "loadlibraryw", "loadtext", "locationtext",
     "missingtext", "onedrivedll", "othercopytext", "range", "right", "split", "staletext",
-    "strcomp", "thisworkbook", "toolongtext", "urldecode", "vbnullchar",
+    "strcomp", "thisworkbook", "macrocontainer", "toolongtext", "urldecode", "vbnullchar",
     "vbtextcompare"]
 
 func isIdentifier(s: string): bool =

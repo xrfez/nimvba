@@ -955,16 +955,87 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
 
+func hasWord(text, word: string): bool =
+  ## True when `word` is a whole identifier in `text`, ignoring case.
+  let low = text.toLowerAscii
+  let w = word.toLowerAscii
+  var start = 0
+  while start < low.len:
+    let at = low.find(w, start)
+    if at < 0:
+      return false
+    let before = if at == 0: ' ' else: low[at - 1]
+    let after = at + w.len
+    let nextc = if after >= low.len: ' ' else: low[after]
+    if before notin IdentChars and nextc notin IdentChars:
+      return true
+    start = at + 1
+
+func excelOnlyName(text: string): string =
+  ## An Excel-only VBA form or whole word in `text`, or "".
+  for form in ["Application.Caller", "As Range", ".Value2"]:
+    if form.toLowerAscii in text.toLowerAscii:
+      return form
+  for word in ["Range", "ThisWorkbook", "Worksheet", "MyLib_Put", "Excel", "workbook",
+      "RangeValues", "NeedsVariable", "IsList"]:
+    if hasWord(text, word):
+      return word
+
 block word_module:
+  ## Saw fail first: a substring check of "range" failed on the doc comment
+  ## "Arrange the Excelsior." with `Word module contains Range`.
   let text = renderBas("MyLib", goldenExports(), "mylib.nim", host = vhWord)
-  for name in ["Application.Caller", "Range", "ThisWorkbook", "Worksheet", "_Put",
-      "Excel", "workbook", "RangeValues", "NeedsVariable", "IsList"]:
-    doAssert name.toLowerAscii notin text.toLowerAscii, "Word module contains " & name
+  doAssert excelOnlyName(text).len == 0, "Word module contains " & excelOnlyName(text)
+  var noted = goldenExports()
+  noted[0].doc = "Arrange the Excelsior."
+  let notedText = renderBas("MyLib", noted, host = vhWord)
+  doAssert "Arrange the Excelsior." in notedText
+  doAssert excelOnlyName(notedText).len == 0, "Word module contains " & excelOnlyName(notedText)
+  doAssert excelOnlyName(renderBas("MyLib", goldenExports())).len > 0
   doAssert "nvl_path = MacroContainer.Path" in text
-  doAssert "save this document beside it" in text
+  doAssert "save this document or template beside it" in text
   doAssert "nvl_path = OneDriveDll(nvl_path)" in text
   doAssert blockProblem(text).len == 0, blockProblem(text)
   checkGolden("MyLib.Word.bas", text)
+
+block worksheet_switch_is_on_the_host_spec:
+  ## Saw fail first: helpers followed a separate `excel` flag, so a non-Excel spec with
+  ## `worksheet` true had no caller check.
+  let on = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path",
+    canHaveWebPath: false, worksheet: true)
+  let off = HostSpec(program: "Excel", fileNoun: "workbook",
+    folderExpr: "ThisWorkbook.Path", canHaveWebPath: true, worksheet: false)
+  let withHelpers = renderBas("MyLib", goldenExports(), on)
+  let without = renderBas("MyLib", goldenExports(), off)
+  doAssert "Application.Caller" in withHelpers, "worksheet spec omitted the caller check"
+  doAssert "Private Function RangeValues" in withHelpers,
+    "worksheet spec omitted RangeValues"
+  doAssert "ByVal anchor As Range" in withHelpers, "worksheet spec omitted _Put"
+  doAssert "Public Sub MyLib_Put(ByRef anchor As Variant" in withHelpers,
+    "worksheet spec omitted the 32-bit _Put stub"
+  doAssert ", for Host" notin withHelpers, "worksheet spec used the non-Excel header"
+  doAssert "Application.Caller" notin without, "worksheet false still emitted the caller check"
+  doAssert "Private Function RangeValues" notin without,
+    "worksheet false still emitted RangeValues"
+  doAssert "MyLib_Put" notin without, "worksheet false still emitted _Put"
+  doAssert ", for Excel" in without, "worksheet false omitted the host header"
+  doAssert blockProblem(withHelpers).len == 0, blockProblem(withHelpers)
+  doAssert blockProblem(without).len == 0, blockProblem(without)
+
+block a_host_without_web_paths_skips_onedrive:
+  ## Saw fail first: the http branch and `OneDriveDll` were emitted for every host, so
+  ## this failed with `http branch in a host that has no web path`.
+  let spec = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path",
+    canHaveWebPath: false)
+  let text = renderBas("MyLib", goldenExports(), spec)
+  doAssert "Like \"http" notin text, "http branch in a host that has no web path"
+  doAssert "UrlDecode" notin text, "UrlDecode in a host that has no web path"
+  doAssert "OneDriveDll" notin text, "OneDrive lookup in a host that has no web path"
+  doAssert "nvl_path = Container.Path" in text
+  doAssert "nvl_path = nvl_path & \"\\MyLib.dll\"" in text
+  doAssert blockProblem(text).len == 0, blockProblem(text)
+  doAssert renderBas("MyLib", goldenExports(), ExcelHost) ==
+    renderBas("MyLib", goldenExports())
 
 block unsupported_module_host:
   ## Saw fail first: rendering a reserved host with the Word spec raised no ValueError.
@@ -1185,6 +1256,16 @@ block continuation_limit:
 # Names VBA cannot hold
 # ---------------------------------------------------------------------------
 
+block macrocontainer_is_refused:
+  ## Saw fail first: without `macrocontainer` in `vbanames.ModuleNames`,
+  ## `exportNameProblem` accepted `MacroContainer`.
+  const why = "'MacroContainer' is the name of a procedure or value the " &
+    "generated module uses; rename the proc"
+  doAssert exportNameProblem(anExport("MacroContainer", @[]), "MyLib") == why,
+    "MacroContainer was accepted"
+  doAssert exportNameProblem(anExport("MACROCONTAINER", @[]), "MyLib") ==
+    why.replace("MacroContainer", "MACROCONTAINER")
+
 block cell_references_keywords_and_module_names:
   for name in ["a1", "A1", "XFD1048576", "r1c1", "RC2", "R2C", "Double", "select", "Bind",
       "ready", "MyLib", "mylib_put", "MyLib_Unload", "nv_x", "nvl_x",
@@ -1247,6 +1328,9 @@ block refusals_at_the_proc_line:
         "parameter 'b2' is a cell reference", 3),
       ("usedProc", ok & "proc Mid(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'Mid' is the name of a procedure or value the generated module uses", 3),
+      ("macroContainer", ok & "proc MacroContainer(a: int32) {.vbaExport.} = discard\n",
+        "--app:lib -o:Kit.dll",
+        "'MacroContainer' is the name of a procedure or value the generated module uses", 3),
       ("usedParam", ok & "proc total(Mid: int32) {.vbaExport.} = discard\n",
         "--app:lib -o:Kit.dll",
         "parameter 'Mid' is the name of a procedure or value the generated module uses", 3),

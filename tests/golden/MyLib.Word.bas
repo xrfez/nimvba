@@ -237,16 +237,16 @@ Private Sub Bind()
     ready = True
 End Sub
 Private Function LocationText(ByVal path As String) As String
-    LocationText = "MyLib.dll cannot be located: save this document beside it in a local folder (" & _
+    LocationText = "MyLib.dll cannot be located: save this document or template beside it in a local folder (" & _
         path & ")."
 End Function
 Private Function MissingText(ByVal path As String) As String
-    MissingText = "MyLib.dll was not found beside this document (" & path & _
+    MissingText = "MyLib.dll was not found beside this document or template (" & path & _
         "). Copy it into that folder."
 End Function
 Private Function TooLongText(ByVal path As String) As String
     TooLongText = path & " is too long (" & Len(path) & _
-        " characters). Move the document and MyLib.dll to a shorter folder."
+        " characters). Move the document or template and MyLib.dll to a shorter folder."
 End Function
 Private Function LoadText(ByVal path As String, ByVal code As Long) As String
     If code = 193 Then
@@ -310,12 +310,12 @@ Private Function OneDriveDll(ByVal address As String) As String
     Next nvl_variable
     If Len(nvl_other) > 0 Then
         Err.Raise 20001, "MyLib", "MyLib.dll was found in two OneDrive folders (" & nvl_found & _
-            " and " & nvl_other & ") for this document (" & address & _
-            "). Move the document and MyLib.dll to a folder outside OneDrive."
+            " and " & nvl_other & ") for this document or template (" & address & _
+            "). Move the document or template and MyLib.dll to a folder outside OneDrive."
     End If
     If nvl_longest < 0 Then
-        Err.Raise 20001, "MyLib", "MyLib.dll could not be found for a document opened from " & _
-            "OneDrive or SharePoint (" & address & "). Move the document and MyLib.dll " & _
+        Err.Raise 20001, "MyLib", "MyLib.dll could not be found for a document or template opened from " & _
+            "OneDrive or SharePoint (" & address & "). Move the document or template and MyLib.dll " & _
             "to a folder outside OneDrive."
     End If
     OneDriveDll = nvl_found
@@ -369,7 +369,7 @@ End Sub
 ' Error 453 from a Declare: bind again and repeat that call once.
 Private Sub nvs_Again(ByRef nvl_tries As Long, ByVal nvl_proc As String)
     If Err.Number <> 453 Then Err.Raise Err.Number, Err.Source, Err.Description
-    If nvl_tries > 0 Then Err.Raise 20001, "MyLib", nvl_proc & ": MyLib.dll was replaced while Word ran and VBA still holds the old copy. Close Word and open the document again."
+    If nvl_tries > 0 Then Err.Raise 20001, "MyLib", nvl_proc & ": MyLib.dll was replaced while Word ran and VBA still holds the old copy. Close Word and open the document or template again."
     nvl_tries = 1
     ready = False
     Bind
