@@ -25,6 +25,9 @@
 ## the wineboot wait leaves the runner alive during a stalled prefix setup.
 ## Skipping the Wine cleanup helper leaves live processes and private directories after
 ## SIGKILL to just the runner, both during Wine setup and after the Wine loop starts.
+## Keeping that helper blocked on its pipe (it never leaves the readiness read) leaves a
+## `--wine-cleanup` process after a normal end and after SIGTERM, SIGHUP and the outer Nim
+## gone. Those checks match its command line and the run's paths: it has no WINEPREFIX.
 ## A second looping run and its server must survive the first run's cleanup.
 ## Disarming at receipt of the release byte leaks Wine if the runner dies in teardown.
 ## During Wine setup a stalled `wineserver -k` must be ended and the remaining processes
@@ -73,6 +76,12 @@ proc alive(pid: int): bool =
     result = readFile("/proc/" & $pid & "/stat").rsplit(')', 1)[1].strip[0] != 'Z'
   except IOError, OSError:
     result = false
+
+proc cleanupLeft(root: string): seq[(int, string)] =
+  ## Alive processes of this run, including a `--wine-cleanup` helper. The helper has no
+  ## WINEPREFIX, so it matches only by command line and a path under root.
+  for p in wineProcesses(root, descendants = true, includeHelpers = true):
+    if alive(p[0]): result.add p
 
 proc prefixesNamed(root: string): seq[string] =
   ## `wineprefix` directories under root. Symlinks are not followed.
@@ -307,13 +316,18 @@ while true: sleep 100
         if p notin seen: seen.add p
     let code = child.peekExitCode()
     var left: seq[(int, string)]
+    var helpers: seq[(int, string)] = @[]
     for _ in 1 .. 100:
       left.setLen(0)
       for p in seen:
         if alive(p[0]): left.add p
-      if left.len > 0: sleep(100)
+      helpers = cleanupLeft(fx / "cache")
+      if left.len == 0 and helpers.len == 0: break
+      sleep(100)
     for p in left: discard posix.kill(p[0].Pid, SIGKILL)
+    for p in helpers: discard posix.kill(p[0].Pid, SIGKILL)
     doAssert left.len == 0, "Wine processes left after the runner ended: " & $left
+    doAssert helpers.len == 0, "Wine cleanup helper left after the runner ended: " & $helpers
     let output = readFile(outFile)
     doAssert code == 1 and "1 of 3 passed, 2 FAILED, 0 flaky" in output, output
     doAssert "PASS   twpass" in output, output
@@ -336,6 +350,8 @@ while true: sleep 100
         "mscoree=d;mshtml=d;winedbg.exe=d")]:
       let (output, code) = invoke(runner, @["twpass", "--once"], overrides = given)
       doAssert code == 0 and "PASS   twpass" in output, output
+      let helpers = cleanupLeft(fx / "cache")
+      doAssert helpers.len == 0, "Wine cleanup helper left after a normal end: " & $helpers
       var logText = ""
       for run in walkDirs(fx / "cache" / "nim" / "nimvba-tests" / "run-*"):
         if fileExists(run / "twpass.log") and
@@ -471,19 +487,25 @@ exec """ & " " & quoteShell(findExe("wineserver")) & " \"$@\"\n")
       let code = child.peekExitCode()
       doAssert code == 128 + sig.int, "signal " & $sig.int & " exited " & $code
       var left: seq[(int, string)]
+      var helpers: seq[(int, string)] = @[]
       let run = prefix.parentDir.parentDir
       let until = min(deadline, getMonoTime() + initDuration(seconds = 30))
       while getMonoTime() < until:
         left.setLen(0)
         for p in wineProcesses(prefix):
           if alive(p[0]): left.add p
+        if sig != SIGKILL: helpers = cleanupLeft(cacheHome)
         let runnersGone = not viaNim or
           toSeq(walkDirs(cacheHome / "nimvba-tester-*")).len == 0
-        if left.len == 0 and not alive(runnerPid) and runnersGone and
+        let helpersGone = sig == SIGKILL or helpers.len == 0
+        if left.len == 0 and helpersGone and not alive(runnerPid) and runnersGone and
             not dirExists(prefix) and not dirExists(wineTemp): break
         sleep(100)
       doAssert not alive(runnerPid), "runner survived signal to Nim"
       doAssert left.len == 0, "Wine processes left after signal " & $sig.int & ": " & $left
+      if sig != SIGKILL:
+        doAssert helpers.len == 0, "Wine cleanup helper left after signal " & $sig.int &
+          ": " & $helpers
       doAssert not dirExists(prefix), "prefix left after signal " & $sig.int & ": " & prefix
       doAssert not dirExists(wineTemp), "Wine TMPDIR left after signal " & $sig.int
       if sig == SIGKILL:
