@@ -23,9 +23,20 @@
 ## Removing selection checks accepts a typo or an empty run. Removing the compile-only
 ## return executes the deliberately failing artifact probe.
 ## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
+## Runs alone: the pipe probes measure the child deadline.
+## Reading only after exit stalls the 1 MiB writer. An unbounded readAll waits for
+## inherited stdout. Stopping on exit loses late output, and stopping on EOF loses
+## the exit code. Both waits must time out and leave no waitable child.
 
-import std/[os, osproc, sequtils, streams, strutils, tempfiles, times]
+import std/[assertions, monotimes, os, osproc, sequtils, strbasics, strutils, tempfiles, times]
 import runnerenv
+
+when defined(windows):
+  import std/streams
+  from winim/inc/windef import DWORD, HANDLE
+  from winim/inc/winbase import PeekNamedPipe
+else:
+  import std/posix
 
 const childSeconds = 120
 
@@ -34,21 +45,85 @@ proc start(command: seq[string]; workingDir = ""): Process =
   startProcess(command[0], workingDir = workingDir, args = command[1..^1],
     env = plainEnv(), options = {poStdErrToStdOut})
 
-proc finish(p: Process; command: seq[string]): tuple[output: string; code: int] =
-  ## Output and exit code; a child still running after `childSeconds` is killed and fails.
-  let deadline = epochTime() + childSeconds
-  while p.running:
-    if epochTime() > deadline:
-      p.kill()
-      discard p.waitForExit()
-      doAssert false, "still running after " & $childSeconds &
-        "s (waiting for input?): " & $command
-    sleep(50)
-  result = (p.outputStream.readAll, p.peekExitCode)
-  p.close()
+proc finish(p: Process; command: seq[string]; seconds = childSeconds):
+    tuple[output: string; code: int] =
+  ## Drain merged output through EOF and wait for exit under one deadline.
+  ## On timeout, kill the child if still running, reap it and name the command.
+  defer: p.close()
+  let deadline = getMonoTime() + initDuration(seconds = seconds)
+  when not defined(windows):
+    var fd = TPollfd(fd: p.outputHandle.cint, events: POLLIN)
+  var buf = newString(8192)
+  while getMonoTime() < deadline:
+    var n = -1
+    when defined(windows):
+      var available: DWORD
+      if PeekNamedPipe(HANDLE(p.outputHandle), nil, 0, nil, addr available, nil) == 0:
+        n = 0
+      elif available > 0:
+        n = p.outputStream.readData(addr buf[0], buf.len)
+      else:
+        sleep(50)
+    else:
+      # The only reader can take a short read as soon as the pipe is ready.
+      if poll(addr fd, 1, 50) > 0:
+        n = posix.read(fd.fd, addr buf[0], buf.len)
+    if n > 0:
+      result.output.add buf.toOpenArray(0, n - 1)
+    elif n == 0:
+      if not p.running:
+        result.code = p.peekExitCode
+        return
+      os.sleep(50)
+
+  # Bound the reap too, even if the child cannot stop immediately.
+  if p.running:
+    p.kill()
+    for attempt in 1..20:
+      os.sleep(10)
+      if not p.running: break
+  raise newException(IOError, "still running or holding output after " & $seconds &
+    "s (waiting for input?): " & $command)
 
 proc run(command: seq[string]; workingDir = ""): tuple[output: string; code: int] =
   start(command, workingDir).finish(command)
+
+when defined(posix):
+  proc checkTimeout(script: string) =
+    let command = @["/bin/sh", "-c", script]
+    let p = start(command)
+    let started = getMonoTime()
+    try:
+      discard p.finish(command, 1)
+      doAssert false, "missed child deadline: " & script
+    except IOError as e:
+      doAssert $command in e.msg, e.msg
+    let elapsed = getMonoTime() - started
+    doAssert elapsed.inMilliseconds in 1000..<3000, "child deadline took " & $elapsed
+    var status: cint
+    doAssert waitpid(p.processID.Pid, status, WNOHANG) == -1 and errno == ECHILD,
+      "timed-out child was not reaped: " & script
+
+  block largeOutput:
+    let command = @["/bin/sh", "-c", "dd if=/dev/zero bs=1024 count=1024 2>/dev/null"]
+    let (output, code) = start(command).finish(command, 3)
+    doAssert code == 0 and output == repeat(char(0), 1024 * 1024), "lost child output"
+
+  block delayedOutput:
+    let command = @["/bin/sh", "-c", "(sleep 1; printf tail) & exit 7"]
+    doAssert start(command).finish(command, 3) == ("tail", 7), "lost output after exit"
+    checkTimeout("(sleep 4; printf tail) & exit 7")
+
+  block earlyEof:
+    # posix_spawn can leave the original writer open alongside stdout and stderr.
+    const closeOutput = "exec >&- 2>&- 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; "
+    let command = @["/bin/sh", "-c", closeOutput & "sleep 1; exit 7"]
+    doAssert start(command).finish(command, 3) == ("", 7), "lost exit code after EOF"
+    checkTimeout(closeOutput & "exec sleep 4")
+
+  block inheritedOutput:
+    for script in ["sleep 4 &", "sleep 4 & wait"]:
+      checkTimeout(script)
 
 proc main() =
   let testDir = currentSourcePath().parentDir
