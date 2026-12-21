@@ -18,8 +18,10 @@ type
     locationAdvice*: string ## Advice for an unusable host path. Empty uses save advice.
     canHaveWebPath*: bool   ## Whether the folder can be a web address. False omits OneDrive lookup.
     worksheet*: bool        ## Range adaptation, worksheet helpers and the Excel module header.
-    fixedFile*: bool        ## Shorter name may help; APPDATA may be too long; restart.
-    suppliedFolder*: bool   ## The author sets the private folder variable with `<Name>_Use`.
+    fixedFile*: bool
+      ## True selects the fixed-file texts: a shorter module name may help, the APPDATA
+      ## folder may be too long by itself, restart the program.
+    suppliedFolder*: bool ## The author sets the private folder variable with `<Name>_Use`.
 
 const
   ExcelHost = HostSpec(program: "Excel", fileNoun: "workbook",
