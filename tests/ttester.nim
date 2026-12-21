@@ -11,6 +11,14 @@
 ## On Linux, SIGTERM to the runner while a native test sleeps ends the runner with 143 and
 ## leaves neither the test nor its `--exec` wrapper running; returning from the run loop on
 ## a stop without killing the running children leaves both.
+## Without the Linux parent-death signal, SIGKILL to the runner alone leaves the sleeping
+## native test and its wrapper running.
+## A wrapper whose parent-death handler does not SIGKILL its own process group (or a
+## wrapper armed with SIGKILL, which no handler sees) leaves a `## Needs display` test and
+## the server its xvfb-run started running after SIGKILL to the runner alone; a stub
+## xvfb-run stands in, because `xvfb-run -a` would take display :99.
+## Raising a failed prctl in the wrapper, or before the step log exists, printed a traceback
+## instead of a named FAIL with the reason in the step's log.
 ## Signalling only the outer Nim left the runner, wrapper, sleeper and private directories
 ## behind. Reaping Nim first misses the zombie case. Dropping the start time check accepts
 ## a reused PID, treating a missing stat file as live accepts a nonexistent PID, and
@@ -53,7 +61,7 @@
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
 import runnerenv
 when defined(linux):
-  import std/posix
+  import std/[monotimes, posix, times]
 
   proc alive(pid: int): bool =
     ## A zombie has ended; it only waits for its parent.
@@ -458,18 +466,47 @@ sleep 120_000
         defer: stale.close()
         doAssert stale.waitForExit() == 143, "stale owner accepted at startup: " & marker
 
-    block stoppedNativeRun:
-      # The test records its pid and its parent's (the runner's `--exec` wrapper), then sleeps.
+    proc groupMembers(pgrp: int): seq[int] =
+      ## Live processes in process group pgrp.
+      for kind, path in walkDir("/proc"):
+        let name = path.extractFilename
+        if kind == pcDir and name.allCharsInSet(Digits):
+          var fields: seq[string] = @[]
+          try:
+            fields = readFile(path / "stat").rsplit(')', 1)[1].splitWhitespace()
+          except IOError, OSError:
+            fields = @[]
+          if fields.len > 2 and fields[2] == $pgrp and fields[0] != "Z":
+            result.add parseInt(name)
+
+    proc stopNativeRun(sig: cint; display = false) =
+      # The test records its pid and its parent's (the runner's `--exec` wrapper, or
+      # xvfb-run for a `## Needs display` test), then sleeps.
       let pids = state / "sleep.pids"
+      removeFile(pids)
       let sleeper = tests / "tstopsleep.nim"
-      writeFile(sleeper, "import std/[os, posix]\n" &
+      let mark = if display: "## Needs display: a fixture under xvfb-run\n" else: ""
+      writeFile(sleeper, mark & "import std/[os, posix]\n" &
         "writeFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", " &
         "$getCurrentProcessId() & \" \" & $getppid())\n" &
         "moveFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", getEnv(\"FX_STATE\") / " &
         "\"sleep.pids\")\nsleep 120_000\n")
+      let env = plainEnv()
+      let server = state / "server.pid"
+      if display:
+        # Stands in for xvfb-run: a shell that starts its server in the background and the
+        # test (its last argument) in the foreground, in the group the wrapper leads. No X
+        # server: `xvfb-run -a` would take display :99.
+        let stubs = fx / "stubs"
+        createDir(stubs)
+        writeFile(stubs / "xvfb-run", "#!/bin/sh\nsleep 120 &\necho $! > \"$FX_STATE/" &
+          "server.pid\"\nfor arg; do exe=$arg; done\n\"$exe\"\n")
+        setFilePermissions(stubs / "xvfb-run", {fpUserRead, fpUserWrite, fpUserExec})
+        env["PATH"] = stubs & ":" & getEnv("PATH")
+        removeFile(server)
       let child = startProcess(runner, workingDir = fx, args = ["tstopsleep", "--once",
-        "--timeout:180"], env = plainEnv(), options = {poParentStreams})
-      var children: seq[int]
+        "--timeout:180"], env = env, options = {poParentStreams})
+      var children: seq[int] = @[]
       defer:
         if child.running:
           discard posix.kill(child.processID.Pid, SIGKILL)
@@ -482,19 +519,38 @@ sleep 120_000
         sleep(100)
       doAssert fileExists(pids) and child.running, "the sleeping test did not start"
       children = readFile(pids).splitWhitespace.mapIt(parseInt(it))
-      discard posix.kill(child.processID.Pid, SIGTERM)
-      for _ in 1 .. 300:
-        if not child.running: break
-        sleep(100)
-      doAssert not child.running, "runner did not exit after SIGTERM"
-      let code = child.waitForExit()
-      doAssert code == 143, "SIGTERM exited " & $code
-      var left: seq[int]
-      for _ in 1 .. 50:
-        left = children.filterIt(alive(it))
-        if left.len == 0: break
-        sleep(100)
-      doAssert left.len == 0, "processes left after SIGTERM (test, --exec): " & $left
+      doAssert children.len == 2 and children.allIt(alive(it)), "missing test or wrapper"
+      if display:
+        # The wrapper leads the group of xvfb-run, its server and the test.
+        let wrapper = parseInt(readFile("/proc/" & $children[0] & "/stat").rsplit(')', 1)[1].
+          splitWhitespace()[2])
+        children = groupMembers(wrapper)
+        doAssert fileExists(server), "the stub xvfb-run started no server"
+        let serverPid = parseInt(readFile(server).strip)
+        doAssert wrapper != child.processID and serverPid in children and
+          wrapper in children and children.len >= 4, "group of the display test: " & $children
+      doAssert posix.kill(child.processID.Pid, sig) == 0
+      if sig == SIGTERM:
+        for _ in 1 .. 300:
+          if not child.running: break
+          sleep(100)
+        doAssert not child.running, "runner did not exit after SIGTERM"
+        let code = child.waitForExit()
+        doAssert code == 143, "SIGTERM exited " & $code
+      let deadline = getMonoTime() + initDuration(seconds = if sig == SIGKILL: 2 else: 5)
+      while getMonoTime() < deadline and children.anyIt(alive(it)):
+        sleep(20)
+      let left = children.filterIt(alive(it))
+      doAssert left.len == 0, "processes left after signal " & $sig & " (test, --exec): " & $left
+
+    block killedRunnerLeavesNoStep:
+      stopNativeRun(SIGKILL)
+
+    block killedRunnerLeavesNoDisplayStep:
+      stopNativeRun(SIGKILL, display = true)
+
+    block stoppedNativeRun:
+      stopNativeRun(SIGTERM)
 
     block unstoppableRun:
       # Runners built with -d:testerSkipKills: 1 skips the kill of the process group, 2 also
@@ -555,6 +611,19 @@ sleep 120_000
           doAssert "START  compile tstuck" in output and "START  run tstuck" in output,
             "no step lines with CI set:\n" & output
           doAssert limitFirst, "the limit line was not in the log before the kill attempts"
+
+    block failedPrctlIsNamed:
+      # A runner built with -d:testerFailPrctl: the wrapper's prctl fails, so the compile
+      # step ends before it starts the compiler.
+      let exe = fx / "tester-noprctl"
+      let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
+        "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
+        "runner-cache-noprctl", "-d:testerFailPrctl", "-o:" & exe, tests / "tester.nim"])
+      doAssert buildCode == 0, build
+      let (output, code) = invoke(exe, @["tquoted", "--once"])
+      doAssert code == 1 and "FAIL   tquoted (exit 1, log" in output and
+        "tester --exec: setting the parent-death signal: " in output and
+        "unhandled exception" notin output, output
 
     block grandchildTimeout:
       # Test starts a child which starts a grandchild, then hangs. Each level appends

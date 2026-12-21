@@ -45,7 +45,9 @@
 ## kills the test's process group. At the end, on a stop (below), and when the runner dies from
 ## an unhandled exception, it stops that server with `wineserver -k` for this prefix, then by
 ## PID or process group for what remains (never by name), and removes the prefix. On Linux,
-## a detached helper started before Wine setup takes over if SIGKILL ends the runner. It
+## even if SIGKILL ends the runner, its step wrappers die with it and kill their process
+## groups (a process that leaves its group with its own setsid survives). A detached helper
+## started before Wine setup takes over Wine cleanup in that case. It
 ## stops that run's server and Wine processes, removes its prefix and TMPDIR once idle,
 ## and keeps the logs. If the helper cannot start or does not become ready,
 ## every Wine test fails with that reason and the other tests still run.
@@ -81,10 +83,12 @@
 ## `START  compile <name>` and `START  run <name>` as each step starts. Compiles have no limit.
 ## The kill is bounded: on Windows `taskkill /T /F /PID <pid>` (an argument list; its output
 ## goes to `kill-<pid>.log` in the run's directory), elsewhere SIGKILL to the step's process
-## group. A process still running 5 s later is ended on its own (TerminateProcess, SIGKILL),
-## which leaves what it started; one still running 5 s after that is reported as "timed out
-## after <s>s and could not be stopped" and the runner goes on without it. A directory the
-## runner cannot remove at the end (on Windows such a process keeps its files) is named and left.
+## group. After 5 s the runner tries to end the wrapper alone (TerminateProcess, SIGKILL).
+## On Linux the compiler or native test launched directly by the wrapper dies with it,
+## but further descendants may survive. A wrapper still running 5 s after the fallback
+## is reported as "timed out after <s>s and could not be stopped" and the runner goes on
+## without it. A directory the runner cannot remove at the end (on Windows such a process
+## keeps its files) is named and left.
 
 import std/[algorithm, os, osproc, parseopt, parseutils, strtabs, strutils, tempfiles, times]
 when defined(windows):
@@ -410,10 +414,43 @@ proc compilerFlags(value: string): seq[string] =
     if bundledRun or switchName.normalize() in ["-r", "--r", "--run"]:
       optionError("--flags must not contain " & flag & ": the tester runs the tests itself")
 
+when defined(linux):
+  proc prctl(option: cint): cint {.importc, cdecl, header: "<sys/prctl.h>", varargs.}
+  var PR_SET_PDEATHSIG {.importc, header: "<sys/prctl.h>".}: cint
+  # A runner built with -d:testerFailPrctl asks for an invalid signal, so the wrapper's
+  # prctl fails.
+  const testerFailPrctl {.booldefine.} = false
+
+  proc dieWithParent(parent: string; sig: cint) =
+    ## Linux watches the launching thread, so keep launches on the runner's main thread.
+    ## The parent can die before prctl, even before startup. Check its supplied PID after
+    ## arming the signal. A test cannot deterministically hit that race.
+    if prctl(PR_SET_PDEATHSIG, sig.culong) != 0:
+      raise newException(OSError, "setting the parent-death signal: " &
+        osErrorMsg(osLastError()))
+    if $getppid() != parent: quit 1
+
+  proc killOwnGroup(sig: cint) {.noconv, gcsafe, raises: [], stackTrace: off.} =
+    # The wrapper's parent-death signal. The wrapper leads its group (setsid), which holds
+    # everything the step started that did not leave it: xvfb-run, Xvfb, the test. The kill
+    # ends the wrapper too; _exit only if it failed.
+    discard posix.kill(-getpid(), SIGKILL)
+    exitnow(1)
+
+  proc execChild() =
+    # Fork clears the signal. Arm it again for the wrapper's child, then replace this
+    # process with the step. A normal exec preserves the signal and the child's PID.
+    dieWithParent(paramStr(2), SIGKILL)
+    let args = allocCStringArray(commandLineParams()[2..^1])
+    defer: deallocCStringArray(args)
+    discard execv(args[0], args)
+    raiseOSError(osLastError(), paramStr(3))
+
 proc execMode() =
   ## tester --exec <log> <exe> [args]: run exe, save stdout and stderr to log, and exit
   ## with its exit code. On POSIX it first leads a new process group, so a timeout can kill
-  ## the whole tree (xvfb-run, Xvfb, the test).
+  ## the whole tree (xvfb-run, Xvfb, the test). On Linux it kills that group when the
+  ## runner dies, and a failed request for that signal ends it with the reason in log.
   ## tester --exec-direct ... (POSIX): the same, but exe writes straight into log and the
   ## run ends when exe exits. Wine leaves background processes (services.exe, explorer.exe)
   ## that inherit its output; through a pipe they would hold the run open until they end.
@@ -421,15 +458,34 @@ proc execMode() =
   when not defined(windows):
     discard setsid()
   let log = paramStr(2)
-  var args: seq[string]
-  for i in 4 .. paramCount(): args.add paramStr(i)
   let f = open(log, fmWrite)
+  when defined(linux):
+    # SIGTERM, caught: fork clears the signal for xvfb-run's children (Xvfb, the test), so
+    # the handler kills this wrapper's whole group when the runner dies. sigaction cannot
+    # fail for SIGTERM. A failed prctl ends the step with its reason in the log.
+    var action: Sigaction
+    action.sa_handler = killOwnGroup
+    discard sigemptyset(action.sa_mask)
+    discard sigaction(SIGTERM, action)
+    try:
+      dieWithParent(getEnv("NIMVBA_TEST_PARENT"), when testerFailPrctl: 1000 else: SIGTERM)
+    except OSError as e:
+      f.writeLine "tester --exec: ", e.msg
+      f.close
+      quit 1
+    delEnv("NIMVBA_TEST_PARENT")
+    let exe = getAppFilename()
+    var args = @["--exec-child", $getpid(), paramStr(3)]
+  else:
+    let exe = paramStr(3)
+    var args: seq[string] = @[]
+  for i in 4 .. paramCount(): args.add paramStr(i)
   when not defined(windows):
     if paramStr(1) == "--exec-direct":
       discard dup2(f.getFileHandle, STDOUT_FILENO)
       discard dup2(f.getFileHandle, STDERR_FILENO)
-      quit startProcess(paramStr(3), args = args, options = {poParentStreams}).waitForExit
-  let p = startProcess(paramStr(3), args = args, options = {poStdErrToStdOut})
+      quit startProcess(exe, args = args, options = {poParentStreams}).waitForExit
+  let p = startProcess(exe, args = args, options = {poStdErrToStdOut})
   # Written as it arrives (read() returns what is there), so a test killed for hanging still
   # leaves what it printed before it hung.
   var buf = newString(4096)
@@ -460,6 +516,8 @@ proc execMode() =
 
 proc main() =
   when defined(linux):
+    if paramCount() >= 3 and paramStr(1) == "--exec-child":
+      execChild()
     if paramCount() == 2 and paramStr(1) == wineCleanupArg:
       wineCleanupMode()
       return
@@ -600,6 +658,8 @@ proc main() =
     # This program again, in --exec mode: it runs exe and saves its output to log, so this
     # loop holds no pipes and never blocks on a test's output.
     let env = environment(wine)
+    when defined(linux):
+      env["NIMVBA_TEST_PARENT"] = $getpid()
     env["NIM_TEST_FLAGS"] = quoteShellCommand(flags)
     # VBA declaration generation also uses a temporary file during compilation.
     let temp = createTempDir(name & "-", "", tempRoot)
@@ -646,7 +706,7 @@ proc main() =
           p.kill
     result = p.exitsWithin(killWait)
     if not result:
-      # TerminateProcess on Windows, SIGKILL elsewhere; what p started may stay.
+      # TerminateProcess on Windows, SIGKILL elsewhere. On Linux the direct child dies too.
       if testerSkipKills < 2: p.kill
       result = p.exitsWithin(killWait)
 
