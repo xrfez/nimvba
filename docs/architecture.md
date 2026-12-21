@@ -317,6 +317,8 @@ Both tasks keep the executable and compiler cache in a private directory.
 They forward compiler options that precede the task name and
 follow Nim's convention of ignoring case and underscores in task names. Use
 `nim test all` or `nim asan all` to pass runner options without naming a test.
+When `nim test` receives a leading separator, it refuses the command and
+suggests the test names (or `all`), followed by the runner options.
 `all` is reserved: the tasks stop when `tests/all.nim`, `tests/tall.nim` or either
 name under `tests/windows` exists. `nimble test` runs the whole suite through
 `nim test`. The nimble `test` task refuses arguments after `test`: it prints

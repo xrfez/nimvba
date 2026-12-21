@@ -12,6 +12,8 @@
 ## leading option lets `nim test -- <option>` run (and wait for input); dropping the
 ## reserved-name check lets a test file called all or tall be run or ignored silently. The
 ## check expects the file named with the platform's separator (tests\all.nim on Windows).
+## Saw fail first: the old suggestion put all before tcodegen or repeated all.
+## Nim rejects a leading --once itself unless a separator passes it to the task.
 ## Saw fail first: with the task naming the file with `\` on Linux, the check comparing the
 ## file as written failed with "nim test did not stop for tests/all.nim".
 ## Dropping the argument check of the Nimble task, or matching only lowercase `test`
@@ -294,6 +296,42 @@ when defined(expectClang):
           if code != 0 or summary notin output:
             errors.add "nim " & words.join(" ") & " did not report " & summary & ": " & output
 
+    block leadingOptionSuggestions:
+      let dir = taskFixture()
+      removeFile(dir / "tests" / "tModeProbe.nim")
+      removeFile(dir / "tests" / "tShownProbe.nim")
+      writeFile(dir / "tests" / "tcodegen.nim", "")
+      const refusal = "nim test: options without a test name follow `all`: nim "
+      for (args, suggested) in [
+          (@["--", "tcodegen"], @["tcodegen"]),
+          (@["--", "all"], @["all"]),
+          (@["--once"], @["all", "--once"]),
+          (@["--once", "tcodegen"], @["tcodegen", "--once"]),
+          (@["--", "--once", "tcodegen"], @["tcodegen", "--once"]),
+          (@["--once", "all"], @["all", "--once"])]:
+        let words = @["test"] & args
+        # Nim handles a leading --once before loading config.nims. Use -- to pass
+        # that argument list through to the task as well.
+        let taskWords = if args[0] == "--once": @["test", "--"] & args else: words
+        let message = refusal & "test " & suggested.join(" ")
+        capture words, message:
+          queue(task & taskWords, dir):
+            if code != 2 or output.strip != message:
+              errors.add "nim " & words.join(" ") & " returned " & $code &
+                " with " & output.strip & "; expected " & message
+        if args[0] == "--once":
+          capture words:
+            queue(task & words, dir):
+              if code != 1 or "invalid command line option: '--once'" notin output:
+                errors.add "nim " & words.join(" ") & " did not report Nim's option error: " & output
+
+      for args in [@["tcodegen"], @["all"], @["all", "--once"], @["tcodegen", "--once"]]:
+        let words = @["test"] & args & "--compile-only"
+        capture words:
+          queue(task & words, dir):
+            if code != 0 or "1 of 1 compiled, 0 FAILED" notin output:
+              errors.add "nim " & words.join(" ") & " returned " & $code & ": " & output
+
     for (words, message) in [
         (@["test", "--", "--compile-only"],
           "nim test: options without a test name follow `all`: nim test all --compile-only"),
@@ -301,6 +339,8 @@ when defined(expectClang):
           "nim test: options without a test name follow `all`: nim test all --once"),
         (@["asan", "--", "--once"],
           "nim asan: options without a test name follow `all`: nim asan all --once"),
+        (@["asan", "--", "tModeProbe"],
+          "nim asan: options without a test name follow `all`: nim asan all tModeProbe"),
         (@["test", "all", "tModeProbe"],
           "nim test: only options follow `all`; to pick tests leave it out: nim test tModeProbe")]:
       capture words, message:
