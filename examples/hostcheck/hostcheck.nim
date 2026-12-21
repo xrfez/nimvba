@@ -1,4 +1,4 @@
-## The exports exercised by the Word host check.
+## The exports exercised by the VBA host check.
 
 import nimvba
 

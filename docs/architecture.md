@@ -107,10 +107,15 @@ calls them.
   one named as any of 103 Excel 4.0 macro functions (`step`, `run`, `error`, ...), which Excel
   refuses in a cell formula; that list is the second one in the module, copied from what
   desktop Excel refused in December 2026.
+- `src/nimvba/hosts.nim` supplies the module header and the DLL folder lookup. The build
+  define `nimvbaHost` and the manifest accept `excel`, `word`, `access`, `powerpoint`
+  and `outlook`. Excel is the default and supplies worksheet adaptations. Word and
+  PowerPoint also get OneDrive lookup. Access uses `CodeProject.Path`, PowerPoint uses
+  `ActivePresentation.Path`, and Outlook uses the profile folder beside `VbaProject.otm`.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
-  that is not a VBA module name (a host's folder object, `ThisWorkbook` or `MacroContainer`,
-  included) and an export or parameter that is a VBA keyword, a cell
+  that is not a VBA module name (including `ThisWorkbook`, `MacroContainer`, `CodeProject`,
+  `ActivePresentation` and `Environ` from the folder lookups) and an export or parameter that is a VBA keyword, a cell
   reference (`XFD1048576` is the last cell; `XFE1` and `A1048577` are not), a name the
   module generates or uses (among them `Mid`, which its code calls) or one VBA reads as equal
   to another. The error names the pragma used. A parameter may still be `left`: that name is
@@ -253,16 +258,15 @@ code: check only a DLL you trust.
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
 `Declare` statements (each parameter and the return type), `Attribute VB_Name` and the
 file rules (ASCII, CRLF, lines of at most 1,023 characters), the generated header
-(compared with `headerLabel` of that host's spec, not a fixed Word phrase; a module
-with no generated header is refused for every host), the public procedures with
+(checked against `headerLabel(spec(host))` and required for every host), the public procedures with
 their argument counts and parameter names, and the calls a hand-written module makes to
 them (`--usage`, including `name:=` and a call in `Dim`/`ReDim` bounds; what that scan
 cannot see is listed in the module's doc comment). `--bas` compares each
 this-DLL `Declare` with the stub shape derived from the manifest (text as `ByVal
 LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then a `ByRef ... As Variant` of any
 name for the result, and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
-DLL) and each `Public` wrapper with `vbaSignature` and `result`, and with the manifest's
-`cell`: a function a cell may not use begins with the refusal, no other procedure has one.
+DLL) and each `Public` wrapper with `vbaSignature` and `result`. In Excel a function a
+cell may not use begins with the refusal. All other wrappers omit it.
 Every export entry of a manifest must have the boolean `cell`; nimvbacheck treats a
 manifest without it as malformed, exactly as it treats a non-boolean.
 
@@ -388,8 +392,9 @@ still report its result.
 `nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
 before printing its diagnostic.
 
-`nim hostcheckKit word` writes the Word kit to `dist/word/`. Set `NIMVBA_KIT_OUT` to
-change the parent folder. An empty setting is an error. The VBA runner finds the folder
+`nim hostcheckKit <host>` writes the Word, Access, PowerPoint or Outlook kit to
+`dist/<host>/`. Each kit has the host's generated module with the common runner appended,
+the DLL and instructions for its VBA project. Set `NIMVBA_KIT_OUT` to change the parent folder. An empty setting is an error. The VBA runner finds the folder
 of the loaded DLL by its last backslash and closes the report after each row. The final
 message gives the row count, the number marked FAIL and the full report path.
 `nim hostcheckRead -- <file>` (run from the repository root; the report may lie anywhere) prints the report and requires a PASS for each row.

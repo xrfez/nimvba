@@ -129,30 +129,33 @@ task acceptanceRead, "Print a returned workbook's result table (--work: the seco
   # The exit status is the reader's: 0 only when every row reads ok or fact.
   quit code
 
-task hostcheckKit, "Build the Word host check kit into dist/word":
-  if taskArgs("hostcheckKit") != @["word"]:
-    quit "usage: nim hostcheckKit word", 2
+task hostcheckKit, "Build a VBA host check kit into dist/<host>":
+  let args = taskArgs("hostcheckKit")
+  if args.len != 1 or args[0] notin ["word", "access", "powerpoint", "outlook"]:
+    quit "usage: nim hostcheckKit word|access|powerpoint|outlook", 2
+  let host = args[0]
   let kitOut = getEnv("NIMVBA_KIT_OUT", "dist")
   if kitOut.len == 0:
     quit "nim hostcheckKit: NIMVBA_KIT_OUT is empty", 2
   let output = if isAbsolute(kitOut): kitOut else: thisDir() / kitOut
   let source = thisDir() / "examples" / "hostcheck"
-  let build = thisDir() / ".nimcache" / "hostcheck" / $hash(output)
+  let build = thisDir() / ".nimcache" / "hostcheck" / $hash(output) / host
   let temp = build / "tmp"
   mkDir(temp)
   putEnv("TMPDIR", temp)
   putEnv("TEMP", temp)
   putEnv("TMP", temp)
-  buildKitDll(build, "HostCheck", "examples/hostcheck/hostcheck.nim", "-d:nimvbaHost=word")
+  buildKitDll(build, "HostCheck", "examples/hostcheck/hostcheck.nim", "-d:nimvbaHost=" & host)
   let runner = readFile(source / "runner.bas").replace("\r\n", "\n").replace("\n", "\r\n")
   let moduleText = readFile(build / "HostCheck.bas") & "\r\n" & runner
-  let dest = output / "word"
+  let dest = output / host
   mkDir(dest)
   cpFile(build / "HostCheck.dll", dest / "HostCheck.dll")
   writeFile(dest / "HostCheck.bas", moduleText)
-  cpFile(source / "README.txt", dest / "README.txt")
+  let readme = if host == "word": "README.txt" else: "README." & host & ".txt"
+  cpFile(source / readme, dest / "README.txt")
 
-task hostcheckRead, "Print a returned Word host check report":
+task hostcheckRead, "Print a returned VBA host check report":
   let python = when hostOS == "windows": "python" else: "python3"
   var cmd = python & " -X utf8 -B " &
     quoteShell(thisDir() / "examples" / "hostcheck" / "results.py")

@@ -1,5 +1,6 @@
 1. Put the kit in a local folder and save a new macro-enabled document
-   (.docm) in that folder from 64-bit Word for Windows.
+   (.docm) in that folder from 64-bit Word for Windows. Enable macros for
+   the check, then close and reopen the document if Word asks.
 2. In the VBA editor (Alt+F11), select the document project and import
    HostCheck.bas with File > Import File. Use Debug > Compile.
 3. Run HostCheck_Run from the Macros dialog (Alt+F8).

@@ -17,19 +17,21 @@ const
     "Unload\tPASS\tunloaded\r\nReload\tPASS\t7\r\n"
   lastRow = "Reload\tPASS\t7\r\n"
 
-proc readReport(text: string): tuple[output: string, exitCode: int] =
+proc readReport(text: string; host = "word"): tuple[output: string; exitCode: int] =
   # The report lies in a temporary folder outside the repository; the task runs from its root.
   let folder = createTempDir("HostCheck results ", "")
-  let path = folder / "HostCheck-results.txt"
+  createDir(folder / host)
+  let path = folder / host / "HostCheck-results.txt"
   defer: removeDir(folder)
   writeFile(path, text)
   execCmdEx(quoteShellCommand(@[nim, "--skipParentCfg:on", "--hints:off", "hostcheckRead", "--",
     path]), workingDir = root)
 
 for text in [complete, "\xff\xfe" & convert(complete, "UTF-16LE", "UTF-8")]:
-  let good = readReport(text)
-  doAssert good.exitCode == 0 and "Text\tPASS\thello, Jörg" in good.output and
-    "Reload\tPASS\t7" in good.output, good.output
+  for host in ["word", "access", "powerpoint", "outlook"]:
+    let good = readReport(text, host)
+    doAssert good.exitCode == 0 and "Text\tPASS\thello, Jörg" in good.output and
+      "Reload\tPASS\t7" in good.output, host & ": " & good.output
 
 let missing = readReport(complete.replace(lastRow, ""))
 doAssert missing.exitCode != 0 and "missing row: Reload" in missing.output,

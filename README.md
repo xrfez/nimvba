@@ -535,8 +535,8 @@ Each entry of `errors` has a `message` that names the file and what was expected
 `nimvbacheck MyLib.dll` reads the DLL's PE headers first: a 32-bit, non-PE or non-DLL
 file is reported in words, before any load. Loading the DLL runs its start code, so
 check only a DLL you trust. It then reads `MyLib.json` beside the DLL
-(or the `--manifest` file). The manifest's `host` is required and is `excel` or
-`word`. It loads the DLL and reports each export `ok`, or `missing`
+(or the `--manifest` file). The required manifest `host` is `excel`, `word`, `access`,
+`powerpoint` or `outlook`. It loads the DLL and reports each export `ok` or `missing`
 when `GetProcAddress` does not find its `symbol`. A forwarded symbol is `ok`: a VBA
 `Declare` follows it the same way. Each report also gives the manifest's `cell`, whether a
 worksheet cell may use the export. Every export entry of a manifest must have the boolean
@@ -573,8 +573,8 @@ exit 1. Every Variant and string the tool made is freed.
 
 `--bas MyLib.bas` also checks the generated VBA module: it is ASCII, has CRLF line
 ends and lines under 1,024 characters, its generated header matches the label for the
-manifest's host (`, for Word` after the DLL name for Word, none for Excel; a module
-with no generated header is refused for every host), its `Attribute VB_Name` is the
+manifest's host (`, for Word`, `, for Access`, `, for PowerPoint` or `, for Outlook`
+after the DLL name, with no suffix for Excel; the header is required for every host), its `Attribute VB_Name` is the
 DLL's base name,
 every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
 stale alias is reported with its line and export), and every manifest export has a
@@ -608,8 +608,7 @@ name, or which `#If` branch applies. A line label that has the name of an export
 a jump to it, is read as a call of that export with no arguments; give the label
 another name.
 
-The manifest is a JSON object with a required `host` (`excel` or `word`) and an
-`exports` array. Per export: `name`, `symbol`,
+The manifest is a JSON object with a required `host` and an `exports` array. Per export: `name`, `symbol`,
 `form` (`function`, `sub` or `map`), `cell` (a Boolean: whether a worksheet cell may use
 it), `doc`, `params` (each `name`, `nim`, `vba`,
 `writeBack`, `default`), `result` and `vbaSignature`. `name`, `symbol`, `form`, `cell` and
@@ -771,7 +770,10 @@ On Windows, build the example with
 `nimble example_mylib`. With Zig and Bash on Linux, `nim winRelease` cross-compiles the same
 Windows x64 DLL.
 
-`nim hostcheckKit word` builds the [Word host check](examples/hostcheck/README.txt), which shows row and failure counts and the report path; `nim hostcheckRead -- <file>` reads the returned report from any folder.
+Use `nim hostcheckKit word|access|powerpoint|outlook` with one host name to build its kit
+in `dist/<host>/`. The kit includes a DLL, an importable VBA module and a `README.txt` for
+that program. The run reports row and failure counts and the path to its results.
+Use `nim hostcheckRead -- <file>` to read the returned report from any folder.
 
 `nim acceptanceKit` builds the Excel acceptance kit with the same flags: the DLLs, one
 workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `README.txt` and
@@ -958,13 +960,13 @@ It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a t
 passes fixed values to the DLL and returns its answer: `ok, nimvba <version>`, or the first
 value that did not arrive as sent.
 
-`MyLib.json` lists `host` (`excel` or `word`), `dll`, `module`, the `nimvba` version and per export its name, symbol,
-form, `cell`, doc comment, parameters (Nim and VBA type, write-back, default), result and
-the VBA signature.
+`MyLib.json` lists `host`, `dll`, `module`, the `nimvba` version and, per export, its name,
+symbol, form, `cell`, doc comment, parameters (Nim and VBA type, write-back, default),
+result and VBA signature.
 
 A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
-of at most 31 characters, or that is a host's folder object (`ThisWorkbook`,
-`MacroContainer`), and an export or parameter that is a VBA keyword, a cell
+of at most 31 characters, or that is a name used in a host's folder lookup (`ThisWorkbook`,
+`MacroContainer`, `CodeProject`, `ActivePresentation` or `Environ`), and an export or parameter that is a VBA keyword, a cell
 reference such as `A1` or `R1C1`, a name the module itself uses (including a name starting
 `nv_`, `nvc_`, `nvs_` or `nvl_`, and the word `Mid`, which its code uses), or equal to another
 when case is ignored.
@@ -993,9 +995,11 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   included, and returns status 2 or 3 with its message. What Nim has no check for (a nil
   dereference, a stack overflow, `quit()`) gives a wrong result or ends Excel.
 - **64-bit Office required** for `LongLong` parameters.
-- **Excel only** — the generated module is for 64-bit desktop Excel on Windows. The DLL
-  itself uses only value types every VBA host shares, and other Office programs are planned
-  for 2.0. Power BI and Office on the web have no VBA.
+- **VBA hosts** — build one generated module with `-d:nimvbaHost=excel|word|access|powerpoint|outlook`.
+  Excel is the default. In Word, Access, PowerPoint and classic Outlook, `{.vbaFormula.}`
+  and `{.vbaMap.}` exports are ordinary VBA functions. The module finds the DLL beside the
+  Word document or template, the Access database that holds the code, the active PowerPoint
+  presentation or Outlook's `VbaProject.otm`, respectively.
 
 ---
 

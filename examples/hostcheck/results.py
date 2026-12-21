@@ -1,4 +1,4 @@
-"""Print a Word host check report and require a PASS for every expected row."""
+"""Print a VBA host check report and require a PASS for every expected row."""
 
 import argparse
 from pathlib import Path

@@ -1,6 +1,7 @@
-## Word runs the VBA. Check the runner text and the kit's output setting here.
+## Check the kit task, the runner text and the instructions for each host.
 ## Saw fail first with the fixed DLL name length, no completion message and no
 ## rejection of an empty output folder. Removing the FAIL check broke the tally.
+## With the Word-only kit task the three new hosts gave its usage error.
 import std/[assertions, algorithm, os, osproc, strtabs, strutils, tempfiles]
 
 const root = currentSourcePath().parentDir.parentDir
@@ -31,21 +32,34 @@ block emptyOutput:
   copyFile(root / "config.nims", folder / "config.nims")
   createDir(folder / "tools")
   copyFile(root / "tools/zigcommand.nim", folder / "tools/zigcommand.nim")
-  let cmd = quoteShellCommand([getCurrentCompilerExe(), "--skipParentCfg:on",
-    "--hints:off", "hostcheckKit", "word"])
-  let (log, code) = execCmdEx(cmd, workingDir = folder, env = env)
-  doAssert code == 2 and "nim hostcheckKit: NIMVBA_KIT_OUT is empty" in log,
-    "empty kit output was not refused: " & log
+  let cmd = @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "hostcheckKit"]
+  for host in ["word", "access", "powerpoint", "outlook"]:
+    let (log, code) = execCmdEx(quoteShellCommand(cmd & host), workingDir = folder, env = env)
+    doAssert code == 2 and "nim hostcheckKit: NIMVBA_KIT_OUT is empty" in log,
+      host & " did not reach the output check: " & log
+  for args in [newSeq[string](), @["excel"], @["other"], @["bogus"], @["word", "access"]]:
+    let (log, code) = execCmdEx(quoteShellCommand(cmd & args), workingDir = folder, env = env)
+    doAssert code == 2 and "usage: nim hostcheckKit word|access|powerpoint|outlook" in log,
+      "hostcheckKit accepted " & $args & ": " & log
 
 block kitReadme:
-  let readme = "\n" & readFile(root / "examples/hostcheck/README.txt").replace("\r\n", "\n")
-  var starts: seq[int]
-  for step in 1 .. 5:
-    doAssert readme.count("\n" & $step & ". ") == 1, "README step " & $step & " not exactly once"
-    starts.add readme.find("\n" & $step & ". ")
-  doAssert starts == sorted(starts), "README steps are out of order"
-  let step2 = readme[starts[1] ..< starts[2]]
-  for words in ["HostCheck.bas", "Import File", "Debug > Compile"]:
-    doAssert words in step2, "step 2 lacks " & words
-  doAssert "completion message" in readme[starts[3] ..< starts[4]],
-    "step 4 must describe the completion message"
+  for (file, hostSetup, runFrom) in [
+      ("README.txt", ".docm", "Macros dialog"),
+      ("README.access.txt", ".accdb", "Immediate window"),
+      ("README.powerpoint.txt", ".pptm", "Macros dialog"),
+      ("README.outlook.txt", "%APPDATA%\\Microsoft\\Outlook", "VBA editor")]:
+    let readme = "\n" & readFile(root / "examples/hostcheck" / file).replace("\r\n", "\n")
+    var starts: seq[int]
+    for step in 1..5:
+      doAssert readme.count("\n" & $step & ". ") == 1, file & " must have step " & $step
+      starts.add readme.find("\n" & $step & ". ")
+    doAssert starts == sorted(starts), file & " steps are out of order"
+    let step1 = readme[starts[0] ..< starts[1]]
+    for words in [hostSetup, "Enable macros", "reopen"]:
+      doAssert words in step1, file & " step 1 lacks " & words
+    let step2 = readme[starts[1] ..< starts[2]]
+    for words in ["HostCheck.bas", "Import File", "Debug > Compile"]:
+      doAssert words in step2, file & " step 2 lacks " & words
+    doAssert runFrom in readme[starts[2] ..< starts[3]], file & " step 3 lacks " & runFrom
+    doAssert "completion message" in readme[starts[3] ..< starts[4]],
+      file & " step 4 must describe the completion message"
