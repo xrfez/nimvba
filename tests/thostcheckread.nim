@@ -4,7 +4,9 @@
 ## Without --skipParentCfg:on an older enclosing checkout gave "invalid command: hostcheckRead".
 ## The report lies outside the repository: with the task reading `nim hostcheckRead <file>`
 ## (no `--`) the report's folder became the project folder and the task was "invalid command".
-import std/[assertions, encodings, os, osproc, strutils, tempfiles]
+## The UTF-16 report is a BOM plus little-endian code units, not std/encodings: Windows
+## has no encoding named UTF-16LE ("cannot find encoding UTF-16LE").
+import std/[assertions, os, osproc, strutils, tempfiles, unicode]
 
 const
   nim = getCurrentCompilerExe()
@@ -17,6 +19,23 @@ const
     "Unload\tPASS\tunloaded\r\nReload\tPASS\t7\r\n"
   lastRow = "Reload\tPASS\t7\r\n"
 
+proc utf16le(text: string): string =
+  ## UTF-16LE bytes of `text`, BOM first. Each code unit is two little-endian bytes.
+  result = "\xff\xfe"
+  for r in text.runes:
+    let cp = int(r)
+    if cp <= 0xFFFF:
+      result.add char(cp and 0xFF)
+      result.add char((cp shr 8) and 0xFF)
+    else:
+      let c = cp - 0x10000
+      let high = 0xD800 + (c shr 10)
+      let low = 0xDC00 + (c and 0x3FF)
+      result.add char(high and 0xFF)
+      result.add char((high shr 8) and 0xFF)
+      result.add char(low and 0xFF)
+      result.add char((low shr 8) and 0xFF)
+
 proc readReport(text: string; host = "word"): tuple[output: string; exitCode: int] =
   # The report lies in a temporary folder outside the repository; the task runs from its root.
   let folder = createTempDir("HostCheck results ", "")
@@ -27,7 +46,7 @@ proc readReport(text: string; host = "word"): tuple[output: string; exitCode: in
   execCmdEx(quoteShellCommand(@[nim, "--skipParentCfg:on", "--hints:off", "hostcheckRead", "--",
     path]), workingDir = root)
 
-for text in [complete, "\xff\xfe" & convert(complete, "UTF-16LE", "UTF-8")]:
+for text in [complete, utf16le(complete)]:
   for host in ["word", "access", "powerpoint", "outlook"]:
     let good = readReport(text, host)
     doAssert good.exitCode == 0 and "Text\tPASS\thello, Jörg" in good.output and
