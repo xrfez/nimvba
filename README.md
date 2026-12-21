@@ -1008,8 +1008,9 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   that a redirected or roaming APPDATA folder may be too long by itself, and a second
   error 453 asks to restart Outlook.
   With `other` (unproven outside Word), call `<Name>_Use "<folder>"` once to set the DLL's
-  local or UNC folder before calling any exports. To switch folders after the DLL
-  loads, call `<Name>_Unload` first.
+  local or UNC folder before calling any exports. Repeating the call with `C:\libs`
+  or `C:\libs\` selects the same folder. To switch folders after the DLL loads, call
+  `<Name>_Unload` first.
 
 ---
 

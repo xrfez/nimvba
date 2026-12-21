@@ -123,7 +123,9 @@ calls them.
   restarting Outlook. `fixedFile` on the Outlook spec selects those texts; the file
   noun does not.
   With `other` (unproven outside Word), the author calls `<Name>_Use "<folder>"` once
-  to set the local or UNC folder that `Bind` checks. `<Name>_Unload` keeps that folder
+  to set the local or UNC folder that `Bind` checks. `<Name>_Use` removes one trailing
+  backslash before storing or comparing the folder, except at a drive root such as
+  `C:\`. `Bind` adds a backslash only when needed. `<Name>_Unload` keeps that folder
   and allows `<Name>_Use` to change it.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name

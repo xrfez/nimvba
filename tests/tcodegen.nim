@@ -25,6 +25,8 @@
 ## Excel changed MyLib.Word.json at the host field.
 ## Without the header check a mismatched module passed. Applying the Excel refusal
 ## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
+## Without trimming before If ready, Use rejected the same folder with a final backslash.
+## Removing the drive exception stripped C:\ and removing the join check doubled its slash.
 ## Rendering other used to raise ValueError. Omitting the folder check let _Use switch
 ## a bound DLL, and omitting its name check allowed an export to duplicate _Use.
 ## Without build host validation, bogus compiled at the first export.
@@ -127,14 +129,20 @@ block supplied_folder:
   doAssert ", for this program." in text, "missing other header"
   doAssert "needs a 64-bit version of this program" in text, "wrong 32-bit target"
   doAssert "Private nvs_folder As String" in text, "no private folder"
-  doAssert "Public Sub Kit_Use(ByVal folder As String)" in text, "no folder setter"
+  doAssert "Public Sub Kit_Use(ByVal folder As String)\r\n" &
+    "    If Right$(folder, 1) = \"\\\" And Not (folder Like \"[A-Za-z]:\\\") Then\r\n" &
+    "        folder = Left$(folder, Len(folder) - 1)\r\n    End If\r\n    If ready Then" in text,
+    "Use must trim one trailing backslash before binding or comparing, except at a drive root"
   doAssert "    If ready Then\r\n" &
     "        If StrComp(folder, nvs_folder, vbTextCompare) <> 0 Then Err.Raise 20001, " &
     "\"Kit\", \"Call Kit_Unload before changing the folder for Kit.dll.\"\r\n" &
     "    Else\r\n        nvs_folder = folder\r\n    End If\r\nEnd Sub" in text,
     "Use must keep the bound folder and reject a change"
   doAssert "Public Sub Kit_Use(ByVal folder As Variant)" in text, "no 32-bit Use stub"
-  doAssert "nvl_path = nvs_folder\r\n    nvl_path = nvl_path & \"\\Kit.dll\"" in text
+  doAssert "nvl_path = nvs_folder\r\n" &
+    "    If Right$(nvl_path, 1) <> \"\\\" Then nvl_path = nvl_path & \"\\\"\r\n" &
+    "    nvl_path = nvl_path & \"Kit.dll\"" in text,
+    "Bind must join the DLL name with one backslash even at a drive root"
   doAssert "Kit.dll cannot be located: call Kit_Use \"\"<folder>\"\"" in text,
     "missing Use instructions"
   for required in ["If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") " &
