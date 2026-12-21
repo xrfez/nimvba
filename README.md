@@ -571,7 +571,10 @@ A status-0 result whose Variant type is not the one the manifest's `result` name
 exit 1. Every Variant and string the tool made is freed.
 
 `--bas MyLib.bas` also checks the generated VBA module: it is ASCII, has CRLF line
-ends and lines under 1,024 characters, its `Attribute VB_Name` is the DLL's base name,
+ends and lines under 1,024 characters, its generated header matches the label for the
+manifest's host (`, for Word` after the DLL name for Word, none for Excel; a module
+with no generated header is refused for every host), its `Attribute VB_Name` is the
+DLL's base name,
 every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
 stale alias is reported with its line and export), and every manifest export has a
 `Declare`. An alias starting `nimvba_` is the library's own support symbol: it must be

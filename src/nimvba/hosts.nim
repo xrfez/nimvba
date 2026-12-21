@@ -26,6 +26,10 @@ const
     folderExpr: "MacroContainer.Path", canHaveWebPath: true,
     worksheet: false) ## Word document or template lookup.
 
+func headerLabel*(spec: HostSpec): string =
+  ## The host clause `renderBas` writes after the DLL name. Empty for a worksheet host.
+  if spec.worksheet: "" else: ", for " & spec.program
+
 func parseHost*(name: string): VbaHost =
   ## Returns the host of a build or manifest. Raises ValueError for unsupported names.
   case name

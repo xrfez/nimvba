@@ -252,7 +252,9 @@ code: check only a DLL you trust.
 `tools/nimvbacheck/vbamodule.nim` reads a VBA module as text, not as VBA: logical lines
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
 `Declare` statements (each parameter and the return type), `Attribute VB_Name` and the
-file rules (ASCII, CRLF, lines of at most 1,023 characters), the public procedures with
+file rules (ASCII, CRLF, lines of at most 1,023 characters), the generated header
+(compared with `headerLabel` of that host's spec, not a fixed Word phrase; a module
+with no generated header is refused for every host), the public procedures with
 their argument counts and parameter names, and the calls a hand-written module makes to
 them (`--usage`, including `name:=` and a call in `Dim`/`ReDim` bounds; what that scan
 cannot see is listed in the module's doc comment). `--bas` compares each

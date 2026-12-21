@@ -90,6 +90,16 @@ func goldenExports(): seq[ExportInfo] =
 
 const goldenDir = currentSourcePath().parentDir / "golden"
 
+block a_headerless_module_is_refused:
+  ## Saw fail first: formatProblems accepted a module with no generated header for Excel.
+  const bare = "Attribute VB_Name = \"MyLib\"\r\nOption Explicit\r\n"
+  for host in [vhExcel, vhWord]:
+    let problems = formatProblems(bare, "Bare.bas", host)
+    doAssert problems.len == 1, $host & " accepted a headerless module"
+    doAssert problems[0].line == 2
+    doAssert "module header does not match host " & $host in problems[0].message,
+      problems[0].message
+
 block module_host_and_refusals:
   for host in [vhExcel, vhWord]:
     let data = renderBas("MyLib", goldenExports(), host = host)
