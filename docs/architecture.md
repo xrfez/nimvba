@@ -307,7 +307,8 @@ this variable before starting children. At startup and at each 20 or 50 ms
 wait tick, including Wine setup, it checks that PID in `/proc`. A missing
 process, a zombie or a different start time requests SIGTERM (status 143).
 The first signal wins. The shell removes the private runner directory even
-if Nim exits. Direct runs have no watch. The watch cannot detect an ignored
+if Nim exits, including when a group SIGTERM, SIGINT or SIGHUP reaches that
+shell. Direct runs have no watch. The watch cannot detect an ignored
 signal, cover the initial runner build or interrupt a blocking `winFlags` read.
 
 With `--compile-only`, the runner builds the same selection it would normally

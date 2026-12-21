@@ -186,9 +186,13 @@ proc runTests(taskName: string; extraCompilerArgs = ""): int =
     let stat = readFile("/proc/self/stat")
     let owner = stat.substr(0, stat.find(' ') - 1) & ":" &
       stat.substr(stat.rfind(')') + 2).splitWhitespace()[19]
-    # The waiting shell can still remove the private runner if Nim cannot run its defer.
-    result = rawExec("NIMVBA_TEST_OWNER=" & quoteShell(owner) & " " & runner & testArgs &
-      "; status=$?; rm -r -- " & quoteShell(privateDir) & "; exit $status")
+    # The waiting shell removes the private runner if Nim cannot run its defer. A group
+    # signal would also kill that shell, so it traps TERM, INT and HUP and still removes it.
+    let dir = quoteShell(privateDir)
+    result = rawExec("dir=" & dir &
+      "; cleanup() { s=$?; trap '' TERM INT HUP; rm -r -- \"$dir\"; exit $s; }; " &
+      "trap cleanup TERM INT HUP; " &
+      "NIMVBA_TEST_OWNER=" & quoteShell(owner) & " " & runner & testArgs & "; cleanup")
   else:
     result = rawExec(runner & testArgs)
 

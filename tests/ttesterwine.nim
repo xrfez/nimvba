@@ -19,7 +19,9 @@
 ## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
 ## loop's stop check with `discard` keeps the runner until the test's timeout.
 ## Without the outer Nim watch, ending only Nim leaves the looping Wine test, server,
-## prefix and private build and temporary directories behind. Skipping the watch in
+## prefix and private build and temporary directories behind. Ending only Nim must
+## also remove the private runner directory: omitting the shell's removal of that
+## directory leaves `nimvba-tester-*` under TMPDIR. Skipping the watch in
 ## the wineboot wait leaves the runner alive during a stalled prefix setup.
 ## The nested runners reuse the caller's Zig global cache. A nested runner's
 ## `ZIG_GLOBAL_CACHE_DIR` equals the caller's, so reverting to a fixture-local Zig cache
@@ -38,7 +40,8 @@
 ## Runs alone: the looping fixture must outlast the timeout while the others finish within it.
 ## Not on Windows: Wine runs Windows programs on other hosts only.
 
-import std/[assertions, monotimes, os, osproc, posix, strtabs, strutils, tempfiles, times]
+import std/[assertions, monotimes, os, osproc, posix, sequtils, strtabs, strutils,
+  tempfiles, times]
 import runnerenv
 
 proc wineProcesses(prefix: string): seq[(int, string)] =
@@ -400,12 +403,17 @@ while true: sleep 100
         left.setLen(0)
         for p in wineProcesses(prefix):
           if alive(p[0]): left.add p
-        if left.len == 0 and not alive(runnerPid): break
+        let runnersGone = not viaNim or
+          toSeq(walkDirs(cacheHome / "nimvba-tester-*")).len == 0
+        if left.len == 0 and not alive(runnerPid) and runnersGone: break
         sleep(100)
       doAssert not alive(runnerPid), "runner survived signal to Nim"
       doAssert left.len == 0, "Wine processes left after signal " & $sig.int & ": " & $left
       doAssert not dirExists(prefix), "prefix left after signal " & $sig.int & ": " & prefix
       doAssert not dirExists(run / "tmp") and not dirExists(run / "build"), run
+      if viaNim:
+        let runners = toSeq(walkDirs(cacheHome / "nimvba-tester-*"))
+        doAssert runners.len == 0, "nimvba-tester directory left " & $runners
 
     stopSleepingWine(SIGTERM)
     stopSleepingWine(SIGHUP, viaNim = true)
