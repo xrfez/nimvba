@@ -1121,14 +1121,29 @@ block custom_host_text_is_single_line_ascii:
     spec = base
     spec.fileNoun = bad
     refused(spec, "fileNoun", bad.escape)
+  # folderExpr is a VBA expression: a double quote is allowed. Empty and control bytes are not.
+  # Saw fail first: a quoted folderExpr was refused with `host folderExpr is not single-line ASCII`.
+  for bad in ["", "a\0b", "a\tb", "a\x7fb"]:
     spec = base
     spec.folderExpr = bad
     refused(spec, "folderExpr", bad.escape)
+  spec = base
+  spec.folderExpr = "Environ$(\"APPDATA\") & \"\\Microsoft\\Outlook\""
+  doAssert "nvl_path = Environ$(\"APPDATA\") & \"\\Microsoft\\Outlook\"" in
+    renderBas("MyLib", [], spec)
   spec = base
   spec.locationAdvice = "a\"b"
   # Without its guard the double quote became part of the VBA string.
   refused(spec, "locationAdvice", spec.locationAdvice.escape)
   doAssert "nvl_path = Container.Path" in renderBas("MyLib", [], base)
+
+block every_builtin_spec_renders:
+  ## Saw fail first: `renderBas("MyLib", [], spec(vhOutlook))` raised
+  ## `host folderExpr is not single-line ASCII`. The host overload skipped that check.
+  for host in vhExcel..vhOutlook:
+    let throughSpec = renderBas("MyLib", [], spec(host))
+    doAssert throughSpec == renderBas("MyLib", [], host = host), $host
+    doAssert "nvl_path = " & spec(host).folderExpr in throughSpec, $host
 
 block another_copy_is_the_bound_file:
   ## Saw fail first: comparing paths with SameFile, this fails with

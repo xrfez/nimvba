@@ -14,7 +14,7 @@ type
     ## The names and folder lookup used to render a host's module.
     program*: string        ## Program name used in messages.
     fileNoun*: string       ## The host's term for the file containing the module.
-    folderExpr*: string     ## VBA expression for the folder containing the code.
+    folderExpr*: string     ## VBA expression for the folder. Not placed in a string literal.
     locationAdvice*: string ## Instructions for an unusable folder. Empty uses save advice.
     canHaveWebPath*: bool   ## Whether the folder can be a web address. False omits OneDrive lookup.
     worksheet*: bool        ## Range adaptation, worksheet helpers and the Excel module header.

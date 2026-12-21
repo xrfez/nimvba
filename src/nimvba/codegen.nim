@@ -666,6 +666,10 @@ func singleLineAscii(s: string): bool =
   ## Whether `s` is nonempty printable ASCII without double quotes.
   s.len > 0 and s.allCharsInSet({' '..'~'} - {'"'})
 
+func printableAscii(s: string): bool =
+  ## Whether `s` is nonempty printable ASCII. A double quote is allowed.
+  s.len > 0 and s.allCharsInSet({' '..'~'})
+
 func moduleText(name: string; exports: openArray[ExportInfo]; source: string;
     spec: HostSpec): string {.raises: [ValueError].} =
   let dll = name & ".dll"
@@ -716,16 +720,19 @@ func moduleText(name: string; exports: openArray[ExportInfo]; source: string;
 func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
     source = ""): string {.raises: [ValueError].} =
   ## Renders the module `<name>` for the host `spec` describes, with ASCII and CRLF.
-  ## `program`, `fileNoun` and `folderExpr` must be nonempty printable ASCII without
-  ## double quotes. A nonempty `locationAdvice` follows the same rule. Invalid text raises
-  ## `ValueError` before a line is rendered. `canHaveWebPath` false omits the OneDrive
-  ## lookup. `worksheet` false omits Range adaptation, worksheet helpers and the Excel header.
+  ## `program` and `fileNoun` must be nonempty printable ASCII without double quotes.
+  ## `folderExpr` is a VBA expression, never inside a string literal, so a double quote
+  ## is allowed; it must still be nonempty printable ASCII. A nonempty `locationAdvice`
+  ## follows the `program` rule, because that text is placed inside a string literal.
+  ## Invalid text raises `ValueError` before a line is rendered. `canHaveWebPath` false
+  ## omits the OneDrive lookup. `worksheet` false omits Range adaptation, worksheet
+  ## helpers and the Excel header.
   var why = ""
   if not singleLineAscii(spec.program):
     why = "host program is not single-line ASCII"
   elif not singleLineAscii(spec.fileNoun):
     why = "host fileNoun is not single-line ASCII"
-  elif not singleLineAscii(spec.folderExpr):
+  elif not printableAscii(spec.folderExpr):
     why = "host folderExpr is not single-line ASCII"
   elif spec.locationAdvice.len > 0 and not singleLineAscii(spec.locationAdvice):
     why = "host locationAdvice is not single-line ASCII"
@@ -740,11 +747,12 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   ## arguments directly. Each host supplies the folder where the module looks for its DLL.
   ## A host whose folder cannot be a web address gets no OneDrive lookup.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
-  ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host or VBA line.
+  ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host, for a
+  ## built-in spec that breaks the `HostSpec` text rule, or for a VBA line over the limit.
   ## Declares, helpers and the real procedures are under `#If Win64`. The `#Else` repeats
   ## every public name as a `Variant` stub that only raises 20001, so 32-bit VBA compiles.
   ## A wrapper's Declare call, and only that statement, retries once on error 453.
-  moduleText(name, exports, source, spec(host))
+  renderBas(name, exports, spec(host), source)
 
 # ---------------------------------------------------------------------------
 # The manifest

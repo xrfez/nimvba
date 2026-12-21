@@ -76,8 +76,11 @@ calls them.
   DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export,
   `<Name>_SelfCheck` (its array rendered from selfcheck.nim's list by `selfCheckLines`),
   `<Name>_Put`, `<Name>_Unload` and their private helpers, ASCII with CRLF line ends.
-  A custom `HostSpec` is refused before rendering unless `program`, `fileNoun` and
-  `folderExpr` are single-line ASCII. Generated locals use the `nvl_` prefix,
+  A custom `HostSpec` is refused before rendering unless `program` and `fileNoun` are
+  nonempty printable ASCII without double quotes, and `folderExpr` is nonempty printable
+  ASCII. `folderExpr` is a VBA expression, not a string literal, so it may contain quotes.
+  A nonempty `locationAdvice` follows the `program` rule. The host overload applies that
+  rule to each built-in spec. Generated locals use the `nvl_` prefix,
   which an export or a parameter cannot start with, so a local cannot hide a Declare or
   another name in the module. Declares, helpers and the real procedures are under
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise
