@@ -23,7 +23,7 @@
 ## Removing selection checks accepts a typo or an empty run. Removing the compile-only
 ## return executes the deliberately failing artifact probe.
 ## Keeping the flaky probe's stamp in its temporary directory makes every attempt fail.
-## Runs alone: the pipe probes measure the child deadline.
+## Runs alone: the pipe probes measure the child deadline after the task probes finish.
 ## Reading only after exit stalls the 1 MiB writer. An unbounded readAll waits for
 ## inherited stdout. Stopping on exit loses late output, and stopping on EOF loses
 ## the exit code. Both waits must time out and leave no waitable child.
@@ -40,7 +40,7 @@
 ## not show two guards: its GetProcessHandleCount reads 0, so removing `p.close()` passes the
 ## handle check, and removing the reap loop passes the exit check in every run.
 
-import std/[assertions, monotimes, os, osproc, sequtils, strbasics, strutils, tempfiles, times]
+import std/[assertions, monotimes, os, osproc, sequtils, strbasics, strutils, sugar, tempfiles, times]
 import runnerenv
 
 when defined(windows):
@@ -118,6 +118,314 @@ when defined(windows):
       quit 0
     else:
       quit 2
+
+type Probe = tuple[command: seq[string]; dir: string;
+  check: proc(output: string; code: int)]
+
+proc runProbes(probes: seq[Probe]; errors: var seq[string]) =
+  const batchSize = 12
+  for first in countup(0, probes.high, batchSize):
+    var started: seq[tuple[probe: Probe; child: Process]]
+    for i in first..<min(first + batchSize, probes.len):
+      let probe = probes[i]
+      try:
+        started.add (probe, start(probe.command, probe.dir))
+      except OSError as e:
+        errors.add $probe.command & ": " & e.msg
+    var completed: seq[tuple[probe: Probe; output: string; code: int]]
+    for (probe, child) in started:
+      try:
+        let (output, code) = child.finish(probe.command)
+        completed.add (probe, output, code)
+      except IOError, OSError:
+        errors.add $probe.command & ": " & getCurrentExceptionMsg()
+    for (probe, output, code) in completed:
+      probe.check(output, code)
+
+proc main() =
+  let testDir = currentSourcePath().parentDir
+  let source = testDir / "tester.nim"
+  let root = createTempDir("nimvba-tester-probes-", "")
+  defer: removeDir(root)
+  let runnerSource = root / "tester.nim"
+  copyFile(source, runnerSource)
+
+  let clang = defined(linux) and findExe("clang").len > 0
+  let nim = getCurrentCompilerExe()
+  var errors: seq[string]
+
+  proc runnerPath(name: string): string =
+    root / name.addFileExt(ExeExt)
+
+  var firstProbes: seq[Probe]
+  for (name, flags) in [("runner", newSeq[string]()),
+      ("runnerRelease", @["-d:release"] & (if clang: @["--cc:clang"] else: @[])),
+      ("runnerDanger", @["-d:danger"])]:
+    let command = @[nim, "c", "--skipParentCfg:on", "--skipUserCfg:on", "--hints:off",
+      "--warnings:off", "--nimcache:" & root / "cache" / name, "-o:" & runnerPath(name)] &
+      flags & @[runnerSource]
+    firstProbes.add (command, "", proc(output: string; code: int) {.closure.} =
+      doAssert code == 0, output)
+
+  writeFile(root / "tArtifactProbe.nim", """
+import std/os
+echo getAppFilename()
+echo getTempDir()
+quit 1
+""")
+  let runner = runnerPath("runner")
+  var probes: seq[Probe]
+  template queueIn(group, command, dir: untyped; checks: untyped) =
+    group.add (command, dir, proc(output {.inject.}: string; code {.inject.}: int) {.closure.} =
+      checks)
+
+  template queue(command, dir: untyped; checks: untyped) =
+    queueIn(probes, command, dir):
+      checks
+
+  let artifactCommand = @[runner, "tArtifactProbe", "--once"]
+  var artifacts: array[2, tuple[output: string; code: int]]
+  for i in 0..<artifacts.len:
+    capture i:
+      queue(artifactCommand, ""):
+        artifacts[i] = (output, code)
+
+  queue(@[runner, "tArtifactProbe", "--compile-only"], ""):
+    doAssert code == 0 and "1 of 1 compiled, 0 FAILED" in output, output
+
+  block flakyExit:
+    writeFile(root / "tFlakyProbe.nim", """
+import std/os
+let stamp = getAppFilename().parentDir / "first-try"
+if not fileExists(stamp):
+  writeFile(stamp, "")
+  quit 1
+""")
+    queue(@[runner, "tFlakyProbe"], ""):
+      if code != 1 or "0 of 1 passed, 0 FAILED, 1 flaky" notin output:
+        errors.add "flaky test must return exit 1 and retain the flaky count: " & output
+
+  let taskRoot = root / "task"
+  block compilerFlags:
+    writeFile(root / "tModeProbe.nim", """
+const mode =
+  when defined(danger): "danger"
+  elif defined(release): "release"
+  else: "debug"
+const expected {.strdefine.} = "debug"
+doAssert mode == expected, "child build mode was " & mode
+when defined(expectClang):
+  doAssert defined(clang), "child compiler was not clang"
+""")
+    let taskTests = taskRoot / "tests"
+
+    # Snapshot the fixture before adding files or package metadata for another probe.
+    proc taskFixture(): string =
+      result = createTempDir("task-", "", root)
+      copyDir(taskRoot, result)
+
+    for (name, mode) in [("runnerRelease", "release"), ("runnerDanger", "danger")]:
+      let extra = if mode == "release" and clang: " -d:expectClang" else: ""
+      let command = @[runnerPath(name), "tModeProbe", "--once",
+        "--flags:-d:expected=" & mode & extra]
+      capture mode:
+        queue(command, ""):
+          if code != 0:
+            errors.add "tester did not forward " & mode & " flags: " & output
+
+    createDir(taskTests)
+    copyFile(testDir.parentDir / "config.nims", taskRoot / "config.nims")
+    createDir(taskRoot / "tools") # config.nims imports it
+    copyFile(testDir.parentDir / "tools" / "zigcommand.nim", taskRoot / "tools" / "zigcommand.nim")
+    copyFile(source, taskTests / "tester.nim")
+    copyFile(root / "tModeProbe.nim", taskTests / "tModeProbe.nim")
+    for (taskName, mode) in [("Test", "release"), ("te_ST", "danger")]:
+      let compiler = if mode == "release" and clang: @["--cc:clang"] else: @[]
+      let extra = if compiler.len > 0: " -d:expectClang" else: ""
+      let args = @[getCurrentCompilerExe(), "--skipParentCfg:on", "-d:" & mode] & compiler &
+        @[taskName, "tModeProbe", "--once", "--flags:-d:expected=" & mode & extra]
+      capture taskName, mode:
+        queueIn(firstProbes, args, taskFixture()):
+          if code != 0 or "1 of 1 passed, 0 FAILED, 0 flaky" notin output:
+            errors.add "nim " & taskName & " did not forward " & mode & " flags: " & output
+
+    writeFile(taskTests / "tShownProbe.nim", "## Needs display: probe\n")
+    let task = @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off"]
+    for (words, summary) in [
+        (@["test"], "2 of 2 passed"),
+        (@["test", "all"], "2 of 2 passed"),
+        (@["test", "all", "--compile-only"], "2 of 2 compiled, 0 FAILED"),
+        (@["test", "all", "--no-display"], "1 of 1 passed"),
+        (@["test", "tModeProbe", "--compile-only"], "1 of 1 compiled, 0 FAILED"),
+        (@["test", "tModeProbe", "--", "--compile-only"], "1 of 1 compiled, 0 FAILED"),
+        (@["test", "all", "--", "--compile-only"], "2 of 2 compiled, 0 FAILED")]:
+      capture words, summary:
+        queue(task & words, taskFixture()):
+          if code != 0 or summary notin output:
+            errors.add "nim " & words.join(" ") & " did not report " & summary & ": " & output
+
+    for (words, message) in [
+        (@["test", "--", "--compile-only"],
+          "nim test: options without a test name follow `all`: nim test all --compile-only"),
+        (@["test", "-", "--once"],
+          "nim test: options without a test name follow `all`: nim test all --once"),
+        (@["asan", "--", "--once"],
+          "nim asan: options without a test name follow `all`: nim asan all --once"),
+        (@["test", "all", "tModeProbe"],
+          "nim test: only options follow `all`; to pick tests leave it out: nim test tModeProbe")]:
+      capture words, message:
+        queue(task & words, taskFixture()):
+          if code != 2 or output.strip != message:
+            errors.add "nim " & words.join(" ") & " was not refused with one line: " & output
+
+    for (words, message) in [
+        (@["test", "all", "--jobs:many"], "--jobs needs a whole number, not 'many'"),
+        (@["test", "tModeProbe", "--timeout:-1"], "--timeout needs 0 or more, not -1"),
+        (@["asan", "all", "--flags:--run"], "--flags must not contain --run: " &
+          "the tester runs the tests itself")]:
+      capture words, message:
+        queue(task & words, taskFixture()):
+          if code != 2 or output.strip != "tester: " & message:
+            errors.add "nim " & words.join(" ") & " returned " & $code & ": " & output
+
+    for file in ["tests/all.nim", "tests/tall.nim", "tests/windows/all.nim",
+        "tests/windows/tall.nim"]:
+      let dir = taskFixture()
+      createDir(dir / file.parentDir)
+      writeFile(dir / file, "")
+      # The task names the file with the platform's separator: tests\all.nim on Windows.
+      let named = file.replace('/', DirSep)
+      capture named:
+        queue(task & @["test"], dir):
+          if code != 2 or "`all` is a reserved word of this task; rename " & named notin output:
+            errors.add "nim test did not stop for " & named & ": " & output
+    # The package's own Nimble task, without the requirement the probes do not use.
+    createDir(taskRoot / "src")
+    writeFile(taskRoot / "nimvba.nimble", readFile(testDir.parentDir / "nimvba.nimble")
+      .splitLines.filterIt(not it.startsWith("requires \"winim")).join("\n"))
+    # Without a package list Nimble downloads one, `--offline` or not.
+    createDir(taskRoot / "nimble")
+    writeFile(taskRoot / "nimble" / "packages_official.json", "[]")
+    proc nimble(dir: string): seq[string] =
+      @[findExe("nimble"), "--nimbleDir:" & dir / "nimble", "--offline",
+        "--nim:" & getCurrentCompilerExe()]
+
+    block wholeSuite:
+      let dir = taskFixture()
+      queueIn(firstProbes, nimble(dir) & "test", dir):
+        if code != 0 or "2 of 2 passed, 0 FAILED, 0 flaky" notin output:
+          errors.add "nimble test did not run the whole suite: " & output
+
+    const refusal =
+      "nimble test takes no arguments: give test names and options to `nim test`"
+    for words in [@["test", "extra"], @["test", "--compile-only"], @["Test", "extra"],
+        @["test", "test"], @["test", "all"]]:
+      let dir = taskFixture()
+      capture words:
+        queue(nimble(dir) & words, dir):
+          if code == 0 or refusal notin output.splitLines or "passed" in output:
+            errors.add "nimble " & words.join(" ") & " was not refused: " & output
+    removeFile(taskRoot / "nimvba.nimble")
+    removeFile(taskTests / "tShownProbe.nim")
+
+    if clang:
+      writeFile(taskTests / "tFlags.nim", """
+const probeText {.strdefine.} = ""
+static:
+  doAssert defined(probeFlag), "missing requested probeFlag"
+  doAssert probeText == "with space"
+  doAssert defined(clang) and defined(useMalloc) and defined(noSignalHandler)
+{.emit: "#if !__has_feature(address_sanitizer)\n#error Missing ASan instrumentation\n#endif".}
+""")
+      # Compile instrumented objects even when the optional ASan runtime is unavailable.
+      let command = @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "asan",
+        "tFlags", "--compile-only", "--flags:-d:probeFlag -d:probeText='with space' --noLinking:on"]
+      queueIn(firstProbes, command, taskFixture()):
+        if code != 0 or "1 of 1 compiled, 0 FAILED" notin output:
+          errors.add "nim asan did not pass caller and sanitizer flags to tFlags: " & output
+
+  # Start the independent task builds alongside the standalone runners.
+  runProbes(firstProbes, errors)
+  block selection:
+    for (args, diagnostic) in [
+      (@["tArtifactProbe", "typo", "--compile-only"], "no test named typo"),
+      (@["tArtifactProbe", "--only-timing"], "no tests to run"),
+      (@["tArtifactProbe", "--typo", "--compile-only"], "unknown option --typo")]:
+      let command = @[runner] & args
+      capture diagnostic:
+        queue(command, ""):
+          doAssert code == 2 and diagnostic in output, output
+
+  writeFile(taskRoot / "tests" / "tester.nim", """
+import std/[compilesettings, os]
+const cache = querySetting(SingleValueSetting.nimcacheDir)
+const testerRequiredFlags {.strdefine.} = ""
+echo getAppFilename()
+echo cache
+echo "required flags=", testerRequiredFlags
+for arg in commandLineParams(): echo arg
+""")
+  let selection = @["tModeProbe", "--once"]
+  let sanitizerFlags = "--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
+      "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address"
+  let taskModes = [
+    ("ASan", selection, @["required flags=" & sanitizerFlags] & selection),
+    ("test", newSeq[string](), @["required flags="])]
+  var taskArtifacts: array[2, array[2, tuple[output: string; code: int]]]
+  var artifactProbes: seq[Probe]
+  for taskIndex, (taskName, runnerArgs, _) in taskModes:
+    let command = nim & @["--skipParentCfg:on", "--hints:off", taskName] & runnerArgs
+    for i in 0..<taskArtifacts[taskIndex].len:
+      capture taskIndex, i:
+        queueIn(artifactProbes, command, taskRoot):
+          taskArtifacts[taskIndex][i] = (output, code)
+
+  runProbes(artifactProbes & probes, errors)
+  block concurrentArtifacts:
+    let (aOutput, aCode) = artifacts[0]
+    let (bOutput, bCode) = artifacts[1]
+    let a = aOutput.splitLines.filterIt(it.len > 0)
+    let b = bOutput.splitLines.filterIt(it.len > 0)
+    if aCode != 1 or bCode != 1 or a.len != 4 or b.len != 4 or
+        a[0] == b[0] or a[1] == b[1] or a[2] == b[2]:
+      errors.add "concurrent tester invocations shared artifacts: " & $a & " / " & $b
+
+  block concurrentTaskExecutables:
+    for i, (taskName, _, expected) in taskModes:
+      let (aOutput, aCode) = taskArtifacts[i][0]
+      let (bOutput, bCode) = taskArtifacts[i][1]
+      let a = aOutput.splitLines.filterIt(it.len > 0)
+      let b = bOutput.splitLines.filterIt(it.len > 0)
+      let output = $a & " / " & $b
+      if aCode != 0 or bCode != 0 or a.len < 2 or b.len < 2:
+        errors.add "concurrent nim " & taskName & " tasks failed: " & output
+      else:
+        if a[0] == b[0] or a[1] == b[1]:
+          errors.add "concurrent nim " & taskName & " tasks shared runner paths: " & output
+        if a[2..^1] != expected or b[2..^1] != expected:
+          errors.add "nim " & taskName & " did not forward the expected runner arguments: " & output
+
+  when defined(posix):
+    block failedReservation:
+      let bin = taskRoot / "bin"
+      createDir(bin)
+      let reserve = bin / "mktemp"
+      let unreserved = taskRoot / "unreserved"
+      createDir(unreserved)
+      writeFile(reserve, "#!/bin/sh\nprintf '%s\\n' " & quoteShell(unreserved) & "\nexit 1\n")
+      setFilePermissions(reserve, {fpUserRead, fpUserWrite, fpUserExec})
+      let path = getEnv("PATH")
+      putEnv("PATH", bin & PathSep & path)
+      defer: putEnv("PATH", path)
+      for taskName in ["test", "asan"]:
+        let (output, code) = run(
+          @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", taskName], taskRoot)
+        if code == 0 or "could not create a temporary test runner directory" notin output:
+          errors.add "nim " & taskName & " ignored a failed runner directory reservation: " & output
+
+  doAssert errors.len == 0, errors.join("\n")
+
+main()
 
 when defined(posix):
   proc checkTimeout(script: string) =
@@ -201,241 +509,3 @@ when defined(windows):
     doAssert childExited(child), "timed-out child was not reaped: " & $command
   doAssert openHandles() == handles,
     "the runner kept " & $(openHandles() - handles) & " handles after the deadline case"
-
-proc main() =
-  let testDir = currentSourcePath().parentDir
-  let source = testDir / "tester.nim"
-  let root = createTempDir("nimvba-tester-probes-", "")
-  defer: removeDir(root)
-  let runnerSource = root / "tester.nim"
-  copyFile(source, runnerSource)
-
-  proc buildRunner(name: string; flags: seq[string]): string =
-    result = root / name.addFileExt(ExeExt)
-    let args = @["c", "--skipParentCfg:on", "--skipUserCfg:on", "--hints:off",
-      "--warnings:off", "--nimcache:" & root / "cache" / name, "-o:" & result] & flags & @[runnerSource]
-    let (output, code) = run(@[getCurrentCompilerExe()] & args)
-    doAssert code == 0, output
-
-  writeFile(root / "tArtifactProbe.nim", """
-import std/os
-echo getAppFilename()
-echo getTempDir()
-quit 1
-""")
-  let runner = buildRunner("runner", @[])
-  var errors: seq[string]
-  block selection:
-    for (args, diagnostic) in [
-      (@["tArtifactProbe", "typo", "--compile-only"], "no test named typo"),
-      (@["tArtifactProbe", "--only-timing"], "no tests to run"),
-      (@["tArtifactProbe", "--typo", "--compile-only"], "unknown option --typo")]:
-      let (output, code) = run(@[runner] & args)
-      doAssert code == 2 and diagnostic in output, output
-
-    let (output, code) = run(@[runner, "tArtifactProbe", "--compile-only"])
-    doAssert code == 0 and "1 of 1 compiled, 0 FAILED" in output, output
-
-  block concurrentArtifacts:
-    let command = @[runner, "tArtifactProbe", "--once"]
-    let first = start(command)
-    let second = start(command)
-    let (aOutput, aCode) = first.finish(command)
-    let (bOutput, bCode) = second.finish(command)
-    let a = aOutput.splitLines.filterIt(it.len > 0)
-    let b = bOutput.splitLines.filterIt(it.len > 0)
-    if aCode != 1 or bCode != 1 or a.len != 4 or b.len != 4 or
-        a[0] == b[0] or a[1] == b[1] or a[2] == b[2]:
-      errors.add "concurrent tester invocations shared artifacts: " & $a & " / " & $b
-
-  block flakyExit:
-    writeFile(root / "tFlakyProbe.nim", """
-import std/os
-let stamp = getAppFilename().parentDir / "first-try"
-if not fileExists(stamp):
-  writeFile(stamp, "")
-  quit 1
-""")
-    let (output, code) = run(@[runner, "tFlakyProbe"])
-    if code != 1 or "0 of 1 passed, 0 FAILED, 1 flaky" notin output:
-      errors.add "flaky test must return exit 1 and retain the flaky count: " & output
-
-  block compilerFlags:
-    writeFile(root / "tModeProbe.nim", """
-const mode =
-  when defined(danger): "danger"
-  elif defined(release): "release"
-  else: "debug"
-const expected {.strdefine.} = "debug"
-doAssert mode == expected, "child build mode was " & mode
-when defined(expectClang):
-  doAssert defined(clang), "child compiler was not clang"
-""")
-    let clang = defined(linux) and findExe("clang").len > 0
-    let release = buildRunner("runnerRelease", @["-d:release"] &
-      (if clang: @["--cc:clang"] else: @[]))
-    let danger = buildRunner("runnerDanger", @["-d:danger"])
-    for (exe, mode) in [(release, "release"), (danger, "danger")]:
-      let extra = if mode == "release" and clang: " -d:expectClang" else: ""
-      let (output, code) = run(
-        @[exe, "tModeProbe", "--once", "--flags:-d:expected=" & mode & extra])
-      if code != 0:
-        errors.add "tester did not forward " & mode & " flags: " & output
-
-    let taskTests = root / "tests"
-    createDir(taskTests)
-    copyFile(testDir.parentDir / "config.nims", root / "config.nims")
-    createDir(root / "tools") # config.nims imports it
-    copyFile(testDir.parentDir / "tools" / "zigcommand.nim", root / "tools" / "zigcommand.nim")
-    copyFile(source, taskTests / "tester.nim")
-    copyFile(root / "tModeProbe.nim", taskTests / "tModeProbe.nim")
-    for (taskName, mode) in [("Test", "release"), ("te_ST", "danger")]:
-      let compiler = if mode == "release" and clang: @["--cc:clang"] else: @[]
-      let extra = if compiler.len > 0: " -d:expectClang" else: ""
-      let args = @[getCurrentCompilerExe(), "--skipParentCfg:on", "-d:" & mode] & compiler &
-        @[taskName, "tModeProbe", "--once", "--flags:-d:expected=" & mode & extra]
-      let (output, code) = run(args, root)
-      if code != 0 or "1 of 1 passed, 0 FAILED, 0 flaky" notin output:
-        errors.add "nim " & taskName & " did not forward " & mode & " flags: " & output
-
-    writeFile(taskTests / "tShownProbe.nim", "## Needs display: probe\n")
-    let task = @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off"]
-    for (words, summary) in [
-        (@["test"], "2 of 2 passed"),
-        (@["test", "all"], "2 of 2 passed"),
-        (@["test", "all", "--compile-only"], "2 of 2 compiled, 0 FAILED"),
-        (@["test", "all", "--no-display"], "1 of 1 passed"),
-        (@["test", "tModeProbe", "--compile-only"], "1 of 1 compiled, 0 FAILED"),
-        (@["test", "tModeProbe", "--", "--compile-only"], "1 of 1 compiled, 0 FAILED"),
-        (@["test", "all", "--", "--compile-only"], "2 of 2 compiled, 0 FAILED")]:
-      let (output, code) = run(task & words, root)
-      if code != 0 or summary notin output:
-        errors.add "nim " & words.join(" ") & " did not report " & summary & ": " & output
-
-    for (words, message) in [
-        (@["test", "--", "--compile-only"],
-          "nim test: options without a test name follow `all`: nim test all --compile-only"),
-        (@["test", "-", "--once"],
-          "nim test: options without a test name follow `all`: nim test all --once"),
-        (@["asan", "--", "--once"],
-          "nim asan: options without a test name follow `all`: nim asan all --once"),
-        (@["test", "all", "tModeProbe"],
-          "nim test: only options follow `all`; to pick tests leave it out: nim test tModeProbe")]:
-      let (output, code) = run(task & words, root)
-      if code != 2 or output.strip != message:
-        errors.add "nim " & words.join(" ") & " was not refused with one line: " & output
-
-    for (words, message) in [
-        (@["test", "all", "--jobs:many"], "--jobs needs a whole number, not 'many'"),
-        (@["test", "tModeProbe", "--timeout:-1"], "--timeout needs 0 or more, not -1"),
-        (@["asan", "all", "--flags:--run"], "--flags must not contain --run: " &
-          "the tester runs the tests itself")]:
-      let (output, code) = run(task & words, root)
-      if code != 2 or output.strip != "tester: " & message:
-        errors.add "nim " & words.join(" ") & " returned " & $code & ": " & output
-
-    for file in ["tests/all.nim", "tests/tall.nim", "tests/windows/all.nim",
-        "tests/windows/tall.nim"]:
-      createDir(root / file.parentDir)
-      writeFile(root / file, "")
-      let (output, code) = run(task & @["test"], root)
-      # The task names the file with the platform's separator: tests\all.nim on Windows.
-      let named = file.replace('/', DirSep)
-      if code != 2 or "`all` is a reserved word of this task; rename " & named notin output:
-        errors.add "nim test did not stop for " & named & ": " & output
-      removeFile(root / file)
-    # The package's own Nimble task, without the requirement the probes do not use.
-    createDir(root / "src")
-    writeFile(root / "nimvba.nimble", readFile(testDir.parentDir / "nimvba.nimble")
-      .splitLines.filterIt(not it.startsWith("requires \"winim")).join("\n"))
-    # Without a package list Nimble downloads one, `--offline` or not.
-    createDir(root / "nimble")
-    writeFile(root / "nimble" / "packages_official.json", "[]")
-    let nimble = @[findExe("nimble"), "--nimbleDir:" & root / "nimble", "--offline",
-      "--nim:" & getCurrentCompilerExe()]
-    block wholeSuite:
-      let (output, code) = run(nimble & "test", root)
-      if code != 0 or "2 of 2 passed, 0 FAILED, 0 flaky" notin output:
-        errors.add "nimble test did not run the whole suite: " & output
-
-    const refusal =
-      "nimble test takes no arguments: give test names and options to `nim test`"
-    for words in [@["test", "extra"], @["test", "--compile-only"], @["Test", "extra"],
-        @["test", "test"], @["test", "all"]]:
-      let (output, code) = run(nimble & words, root)
-      if code == 0 or refusal notin output.splitLines or "passed" in output:
-        errors.add "nimble " & words.join(" ") & " was not refused: " & output
-    removeFile(root / "nimvba.nimble")
-    removeFile(taskTests / "tShownProbe.nim")
-
-    if clang:
-      writeFile(taskTests / "tFlags.nim", """
-const probeText {.strdefine.} = ""
-static:
-  doAssert defined(probeFlag), "missing requested probeFlag"
-  doAssert probeText == "with space"
-  doAssert defined(clang) and defined(useMalloc) and defined(noSignalHandler)
-{.emit: "#if !__has_feature(address_sanitizer)\n#error Missing ASan instrumentation\n#endif".}
-""")
-      # Compile instrumented objects even when the optional ASan runtime is unavailable.
-      let (output, code) = run(@[getCurrentCompilerExe(),
-        "--skipParentCfg:on", "--hints:off", "asan", "tFlags", "--compile-only",
-        "--flags:-d:probeFlag -d:probeText='with space' --noLinking:on"], root)
-      if code != 0 or "1 of 1 compiled, 0 FAILED" notin output:
-        errors.add "nim asan did not pass caller and sanitizer flags to tFlags: " & output
-
-  block concurrentTaskExecutables:
-    writeFile(root / "tests" / "tester.nim", """
-import std/[compilesettings, os]
-const cache = querySetting(SingleValueSetting.nimcacheDir)
-const testerRequiredFlags {.strdefine.} = ""
-echo getAppFilename()
-echo cache
-echo "required flags=", testerRequiredFlags
-for arg in commandLineParams(): echo arg
-""")
-    let selection = @["tModeProbe", "--once"]
-    let sanitizerFlags = "--cc:clang -d:useMalloc -d:noSignalHandler --debugger:native " &
-      "--passC:-fsanitize=address --passC:-fno-omit-frame-pointer --passL:-fsanitize=address"
-    let nim = getCurrentCompilerExe()
-    for (taskName, runnerArgs, expected) in [
-        ("ASan", selection, @["required flags=" & sanitizerFlags] & selection),
-        ("test", @[], @["required flags="])]:
-      let args = @["--skipParentCfg:on", "--hints:off", taskName] & runnerArgs
-      let command = nim & args
-      let first = start(command, root)
-      let second = start(command, root)
-      let (aOutput, aCode) = first.finish(command)
-      let (bOutput, bCode) = second.finish(command)
-      let a = aOutput.splitLines.filterIt(it.len > 0)
-      let b = bOutput.splitLines.filterIt(it.len > 0)
-      let output = $a & " / " & $b
-      if aCode != 0 or bCode != 0 or a.len < 2 or b.len < 2:
-        errors.add "concurrent nim " & taskName & " tasks failed: " & output
-      else:
-        if a[0] == b[0] or a[1] == b[1]:
-          errors.add "concurrent nim " & taskName & " tasks shared runner paths: " & output
-        if a[2..^1] != expected or b[2..^1] != expected:
-          errors.add "nim " & taskName & " did not forward the expected runner arguments: " & output
-
-  when defined(posix):
-    block failedReservation:
-      let bin = root / "bin"
-      createDir(bin)
-      let reserve = bin / "mktemp"
-      let unreserved = root / "unreserved"
-      createDir(unreserved)
-      writeFile(reserve, "#!/bin/sh\nprintf '%s\\n' " & quoteShell(unreserved) & "\nexit 1\n")
-      setFilePermissions(reserve, {fpUserRead, fpUserWrite, fpUserExec})
-      let path = getEnv("PATH")
-      putEnv("PATH", bin & PathSep & path)
-      defer: putEnv("PATH", path)
-      for taskName in ["test", "asan"]:
-        let (output, code) = run(
-          @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", taskName], root)
-        if code == 0 or "could not create a temporary test runner directory" notin output:
-          errors.add "nim " & taskName & " ignored a failed runner directory reservation: " & output
-
-  doAssert errors.len == 0, errors.join("\n")
-
-main()
