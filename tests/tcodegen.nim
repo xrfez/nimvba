@@ -1159,13 +1159,18 @@ block outlook_otm_is_not_moved_or_reopened:
   ## and the second 453 said `open the VbaProject.otm again.`
   ## Also saw fail first: TooLongText advised only a shorter module name, which is at most
   ## 31 characters, so it did not say the APPDATA folder itself is too long.
+  ## Also saw fail first: TooLongText said `Use a shorter module name. A module name is
+  ## at most 31 characters, so the APPDATA folder itself is too long`, treating a shorter
+  ## name and a too-long APPDATA folder as certain.
   let text = renderBas("MyLib", [], spec(vhOutlook))
-  doAssert "Use a shorter module name." in text,
-    "too-long text does not advise a shorter module name"
-  doAssert "at most 31 characters" in text,
-    "too-long text does not name the module-name limit"
-  doAssert "APPDATA folder itself is too long (a redirected or roaming profile)." in text,
-    "too-long text does not name a too-long APPDATA folder"
+  doAssert "A shorter module name may help." in text,
+    "too-long text does not say a shorter module name may help"
+  doAssert "A redirected or roaming APPDATA folder may be too long by itself." in text,
+    "too-long text does not say APPDATA may be too long by itself"
+  doAssert "Use a shorter module name." notin text,
+    "too-long text still always advises a shorter module name"
+  doAssert "APPDATA folder itself is too long" notin text,
+    "too-long text still says the APPDATA folder itself is too long"
   doAssert "Move the VbaProject.otm" notin text, "too-long text still moves VbaProject.otm"
   doAssert "Restart Outlook." in text, "second 453 does not advise restarting Outlook"
   doAssert "open the VbaProject.otm again" notin text, "second 453 still reopens VbaProject.otm"
@@ -1183,8 +1188,10 @@ block fixed_file_selects_outlook_texts:
   let fixed = HostSpec(program: "Host", fileNoun: "store",
     folderExpr: "Container.Path", fixedFile: true)
   let fixedText = renderBas("MyLib", [], fixed)
-  doAssert "APPDATA folder itself is too long (a redirected or roaming profile)." in
-    fixedText, "fixedFile did not select the too-long text"
+  doAssert "A shorter module name may help." in fixedText,
+    "fixedFile did not select the too-long text"
+  doAssert "A redirected or roaming APPDATA folder may be too long by itself." in
+    fixedText, "fixedFile did not say APPDATA may be too long by itself"
   doAssert "Restart Host." in fixedText, "fixedFile did not select the restart text"
   doAssert "Move the store" notin fixedText, "fixedFile still moves the file"
   doAssert "open the store again" notin fixedText, "fixedFile still reopens the file"
@@ -1195,7 +1202,9 @@ block fixed_file_selects_outlook_texts:
     "fileNoun alone selected the fixed-file too-long text"
   doAssert "open the VbaProject.otm again." in nounText,
     "fileNoun alone selected the fixed-file restart text"
-  doAssert "APPDATA folder itself is too long" notin nounText,
+  doAssert "A shorter module name may help." notin nounText,
+    "fileNoun alone said a shorter module name may help"
+  doAssert "may be too long by itself" notin nounText,
     "fileNoun alone named a too-long APPDATA folder"
 
 block another_copy_is_the_bound_file:
