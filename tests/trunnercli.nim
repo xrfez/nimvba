@@ -33,7 +33,7 @@
 ## Saw fail first: with that loop left at once, largeOutput raised IOError naming the
 ## large child, and the deadline case took 10ms.
 
-import std/[assertions, monotimes, os, osproc, sequtils, strbasics, strutils, tempfiles, times]
+import std/[assertions, monotimes, os, osproc, sequtils, strutils, tempfiles, times]
 import runnerenv
 
 when defined(windows):
@@ -76,7 +76,7 @@ proc finish(p: Process; command: seq[string]; seconds = childSeconds):
       if poll(addr fd, 1, 50) > 0:
         n = posix.read(fd.fd, addr buf[0], buf.len)
     if n > 0:
-      result.output.add buf.toOpenArray(0, n - 1)
+      result.output.add buf.substr(0, n - 1)
     elif n == 0:
       if not p.running:
         result.code = p.peekExitCode
