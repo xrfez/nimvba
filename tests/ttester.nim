@@ -18,6 +18,8 @@
 ## A group SIGTERM to `nim test`, which is what `timeout` sends, left
 ## `$TMPDIR/nimvba-tester-*` behind: the waiting shell died before removing it.
 ## Dropping the shell's TERM/INT/HUP trap leaves that directory.
+## Stopping only Nim did not check the runner's status, so a watch that exited 0 or 1
+## still passed. The shell exits with the runner's status; that status must be 143.
 ## On Linux, a runner whose kill of a timed-out run does nothing (-d:testerSkipKills=1) still
 ## ends the `--exec` wrapper by its fallback, and one whose fallback does nothing too (2) ends
 ## within its bounded waits and reports the run as "could not be stopped": an unbounded wait
@@ -52,6 +54,9 @@ when defined(linux):
       result = readFile("/proc/" & $pid & "/stat").rsplit(')', 1)[1].strip[0] != 'Z'
     except IOError, OSError:
       result = false
+
+  proc prctl(option: cint): cint {.importc: "prctl", header: "<sys/prctl.h>", varargs.}
+  const prSetChildSubreaper = 36
 
 proc main() =
   let testDir = currentSourcePath().parentDir
@@ -276,6 +281,9 @@ moveFile(state / "outer.tmp", state / "outer.pids")
 sleep 120_000
 """)
       defer: removeFile(sleeper)
+      # After Nim dies, its shell is reparented here, so the shell's exit status is visible.
+      doAssert prctl(prSetChildSubreaper, 1.culong) == 0
+      defer: discard prctl(prSetChildSubreaper, 0.culong)
 
       proc stopOuter(task: string; sig: cint; group = false) =
         let label = task & " signal " & $sig & (if group: " group" else: "")
@@ -296,10 +304,15 @@ sleep 120_000
               args = ["--skipParentCfg:on", task, "touter", "--once"],
               options = {poParentStreams})
         var tree: seq[int] = @[]
+        var shellPid = 0
         defer:
           if outer.running: outer.kill()
           discard outer.waitForExit()
           outer.close()
+          if shellPid > 0:
+            if alive(shellPid): discard posix.kill(shellPid.Pid, SIGKILL)
+            var st: cint
+            discard waitpid(shellPid.Pid, st, 0)
           for pid in tree:
             if alive(pid): discard posix.kill(pid.Pid, SIGKILL)
         for _ in 1..1200:
@@ -310,6 +323,9 @@ sleep 120_000
         let wrapper = parseInt(info[1])
         let parent = readFile("/proc/" & $wrapper & "/stat").rsplit(')', 1)[1].splitWhitespace()[1]
         tree = @[parseInt(info[0]), wrapper, parseInt(parent)]
+        # The shell is the runner's parent and exits with the runner's status.
+        shellPid = parseInt(readFile("/proc/" & parent & "/stat").rsplit(')', 1)[1].
+          splitWhitespace()[1])
         let run = toSeq(walkDirs(home / "nim" / "nimvba-tests" / "run-*"))[0]
         let privateDir = toSeq(walkDirs(home / "nimvba-tester-*"))[0]
         let dirs = @[run / "build", run / "tmp", privateDir]
@@ -339,6 +355,19 @@ sleep 120_000
         doAssert not alive(outer.processID), label & ": Nim did not exit"
         doAssert not tree.anyIt(alive(it)), label & ": surviving test, wrapper or runner " &
           $tree.filterIt(alive(it))
+        if not group:
+          var shellCode = -1
+          for _ in 1 .. 100:
+            var st: cint
+            let wr = int(waitpid(shellPid.Pid, st, WNOHANG))
+            if wr == shellPid and WIFEXITED(st):
+              shellCode = WEXITSTATUS(st).int
+              break
+            elif wr < 0:
+              break
+            else:
+              sleep(50)
+          doAssert shellCode == 143, label & ": runner status " & $shellCode
         if group:
           let left = toSeq(walkDirs(home / "nimvba-tester-*"))
           doAssert left.len == 0, label & ": nimvba-tester directory left " & $left
