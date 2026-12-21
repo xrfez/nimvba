@@ -692,7 +692,7 @@ as described above, and when the runner dies from an unhandled exception.
 On Linux, the runner starts a detached cleanup helper before Wine setup. If
 SIGKILL ends the runner, the helper stops that run's Wine server and processes,
 then removes its private prefix and Wine `TMPDIR`. It keeps
-the logs and records cleanup errors in `winecleanup.log`. If the helper does not
+the logs and the build directory, and records cleanup errors in `winecleanup.log`. If the helper does not
 become ready, every Wine test fails with that reason and the other tests still
 run. If the helper cannot open `winecleanup.log`, that failure is an early exit
 on the readiness pipe, not a missing log. The prefix is
