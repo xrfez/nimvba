@@ -659,8 +659,8 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo];
   result.add publicStub(module, "Sub", module & "_Unload", [], spec)
 
 func singleLineAscii(s: string): bool =
-  ## Whether `s` is one ASCII line: every byte below 128, and neither CR nor LF.
-  s.allCharsInSet({'\0' .. '\127'} - {'\n', '\r'})
+  ## Whether `s` is nonempty printable ASCII without double quotes.
+  s.len > 0 and s.allCharsInSet({' '..'~'} - {'"'})
 
 func moduleText(name: string; exports: openArray[ExportInfo]; source: string;
     spec: HostSpec): string {.raises: [ValueError].} =
@@ -712,8 +712,8 @@ func moduleText(name: string; exports: openArray[ExportInfo]; source: string;
 func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
     source = ""): string {.raises: [ValueError].} =
   ## Renders the module `<name>` for the host `spec` describes, with ASCII and CRLF.
-  ## `program`, `fileNoun` and `folderExpr` must be single-line ASCII; any other value
-  ## raises `ValueError` before a line is rendered. `canHaveWebPath` false omits the
+  ## `program`, `fileNoun` and `folderExpr` must be nonempty printable ASCII without
+  ## double quotes. Invalid text raises `ValueError` before a line is rendered. `canHaveWebPath` false omits the
   ## OneDrive lookup. `worksheet` false omits Range adaptation, worksheet helpers and
   ## the Excel header.
   var why = ""
@@ -738,11 +738,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   ## Declares, helpers and the real procedures are under `#If Win64`. The `#Else` repeats
   ## every public name as a `Variant` stub that only raises 20001, so 32-bit VBA compiles.
   ## A wrapper's Declare call, and only that statement, retries once on error 453.
-  let spec = case host
-    of vhExcel: ExcelHost
-    of vhWord: WordHost
-    else: raise newException(ValueError, "cannot render a VBA module for " & $host)
-  moduleText(name, exports, source, spec)
+  moduleText(name, exports, source, spec(host))
 
 # ---------------------------------------------------------------------------
 # The manifest

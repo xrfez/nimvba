@@ -1093,14 +1093,14 @@ block unsupported_module_host:
 block custom_host_text_is_single_line_ascii:
   ## Saw fail first: program = "\u00C9diteur" was rendered, putting UTF-8 in the header.
   let base = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path")
-  proc refused(spec: HostSpec; field: string) =
+  proc refused(spec: HostSpec; field: string; example = "") =
     var raised = false
     try:
       discard renderBas("MyLib", [], spec)
     except ValueError as e:
       raised = true
       doAssert field in e.msg and "single-line ASCII" in e.msg, e.msg
-    doAssert raised, field & " was rendered"
+    doAssert raised, field & " was rendered " & example
   var spec = base
   spec.program = "\u00C9diteur"
   refused(spec, "program")
@@ -1110,6 +1110,17 @@ block custom_host_text_is_single_line_ascii:
   spec = base
   spec.folderExpr = "Container.Path\r"
   refused(spec, "folderExpr")
+  # Saw fail first: the old predicate allowed empty, quoted and control-byte text.
+  for bad in ["", "Host \"X\"", "a\0b", "a\tb", "a\x7fb"]:
+    spec = base
+    spec.program = bad
+    refused(spec, "program", bad.escape)
+    spec = base
+    spec.fileNoun = bad
+    refused(spec, "fileNoun", bad.escape)
+    spec = base
+    spec.folderExpr = bad
+    refused(spec, "folderExpr", bad.escape)
   doAssert "nvl_path = Container.Path" in renderBas("MyLib", [], base)
 
 block another_copy_is_the_bound_file:
