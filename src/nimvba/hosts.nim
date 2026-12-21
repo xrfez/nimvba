@@ -18,7 +18,7 @@ type
     locationAdvice*: string ## Instructions for an unusable folder. Empty uses save advice.
     canHaveWebPath*: bool   ## Whether the folder can be a web address. False omits OneDrive lookup.
     worksheet*: bool        ## Range adaptation, worksheet helpers and the Excel module header.
-    fixedFile*: bool        ## True names a too-long APPDATA folder and a restart.
+    fixedFile*: bool        ## Shorter name may help; APPDATA may be too long; restart.
 
 const
   ExcelHost = HostSpec(program: "Excel", fileNoun: "workbook",

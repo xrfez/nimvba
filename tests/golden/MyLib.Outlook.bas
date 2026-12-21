@@ -145,7 +145,7 @@ Private Function MissingText(ByVal path As String) As String
 End Function
 Private Function TooLongText(ByVal path As String) As String
     TooLongText = path & " is too long (" & Len(path) & _
-        " characters). Use a shorter module name. A module name is at most 31 characters, so the APPDATA folder itself is too long (a redirected or roaming profile)."
+        " characters). A shorter module name may help. A redirected or roaming APPDATA folder may be too long by itself."
 End Function
 Private Function LoadText(ByVal path As String, ByVal code As Long) As String
     If code = 193 Then
