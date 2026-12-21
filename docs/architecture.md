@@ -111,8 +111,8 @@ calls them.
   refuses in a cell formula; that list is the second one in the module, copied from what
   desktop Excel refused in December 2026.
 - `src/nimvba/hosts.nim` supplies the module header and the DLL folder lookup. The build
-  define `nimvbaHost` and the manifest accept `excel`, `word`, `access`, `powerpoint`
-  and `outlook`. Excel is the default and supplies worksheet adaptations. Word and
+  define `nimvbaHost` and the manifest accept `excel`, `word`, `access`, `powerpoint`,
+  `outlook` and `other`. Excel is the default and supplies worksheet adaptations. Word and
   PowerPoint also get OneDrive lookup. The miss text uses "an" before a file noun that
   starts with a vowel, so PowerPoint reads "an active presentation". Access uses
   `CodeProject.Path`, PowerPoint uses
@@ -122,6 +122,9 @@ calls them.
   be too long by itself. A second 453 advises
   restarting Outlook. `fixedFile` on the Outlook spec selects those texts; the file
   noun does not.
+  With `other` (unproven outside Word), the author calls `<Name>_Use "<folder>"` once
+  to set the local or UNC folder that `Bind` checks. `<Name>_Unload` keeps that folder
+  and allows `<Name>_Use` to change it.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
   that is not a VBA module name (including `ThisWorkbook`, `MacroContainer`, `CodeProject`,

@@ -536,7 +536,7 @@ Each entry of `errors` has a `message` that names the file and what was expected
 file is reported in words, before any load. Loading the DLL runs its start code, so
 check only a DLL you trust. It then reads `MyLib.json` beside the DLL
 (or the `--manifest` file). The required manifest `host` is `excel`, `word`, `access`,
-`powerpoint` or `outlook`. It loads the DLL and reports each export `ok` or `missing`
+`powerpoint`, `outlook` or `other`. It loads the DLL and reports each export `ok` or `missing`
 when `GetProcAddress` does not find its `symbol`. A forwarded symbol is `ok`: a VBA
 `Declare` follows it the same way. Each report also gives the manifest's `cell`, whether a
 worksheet cell may use the export. Every export entry of a manifest must have the boolean
@@ -573,9 +573,9 @@ exit 1. Every Variant and string the tool made is freed.
 
 `--bas MyLib.bas` also checks the generated VBA module: it is ASCII, has CRLF line
 ends and lines under 1,024 characters, its generated header matches the label for the
-manifest's host (`, for Word`, `, for Access`, `, for PowerPoint` or `, for Outlook`
-after the DLL name, with no suffix for Excel; the header is required for every host), its `Attribute VB_Name` is the
-DLL's base name,
+manifest's host (`, for Word`, `, for Access`, `, for PowerPoint`, `, for Outlook`
+or `, for this program` for `other` after the DLL name, with no suffix for Excel and a
+required header for every host), its `Attribute VB_Name` is the DLL's base name,
 every `Alias` of a `Declare` from the DLL is a symbol of the DLL and of the manifest (a
 stale alias is reported with its line and export), and every manifest export has a
 `Declare`. An alias starting `nimvba_` is the library's own support symbol: it must be
@@ -998,7 +998,7 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   included, and returns status 2 or 3 with its message. What Nim has no check for (a nil
   dereference, a stack overflow, `quit()`) gives a wrong result or ends Excel.
 - **64-bit Office required** for `LongLong` parameters.
-- **VBA hosts** — build one generated module with `-d:nimvbaHost=excel|word|access|powerpoint|outlook`.
+- **VBA hosts** — build one generated module with `-d:nimvbaHost=excel|word|access|powerpoint|outlook|other`.
   Excel is the default. In Word, Access, PowerPoint and classic Outlook, `{.vbaFormula.}`
   and `{.vbaMap.}` exports are ordinary VBA functions. The module finds the DLL beside the
   Word document or template, the Access database that holds the code, the active PowerPoint
@@ -1006,6 +1006,9 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   that file: a path of 260 characters or more says a shorter module name may help, and
   that a redirected or roaming APPDATA folder may be too long by itself, and a second
   error 453 asks to restart Outlook.
+  With `other` (unproven outside Word), call `<Name>_Use "<folder>"` once to set the DLL's
+  local or UNC folder before calling any exports. To switch folders after the DLL
+  loads, call `<Name>_Unload` first.
 
 ---
 
