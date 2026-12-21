@@ -21,7 +21,8 @@ import formhelp, hostrun
 proc acceptanceKit(env: string; args: openArray[string]): tuple[output: string;
     exitCode: int] {.compileTime.} =
   ## `nim acceptanceKit args`, run in the project folder with NIMVBA_KIT_OUT set to `env`.
-  runIn(root, @[getCurrentCompilerExe(), "--hints:off", "acceptanceKit"] & @args,
+  runIn(root, @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off",
+    "acceptanceKit"] & @args,
     ["NIMVBA_KIT_OUT=" & env])
 
 proc buildKit(dir: string): string {.compileTime.} =
