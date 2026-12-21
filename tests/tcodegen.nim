@@ -961,7 +961,7 @@ block word_module:
       "Excel", "workbook", "RangeValues", "NeedsVariable", "IsList"]:
     doAssert name.toLowerAscii notin text.toLowerAscii, "Word module contains " & name
   doAssert "nvl_path = MacroContainer.Path" in text
-  doAssert "save this document beside it" in text
+  doAssert "save this document or template beside it" in text
   doAssert "nvl_path = OneDriveDll(nvl_path)" in text
   doAssert blockProblem(text).len == 0, blockProblem(text)
   checkGolden("MyLib.Word.bas", text)

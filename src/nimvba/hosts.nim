@@ -20,5 +20,5 @@ type
 const
   ExcelHost* = HostSpec(program: "Excel", fileNoun: "workbook",
     folderExpr: "ThisWorkbook.Path", canHaveWebPath: true) ## Excel workbook lookup.
-  WordHost* = HostSpec(program: "Word", fileNoun: "document",
+  WordHost* = HostSpec(program: "Word", fileNoun: "document or template",
     folderExpr: "MacroContainer.Path", canHaveWebPath: true) ## Word document or template lookup.
