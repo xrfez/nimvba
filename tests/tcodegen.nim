@@ -1,3 +1,5 @@
+## Ignoring the Word define changed MyLib.Word.bas line 2. Defaulting its manifest to
+## Excel changed MyLib.Word.json at the host field.
 ## Without the header check a mismatched module passed. Applying the Excel refusal
 ## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
 ## Without build host validation, bogus and access compiled at the first export.
@@ -1027,7 +1029,7 @@ block word_module:
   doAssert "save this document or template beside it" in text
   doAssert "nvl_path = OneDriveDll(nvl_path)" in text
   doAssert blockProblem(text).len == 0, blockProblem(text)
-  checkGolden("MyLib.Word.bas", text)
+  checkGolden("Synthetic.Word.bas", text)
 
 block worksheet_switch_is_on_the_host_spec:
   ## Saw fail first: helpers followed a separate `excel` flag, so a non-Excel spec with
@@ -1619,12 +1621,15 @@ block the_example_builds_a_module_and_a_manifest:
   let root = currentSourcePath().parentDir.parentDir
   let dir = getTempDir() / "nimvba-tcodegen-design-" & $getCurrentProcessId()
   createDir(dir)
-  let (log, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-    " c --compileOnly --app:lib --hints:off --warnings:off --path:" &
-    quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
-    " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(dir / "MyLib.dll") & " " &
-    quoteShell(root / "examples" / "mylib" / "mylib.nim"))
-  doAssert code == 0, log
+  proc build(flags: string) =
+    let (log, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+      " c " & flags & " --compileOnly --app:lib --hints:off --warnings:off --path:" &
+      quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
+      " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(dir / "MyLib.dll") & " " &
+      quoteShell(root / "examples" / "mylib" / "mylib.nim"))
+    doAssert code == 0, log
+
+  build("")
   let bas = readFile(dir / "MyLib.bas")
   doAssert blockProblem(bas) == "", blockProblem(bas)
   doAssert elseProblem(bas) == "", elseProblem(bas)
@@ -1674,4 +1679,13 @@ block the_example_builds_a_module_and_a_manifest:
       doAssert e["result"]["vba"].getStr == vba, w.name
     else:
       doAssert e["result"].kind == JNull, w.name
+  let excel = readFile(dir / "MyLib.json")
+  build("-d:nimvbaHost=excel")
+  doAssert readFile(dir / "MyLib.bas") == bas
+  doAssert readFile(dir / "MyLib.json") == excel
+  build("-d:nimvbaHost=word")
+  checkGolden("MyLib.Word.bas", readFile(dir / "MyLib.bas"))
+  let word = readFile(dir / "MyLib.json")
+  checkGolden("MyLib.Word.json", word)
+  doAssert word == excel.replace("\"host\": \"excel\"", "\"host\": \"word\"")
   removeDir(dir)

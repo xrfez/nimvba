@@ -1,3 +1,4 @@
+## The portable checks caught a missing host and a mismatched module header.
 ## Under Wine: nimvbacheck is a Windows program that loads and calls a Windows DLL.
 ## Builds tools/nimvbacheck.nim and the example `examples/mylib/mylib.nim` as `MyLib.dll`,
 ## with the flags `nim winRelease` uses, and runs the tool on the files that build writes
@@ -17,6 +18,8 @@ const
   basText = staticRead(outDir & "/MyLib.bas")
   manifestText = staticRead(outDir & "/MyLib.json")
   usageText = staticRead(root & "/examples/mylib/MyLib_Usage.bas")
+  wordBas = staticRead(root & "/tests/golden/MyLib.Word.bas")
+  wordManifest = staticRead(root & "/tests/golden/MyLib.Word.json")
 
 proc run(args: varargs[string]): Outcome = runTool(toolExe, args)
 
@@ -73,6 +76,16 @@ proc main() =
     let o = run(dll, "--bas", bas)
     o.expectResultOk
     doAssert o.json["bas"]["aliases"].getInt >= 6, $o.json
+
+  block moduleHost:
+    let word = copyOf("Word.bas", wordBas)
+    let manifest = copyOf("Word.json", wordManifest)
+    run(dll, "--manifest", manifest, "--bas", word).expectResultOk
+    run(dll, "--bas", word).expectError(1, "module header does not match host excel")
+    var missing = parseJson(manifestText)
+    missing.delete("host")
+    let path = copyOf("MissingHost.json", $missing)
+    run(dll, "--manifest", path).expectError(2, "field \"host\" is missing")
 
   block cellRefusal:
     # greet is `vbaExport`, addInts `vbaFormula`: the module must refuse a cell for the one
