@@ -384,7 +384,7 @@ before printing its diagnostic.
 change the parent folder. An empty setting is an error. The VBA runner finds the folder
 of the loaded DLL by its last backslash and closes the report after each row. The final
 message gives the row count, the number marked FAIL and the full report path.
-`nim hostcheckRead <file>` prints the report and requires a PASS for each row.
+`nim hostcheckRead -- <file>` (run from the repository root; the report may lie anywhere) prints the report and requires a PASS for each row.
 
 The nested builds in `ttesterwine` use the caller's Zig global cache. Its timeouts
 include available output tails, and a missed Wine start names its startup stage.

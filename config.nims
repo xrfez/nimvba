@@ -156,9 +156,12 @@ task hostcheckRead, "Print a returned Word host check report":
   let python = when hostOS == "windows": "python" else: "python3"
   var cmd = python & " -X utf8 -B " &
     quoteShell(thisDir() / "examples" / "hostcheck" / "results.py")
+  # `nim hostcheckRead -- <file>`: after `--` Nim takes no project file, so a report outside
+  # this folder does not move the project folder (and the task) away from here.
   for arg in taskArgs("hostcheckRead"):
-    let path = if isAbsolute(arg): arg else: getCurrentDir() / arg
-    cmd.add " " & quoteShell(path)
+    if arg != "--":
+      let path = if isAbsolute(arg): arg else: getCurrentDir() / arg
+      cmd.add " " & quoteShell(path)
   hint("QuitCalled", false)
   quit rawExec(cmd)
 

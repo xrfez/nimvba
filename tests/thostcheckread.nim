@@ -2,10 +2,13 @@
 ## Saw fail first: the reader task was absent. With each reader check removed separately,
 ## the corresponding invalid report was accepted.
 ## Without --skipParentCfg:on an older enclosing checkout gave "invalid command: hostcheckRead".
+## The report lies outside the repository: with the task reading `nim hostcheckRead <file>`
+## (no `--`) the report's folder became the project folder and the task was "invalid command".
 import std/[assertions, encodings, os, osproc, strutils, tempfiles]
 
 const
   nim = getCurrentCompilerExe()
+  root = currentSourcePath().parentDir.parentDir
   complete = "Row\tResult\tDetail\r\n" &
     "SelfCheck\tPASS\tok, nimvba 1.0.1\r\n" &
     "Number\tPASS\t7\r\nText\tPASS\thello, Jörg\r\nList\tPASS\t2,4\r\n" &
@@ -15,14 +18,13 @@ const
   lastRow = "Reload\tPASS\t7\r\n"
 
 proc readReport(text: string): tuple[output: string, exitCode: int] =
-  # Nim uses the report directory as the project directory, even with --skipParentCfg.
-  let (file, path) = createTempFile("HostCheck results ", ".txt", currentSourcePath().parentDir.parentDir)
-  defer: removeFile(path)
-  try:
-    file.write(text)
-  finally:
-    file.close()
-  execCmdEx(quoteShellCommand(@[nim, "--skipParentCfg:on", "--hints:off", "hostcheckRead", path]))
+  # The report lies in a temporary folder outside the repository; the task runs from its root.
+  let folder = createTempDir("HostCheck results ", "")
+  let path = folder / "HostCheck-results.txt"
+  defer: removeDir(folder)
+  writeFile(path, text)
+  execCmdEx(quoteShellCommand(@[nim, "--skipParentCfg:on", "--hints:off", "hostcheckRead", "--",
+    path]), workingDir = root)
 
 for text in [complete, "\xff\xfe" & convert(complete, "UTF-16LE", "UTF-8")]:
   let good = readReport(text)
