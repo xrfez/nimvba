@@ -825,6 +825,8 @@ proc writeOut(path, text: string; at: NimNode; pragma: string) {.compileTime.} =
     else:
       writeFile(path, text)
 
+const nimvbaHost {.strdefine.} = "excel"
+
 proc writeVbaFiles*(procDef: NimNode; pragma = "{.vbaExport.}") {.compileTime.} =
   ## Called by an export pragma, named `pragma` in errors, once the proc is in the list. In a library build it refuses,
   ## at the proc's line, a name the VBA module cannot hold, then writes `<Name>.bas` and
@@ -832,9 +834,14 @@ proc writeVbaFiles*(procDef: NimNode; pragma = "{.vbaExport.}") {.compileTime.} 
   ## With no output name (`nim check` without `-o`) only the rules on `<Name>` itself, and
   ## on names made from it, wait. Nothing is checked or written unless the output is a
   ## library, and `nim check` writes nothing. A path that cannot be written is a compile
-  ## error at that same line.
+  ## error at that same line. `-d:nimvbaHost` selects excel (default) or word.
   if appType != "lib":
     return
+  var host: VbaHost
+  try:
+    host = parseHost(nimvbaHost)
+  except ValueError as e:
+    error(pragma & " invalid nimvbaHost=" & e.msg, procDef)
   let module = querySetting(SingleValueSetting.outFile).splitFile.name
   let exports = vbaExports()
   var why = if module.len > 0: moduleNameProblem(module) else: ""
@@ -845,7 +852,7 @@ proc writeVbaFiles*(procDef: NimNode; pragma = "{.vbaExport.}") {.compileTime.} 
   var bas, manifest = ""
   try:
     bas = renderBas(module, exports,
-      querySetting(SingleValueSetting.projectFull).extractFilename)
+      querySetting(SingleValueSetting.projectFull).extractFilename, host)
     manifest = renderManifest(module, exports)
   except ValueError as e:
     error(pragma & " " & e.msg, procDef)

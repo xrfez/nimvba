@@ -1,3 +1,4 @@
+## Without build host validation, bogus and access compiled at the first export.
 ## `renderBas` against golden files in tests/golden, built from `ExportInfo` values by hand,
 ## compared byte for byte. To regenerate them after an intended change, run
 ## `NIMVBA_UPDATE_GOLDEN=1 nim test tcodegen` and read the diff.
@@ -1317,6 +1318,10 @@ block refusals_at_the_proc_line:
   createDir(dir)
   const ok = "proc fine(a: int32) {.vbaExport.} = discard\n"
   for (name, source, flags, needle, line) in [
+      ("unknownHost", ok, "--app:lib -d:nimvbaHost=bogus",
+        "nimvbaHost=bogus, expected excel or word", 2),
+      ("unsupportedHost", ok, "--app:lib -d:nimvbaHost=access",
+        "nimvbaHost=access, expected excel or word", 2),
       ("keyword", ok & "proc `end`(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'end' is a VBA keyword", 3),
       ("cell", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
