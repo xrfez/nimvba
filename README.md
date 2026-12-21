@@ -669,9 +669,12 @@ retries, gets a fresh temporary directory that the runner removes at the end and
 when it dies from an unhandled exception. On Linux, when the runner or its
 process group receives SIGTERM, SIGINT or SIGHUP (Ctrl-C and `timeout` signal
 the group), it kills every running compile and test, removes these directories
-and exits with status 128 + the signal. A signal sent only to the `nim test`
-process is not forwarded to the runner, which runs on until its tests end. On
-Windows a stop does none of this.
+and exits with status 128 + the signal. If only the outer `nim test` or
+`nim asan` process exits, the Linux runner detects the loss at startup or on
+its next wait tick and performs the same cleanup with status 143 (SIGTERM).
+An earlier signal to the runner keeps its status. An ignored signal, such as
+SIGINT while Nim waits for its shell, leaves Nim running. A directly started
+runner has no such watch. On Windows a stop does none of this.
 
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`; a test name must
 be unique across both. A file whose first comment lines include `## Under Wine` is
@@ -679,10 +682,10 @@ Windows-only. On Windows it is compiled and run natively. On Linux the runner
 cross-compiles it as an x64 Windows program with the Zig flags `nim winRelease`
 uses (`nim winFlags` prints them) before the build-mode flags and `--flags`,
 and runs it with Wine, without a display, in a private prefix that each invocation
-creates once and removes, after stopping its Wine server, at the end, on the stop
-signals above, and when the runner dies from an unhandled exception. SIGKILL
-cannot be handled: the Wine server, its processes and the prefix (about 0.7 GB)
-then stay until removed by hand. The prefix is
+creates once and removes, after stopping its Wine server, at the end, on a stop
+as described above, and when the runner dies from an unhandled exception.
+The runner cannot handle SIGKILL. The Wine server, its processes and the prefix
+(about 0.7 GB) then stay until removed by hand. The prefix is
 `nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
 temporary directory when that is unset. This needs `zig`, `wine` and `wineserver` on
 `PATH` (`--compile-only` needs only `zig`). Without them the test is reported as

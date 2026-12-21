@@ -11,6 +11,10 @@
 ## On Linux, SIGTERM to the runner while a native test sleeps ends the runner with 143 and
 ## leaves neither the test nor its `--exec` wrapper running; returning from the run loop on
 ## a stop without killing the running children leaves both.
+## Signalling only the outer Nim left the runner, wrapper, sleeper and private directories
+## behind. Reaping Nim first misses the zombie case. Dropping the start time check accepts
+## a reused PID, treating a missing stat file as live accepts a nonexistent PID, and
+## leaving the private marker set exposes it to compilers and tests.
 ## On Linux, a runner whose kill of a timed-out run does nothing (-d:testerSkipKills=1) still
 ## ends the `--exec` wrapper by its fallback, and one whose fallback does nothing too (2) ends
 ## within its bounded waits and reports the run as "could not be stopped": an unbounded wait
@@ -256,6 +260,86 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
     doAssert code == 0 and "1 of 1 compiled, 0 FAILED" in output, output
 
   when defined(linux):
+    block stoppedOuterNim:
+      let sleeper = tests / "touter.nim"
+      let ready = state / "outer.pids"
+      writeFile(sleeper, """
+import std/[os, posix]
+const inherited = existsEnv("NIMVBA_TEST_OWNER")
+let state = getEnv("FX_STATE")
+writeFile(state / "outer.tmp", $getCurrentProcessId() & " " & $getppid() & " " &
+  $(inherited or existsEnv("NIMVBA_TEST_OWNER")))
+moveFile(state / "outer.tmp", state / "outer.pids")
+sleep 120_000
+""")
+      defer: removeFile(sleeper)
+
+      proc stopOuter(task: string; sig: cint) =
+        let label = task & " signal " & $sig
+        let home = fx / label
+        createDir(home)
+        let env = plainEnv()
+        env["TMPDIR"] = home
+        env["XDG_CACHE_HOME"] = home
+        removeFile(ready)
+        let outer = startProcess(getCurrentCompilerExe(), workingDir = fx, env = env,
+          args = ["--skipParentCfg:on", task, "touter", "--once"], options = {poParentStreams})
+        var tree: seq[int] = @[]
+        defer:
+          if outer.running: outer.kill()
+          discard outer.waitForExit()
+          outer.close()
+          for pid in tree:
+            if alive(pid): discard posix.kill(pid.Pid, SIGKILL)
+        for _ in 1..1200:
+          if fileExists(ready) or not outer.running: break
+          sleep(50)
+        doAssert fileExists(ready) and outer.running, label & ": sleeper did not start"
+        let info = readFile(ready).splitWhitespace()
+        let wrapper = parseInt(info[1])
+        let parent = readFile("/proc/" & $wrapper & "/stat").rsplit(')', 1)[1].splitWhitespace()[1]
+        tree = @[parseInt(info[0]), wrapper, parseInt(parent)]
+        let run = toSeq(walkDirs(home / "nim" / "nimvba-tests" / "run-*"))[0]
+        let privateDir = toSeq(walkDirs(home / "nimvba-tester-*"))[0]
+        let dirs = @[run / "build", run / "tmp", privateDir]
+        doAssert tree.allIt(alive(it)) and dirs.allIt(dirExists(it)), label
+        # system(3) can ignore INT while Nim waits for its shell. Only an actual
+        # exit is observable. In that case verify the run stays up, then end Nim.
+        var ignoresInt = false
+        for line in lines("/proc/" & $outer.processID & "/status"):
+          if line.startsWith("SigIgn:"):
+            ignoresInt = (parseHexInt(line.splitWhitespace()[1]) and 2) != 0
+        doAssert posix.kill(outer.processID.Pid, sig) == 0
+        if sig == SIGINT and ignoresInt:
+          doAssert outer.running and tree.allIt(alive(it)), "ignored INT stopped the run"
+          doAssert posix.kill(outer.processID.Pid, SIGTERM) == 0
+        # Leave HUP's zombie in /proc until the runner has noticed it.
+        for _ in 1..100:
+          if sig != SIGHUP: discard outer.running
+          if not alive(outer.processID) and not tree.anyIt(alive(it)) and
+              not dirs.anyIt(dirExists(it)): break
+          sleep(50)
+        doAssert not alive(outer.processID), label & ": Nim did not exit"
+        doAssert not tree.anyIt(alive(it)), label & ": surviving test, wrapper or runner " &
+          $tree.filterIt(alive(it))
+        doAssert not dirs.anyIt(dirExists(it)), label & ": directories left " &
+          $dirs.filterIt(dirExists(it))
+        doAssert info[2] == "false", label & ": private marker inherited"
+
+      for sig in [SIGTERM, SIGINT, SIGHUP]:
+        stopOuter("test", sig)
+      if findExe("clang").len > 0:
+        stopOuter("asan", SIGTERM)
+
+      # Stop before option parsing even if the owner died before the first poll.
+      let env = plainEnv()
+      for marker in [$getCurrentProcessId() & ":9999999999999999999", "0:1"]:
+        env["NIMVBA_TEST_OWNER"] = marker
+        let stale = startProcess(runner, workingDir = fx, env = env,
+          args = ["--invalid"], options = {poParentStreams})
+        defer: stale.close()
+        doAssert stale.waitForExit() == 143, "stale owner accepted at startup: " & marker
+
     block stoppedNativeRun:
       # The test records its pid and its parent's (the runner's `--exec` wrapper), then sleeps.
       let pids = state / "sleep.pids"

@@ -60,10 +60,12 @@
 ## SIGINT or SIGHUP (Ctrl-C and `timeout` signal the group), the handler only stores the signal
 ## number; the main loop then kills the process group of every running compile and test (each
 ## `--exec` child leads its own, so the group signal does not reach it), removes those
-## directories and exits with status 128 + the signal. A signal sent only to the `nim test`
-## process is not forwarded to this runner, which runs on until its tests end. Test builds
-## inherit the runner's build mode and C compiler (Zig for `## Under Wine`) before applying
-## `--flags`. The `nim asan` task supplies required sanitizer flags that are applied after
+## directories and exits with status 128 + the signal. On Linux, `nim test` and `nim asan`
+## pass the outer Nim PID and start time privately. At startup and on each wait tick, including
+## Wine setup, a missing, zombie or reused PID requests the same stop as SIGTERM (143) unless
+## another signal arrived first. An ignored signal leaves Nim alive. A direct run has no watch.
+## Test builds inherit the runner's build mode and C compiler (Zig for `## Under Wine`) before
+## applying `--flags`. The `nim asan` task supplies required sanitizer flags that are applied after
 ## `--flags`. Compilers and tests receive these flags in order through NIM_TEST_FLAGS
 ## for nested builds. The runner replaces any inherited value with one shell-quoted
 ## command line. `quoteShellCommand` uses POSIX quoting on Linux and Windows quoting on Windows.
@@ -130,6 +132,33 @@ when not defined(windows):
               discard posix.kill(-pid.Pid, SIGKILL)
               discard posix.kill(pid.Pid, SIGKILL)
 
+when defined(linux):
+  let owner = getEnv("NIMVBA_TEST_OWNER")
+  delEnv("NIMVBA_TEST_OWNER")
+
+  let separator = owner.find(':')
+  let ownerPid = owner.substr(0, separator - 1)
+  let ownerStart = owner.substr(separator + 1)
+
+  proc ownerAlive(): bool =
+    # /proc/PID/stat fields 3 (state) and 22 (start time) follow the last ')'.
+    try:
+      let stat = readFile("/proc/" & $parseInt(ownerPid) & "/stat")
+      let fields = stat.substr(stat.rfind(')') + 2).splitWhitespace()
+      result = fields[0] != "Z" and fields[19] == ownerStart
+    except IOError, OSError, ValueError:
+      result = false
+
+  proc checkOwner() =
+    if owner.len > 0 and not ownerAlive():
+      # Let the same handler keep the first signal even if one arrives during the read.
+      discard posix.raise(SIGTERM)
+
+proc waitTick(ms: int) =
+  sleep(ms)
+  when defined(linux):
+    checkOwner()
+
 template stopped(): bool =
   when defined(windows): false
   else: stopSig != 0
@@ -181,7 +210,7 @@ const killWait = 5 # seconds a process may take to end after each kill attempt
 proc exitsWithin(p: Process; seconds: int): bool =
   let deadline = epochTime() + seconds.float
   while p.running and epochTime() < deadline:
-    sleep(50)
+    waitTick(50)
   result = not p.running
 
 proc say(line: string) =
@@ -296,6 +325,9 @@ proc main() =
     execMode()
   when not defined(windows):
     installStopHandlers()
+  when defined(linux):
+    checkOwner()
+    if stopped(): exitNow(signalStatus())
   var
     jobs = max(1, countProcessors() div 2)
     flags: seq[string] = @[]
@@ -518,7 +550,7 @@ proc main() =
           running.delete(k)
           continue
         inc k
-      sleep(50)
+      waitTick(50)
 
   # One wineserver for the private prefix, started on the first Wine run and stopped at the
   # end. It runs in the foreground (-f) as this program's child, so its PID is known, and
@@ -550,7 +582,7 @@ proc main() =
     proc inTime(): bool = timeout <= 0 or epochTime() - started < timeout.float
     while wineServer.running and not wineServer.listening and inTime():
       if stopped(): return
-      sleep(20)
+      waitTick(20)
     if stopped(): return
     if not wineServer.listening:
       wineError = "wineserver did not start for " & winePrefix
@@ -560,7 +592,7 @@ proc main() =
       @["wineboot", "--init"], wine = true)
     while boot.running and inTime():
       if stopped(): break
-      sleep(50)
+      waitTick(50)
     if stopped():
       if boot.running: discard boot.killTree
       boot.close
@@ -582,13 +614,13 @@ proc main() =
         options = {poParentStreams})
       let kDeadline = epochTime() + 10
       while k.running and epochTime() < kDeadline:
-        sleep(50)
+        waitTick(50)
       if k.running: k.kill
       discard k.waitForExit
       k.close
       let sDeadline = epochTime() + 10
       while wineServer.running and epochTime() < sDeadline:
-        sleep(50)
+        waitTick(50)
       if wineServer.running:
         # By PID, not its process group: the server shares this process's group.
         wineServer.kill
@@ -638,12 +670,12 @@ proc main() =
           # On Windows a process the runner could not stop keeps its files.
           say "tester: could not remove " & d & ": " & e.msg
 
-  proc finish(code: int) {.noreturn.} =
+  proc finish(code = 0) {.noreturn.} =
     release()
-    when defined(windows):
-      quit(code)
-    else:
-      if code > 127: exitNow(code) else: quit(code)
+    # A stop can arrive during the final Wine waits.
+    when not defined(windows):
+      if stopped(): exitNow(signalStatus())
+    quit(code)
 
   # Display tests share one desktop when there is no Xvfb: they run one at a time.
   try:
@@ -657,9 +689,9 @@ proc main() =
         normal.add i
     let t0 = epochTime()
     var outcomes = test(normal, jobs)
-    if stopped(): finish(signalStatus())
+    if stopped(): finish()
     let serialOutcomes = test(serial, 1)
-    if stopped(): finish(signalStatus())
+    if stopped(): finish()
     for i in serial: outcomes[i] = serialOutcomes[i]
 
     var failed, flaky: seq[int]
@@ -668,10 +700,10 @@ proc main() =
     let firstOutcomes = outcomes
     proc failLog(t: Test): string = cache / t.name & ".fail.log"
     if failed.len > 0 and not once and not compileOnly:
-      if stopped(): finish(signalStatus())
+      if stopped(): finish()
       for i in failed: moveFile(tests[i].log, tests[i].failLog)
       let again = test(failed, 1)
-      if stopped(): finish(signalStatus())
+      if stopped(): finish()
       var still: seq[int]
       for i in failed:
         outcomes[i] = again[i]
@@ -705,7 +737,7 @@ proc main() =
         tail t.failLog
       else:
         echo (if compileOnly: "BUILT  " else: "PASS   "), t.name
-    if stopped(): finish(signalStatus())
+    if stopped(): finish()
     let total = tests.len - skipped
     let skipNote = if skipped > 0: ", " & $skipped & " skipped" else: ""
     if compileOnly:
