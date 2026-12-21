@@ -999,7 +999,9 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   Excel is the default. In Word, Access, PowerPoint and classic Outlook, `{.vbaFormula.}`
   and `{.vbaMap.}` exports are ordinary VBA functions. The module finds the DLL beside the
   Word document or template, the Access database that holds the code, the active PowerPoint
-  presentation or Outlook's `VbaProject.otm`, respectively.
+  presentation or Outlook's `VbaProject.otm`, respectively. Outlook cannot move or open
+  that file: a path of 260 characters or more asks for a shorter module name, and a second
+  error 453 asks to restart Outlook.
 
 ---
 

@@ -32,6 +32,8 @@ block emptyOutput:
   copyFile(root / "config.nims", folder / "config.nims")
   createDir(folder / "tools")
   copyFile(root / "tools/zigcommand.nim", folder / "tools/zigcommand.nim")
+  createDir(folder / "src" / "nimvba")
+  copyFile(root / "src" / "nimvba" / "hosts.nim", folder / "src" / "nimvba" / "hosts.nim")
   let cmd = @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "hostcheckKit"]
   for host in ["word", "access", "powerpoint", "outlook"]:
     let (log, code) = execCmdEx(quoteShellCommand(cmd & host), workingDir = folder, env = env)
@@ -42,7 +44,14 @@ block emptyOutput:
     doAssert code == 2 and "usage: nim hostcheckKit word|access|powerpoint|outlook" in log,
       "hostcheckKit accepted " & $args & ": " & log
 
+block kitHostsComeFromVbaHost:
+  ## Saw fail first: config.nims listed `word|access|powerpoint|outlook` itself.
+  doAssert "word|access|powerpoint|outlook" notin readFile(root / "config.nims"),
+    "hostcheckKit keeps its own host list"
+
 block kitReadme:
+  ## Saw fail first: Outlook step 1 said to enable macros and reopen if asked, which
+  ## its default setting never does.
   for (file, hostSetup, runFrom) in [
       ("README.txt", ".docm", "Macros dialog"),
       ("README.access.txt", ".accdb", "Immediate window"),
@@ -55,8 +64,14 @@ block kitReadme:
       starts.add readme.find("\n" & $step & ". ")
     doAssert starts == sorted(starts), file & " steps are out of order"
     let step1 = readme[starts[0] ..< starts[1]]
-    for words in [hostSetup, "Enable macros", "reopen"]:
-      doAssert words in step1, file & " step 1 lacks " & words
+    if file == "README.outlook.txt":
+      for words in [hostSetup, "File > Options > Trust Center",
+          "Trust Center Settings > Macro Settings", "Notifications for all macros",
+          "disables unsigned macros without asking", "restart Outlook"]:
+        doAssert words in step1, file & " step 1 lacks " & words
+    else:
+      for words in [hostSetup, "Enable macros", "reopen"]:
+        doAssert words in step1, file & " step 1 lacks " & words
     let step2 = readme[starts[1] ..< starts[2]]
     for words in ["HostCheck.bas", "Import File", "Debug > Compile"]:
       doAssert words in step2, file & " step 2 lacks " & words

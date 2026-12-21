@@ -76,8 +76,11 @@ calls them.
   DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export,
   `<Name>_SelfCheck` (its array rendered from selfcheck.nim's list by `selfCheckLines`),
   `<Name>_Put`, `<Name>_Unload` and their private helpers, ASCII with CRLF line ends.
-  A custom `HostSpec` is refused before rendering unless `program`, `fileNoun` and
-  `folderExpr` are single-line ASCII. Generated locals use the `nvl_` prefix,
+  A custom `HostSpec` is refused before rendering unless `program` and `fileNoun` are
+  nonempty printable ASCII without double quotes, and `folderExpr` is nonempty printable
+  ASCII. `folderExpr` is a VBA expression, not a string literal, so it may contain quotes.
+  A nonempty `locationAdvice` follows the `program` rule. The host overload applies that
+  rule to each built-in spec. Generated locals use the `nvl_` prefix,
   which an export or a parameter cannot start with, so a local cannot hide a Declare or
   another name in the module. Declares, helpers and the real procedures are under
   `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise
@@ -110,8 +113,12 @@ calls them.
 - `src/nimvba/hosts.nim` supplies the module header and the DLL folder lookup. The build
   define `nimvbaHost` and the manifest accept `excel`, `word`, `access`, `powerpoint`
   and `outlook`. Excel is the default and supplies worksheet adaptations. Word and
-  PowerPoint also get OneDrive lookup. Access uses `CodeProject.Path`, PowerPoint uses
+  PowerPoint also get OneDrive lookup. The miss text uses "an" before a file noun that
+  starts with a vowel, so PowerPoint reads "an active presentation". Access uses
+  `CodeProject.Path`, PowerPoint uses
   `ActivePresentation.Path`, and Outlook uses the profile folder beside `VbaProject.otm`.
+  That file cannot be moved or opened, so a path of 260 characters or more advises a
+  shorter module name, and a second 453 advises restarting Outlook.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
   that is not a VBA module name (including `ThisWorkbook`, `MacroContainer`, `CodeProject`,
@@ -392,7 +399,7 @@ still report its result.
 `nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
 before printing its diagnostic.
 
-`nim hostcheckKit <host>` writes the Word, Access, PowerPoint or Outlook kit to
+`nim hostcheckKit <host>` writes one kit for each `VbaHost` except excel and other to
 `dist/<host>/`. Each kit has the host's generated module with the common runner appended,
 the DLL and instructions for its VBA project. Set `NIMVBA_KIT_OUT` to change the parent folder. An empty setting is an error. The VBA runner finds the folder
 of the loaded DLL by its last backslash and closes the report after each row. The final

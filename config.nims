@@ -129,10 +129,32 @@ task acceptanceRead, "Print a returned workbook's result table (--work: the seco
   # The exit status is the reader's: 0 only when every row reads ok or fact.
   quit code
 
+proc kitHostNames(): seq[string] =
+  ## Kit hosts are every `VbaHost` except excel and the reserved host. The enum is read
+  ## here, not imported: a copied `config.nims` must still load where `hosts.nim` is absent.
+  let path = thisDir() / "src" / "nimvba" / "hosts.nim"
+  let text = readFile(path)
+  let marker = "VbaHost* = enum"
+  let start = text.find(marker)
+  if start < 0:
+    quit "nim hostcheckKit: " & marker & " is missing from " & path, 2
+  let body = text[start ..< text.find("\n\n", start)]
+  for line in body.splitLines:
+    let eq = line.find(" = \"")
+    if eq >= 0:
+      let close = line.find('"', eq + 4)
+      if close >= 0:
+        let name = line[eq + 4 ..< close]
+        if name notin ["excel", "other"]:
+          result.add name
+  if result.len == 0:
+    quit "nim hostcheckKit: no kit hosts in " & path, 2
+
 task hostcheckKit, "Build a VBA host check kit into dist/<host>":
   let args = taskArgs("hostcheckKit")
-  if args.len != 1 or args[0] notin ["word", "access", "powerpoint", "outlook"]:
-    quit "usage: nim hostcheckKit word|access|powerpoint|outlook", 2
+  let names = kitHostNames()
+  if args.len != 1 or args[0] notin names:
+    quit "usage: nim hostcheckKit " & names.join("|"), 2
   let host = args[0]
   let kitOut = getEnv("NIMVBA_KIT_OUT", "dist")
   if kitOut.len == 0:

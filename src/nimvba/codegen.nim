@@ -319,13 +319,18 @@ func bindLines(module: string; exports: openArray[ExportInfo]; spec: HostSpec): 
 
 func messageLines(module: string; spec: HostSpec): seq[string] =
   ## The texts of `Bind`'s errors. `OtherCopyText` names the folder of the loaded copy.
-  ## `TooLongText` names a path of 260 characters or more, with its length.
+  ## `TooLongText` names a path of 260 characters or more, with its length. When the file
+  ## is `VbaProject.otm`, it advises a shorter module name, because that file cannot be
+  ## moved. Otherwise it advises moving the file and the DLL to a shorter folder.
   let dll = module & ".dll"
   let advice =
     if spec.locationAdvice.len == 0:
       "save this " & spec.fileNoun & " beside it in a local folder"
     else:
       spec.locationAdvice
+  let tooLong =
+    if spec.fileNoun == "VbaProject.otm": "Use a shorter module name."
+    else: "Move the " & spec.fileNoun & " and " & dll & " to a shorter folder."
   @[
     "Private Function LocationText(ByVal path As String) As String",
     "    LocationText = \"" & dll & " cannot be located: " & advice & " (\" & _",
@@ -338,7 +343,7 @@ func messageLines(module: string; spec: HostSpec): seq[string] =
     "End Function",
     "Private Function TooLongText(ByVal path As String) As String",
     "    TooLongText = path & \" is too long (\" & Len(path) & _",
-    "        \" characters). Move the " & spec.fileNoun & " and " & dll & " to a shorter folder.\"",
+    "        \" characters). " & tooLong & "\"",
     "End Function",
     "Private Function LoadText(ByVal path As String, ByVal code As Long) As String",
     "    If code = 193 Then",
@@ -365,11 +370,17 @@ func messageLines(module: string; spec: HostSpec): seq[string] =
     "        \" missing). Import the " & module & ".bas built with this DLL.\"",
     "End Function"]
 
+func article(noun: string): string =
+  ## The indefinite article for `noun`: "an" when it starts with a vowel, otherwise "a".
+  if noun.len > 0 and noun[0] in {'A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u'}: "an"
+  else: "a"
+
 func oneDriveLines(module: string; spec: HostSpec): seq[string] =
   ## D34: for a host file whose location is a web address, the DLL is looked for under each
   ## local OneDrive folder Windows names, at the longest tail of the address that exists.
   ## A candidate of 260 characters or more is an error; it is not skipped for a shorter one.
-  ## Emitted only when `spec.canHaveWebPath`.
+  ## Emitted only when `spec.canHaveWebPath`. The miss text uses "an" before a file noun
+  ## that starts with a vowel.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   @[
@@ -424,7 +435,8 @@ func oneDriveLines(module: string; spec: HostSpec): seq[string] =
     "    End If",
     "    If nvl_longest < 0 Then",
     "        Err.Raise 20001, " & m & ", \"" & dll &
-    " could not be found for a " & spec.fileNoun & " opened from \" & _",
+    " could not be found for " & article(spec.fileNoun) & " " & spec.fileNoun &
+    " opened from \" & _",
     "            \"OneDrive or SharePoint (\" & address & \"). Move the " & spec.fileNoun &
     " and " & dll &
     " \" & _",
@@ -475,15 +487,19 @@ func oneDriveLines(module: string; spec: HostSpec): seq[string] =
 
 func againLines(module: string; spec: HostSpec): seq[string] =
   ## `nvs_Again`: error 453 from a Declare marks the module not ready, runs `Bind` and
-  ## returns, so `Resume` repeats that call once. A second 453 raises 20001. Any other
-  ## error is re-raised with its number, source and description. `Bind`'s own error
-  ## leaves this procedure.
+  ## returns, so `Resume` repeats that call once. A second 453 raises 20001. When the
+  ## file is `VbaProject.otm`, that text advises restarting the program; otherwise it
+  ## advises closing the program and opening the file again. Any other error is
+  ## re-raised with its number, source and description. `Bind`'s own error leaves this
+  ## procedure.
   let tries = freeName("tries")
   let called = freeName("proc")
   let dll = module & ".dll"
+  let closing =
+    if spec.fileNoun == "VbaProject.otm": "Restart " & spec.program & "."
+    else: "Close " & spec.program & " and open the " & spec.fileNoun & " again."
   let replaced = ": " & dll & " was replaced while " & spec.program &
-      " ran and VBA still holds the " &
-    "old copy. Close " & spec.program & " and open the " & spec.fileNoun & " again."
+    " ran and VBA still holds the old copy. " & closing
   @[
     "' Error 453 from a Declare: bind again and repeat that call once.",
     "Private Sub nvs_Again(ByRef " & tries & " As Long, ByVal " & called & " As String)",
@@ -666,6 +682,10 @@ func singleLineAscii(s: string): bool =
   ## Whether `s` is nonempty printable ASCII without double quotes.
   s.len > 0 and s.allCharsInSet({' '..'~'} - {'"'})
 
+func printableAscii(s: string): bool =
+  ## Whether `s` is nonempty printable ASCII. A double quote is allowed.
+  s.len > 0 and s.allCharsInSet({' '..'~'})
+
 func moduleText(name: string; exports: openArray[ExportInfo]; source: string;
     spec: HostSpec): string {.raises: [ValueError].} =
   let dll = name & ".dll"
@@ -716,16 +736,19 @@ func moduleText(name: string; exports: openArray[ExportInfo]; source: string;
 func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
     source = ""): string {.raises: [ValueError].} =
   ## Renders the module `<name>` for the host `spec` describes, with ASCII and CRLF.
-  ## `program`, `fileNoun` and `folderExpr` must be nonempty printable ASCII without
-  ## double quotes. A nonempty `locationAdvice` follows the same rule. Invalid text raises
-  ## `ValueError` before a line is rendered. `canHaveWebPath` false omits the OneDrive
-  ## lookup. `worksheet` false omits Range adaptation, worksheet helpers and the Excel header.
+  ## `program` and `fileNoun` must be nonempty printable ASCII without double quotes.
+  ## `folderExpr` is a VBA expression, never inside a string literal, so a double quote
+  ## is allowed; it must still be nonempty printable ASCII. A nonempty `locationAdvice`
+  ## follows the `program` rule, because that text is placed inside a string literal.
+  ## Invalid text raises `ValueError` before a line is rendered. `canHaveWebPath` false
+  ## omits the OneDrive lookup. `worksheet` false omits Range adaptation, worksheet
+  ## helpers and the Excel header.
   var why = ""
   if not singleLineAscii(spec.program):
     why = "host program is not single-line ASCII"
   elif not singleLineAscii(spec.fileNoun):
     why = "host fileNoun is not single-line ASCII"
-  elif not singleLineAscii(spec.folderExpr):
+  elif not printableAscii(spec.folderExpr):
     why = "host folderExpr is not single-line ASCII"
   elif spec.locationAdvice.len > 0 and not singleLineAscii(spec.locationAdvice):
     why = "host locationAdvice is not single-line ASCII"
@@ -740,11 +763,12 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   ## arguments directly. Each host supplies the folder where the module looks for its DLL.
   ## A host whose folder cannot be a web address gets no OneDrive lookup.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
-  ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host or VBA line.
+  ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host, for a
+  ## built-in spec that breaks the `HostSpec` text rule, or for a VBA line over the limit.
   ## Declares, helpers and the real procedures are under `#If Win64`. The `#Else` repeats
   ## every public name as a `Variant` stub that only raises 20001, so 32-bit VBA compiles.
   ## A wrapper's Declare call, and only that statement, retries once on error 453.
-  moduleText(name, exports, source, spec(host))
+  renderBas(name, exports, spec(host), source)
 
 # ---------------------------------------------------------------------------
 # The manifest

@@ -1,6 +1,9 @@
 1. In 64-bit classic Outlook for Windows, enable the VBA project
-   for this check. Enable macros, then close and reopen Outlook if it
-   asks. Copy HostCheck.dll into %APPDATA%\Microsoft\Outlook, beside
+   for this check. Outlook's default disables unsigned macros without asking,
+   so set File > Options > Trust Center >
+   Trust Center Settings > Macro Settings >
+   "Notifications for all macros", then restart Outlook.
+   Copy HostCheck.dll into %APPDATA%\Microsoft\Outlook, beside
    VbaProject.otm.
 2. In the VBA editor (Alt+F11), select the Outlook VBA project and import
    HostCheck.bas with File > Import File. Use Debug > Compile.
