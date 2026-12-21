@@ -375,6 +375,8 @@ class KitTest(unittest.TestCase):
         env["XDG_DATA_HOME"] = str(xdg / "data")
         env["XDG_STATE_HOME"] = str(xdg / "state")
         env.pop("WAYLAND_DISPLAY", None)
+        # --skipParentCfg:on matters only in a git worktree nested inside the main
+        # checkout: no test in a flat clone fails without it.
         proc = subprocess.Popen(
             ["nim", "--skipParentCfg:on", "--hints:off", "--warnings:off", "acceptanceKit"],
             cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
