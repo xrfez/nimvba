@@ -494,8 +494,8 @@ and build the library twice to use it in two programs.
 | Classic Outlook | `outlook` | Folder of Outlook's `VbaProject.otm` | Ordinary VBA functions | not yet checked |
 | Other VBA program | `other` | Folder given to `<Name>_Use` | Ordinary VBA functions | unproven outside Word |
 
-For Excel, Word and PowerPoint, a file opened from a web address is looked for under
-the local OneDrive folders.
+When Excel, Word or PowerPoint opens a file from a web address, the generated module looks
+for the DLL under the local OneDrive folders.
 
 Enable macros in classic Outlook. Outlook's default disables unsigned macros without
 asking, so set File > Options > Trust Center > Trust Center Settings > Macro Settings >

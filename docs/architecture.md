@@ -123,14 +123,14 @@ calls them.
   | `outlook` | `Outlook` | `VbaProject.otm` | `Environ$("APPDATA") & "\Microsoft\Outlook"` | `put it beside VbaProject.otm in the local Outlook profile folder` | false | false | true | false |
   | `other` | `this program` | `specified folder` | `nvs_folder` | `""` | false | false | false | true |
 
-  `canHaveWebPath` enables OneDrive lookup. An empty `locationAdvice` uses save advice:
+  `canHaveWebPath` enables OneDrive lookup. An empty `locationAdvice` uses save advice
+  for Excel and Word, unless `suppliedFolder` takes precedence:
   "save this " followed by the file noun and " beside it in a local folder". The miss
   text uses "an" before a file noun that starts with a vowel, so
   PowerPoint reads "an active presentation". Outlook uses the folder beside the fixed
   `VbaProject.otm` file. `fixedFile`, not the file noun, selects the advice about
   shorter module names and redirected or roaming `APPDATA` for DLL paths of 260
-  characters or more, and the advice to restart Outlook on a second error 453. The
-  file noun does not.
+  characters or more, and the advice to restart Outlook on a second error 453.
 
   With `other` (unproven outside Word), the author calls `<Name>_Use "<folder>"` once
   to set the local or UNC folder that `Bind` checks. `<Name>_Use` removes one trailing
