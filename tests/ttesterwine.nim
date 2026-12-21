@@ -18,6 +18,9 @@
 ## server and remove the prefix (exit 143); SIGINT and SIGHUP share its handler. Dropping
 ## the stop handler leaves the wineserver and the prefix after SIGTERM; replacing the run
 ## loop's stop check with `discard` keeps the runner until the test's timeout.
+## Without the outer Nim watch, ending only Nim leaves the looping Wine test, server,
+## prefix and private build and temporary directories behind. Skipping the watch in
+## the wineboot wait leaves the runner alive during a stalled prefix setup.
 ## The nested runners reuse the caller's Zig global cache. A nested runner's
 ## `ZIG_GLOBAL_CACHE_DIR` equals the caller's, so reverting to a fixture-local Zig cache
 ## fails the cache selection probe. Dropping `ZIG_GLOBAL_CACHE_DIR` from a nested
@@ -328,58 +331,85 @@ while true: sleep 100
     doAssert found, "no log of the passing Wine run"
 
   block stoppedRunner:
-    # Signal the runner PID alone (not its group): the wineserver shares the group and would
-    # otherwise survive SIGTERM, and a group SIGINT is not this case.
-    proc stopSleepingWine(sig: cint) =
-      let cacheHome = fx / ("cache-sig" & $sig.int)
+    # Signal just one PID, either the runner or the outer Nim. The server shares
+    # their group, so a group signal would also reach it.
+    proc stopSleepingWine(sig: cint; viaNim = false; boot = false) =
+      let cacheHome = fx / (if boot: "cache-boot" else: "cache-sig" & $sig.int)
+      let args = @["twloop", "--once", "--timeout:180"]
       createDir(cacheHome)
       let env = plainEnv()
       env["XDG_CACHE_HOME"] = cacheHome
+      if boot:
+        env["PATH"] = fx / "badwine" & PathSep & getEnv("PATH")
+        env["FAKE_WINE_HANG"] = "1"
+      env["TMPDIR"] = cacheHome
       env["GITHUB_ACTIONS"] = "true" # START lines distinguish running from setup failures.
       let root = cacheHome / "nim" / "nimvba-tests"
       let outFile = fx / "stop.out"
-      let child = launch(runner, @["twloop", "--once", "--timeout:180"], env, outFile)
+      let child =
+        if viaNim:
+          launch(getCurrentCompilerExe(), @["--skipParentCfg:on", "test"] & args, env, outFile)
+        else:
+          launch(runner, args, env, outFile)
       var prefix = ""
+      var runnerPid = 0
       defer:
+        if runnerPid > 0 and alive(runnerPid):
+          discard posix.kill(runnerPid.Pid, SIGTERM)
+          for _ in 1..100:
+            if not alive(runnerPid): break
+            sleep(50)
         finish(child)
         for pdir in prefixesNamed(root):
           for p in wineProcesses(pdir):
             discard posix.kill(p[0].Pid, SIGKILL)
-      # Signal while the Wine test runs, not while the prefix is created: only then does the
-      # stop go through the run loop.
-      var looping = false
+      let log = if boot: "wineprefix.log" else: "twloop.log"
+      let marker = if boot: "BAD-WINE wineboot --init" else: "WINE-LOOP-STARTED"
+      var ready = false
       # On 4 CPUs (2 cores, 2 threads each; Zig 0.17, Wine 8), a cold compile took 112 s
       # and startup took 118.6 s cold or 7.3 s with the caller's warm Zig cache.
       # Allow 120 s for startup and 30 s for exit, both within the shared deadline.
-      poll(child, 120, "WINE-LOOP-STARTED before signal " & $sig.int,
+      poll(child, 120, marker & " before signal " & $sig.int,
           startupDetails(root, outFile)):
         let found = prefixesNamed(root)
         if found.len > 0: prefix = found[0]
         for run in walkDirs(root / "run-*"):
           try:
-            if "WINE-LOOP-STARTED" in readFile(run / "twloop.log"): looping = true
+            if marker in readFile(run / log): ready = true
           except IOError:
             discard
-        if looping and prefix.len > 0: break
-      doAssert looping and prefix.len > 0 and child.running,
-        "the looping Wine test did not start before signal " & $sig.int &
+        if ready and prefix.len > 0: break
+      doAssert ready and prefix.len > 0 and child.running,
+        marker & " missing before signal " & $sig.int &
         startupDetails(root, outFile)
-      discard posix.kill(child.processID.Pid, sig)
-      poll(child, 30, "runner exit after signal " & $sig.int, logTail(outFile)):
+      # The foreground wineserver is a direct child of the runner.
+      for (pid, cmd) in wineProcesses(prefix):
+        if "wineserver" in cmd and "-f" in cmd.splitWhitespace():
+          let stat = readFile("/proc/" & $pid & "/stat")
+          runnerPid = parseInt(stat.rsplit(')', 1)[1].splitWhitespace()[1])
+      doAssert runnerPid > 0 and alive(runnerPid), "no runner for " & prefix
+      doAssert posix.kill(child.processID.Pid, sig) == 0
+      poll(child, 30, "exit after signal " & $sig.int, logTail(outFile)):
         discard
       let code = child.peekExitCode()
       doAssert code == 128 + sig.int, "signal " & $sig.int & " exited " & $code
       var left: seq[(int, string)]
-      for _ in 1 .. 50:
+      let run = prefix.parentDir.parentDir
+      let until = min(deadline, getMonoTime() + initDuration(seconds = 30))
+      while getMonoTime() < until:
         left.setLen(0)
         for p in wineProcesses(prefix):
           if alive(p[0]): left.add p
-        if left.len == 0: break
+        if left.len == 0 and not alive(runnerPid): break
         sleep(100)
+      doAssert not alive(runnerPid), "runner survived signal to Nim"
       doAssert left.len == 0, "Wine processes left after signal " & $sig.int & ": " & $left
       doAssert not dirExists(prefix), "prefix left after signal " & $sig.int & ": " & prefix
+      doAssert not dirExists(run / "tmp") and not dirExists(run / "build"), run
 
     stopSleepingWine(SIGTERM)
+    stopSleepingWine(SIGHUP, viaNim = true)
+    stopSleepingWine(SIGTERM, viaNim = true, boot = true)
 
   block windowsRunner:
     # The runner built for Windows, run by Wine with a stand-in compiler: fakenim.exe copies

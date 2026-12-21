@@ -299,9 +299,17 @@ runner removes these temporary directories at the end of the invocation and when
 it dies from an unhandled exception. On Linux, when the runner or its process
 group receives SIGTERM, SIGINT or SIGHUP, it also kills every running compile and
 test (each leads its own process group), removes them and exits with status
-128 + the signal. A signal sent only to the outer `nim test` process is not
-forwarded to the runner.
-On Windows a stop does none of this.
+128 + the signal. On Windows a stop does none of this.
+
+On Linux, after building the runner, `nim test` and `nim asan` pass their PID
+and start time from `/proc/self/stat` in `NIMVBA_TEST_OWNER`. The runner strips
+this variable before starting children. At startup and at each 20 or 50 ms
+wait tick, including Wine setup, it checks that PID in `/proc`. A missing
+process, a zombie or a different start time requests SIGTERM (status 143).
+The first signal wins. The shell removes the private runner directory even
+if Nim exits. Direct runs have no watch. The watch cannot detect an ignored
+signal, cover the initial runner build or interrupt a blocking `winFlags` read.
+
 With `--compile-only`, the runner builds the same selection it would normally
 run and skips execution.
 Quoted spans in `--flags` keep spaces inside compiler arguments and preserve
@@ -332,9 +340,10 @@ Linux it is cross-compiled for x64 Windows with the Zig flags of `nim winRelease
 (printed by `nim winFlags`, which on a Windows host prints only the DLL's CPU, as the
 x64 builds are native there; those flags precede the build-mode flags) and run with
 Wine, headless, in a private prefix that each invocation creates once and removes,
-after stopping its Wine server, at the end, on the stop signals above, and when the
-runner dies from an unhandled exception. After SIGKILL the Wine server, its processes
-and the prefix (about 0.7 GB) stay until removed by hand; the prefix is
+after stopping its Wine server, at the end, on a stop as described above, and when
+the runner dies from an unhandled exception. If SIGKILL ends the runner, the Wine
+server, its processes and the prefix (about 0.7 GB) stay until removed by hand.
+The prefix is
 `nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
 temporary directory when that is unset. Without `zig`, `wine` or `wineserver` on
 `PATH` the test is reported as skipped and the exit status does not change.

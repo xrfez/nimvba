@@ -181,7 +181,16 @@ proc runTests(taskName: string; extraCompilerArgs = ""): int =
     " --nimcache:" & quoteShell(privateDir / "cache") &
     " -o:" & runner & " tests/tester.nim"
   # Use the NimScript primitive behind selfExec to stream output and keep the runner's status.
-  result = rawExec(runner & testArgs)
+  when hostOS == "linux":
+    # Field 22 follows the parenthesized command, which can contain spaces and ')'.
+    let stat = readFile("/proc/self/stat")
+    let owner = stat.substr(0, stat.find(' ') - 1) & ":" &
+      stat.substr(stat.rfind(')') + 2).splitWhitespace()[19]
+    # The waiting shell can still remove the private runner if Nim cannot run its defer.
+    result = rawExec("NIMVBA_TEST_OWNER=" & quoteShell(owner) & " " & runner & testArgs &
+      "; status=$?; rm -r -- " & quoteShell(privateDir) & "; exit $status")
+  else:
+    result = rawExec(runner & testArgs)
 
 task test, "Run the test suite (tests/t*.nim, in parallel; names narrow it, or all <options>)":
   hint("QuitCalled", false)
