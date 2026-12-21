@@ -435,7 +435,7 @@ when defined(linux):
     # everything the step started that did not leave it: xvfb-run, Xvfb, the test. The kill
     # ends the wrapper too; _exit only if it failed.
     discard posix.kill(-getpid(), SIGKILL)
-    exitnow(1)
+    posix.exitnow(1)
 
   proc execChild() =
     # Fork clears the signal. Arm it again for the wrapper's child, then replace this

@@ -17,6 +17,8 @@
 ## wrapper armed with SIGKILL, which no handler sees) leaves a `## Needs display` test and
 ## the server its xvfb-run started running after SIGKILL to the runner alone; a stub
 ## xvfb-run stands in, because `xvfb-run -a` would take display :99.
+## Using C exit in the wrapper's SIGTERM handler runs an atexit callback when the
+## group kill fails. The callback changes the exit status to 97.
 ## Raising a failed prctl in the wrapper, or before the step log exists, printed a traceback
 ## instead of a named FAIL with the reason in the step's log.
 ## Signalling only the outer Nim left the runner, wrapper, sleeper and private directories
@@ -128,8 +130,8 @@ echo "retry passed"
 """)
 
   let runner = fx / "tester".addFileExt(ExeExt)
-  proc invoke(exe: string; args: seq[string]): (string, int) =
-    let child = startProcess(exe, workingDir = fx, args = args, env = plainEnv(),
+  proc invoke(exe: string; args: seq[string]; env = plainEnv()): (string, int) =
+    let child = startProcess(exe, workingDir = fx, args = args, env = env,
       options = {poStdErrToStdOut})
     defer: child.close()
     let (lines, code) = child.readLines()
@@ -551,6 +553,43 @@ sleep 120_000
 
     block stoppedNativeRun:
       stopNativeRun(SIGTERM)
+
+    block groupKillFailureExitsImmediately:
+      let exe = fx / "tester-kill-denied"
+      let source = tests / "killdenied.nim"
+      writeFile(source, """
+{.passL: "-Wl,--wrap=kill".}
+{.compile: "killdenied.c".}
+include tester
+""")
+      writeFile(tests / "killdenied.c", """
+#include <errno.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int __wrap_kill(pid_t pid, int sig) {
+  errno = EPERM;
+  return -1;
+}
+
+static void on_exit_probe(void) {
+  _exit(97);
+}
+
+__attribute__((constructor)) static void install_exit_probe(void) {
+  atexit(on_exit_probe);
+}
+""")
+      let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
+        "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
+        "runner-cache-kill-denied", "-o:" & exe, source])
+      doAssert buildCode == 0, build
+      let env = plainEnv()
+      env["NIMVBA_TEST_PARENT"] = $getCurrentProcessId()
+      for mode in ["--exec", "--exec-direct"]:
+        let (output, code) = invoke(exe, @[mode, state / "kill-denied.log", "/bin/sh", "-c",
+          "kill -TERM \"$PPID\" && exec sleep 5"], env)
+        doAssert code == 1, mode & " after denied group kill exited " & $code & "\n" & output
 
     block unstoppableRun:
       # Runners built with -d:testerSkipKills: 1 skips the kill of the process group, 2 also

@@ -712,7 +712,8 @@ blocking `winFlags` read. An earlier signal to the runner keeps its status. An i
 SIGINT while Nim waits for its shell, leaves Nim running. A directly started
 runner has no such watch. On Linux, even if SIGKILL ends the runner, its step
 wrappers die with it and kill their process groups: the compilers and native
-tests, and under xvfb-run also Xvfb. A process that leaves its group with its
+tests, and under xvfb-run also Xvfb. If the group kill fails, the wrapper exits
+immediately with status 1. A process that leaves its group with its
 own `setsid` can survive, and the run's build and temporary directories can
 remain. On Windows a stop does none of this.
 

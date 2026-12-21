@@ -365,8 +365,9 @@ Windows `taskkill /T /F /PID` (started with an argument list, its output kept in
 `kill-<pid>.log`), elsewhere SIGKILL to the step's process group, then the process's own
 termination after 5 seconds; a step still running 5 seconds after that is reported as
 "could not be stopped" and the runner goes on. On Linux each wrapper requests
-SIGTERM on parent death, whose handler SIGKILLs the process group the wrapper leads,
-and checks that its parent is still the runner; a failed request ends the step with its
+SIGTERM on parent death, whose handler SIGKILLs the process group the wrapper leads
+and calls `_exit(1)` if the kill fails. The wrapper checks that its parent is still
+the runner; a failed request ends the step with its
 reason in the step's log. Fork clears that setting, so the child requests SIGKILL on the
 wrapper's death and checks its parent before exec. Even if SIGKILL ends a nested runner,
 its wrappers and their groups die with it: the compiler or test, and xvfb-run with Xvfb.
