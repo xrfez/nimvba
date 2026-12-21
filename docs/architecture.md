@@ -120,7 +120,8 @@ calls them.
   That file cannot be moved or opened, so a path of 260 characters or more advises a
   shorter module name and says the APPDATA folder itself is too long (a redirected or
   roaming profile; a module name is at most 31 characters). A second 453 advises
-  restarting Outlook.
+  restarting Outlook. `fixedFile` on the Outlook spec selects those texts; the file
+  noun does not.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
   that is not a VBA module name (including `ThisWorkbook`, `MacroContainer`, `CodeProject`,

@@ -1173,6 +1173,31 @@ block outlook_otm_is_not_moved_or_reopened:
   doAssert "Move the workbook and MyLib.dll to a shorter folder." in excel
   doAssert "Close Excel and open the workbook again." in excel
 
+block fixed_file_selects_outlook_texts:
+  ## Saw fail first: the texts were still chosen by `fileNoun == "VbaProject.otm"`.
+  ## A spec with fileNoun "store" and fixedFile true said to move the store, and a
+  ## spec with fileNoun "VbaProject.otm" and fixedFile false advised a shorter name.
+  doAssert spec(vhOutlook).fixedFile, "Outlook spec does not mark a fixed file"
+  for host in [vhExcel, vhWord, vhAccess, vhPowerPoint]:
+    doAssert not spec(host).fixedFile, $host & " marks a fixed file"
+  let fixed = HostSpec(program: "Host", fileNoun: "store",
+    folderExpr: "Container.Path", fixedFile: true)
+  let fixedText = renderBas("MyLib", [], fixed)
+  doAssert "APPDATA folder itself is too long (a redirected or roaming profile)." in
+    fixedText, "fixedFile did not select the too-long text"
+  doAssert "Restart Host." in fixedText, "fixedFile did not select the restart text"
+  doAssert "Move the store" notin fixedText, "fixedFile still moves the file"
+  doAssert "open the store again" notin fixedText, "fixedFile still reopens the file"
+  let nounOnly = HostSpec(program: "Outlook", fileNoun: "VbaProject.otm",
+    folderExpr: "Container.Path")
+  let nounText = renderBas("MyLib", [], nounOnly)
+  doAssert "Move the VbaProject.otm and MyLib.dll to a shorter folder." in nounText,
+    "fileNoun alone selected the fixed-file too-long text"
+  doAssert "open the VbaProject.otm again." in nounText,
+    "fileNoun alone selected the fixed-file restart text"
+  doAssert "APPDATA folder itself is too long" notin nounText,
+    "fileNoun alone named a too-long APPDATA folder"
+
 block another_copy_is_the_bound_file:
   ## Saw fail first: comparing paths with SameFile, this fails with
   ## `handle comparison is missing`.

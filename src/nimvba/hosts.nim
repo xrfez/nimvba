@@ -18,6 +18,7 @@ type
     locationAdvice*: string ## Instructions for an unusable folder. Empty uses save advice.
     canHaveWebPath*: bool   ## Whether the folder can be a web address. False omits OneDrive lookup.
     worksheet*: bool        ## Range adaptation, worksheet helpers and the Excel module header.
+    fixedFile*: bool        ## True names a too-long APPDATA folder and a restart.
 
 const
   ExcelHost = HostSpec(program: "Excel", fileNoun: "workbook",
@@ -34,7 +35,8 @@ const
     locationAdvice: "save the active presentation beside it in a local folder")
   OutlookHost = HostSpec(program: "Outlook", fileNoun: "VbaProject.otm",
     folderExpr: "Environ$(\"APPDATA\") & \"\\Microsoft\\Outlook\"",
-    locationAdvice: "put it beside VbaProject.otm in the local Outlook profile folder")
+    locationAdvice: "put it beside VbaProject.otm in the local Outlook profile folder",
+    fixedFile: true)
 
   HostSpecs: array[vhExcel..vhOutlook, HostSpec] =
     [ExcelHost, WordHost, AccessHost, PowerPointHost, OutlookHost]

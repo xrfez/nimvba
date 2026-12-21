@@ -319,8 +319,8 @@ func bindLines(module: string; exports: openArray[ExportInfo]; spec: HostSpec): 
 
 func messageLines(module: string; spec: HostSpec): seq[string] =
   ## The texts of `Bind`'s errors. `OtherCopyText` names the folder of the loaded copy.
-  ## `TooLongText` names a path of 260 characters or more, with its length. When the file
-  ## is `VbaProject.otm`, it advises a shorter module name and says the APPDATA folder
+  ## `TooLongText` names a path of 260 characters or more, with its length. When
+  ## `fixedFile` is set, it advises a shorter module name and says the APPDATA folder
   ## itself is too long (a redirected or roaming profile): a module name is at most 31
   ## characters and that file cannot be moved. Otherwise it advises moving the file and
   ## the DLL to a shorter folder.
@@ -330,10 +330,10 @@ func messageLines(module: string; spec: HostSpec): seq[string] =
       "save this " & spec.fileNoun & " beside it in a local folder"
     else:
       spec.locationAdvice
-  const otmTooLong = "Use a shorter module name. A module name is at most 31 characters, " &
+  const fixedTooLong = "Use a shorter module name. A module name is at most 31 characters, " &
     "so the APPDATA folder itself is too long (a redirected or roaming profile)."
   let tooLong =
-    if spec.fileNoun == "VbaProject.otm": otmTooLong
+    if spec.fixedFile: fixedTooLong
     else: "Move the " & spec.fileNoun & " and " & dll & " to a shorter folder."
   @[
     "Private Function LocationText(ByVal path As String) As String",
@@ -491,8 +491,8 @@ func oneDriveLines(module: string; spec: HostSpec): seq[string] =
 
 func againLines(module: string; spec: HostSpec): seq[string] =
   ## `nvs_Again`: error 453 from a Declare marks the module not ready, runs `Bind` and
-  ## returns, so `Resume` repeats that call once. A second 453 raises 20001. When the
-  ## file is `VbaProject.otm`, that text advises restarting the program; otherwise it
+  ## returns, so `Resume` repeats that call once. A second 453 raises 20001. When
+  ## `fixedFile` is set, that text advises restarting the program; otherwise it
   ## advises closing the program and opening the file again. Any other error is
   ## re-raised with its number, source and description. `Bind`'s own error leaves this
   ## procedure.
@@ -500,7 +500,7 @@ func againLines(module: string; spec: HostSpec): seq[string] =
   let called = freeName("proc")
   let dll = module & ".dll"
   let closing =
-    if spec.fileNoun == "VbaProject.otm": "Restart " & spec.program & "."
+    if spec.fixedFile: "Restart " & spec.program & "."
     else: "Close " & spec.program & " and open the " & spec.fileNoun & " again."
   let replaced = ": " & dll & " was replaced while " & spec.program &
     " ran and VBA still holds the old copy. " & closing
@@ -746,7 +746,8 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
   ## follows the `program` rule, because that text is placed inside a string literal.
   ## Invalid text raises `ValueError` before a line is rendered. `canHaveWebPath` false
   ## omits the OneDrive lookup. `worksheet` false omits Range adaptation, worksheet
-  ## helpers and the Excel header.
+  ## helpers and the Excel header. `fixedFile` true uses the fixed-file too-long and
+  ## restart texts; the file noun does not select them.
   var why = ""
   if not singleLineAscii(spec.program):
     why = "host program is not single-line ASCII"
