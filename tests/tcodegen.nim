@@ -25,7 +25,9 @@
 ## Excel changed MyLib.Word.json at the host field.
 ## Without the header check a mismatched module passed. Applying the Excel refusal
 ## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
-## Without build host validation, bogus and other compiled at the first export.
+## Rendering other used to raise ValueError. Omitting the folder check let _Use switch
+## a bound DLL, and omitting its name check allowed an export to duplicate _Use.
+## Without build host validation, bogus compiled at the first export.
 
 import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
 import nimvba/[cell, hosts, registry, selfcheck, types]
@@ -93,7 +95,7 @@ const goldenDir = currentSourcePath().parentDir / "golden"
 block a_headerless_module_is_refused:
   ## Saw fail first: formatProblems accepted a module with no generated header for Excel.
   const bare = "Attribute VB_Name = \"MyLib\"\r\nOption Explicit\r\n"
-  for host in vhExcel..vhOutlook:
+  for host in VbaHost:
     let problems = formatProblems(bare, "Bare.bas", host)
     doAssert problems.len == 1, $host & " accepted a headerless module"
     doAssert problems[0].line == 2
@@ -102,7 +104,7 @@ block a_headerless_module_is_refused:
 
 block module_host_and_refusals:
   ## Saw fail first: rendering the Access module raised ValueError.
-  for host in vhExcel..vhOutlook:
+  for host in VbaHost:
     let data = renderBas("MyLib", goldenExports(), host = host)
     let m = parseManifest(renderManifest("MyLib", goldenExports(), host), "MyLib.json")
     doAssert m.host == host, "wrong manifest host for " & $host
@@ -110,7 +112,7 @@ block module_host_and_refusals:
     let p = publicProcs(data).filterIt(it.name == "greet")[0]
     doAssert toSeq(refusalProblems(data, p.line, p.name, host, true)).len == 0,
       "wrong refusal for " & $host
-    for mismatch in vhExcel..vhOutlook:
+    for mismatch in VbaHost:
       if mismatch != host:
         doAssert formatProblems(data, "MyLib.bas", mismatch).len == 1,
           $mismatch & " accepted a " & $host & " header"
@@ -120,11 +122,43 @@ block module_host_and_refusals:
           if host == vhExcel:
             doAssert "in " & spec(mismatch).program in problem, problem
 
+block supplied_folder:
+  let text = renderBas("Kit", [], host = vhOther)
+  doAssert ", for this program." in text, "missing other header"
+  doAssert "needs a 64-bit version of this program" in text, "wrong 32-bit target"
+  doAssert "Private nvs_folder As String" in text, "no private folder"
+  doAssert "Public Sub Kit_Use(ByVal folder As String)" in text, "no folder setter"
+  doAssert "    If ready Then\r\n" &
+    "        If StrComp(folder, nvs_folder, vbTextCompare) <> 0 Then Err.Raise 20001, " &
+    "\"Kit\", \"Call Kit_Unload before changing the folder for Kit.dll.\"\r\n" &
+    "    Else\r\n        nvs_folder = folder\r\n    End If\r\nEnd Sub" in text,
+    "Use must keep the bound folder and reject a change"
+  doAssert "Public Sub Kit_Use(ByVal folder As Variant)" in text, "no 32-bit Use stub"
+  doAssert "nvl_path = nvs_folder\r\n    nvl_path = nvl_path & \"\\Kit.dll\"" in text
+  doAssert "Kit.dll cannot be located: call Kit_Use \"\"<folder>\"\"" in text,
+    "missing Use instructions"
+  for required in ["If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") " &
+      "Then Err.Raise 20001, \"Kit\", LocationText(nvl_path)",
+      "If Len(nvl_path) >= 260 Then Err.Raise 20001", "GetFileAttributesW(StrPtr(nvl_path))",
+      "If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001",
+      "Kit.dll was not found in the specified folder", "Move Kit.dll to a shorter folder",
+      "Restart this program.", "Close this program to free it."]:
+    doAssert required in text, "missing " & required
+  for unwanted in ["beside this", "save this", "and open the", "OneDrive", "http", "APPDATA"]:
+    doAssert unwanted notin text, "unexpected " & unwanted
+
+block use_name_is_reserved_only_with_the_setter:
+  let clash = [anExport("kit_USE", @[])]
+  doAssert "kit_USE(" in renderBas("Kit", clash)
+  doAssertRaises ValueError:
+    discard renderBas("Kit", clash, host = vhOther)
+
 block required_manifest_host:
   for (content, reason) in [
       ("""{"exports":[]}""", "is missing"),
       ("""{"exports":[],"host":false}""", "is not text"),
-      ("""{"exports":[],"host":"other"}""", "expected excel, word, access, powerpoint or outlook")]:
+      ("""{"exports":[],"host":"bogus"}""",
+      "expected excel, word, access, powerpoint, outlook or other")]:
     try:
       discard parseManifest(content, "Bad.json")
       doAssert false, "accepted " & content
@@ -779,7 +813,9 @@ func elseProblem(text: string; program = "Excel"): string =
   for banned in ["LongLong", "LongPtr", "PtrSafe", "Declare"]:
     if banned in other:
       return "#Else contains " & banned
-  let message = "MyLib.dll is a 64-bit library and needs 64-bit " & program & " for Windows."
+  let target = if program == "this program": "a 64-bit version of this program"
+    else: "64-bit " & program
+  let message = "MyLib.dll is a 64-bit library and needs " & target & " for Windows."
   if message notin other:
     return "missing 20001 text"
   let want = publicProcNames(win)
@@ -855,6 +891,12 @@ func bodyOf(lines: seq[string]; name: string): seq[string] =
     else:
       result.add line
   doAssert false, "no procedure " & name
+
+block unload_keeps_the_supplied_folder:
+  let lines = logicalLines(renderBas("Kit", [], host = vhOther))
+  let unload = bodyOf(lines, "Kit_Unload")
+  doAssert "ready = False" in unload, "Unload left the DLL bound"
+  doAssert "nvs_folder" notin unload.join, "Unload changed the supplied folder"
 
 func isDllCall(line: string): bool =
   ## A call of a generated Declare: `nv_<export>(` or `nvs_selfcheck(`.
@@ -1001,9 +1043,9 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
 
 block host_words_do_not_leak:
   ## Saw fail first: a planted `database` in the Word module was still accepted.
-  for host in vhExcel..vhOutlook:
+  for host in VbaHost:
     let text = renderBas("MyLib", [], spec(host))
-    for other in vhExcel..vhOutlook:
+    for other in VbaHost:
       if other != host:
         doAssert spec(other).fileNoun notin text, $host & " contains " & spec(other).fileNoun
         doAssert spec(other).program notin text, $host & " contains " & spec(other).program
@@ -1097,11 +1139,6 @@ block a_host_without_web_paths_skips_onedrive:
   doAssert renderBas("MyLib", goldenExports(), spec(vhExcel)) ==
     renderBas("MyLib", goldenExports())
 
-block unsupported_module_host:
-  ## Saw fail first: rendering a reserved host with the Word spec raised no ValueError.
-  doAssertRaises ValueError:
-    discard renderBas("MyLib", [], host = vhOther)
-
 block custom_host_text_is_single_line_ascii:
   ## Saw fail first: program = "\u00C9diteur" was rendered, putting UTF-8 in the header.
   let base = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path")
@@ -1149,7 +1186,7 @@ block custom_host_text_is_single_line_ascii:
 block every_builtin_spec_renders:
   ## Saw fail first: `renderBas("MyLib", [], spec(vhOutlook))` raised
   ## `host folderExpr is not single-line ASCII`. The host overload skipped that check.
-  for host in vhExcel..vhOutlook:
+  for host in VbaHost:
     let throughSpec = renderBas("MyLib", [], spec(host))
     doAssert throughSpec == renderBas("MyLib", [], host = host), $host
     doAssert "nvl_path = " & spec(host).folderExpr in throughSpec, $host
@@ -1504,9 +1541,9 @@ block refusals_at_the_proc_line:
   const ok = "proc fine(a: int32) {.vbaExport.} = discard\n"
   for (name, source, flags, needle, line) in [
       ("unknownHost", ok, "--app:lib -d:nimvbaHost=bogus",
-        "nimvbaHost=bogus, expected excel, word, access, powerpoint or outlook", 2),
-      ("unsupportedHost", ok, "--app:lib -d:nimvbaHost=other",
-        "nimvbaHost=other, expected excel, word, access, powerpoint or outlook", 2),
+        "nimvbaHost=bogus, expected excel, word, access, powerpoint, outlook or other", 2),
+      ("useCollision", "proc kit_USE() {.vbaExport.} = discard\n",
+        "--app:lib -d:nimvbaHost=other -o:Kit.dll", "'kit_USE' is the name of a procedure", 2),
       ("keyword", ok & "proc `end`(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'end' is a VBA keyword", 3),
       ("cell", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
@@ -1850,12 +1887,12 @@ block the_example_builds_a_module_and_a_manifest:
   doAssert readFile(dir / "MyLib.json") == excel
   # Without parseHost support the first export of each new host fails to compile.
   const folderNames = ["ThisWorkbook", "MacroContainer", "CodeProject", "ActivePresentation",
-    "VbaProject.otm"]
+    "VbaProject.otm", "nvs_folder"]
   const folders = ["MacroContainer.Path", "CodeProject.Path", "ActivePresentation.Path",
-    "Environ$(\"APPDATA\") & \"\\Microsoft\\Outlook\""]
+    "Environ$(\"APPDATA\") & \"\\Microsoft\\Outlook\"", "nvs_folder"]
   const locationAdvice = ["save this document or template", "use the local database folder",
-    "save the active presentation", "put it beside VbaProject.otm"]
-  for host in vhWord..vhOutlook:
+    "save the active presentation", "put it beside VbaProject.otm", "call MyLib_Use"]
+  for host in vhWord..vhOther:
     build("-d:nimvbaHost=" & $host)
     let text = readFile(dir / "MyLib.bas")
     let index = ord(host)
@@ -1877,10 +1914,10 @@ block the_example_builds_a_module_and_a_manifest:
           doAssert spec(otherHost).program notin text,
             $host & " module contains " & spec(otherHost).program
     doAssert blockProblem(text) == "", blockProblem(text)
-    let program = ["Word", "Access", "PowerPoint", "Outlook"][index - 1]
+    let program = ["Word", "Access", "PowerPoint", "Outlook", "this program"][index - 1]
     doAssert elseProblem(text, program) == "", elseProblem(text, program)
     assertClean("mylib.nim", text)
-    let golden = "MyLib." & program
+    let golden = "MyLib." & (if host == vhOther: "Other" else: program)
     checkGolden(golden & ".bas", text)
     let manifest = readFile(dir / "MyLib.json")
     checkGolden(golden & ".json", manifest)

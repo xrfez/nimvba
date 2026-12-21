@@ -26,8 +26,8 @@
 ## Each `Public` wrapper, continuations joined with single spaces, is checked against
 ## `vbaSignature`, and its result type against `result` when that field is present. A
 ## function in Excel with `"cell": false` must first refuse a call from a worksheet cell, and no
-## other procedure may refuse one. The required manifest `host` (excel, word, access, powerpoint or outlook) must
-## match the module header.
+## other procedure may refuse one. The required manifest `host` (excel, word, access,
+## powerpoint, outlook or other) must match the module header.
 ##
 ## `--usage FILE` (with `--bas`) checks a hand-written module that calls the generated one:
 ## every call to a procedure the generated module declares `Public` passes an argument count
