@@ -309,8 +309,10 @@ blank or comment-only lines can appear inside multiline requirement lists.
 `nim depsStatus` reports the locked and checked-out revisions. In a fresh clone,
 `nim depsSync` fetches the missing checkout at the locked revision.
 
-`nim test` and `nim asan` build the runner in a private directory with its own
-compiler cache. They forward compiler options that precede the task name and
+`nim test` and `nim asan` change to the checkout root before building and
+running the runner. Test selectors match by basename without the extension.
+Both tasks keep the executable and compiler cache in a private directory.
+They forward compiler options that precede the task name and
 follow Nim's convention of ignoring case and underscores in task names. Use
 `nim test all` or `nim asan all` to pass runner options without naming a test.
 `all` is reserved: the tasks stop when `tests/all.nim`, `tests/tall.nim` or either

@@ -191,7 +191,8 @@ task hostcheckRead, "Print a returned VBA host check report":
   quit rawExec(cmd)
 
 proc runTests(taskName: string; extraCompilerArgs = ""): int =
-  ## Build the runner with private artifacts and forward the task arguments. `all` as the
+  ## Build and run from the checkout root with private artifacts. The runner selects
+  ## test files by basename, regardless of the caller's directory. `all` as the
   ## first argument stands for "no test name": runner options follow it.
   for name in ["all", "tall"]:
     for folder in ["tests", "tests/windows"]:
@@ -238,6 +239,7 @@ proc runTests(taskName: string; extraCompilerArgs = ""): int =
   let privateDir = output.strip
   defer: rmDir(privateDir)
   let runner = quoteShell(privateDir / toExe("tester"))
+  cd thisDir()
   selfExec "c --hints:off --warnings:off" & compilerArgs & extraCompilerArgs &
     " --nimcache:" & quoteShell(privateDir / "cache") &
     " -o:" & runner & " tests/tester.nim"
