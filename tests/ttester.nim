@@ -15,6 +15,9 @@
 ## behind. Reaping Nim first misses the zombie case. Dropping the start time check accepts
 ## a reused PID, treating a missing stat file as live accepts a nonexistent PID, and
 ## leaving the private marker set exposes it to compilers and tests.
+## A group SIGTERM to `nim test`, which is what `timeout` sends, left
+## `$TMPDIR/nimvba-tester-*` behind: the waiting shell died before removing it.
+## Dropping the shell's TERM/INT/HUP trap leaves that directory.
 ## On Linux, a runner whose kill of a timed-out run does nothing (-d:testerSkipKills=1) still
 ## ends the `--exec` wrapper by its fallback, and one whose fallback does nothing too (2) ends
 ## within its bounded waits and reports the run as "could not be stopped": an unbounded wait
@@ -274,16 +277,24 @@ sleep 120_000
 """)
       defer: removeFile(sleeper)
 
-      proc stopOuter(task: string; sig: cint) =
-        let label = task & " signal " & $sig
+      proc stopOuter(task: string; sig: cint; group = false) =
+        let label = task & " signal " & $sig & (if group: " group" else: "")
         let home = fx / label
         createDir(home)
         let env = plainEnv()
         env["TMPDIR"] = home
         env["XDG_CACHE_HOME"] = home
         removeFile(ready)
-        let outer = startProcess(getCurrentCompilerExe(), workingDir = fx, env = env,
-          args = ["--skipParentCfg:on", task, "touter", "--once"], options = {poParentStreams})
+        # A group signal must not include this test. setsid execs Nim as the session leader.
+        let outer =
+          if group:
+            startProcess(findExe("setsid"), workingDir = fx, env = env,
+              args = ["-w", getCurrentCompilerExe(), "--skipParentCfg:on", task, "touter",
+                "--once"], options = {poParentStreams})
+          else:
+            startProcess(getCurrentCompilerExe(), workingDir = fx, env = env,
+              args = ["--skipParentCfg:on", task, "touter", "--once"],
+              options = {poParentStreams})
         var tree: seq[int] = @[]
         defer:
           if outer.running: outer.kill()
@@ -309,8 +320,14 @@ sleep 120_000
         for line in lines("/proc/" & $outer.processID & "/status"):
           if line.startsWith("SigIgn:"):
             ignoresInt = (parseHexInt(line.splitWhitespace()[1]) and 2) != 0
-        doAssert posix.kill(outer.processID.Pid, sig) == 0
-        if sig == SIGINT and ignoresInt:
+        if group:
+          let pgrp = parseInt(readFile("/proc/" & $outer.processID &
+            "/stat").rsplit(')', 1)[1].splitWhitespace()[2])
+          doAssert pgrp == outer.processID, label & ": not its own process group"
+          doAssert posix.kill(-outer.processID.Pid, sig) == 0
+        else:
+          doAssert posix.kill(outer.processID.Pid, sig) == 0
+        if not group and sig == SIGINT and ignoresInt:
           doAssert outer.running and tree.allIt(alive(it)), "ignored INT stopped the run"
           doAssert posix.kill(outer.processID.Pid, SIGTERM) == 0
         # Leave HUP's zombie in /proc until the runner has noticed it.
@@ -322,12 +339,17 @@ sleep 120_000
         doAssert not alive(outer.processID), label & ": Nim did not exit"
         doAssert not tree.anyIt(alive(it)), label & ": surviving test, wrapper or runner " &
           $tree.filterIt(alive(it))
+        if group:
+          let left = toSeq(walkDirs(home / "nimvba-tester-*"))
+          doAssert left.len == 0, label & ": nimvba-tester directory left " & $left
         doAssert not dirs.anyIt(dirExists(it)), label & ": directories left " &
           $dirs.filterIt(dirExists(it))
         doAssert info[2] == "false", label & ": private marker inherited"
 
       for sig in [SIGTERM, SIGINT, SIGHUP]:
         stopOuter("test", sig)
+      # timeout signals the group. The private runner directory must be gone.
+      stopOuter("test", SIGTERM, group = true)
       if findExe("clang").len > 0:
         stopOuter("asan", SIGTERM)
 
