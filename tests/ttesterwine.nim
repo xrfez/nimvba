@@ -34,6 +34,9 @@
 ## Opening `winecleanup.log` outside the helper's try, or reporting that failure as a
 ## missing log, leaves the early exit unreported. A log that cannot be opened must fail
 ## the Wine test with the helper's message from the readiness pipe.
+## A cleanup failure after the release (`-d:testerCleanupFail` raises in the helper) must
+## reach `winecleanup.log`; closing that log before the handler writes the cause loses it
+## and leaves "Bad file descriptor".
 ## A second looping run and its server must survive the first run's cleanup.
 ## Disarming at receipt of the release byte leaks Wine if the runner dies in teardown.
 ## During Wine setup a stalled `wineserver -k` must be ended and the remaining processes
@@ -348,6 +351,26 @@ while true: sleep 100
     doAssert "did not become ready" notin output, output
     doAssert code == 1 and "FAIL   twpass (exit 1," in output, output
     doAssert "0 of 1 passed, 1 FAILED, 0 flaky" in output, output
+
+  block helperFailsAfterRelease:
+    # The cleanup build fails the helper after its release. The cause must reach
+    # winecleanup.log: closing the log before the handler writes to it loses the cause
+    # and leaves a write to a closed file instead.
+    let failing = buildRunner("failing", @["-d:testerCleanupFail=true"])
+    let cacheHome = fx / "cache-failing"
+    let (output, _) = invoke(failing, @["twpass", "--once"], cacheHome = cacheHome)
+    doAssert "unhandled exception" notin output, output
+    var logs = 0
+    for run in walkDirs(cacheHome / "nim" / "nimvba-tests" / "run-*"):
+      let log = run / "winecleanup.log"
+      if fileExists(log):
+        logs += 1
+        let text = readFile(log)
+        doAssert "Wine cleanup failed for" in text and
+          "cleanup failure injected by the test build" in text,
+          "the helper's cause is not in its log: " & text
+        doAssert "Bad file descriptor" notin text, text
+    doAssert logs == 1, "the helper's log was found " & $logs & " times"
 
   block runUnderWine:
     # A wineserver that starts late: the runner must wait until it listens, or the first

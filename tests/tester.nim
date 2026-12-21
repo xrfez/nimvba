@@ -212,6 +212,7 @@ const testerRequiredFlags {.strdefine.} = ""
 const testerNim {.strdefine.} = ""
 const testerSkipKills {.intdefine.} = 0
 const testerCleanupHold {.booldefine.} = false
+const testerCleanupFail {.booldefine.} = false
 
 const killWait = 5 # seconds a process may take to end after each kill attempt
 
@@ -252,10 +253,10 @@ when defined(linux):
     let prefix = cache / "tmp" / "wineprefix"
     let temp = cache / "tmp" / "wine"
     var log: File = nil
+    defer:
+      if log != nil: log.close()
     try:
       log = open(cache / "winecleanup.log", fmAppend)
-      defer:
-        if log != nil: log.close()
       if setsid() == -1: raiseOSError(osLastError(), "detaching Wine cleanup helper")
       if dup2(log.getFileHandle, STDERR_FILENO) < 0: raiseOSError(osLastError())
       putEnv("WINEPREFIX", prefix)
@@ -270,6 +271,9 @@ when defined(linux):
       # Release starts normal teardown. Wait for the writer to close so a death during
       # that teardown still leaves the helper responsible for any remaining Wine state.
       if released: discard readPipe(STDIN_FILENO)
+      when testerCleanupFail:
+        # A test build fails the helper after its release, as a removal failure would.
+        raise newException(IOError, "cleanup failure injected by the test build")
       if not released or dirExists(prefix) or dirExists(temp):
         if dup2(log.getFileHandle, STDOUT_FILENO) < 0: raiseOSError(osLastError())
         if dirExists(prefix):
