@@ -11,6 +11,8 @@
 ## On Linux, SIGTERM to the runner while a native test sleeps ends the runner with 143 and
 ## leaves neither the test nor its `--exec` wrapper running; returning from the run loop on
 ## a stop without killing the running children leaves both.
+## Without the Linux parent-death signal, SIGKILL to the runner alone leaves the sleeping
+## native test and its wrapper running.
 ## Signalling only the outer Nim left the runner, wrapper, sleeper and private directories
 ## behind. Reaping Nim first misses the zombie case. Dropping the start time check accepts
 ## a reused PID, treating a missing stat file as live accepts a nonexistent PID, and
@@ -53,7 +55,7 @@
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
 import runnerenv
 when defined(linux):
-  import std/posix
+  import std/[monotimes, posix, times]
 
   proc alive(pid: int): bool =
     ## A zombie has ended; it only waits for its parent.
@@ -458,9 +460,10 @@ sleep 120_000
         defer: stale.close()
         doAssert stale.waitForExit() == 143, "stale owner accepted at startup: " & marker
 
-    block stoppedNativeRun:
+    proc stopNativeRun(sig: cint) =
       # The test records its pid and its parent's (the runner's `--exec` wrapper), then sleeps.
       let pids = state / "sleep.pids"
+      removeFile(pids)
       let sleeper = tests / "tstopsleep.nim"
       writeFile(sleeper, "import std/[os, posix]\n" &
         "writeFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", " &
@@ -469,7 +472,7 @@ sleep 120_000
         "\"sleep.pids\")\nsleep 120_000\n")
       let child = startProcess(runner, workingDir = fx, args = ["tstopsleep", "--once",
         "--timeout:180"], env = plainEnv(), options = {poParentStreams})
-      var children: seq[int]
+      var children: seq[int] = @[]
       defer:
         if child.running:
           discard posix.kill(child.processID.Pid, SIGKILL)
@@ -482,19 +485,26 @@ sleep 120_000
         sleep(100)
       doAssert fileExists(pids) and child.running, "the sleeping test did not start"
       children = readFile(pids).splitWhitespace.mapIt(parseInt(it))
-      discard posix.kill(child.processID.Pid, SIGTERM)
-      for _ in 1 .. 300:
-        if not child.running: break
-        sleep(100)
-      doAssert not child.running, "runner did not exit after SIGTERM"
-      let code = child.waitForExit()
-      doAssert code == 143, "SIGTERM exited " & $code
-      var left: seq[int]
-      for _ in 1 .. 50:
-        left = children.filterIt(alive(it))
-        if left.len == 0: break
-        sleep(100)
-      doAssert left.len == 0, "processes left after SIGTERM (test, --exec): " & $left
+      doAssert children.len == 2 and children.allIt(alive(it)), "missing test or wrapper"
+      doAssert posix.kill(child.processID.Pid, sig) == 0
+      if sig == SIGTERM:
+        for _ in 1 .. 300:
+          if not child.running: break
+          sleep(100)
+        doAssert not child.running, "runner did not exit after SIGTERM"
+        let code = child.waitForExit()
+        doAssert code == 143, "SIGTERM exited " & $code
+      let deadline = getMonoTime() + initDuration(seconds = if sig == SIGKILL: 2 else: 5)
+      while getMonoTime() < deadline and children.anyIt(alive(it)):
+        sleep(20)
+      let left = children.filterIt(alive(it))
+      doAssert left.len == 0, "processes left after signal " & $sig & " (test, --exec): " & $left
+
+    block killedRunnerLeavesNoStep:
+      stopNativeRun(SIGKILL)
+
+    block stoppedNativeRun:
+      stopNativeRun(SIGTERM)
 
     block unstoppableRun:
       # Runners built with -d:testerSkipKills: 1 skips the kill of the process group, 2 also

@@ -410,6 +410,27 @@ proc compilerFlags(value: string): seq[string] =
     if bundledRun or switchName.normalize() in ["-r", "--r", "--run"]:
       optionError("--flags must not contain " & flag & ": the tester runs the tests itself")
 
+when defined(linux):
+  proc prctl(option: cint): cint {.importc, cdecl, header: "<sys/prctl.h>", varargs.}
+  var PR_SET_PDEATHSIG {.importc, header: "<sys/prctl.h>".}: cint
+
+  proc dieWithParent(parent: string) =
+    ## Linux watches the launching thread, so keep launches on the runner's main thread.
+    ## The parent can die before prctl, even before startup. Check its supplied PID after
+    ## arming the signal. A test cannot deterministically hit that race.
+    if prctl(PR_SET_PDEATHSIG, SIGKILL.culong) != 0:
+      raiseOSError(osLastError(), "setting the parent-death signal")
+    if $getppid() != parent: quit 1
+
+  proc execChild() =
+    # Fork clears the signal. Arm it again for the wrapper's child, then replace this
+    # process with the step. A normal exec preserves the signal and the child's PID.
+    dieWithParent(paramStr(2))
+    let args = allocCStringArray(commandLineParams()[2..^1])
+    defer: deallocCStringArray(args)
+    discard execv(args[0], args)
+    raiseOSError(osLastError(), paramStr(3))
+
 proc execMode() =
   ## tester --exec <log> <exe> [args]: run exe, save stdout and stderr to log, and exit
   ## with its exit code. On POSIX it first leads a new process group, so a timeout can kill
@@ -420,16 +441,23 @@ proc execMode() =
   ## On Windows --exec reads only what the pipe holds and ends once exe has ended.
   when not defined(windows):
     discard setsid()
+  when defined(linux):
+    dieWithParent(getEnv("NIMVBA_TEST_PARENT"))
+    delEnv("NIMVBA_TEST_PARENT")
+    let exe = getAppFilename()
+    var args = @["--exec-child", $getpid(), paramStr(3)]
+  else:
+    let exe = paramStr(3)
+    var args: seq[string] = @[]
   let log = paramStr(2)
-  var args: seq[string]
   for i in 4 .. paramCount(): args.add paramStr(i)
   let f = open(log, fmWrite)
   when not defined(windows):
     if paramStr(1) == "--exec-direct":
       discard dup2(f.getFileHandle, STDOUT_FILENO)
       discard dup2(f.getFileHandle, STDERR_FILENO)
-      quit startProcess(paramStr(3), args = args, options = {poParentStreams}).waitForExit
-  let p = startProcess(paramStr(3), args = args, options = {poStdErrToStdOut})
+      quit startProcess(exe, args = args, options = {poParentStreams}).waitForExit
+  let p = startProcess(exe, args = args, options = {poStdErrToStdOut})
   # Written as it arrives (read() returns what is there), so a test killed for hanging still
   # leaves what it printed before it hung.
   var buf = newString(4096)
@@ -460,6 +488,8 @@ proc execMode() =
 
 proc main() =
   when defined(linux):
+    if paramCount() >= 3 and paramStr(1) == "--exec-child":
+      execChild()
     if paramCount() == 2 and paramStr(1) == wineCleanupArg:
       wineCleanupMode()
       return
@@ -600,6 +630,8 @@ proc main() =
     # This program again, in --exec mode: it runs exe and saves its output to log, so this
     # loop holds no pipes and never blocks on a test's output.
     let env = environment(wine)
+    when defined(linux):
+      env["NIMVBA_TEST_PARENT"] = $getpid()
     env["NIM_TEST_FLAGS"] = quoteShellCommand(flags)
     # VBA declaration generation also uses a temporary file during compilation.
     let temp = createTempDir(name & "-", "", tempRoot)
