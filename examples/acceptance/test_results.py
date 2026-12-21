@@ -332,33 +332,27 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(lines[-1], "w  1.5")
 
     def test_nim_task(self):
-        """``nim acceptanceRead`` run from the project folder on a workbook in that folder,
-        by a relative and an absolute path. ``--skipParentCfg:on`` skips an enclosing
-        checkout's config.nims; nim then takes the workbook as the project file, so the
-        workbook has to sit in the project folder or the task is not found. Seen to fail
-        with the workbook in a subfolder (`arguments can only be given if the '--run'
-        option is selected`). Seen to fail
-        with the task passing a relative path on unchanged (its command runs in
-        config.nims's folder, not the caller's) and with Python's -X utf8 omitted
-        (J??rg in the diagnostic under an ASCII locale)."""
+        """``nim acceptanceRead`` run from the project folder on a workbook inside it, by a
+        relative and an absolute path: nim finds the task only in a config.nims of the
+        workbook's folder or one above it. Seen to fail with the task passing a relative
+        path on unchanged (its command runs in config.nims's folder, not the caller's)
+        and with Python's -X utf8 omitted (J??rg in the diagnostic under an ASCII locale).
+        It does not pass --skipParentCfg:on because nim then looks for the task only in the
+        workbook's own folder."""
         skip_if_ascii_and_not_rerun(self)
         nim = os.environ.get("NIMVBA_NIM", "nim")
         env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
         (ROOT / "dist").mkdir(exist_ok=True)
-
-        def placed(prefix):
-            fd, name = tempfile.mkstemp(prefix=prefix, suffix=".xlsm", dir=ROOT)
-            os.close(fd)
-            path = Path(name)
-            self.addCleanup(path.unlink, missing_ok=True)
-            return path
-
-        good = placed("J\u00f6rg-good-")
-        bad = placed("J\u00f6rg-bad-")
+        inside = Path(tempfile.mkdtemp(prefix="read-", dir=ROOT / "dist"))
+        self.addCleanup(shutil.rmtree, inside)
+        books = inside / "J\u00f6rg"
+        books.mkdir()
+        good = books / "good.xlsm"
         xml_book(good, [("Results", results_rows(["ok", "fact"])), ("Work", [["w"]])], True)
+        bad = books / "bad.xlsm"
         xml_book(bad, [("Results", results_rows(["ok", "NOT RUN"]))], True)
         for path, code in [(good, 0), (bad, 1)]:
-            run = subprocess.run([nim, "--skipParentCfg:on", "--hints:off", "acceptanceRead",
+            run = subprocess.run([nim, "--hints:off", "acceptanceRead",
                                   os.path.relpath(path, ROOT / "dist"), "--work"],
                                  cwd=ROOT / "dist", capture_output=True, text=True,
                                  encoding="utf-8", env=env)
@@ -372,11 +366,9 @@ class ResultsTest(unittest.TestCase):
             "about to run 0\nresults.py: " + utf8_path(bad) +
             ": no second sheet; the sheets are Results\n"), repr(run.stdout))
         self.assertIn("Work sheet:\nw\n", lf(subprocess.run(
-            [nim, "--skipParentCfg:on", "--hints:off", "acceptanceRead", str(good), "--work"],
-            cwd=ROOT,
+            [nim, "--hints:off", "acceptanceRead", str(good), "--work"], cwd=ROOT,
             capture_output=True, text=True, encoding="utf-8", env=env).stdout))
-        absolute = subprocess.run([nim, "--skipParentCfg:on", "--hints:off", "acceptanceRead",
-                                   str(bad), "--work"],
+        absolute = subprocess.run([nim, "--hints:off", "acceptanceRead", str(bad), "--work"],
                                   cwd=ROOT, capture_output=True, text=True,
                                   encoding="utf-8", env=env)
         self.assertEqual(absolute.returncode, 1, absolute.stdout + absolute.stderr)
