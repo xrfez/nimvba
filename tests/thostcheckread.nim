@@ -1,7 +1,8 @@
 ## The public reader task accepts the complete report and refuses unsuccessful or absent rows.
 ## Saw fail first: the reader task was absent. With each reader check removed separately,
 ## the corresponding invalid report was accepted.
-import std/[assertions, encodings, os, osproc, strutils]
+## Without --skipParentCfg:on an older enclosing checkout gave "invalid command: hostcheckRead".
+import std/[assertions, encodings, os, osproc, strutils, tempfiles]
 
 const
   nim = getCurrentCompilerExe()
@@ -13,11 +14,15 @@ const
     "Unload\tPASS\tunloaded\r\nReload\tPASS\t7\r\n"
   lastRow = "Reload\tPASS\t7\r\n"
 
-let path = getAppDir() / "HostCheck results.txt"
-
 proc readReport(text: string): tuple[output: string, exitCode: int] =
-  writeFile(path, text)
-  execCmdEx(quoteShellCommand(@[nim, "--hints:off", "hostcheckRead", path]))
+  # Nim uses the report directory as the project directory, even with --skipParentCfg.
+  let (file, path) = createTempFile("HostCheck results ", ".txt", currentSourcePath().parentDir.parentDir)
+  defer: removeFile(path)
+  try:
+    file.write(text)
+  finally:
+    file.close()
+  execCmdEx(quoteShellCommand(@[nim, "--skipParentCfg:on", "--hints:off", "hostcheckRead", path]))
 
 for text in [complete, "\xff\xfe" & convert(complete, "UTF-16LE", "UTF-8")]:
   let good = readReport(text)

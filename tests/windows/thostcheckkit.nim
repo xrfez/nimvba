@@ -15,7 +15,7 @@ static:
       "set \"NIMVBA_KIT_OUT=" & kitOut & "\" && "
     else:
       "NIMVBA_KIT_OUT=" & quoteShell(kitOut) & " "
-  let cmd = "cd " & quoteShell(root) & " && " & env & nim & " --hints:off hostcheckKit "
+  let cmd = "cd " & quoteShell(root) & " && " & env & nim & " --skipParentCfg:on --hints:off hostcheckKit "
   let (invalid, invalidCode) = gorgeEx(cmd & "excel")
   doAssert invalidCode != 0 and "usage: nim hostcheckKit word" in invalid,
     "kit builder accepted a different host: " & invalid
