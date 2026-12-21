@@ -265,8 +265,8 @@ cannot see is listed in the module's doc comment). `--bas` compares each
 this-DLL `Declare` with the stub shape derived from the manifest (text as `ByVal
 LongPtr`, a Boolean as `Long`, a Variant as `ByRef`, then a `ByRef ... As Variant` of any
 name for the result, and `As Long`; an alias starting `nimvba_` is a support symbol, only looked up in the
-DLL) and each `Public` wrapper with `vbaSignature` and `result`, and with the manifest's
-`cell`: a function a cell may not use begins with the refusal, no other procedure has one.
+DLL) and each `Public` wrapper with `vbaSignature` and `result`. In Excel a function a
+cell may not use begins with the refusal. All other wrappers omit it.
 Every export entry of a manifest must have the boolean `cell`; nimvbacheck treats a
 manifest without it as malformed, exactly as it treats a non-boolean.
 
@@ -392,8 +392,9 @@ still report its result.
 `nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
 before printing its diagnostic.
 
-`nim hostcheckKit word` writes the Word kit to `dist/word/`. Set `NIMVBA_KIT_OUT` to
-change the parent folder. An empty setting is an error. The VBA runner finds the folder
+`nim hostcheckKit <host>` writes the Word, Access, PowerPoint or Outlook kit to
+`dist/<host>/`. Each kit has the host's generated module with the common runner appended,
+the DLL and instructions for its VBA project. Set `NIMVBA_KIT_OUT` to change the parent folder. An empty setting is an error. The VBA runner finds the folder
 of the loaded DLL by its last backslash and closes the report after each row. The final
 message gives the row count, the number marked FAIL and the full report path.
 `nim hostcheckRead -- <file>` (run from the repository root; the report may lie anywhere) prints the report and requires a PASS for each row.

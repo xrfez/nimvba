@@ -535,7 +535,7 @@ Each entry of `errors` has a `message` that names the file and what was expected
 `nimvbacheck MyLib.dll` reads the DLL's PE headers first: a 32-bit, non-PE or non-DLL
 file is reported in words, before any load. Loading the DLL runs its start code, so
 check only a DLL you trust. It then reads `MyLib.json` beside the DLL
-(or the `--manifest` file). The manifest requires a `host`: `excel`, `word`, `access`,
+(or the `--manifest` file). The required manifest `host` is `excel`, `word`, `access`,
 `powerpoint` or `outlook`. It loads the DLL and reports each export `ok` or `missing`
 when `GetProcAddress` does not find its `symbol`. A forwarded symbol is `ok`: a VBA
 `Declare` follows it the same way. Each report also gives the manifest's `cell`, whether a
@@ -770,7 +770,10 @@ On Windows, build the example with
 `nimble example_mylib`. With Zig and Bash on Linux, `nim winRelease` cross-compiles the same
 Windows x64 DLL.
 
-`nim hostcheckKit word` builds the [Word host check](examples/hostcheck/README.txt), which shows row and failure counts and the report path; `nim hostcheckRead -- <file>` reads the returned report from any folder.
+Use `nim hostcheckKit word|access|powerpoint|outlook` with one host name to build its kit
+in `dist/<host>/`. The kit includes a DLL, an importable VBA module and a `README.txt` for
+that program. The run reports row and failure counts and the path to its results.
+Use `nim hostcheckRead -- <file>` to read the returned report from any folder.
 
 `nim acceptanceKit` builds the Excel acceptance kit with the same flags: the DLLs, one
 workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `README.txt` and
