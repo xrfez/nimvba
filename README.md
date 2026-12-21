@@ -704,7 +704,10 @@ its next wait tick and performs the same cleanup with status 143 (SIGTERM).
 There is no watch while the runner itself is being built, or during the
 blocking `winFlags` read. An earlier signal to the runner keeps its status. An ignored signal, such as
 SIGINT while Nim waits for its shell, leaves Nim running. A directly started
-runner has no such watch. On Windows a stop does none of this.
+runner has no such watch. On Linux, even if SIGKILL ends the runner, its step
+wrappers die with it, along with the compilers and native tests they launch
+directly. The run's build and temporary directories can remain. On Windows
+a stop does none of this.
 
 The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`; a test name must
 be unique across both. A file whose first comment lines include `## Under Wine` is
@@ -747,9 +750,10 @@ reported as `exit 124`. When a run passes its time limit, the runner prints
 or `GITHUB_ACTIONS` set, it also prints `START  compile <name>` and
 `START  run <name>` as each step starts. Compiles have no time limit. On Windows
 the runner stops a test with `taskkill /T /F /PID <pid>` and keeps its output in
-`kill-<pid>.log` beside the logs. A test still running 5 seconds after the kill
-is ended with `TerminateProcess` (elsewhere SIGKILL), which leaves what it
-started; one still running 5 seconds later is reported as
+`kill-<pid>.log` beside the logs. After 5 seconds the runner tries to end the
+wrapper alone with `TerminateProcess` (elsewhere SIGKILL). On Linux this also
+ends its direct child, but further descendants can survive. A wrapper still
+running 5 seconds later is reported as
 `timed out after <seconds>s and could not be stopped`, and the runner goes on
 without it. A directory the runner cannot remove at the end, because a process
 left running on Windows keeps a file in it, is named in a line and left.

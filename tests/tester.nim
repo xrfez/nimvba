@@ -45,7 +45,8 @@
 ## kills the test's process group. At the end, on a stop (below), and when the runner dies from
 ## an unhandled exception, it stops that server with `wineserver -k` for this prefix, then by
 ## PID or process group for what remains (never by name), and removes the prefix. On Linux,
-## a detached helper started before Wine setup takes over if SIGKILL ends the runner. It
+## even if SIGKILL ends the runner, its step wrappers die with it. A detached helper
+## started before Wine setup takes over Wine cleanup in that case. It
 ## stops that run's server and Wine processes, removes its prefix and TMPDIR once idle,
 ## and keeps the logs. If the helper cannot start or does not become ready,
 ## every Wine test fails with that reason and the other tests still run.
@@ -81,10 +82,12 @@
 ## `START  compile <name>` and `START  run <name>` as each step starts. Compiles have no limit.
 ## The kill is bounded: on Windows `taskkill /T /F /PID <pid>` (an argument list; its output
 ## goes to `kill-<pid>.log` in the run's directory), elsewhere SIGKILL to the step's process
-## group. A process still running 5 s later is ended on its own (TerminateProcess, SIGKILL),
-## which leaves what it started; one still running 5 s after that is reported as "timed out
-## after <s>s and could not be stopped" and the runner goes on without it. A directory the
-## runner cannot remove at the end (on Windows such a process keeps its files) is named and left.
+## group. After 5 s the runner tries to end the wrapper alone (TerminateProcess, SIGKILL).
+## On Linux the compiler or native test launched directly by the wrapper dies with it,
+## but further descendants may survive. A wrapper still running 5 s after the fallback
+## is reported as "timed out after <s>s and could not be stopped" and the runner goes on
+## without it. A directory the runner cannot remove at the end (on Windows such a process
+## keeps its files) is named and left.
 
 import std/[algorithm, os, osproc, parseopt, parseutils, strtabs, strutils, tempfiles, times]
 when defined(windows):
@@ -678,7 +681,7 @@ proc main() =
           p.kill
     result = p.exitsWithin(killWait)
     if not result:
-      # TerminateProcess on Windows, SIGKILL elsewhere; what p started may stay.
+      # TerminateProcess on Windows, SIGKILL elsewhere. On Linux the direct child dies too.
       if testerSkipKills < 2: p.kill
       result = p.exitsWithin(killWait)
 

@@ -361,7 +361,12 @@ begins, so a log cut off by a job limit still names the step. The kill is bounde
 Windows `taskkill /T /F /PID` (started with an argument list, its output kept in
 `kill-<pid>.log`), elsewhere SIGKILL to the step's process group, then the process's own
 termination after 5 seconds; a step still running 5 seconds after that is reported as
-"could not be stopped" and the runner goes on. On Windows the `--exec` wrapper reads only
+"could not be stopped" and the runner goes on. On Linux each wrapper requests
+SIGKILL on parent death and checks that its parent is still the runner. Fork
+clears that setting, so the child repeats both steps before exec. Even if
+SIGKILL ends a nested runner, its wrappers and the native tests they launch
+directly die with it. Further descendants and the run's build and temporary
+directories can remain. On Windows the `--exec` wrapper reads only
 the output that is there and ends with its test, so a process the test started that
 keeps the output pipe open cannot hold the step.
 The runner returns status 1 for failures and flaky tests.
