@@ -295,10 +295,13 @@ func bindLines(module: string; exports: openArray[ExportInfo]; spec: HostSpec): 
         "Err.Raise 20001, " & m & ", LocationText(nvl_path)",
       "    End If"]
   else:
-    result.add [
-      "    nvl_path = nvl_path & \"\\" & dll & "\"",
-      "    If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") Then " &
-        "Err.Raise 20001, " & m & ", LocationText(nvl_path)"]
+    if spec.suppliedFolder:
+      result.add "    If Right$(nvl_path, 1) <> \"\\\" Then nvl_path = nvl_path & \"\\\""
+      result.add "    nvl_path = nvl_path & \"" & dll & "\""
+    else:
+      result.add "    nvl_path = nvl_path & \"\\" & dll & "\""
+    result.add "    If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") Then " &
+      "Err.Raise 20001, " & m & ", LocationText(nvl_path)"
   result.add [
     "    If Len(nvl_path) >= 260 Then Err.Raise 20001, " & m & ", TooLongText(nvl_path)",
     "    If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, " & m &
@@ -580,9 +583,12 @@ func putLines(module: string): seq[string] =
     "End Sub"]
 
 func useLines(module, variable: string): seq[string] =
-  ## Keep the bound folder until Unload makes the next call bind again.
+  ## Trim one trailing backslash before storing or comparing, preserving drive roots.
   @[
     "Public Sub " & module & "_Use(ByVal folder As String)",
+    "    If Right$(folder, 1) = \"\\\" And Not (folder Like \"[A-Za-z]:\\\") Then",
+    "        folder = Left$(folder, Len(folder) - 1)",
+    "    End If",
     "    If ready Then",
     "        If StrComp(folder, " & variable & ", vbTextCompare) <> 0 Then Err.Raise 20001, " &
       "\"" & module & "\", \"Call " & module & "_Unload before changing the folder for " &
@@ -799,7 +805,7 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
   ## Renders the module `<name>` for `<name>.dll` in the selected VBA host, with ASCII and CRLF.
   ## Excel adapts Range arguments and supplies worksheet helpers. The other hosts pass
   ## arguments directly. For `vhOther` call `<name>_Use "<folder>"` before the first
-  ## call and `<name>_Unload` before changing a bound folder.
+  ## call and `<name>_Unload` before changing a bound folder. The folder may end in one backslash.
   ## A host whose folder cannot be a web address gets no OneDrive lookup.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
   ## outside ASCII is written as `?`. Raises `ValueError` for a `_Use` name collision, a

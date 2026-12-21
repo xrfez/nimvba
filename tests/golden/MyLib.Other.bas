@@ -25,6 +25,9 @@ Private Declare PtrSafe Function nvs_selfcheck Lib "MyLib.dll" Alias "nimvba_sel
 Private ready As Boolean
 Private nvs_folder As String
 Public Sub MyLib_Use(ByVal folder As String)
+    If Right$(folder, 1) = "\" And Not (folder Like "[A-Za-z]:\") Then
+        folder = Left$(folder, Len(folder) - 1)
+    End If
     If ready Then
         If StrComp(folder, nvs_folder, vbTextCompare) <> 0 Then Err.Raise 20001, "MyLib", "Call MyLib_Unload before changing the folder for MyLib.dll."
     Else
@@ -124,7 +127,8 @@ Private Sub Bind()
     Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String
     Dim nvl_bare As String
     nvl_path = nvs_folder
-    nvl_path = nvl_path & "\MyLib.dll"
+    If Right$(nvl_path, 1) <> "\" Then nvl_path = nvl_path & "\"
+    nvl_path = nvl_path & "MyLib.dll"
     If Not (nvl_path Like "[A-Za-z]:\*" Or nvl_path Like "\\*") Then Err.Raise 20001, "MyLib", LocationText(nvl_path)
     If Len(nvl_path) >= 260 Then Err.Raise 20001, "MyLib", TooLongText(nvl_path)
     If GetFileAttributesW(StrPtr(nvl_path)) = -1 Then Err.Raise 20001, "MyLib", MissingText(nvl_path)
