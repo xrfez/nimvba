@@ -23,6 +23,12 @@
 ## also remove the private runner directory: omitting the shell's removal of that
 ## directory leaves `nimvba-tester-*` under TMPDIR. Skipping the watch in
 ## the wineboot wait leaves the runner alive during a stalled prefix setup.
+## Skipping the Wine cleanup helper leaves live processes and private directories after
+## SIGKILL to just the runner, both during Wine setup and after the Wine loop starts.
+## A second looping run and its server must survive the first run's cleanup.
+## Disarming at receipt of the release byte leaks Wine if the runner dies in teardown.
+## During Wine setup a stalled `wineserver -k` must be ended and the remaining processes
+## swept. Skipping the command, its deadline or the sweep breaks that case.
 ## The nested runners reuse the caller's Zig global cache. A nested runner's
 ## `ZIG_GLOBAL_CACHE_DIR` equals the caller's, so reverting to a fixture-local Zig cache
 ## fails the cache selection probe. Dropping `ZIG_GLOBAL_CACHE_DIR` from a nested
@@ -44,14 +50,20 @@ import std/[assertions, monotimes, os, osproc, posix, sequtils, strtabs, strutil
   tempfiles, times]
 import runnerenv
 
-proc wineProcesses(prefix: string): seq[(int, string)] =
-  ## PID and command line of every process whose environment names a WINEPREFIX under prefix.
+proc wineProcesses(prefix: string; descendants = false; includeHelpers = false):
+    seq[(int, string)] =
+  ## PID and command line for each process with this prefix, or one under it.
+  let marker = "\0WINEPREFIX=" & prefix & (if descendants: $DirSep else: "\0")
+  let helper = "\0--wine-cleanup\0" & prefix & DirSep
   for kind, path in walkDir("/proc"):
     let name = path.extractFilename
     if kind == pcDir and name.len > 0 and name.allCharsInSet(Digits):
       try:
-        if "\0WINEPREFIX=" & prefix in "\0" & readFile(path / "environ"):
-          result.add (parseInt(name), readFile(path / "cmdline").replace('\0', ' '))
+        let matchesPrefix = marker in "\0" & readFile(path / "environ") & "\0"
+        if matchesPrefix or includeHelpers:
+          let cmd = readFile(path / "cmdline")
+          if matchesPrefix or helper in cmd:
+            result.add (parseInt(name), cmd.replace('\0', ' '))
       except IOError, OSError:
         discard
 
@@ -101,7 +113,16 @@ proc startupDetails(root, outputFile: string): string =
 
 proc main() =
   let fx = createTempDir("nimvba-ttesterwine-", "")
-  defer: removeDir(fx)
+  defer:
+    # A failed assertion can leave a helper blocked on a Wine process or already removing
+    # the prefix. End fixture processes before removing the same directories here.
+    for _ in 1..100:
+      let left = wineProcesses(fx, descendants = true, includeHelpers = true)
+      if left.len == 0: break
+      for (pid, _) in left:
+        discard posix.kill(pid.Pid, SIGKILL)
+      sleep(50)
+    removeDir(fx)
 
   # Leave 30 s of the outer 300 s for cleanup, even when several steps run slowly.
   const sharedLimit = 270
@@ -125,7 +146,7 @@ proc main() =
   proc finish(child: Process) =
     if child.running:
       discard posix.kill(child.processID.Pid, SIGKILL)
-      for p in wineProcesses(fx):
+      for p in wineProcesses(fx, descendants = true):
         discard posix.kill(p[0].Pid, SIGKILL)
       for _ in 1 .. 40:
         if not child.running: break
@@ -282,7 +303,7 @@ while true: sleep 100
     # Every process seen in the run's prefix while it runs; none may outlive the runner.
     var seen: seq[(int, string)]
     poll(child, 120, "the three Wine tests", logTail(outFile)):
-      for p in wineProcesses(fx):
+      for p in wineProcesses(fx, descendants = true):
         if p notin seen: seen.add p
     let code = child.peekExitCode()
     var left: seq[(int, string)]
@@ -336,15 +357,30 @@ while true: sleep 100
   block stoppedRunner:
     # Signal just one PID, either the runner or the outer Nim. The server shares
     # their group, so a group signal would also reach it.
-    proc stopSleepingWine(sig: cint; viaNim = false; boot = false) =
-      let cacheHome = fx / (if boot: "cache-boot" else: "cache-sig" & $sig.int)
+    proc stopSleepingWine(sig: cint; viaNim = false; boot = false; teardown = false) =
+      let suffix = if boot: "-boot" elif teardown: "-teardown" else: ""
+      let cacheHome = fx / ("cache-sig" & $sig.int & suffix)
       let args = @["twloop", "--once", "--timeout:180"]
       createDir(cacheHome)
       let env = plainEnv()
       env["XDG_CACHE_HOME"] = cacheHome
+      let stopMarker = cacheHome / "wineserver-k"
       if boot:
         env["PATH"] = fx / "badwine" & PathSep & getEnv("PATH")
         env["FAKE_WINE_HANG"] = "1"
+      if teardown or (boot and sig == SIGKILL):
+        let bin = cacheHome / "stallserver"
+        createDir(bin)
+        writeFile(bin / "wineserver", """
+#!/bin/sh
+if [ "$1" = -k ] && [ ! -e "$STOP_MARKER" ]; then
+  printf '%s\n' "$WINEPREFIX" "$TMPDIR" > "$STOP_MARKER"
+  exec sleep 60
+fi
+exec """ & " " & quoteShell(findExe("wineserver")) & " \"$@\"\n")
+        setFilePermissions(bin / "wineserver", {fpUserRead, fpUserWrite, fpUserExec})
+        env["PATH"] = bin & PathSep & env["PATH"]
+        env["STOP_MARKER"] = stopMarker
       env["TMPDIR"] = cacheHome
       env["GITHUB_ACTIONS"] = "true" # START lines distinguish running from setup failures.
       let root = cacheHome / "nim" / "nimvba-tests"
@@ -391,6 +427,44 @@ while true: sleep 100
           let stat = readFile("/proc/" & $pid & "/stat")
           runnerPid = parseInt(stat.rsplit(')', 1)[1].splitWhitespace()[1])
       doAssert runnerPid > 0 and alive(runnerPid), "no runner for " & prefix
+      let wineTemp = prefix.parentDir / "wine"
+      doAssert dirExists(wineTemp), "no private Wine TMPDIR for " & prefix
+      let controlHome = fx / "cache-control"
+      let controlRoot = controlHome / "nim" / "nimvba-tests"
+      var control: Process = nil
+      var controlPrefix = ""
+      var controlPids: seq[int]
+      defer:
+        if control != nil:
+          if control.running: discard posix.kill(control.processID.Pid, SIGTERM)
+          for _ in 1..100:
+            if not control.running: break
+            sleep(50)
+          finish(control)
+          for pdir in prefixesNamed(controlRoot):
+            for p in wineProcesses(pdir):
+              discard posix.kill(p[0].Pid, SIGKILL)
+      if sig == SIGKILL and not (boot or teardown):
+        let controlOut = fx / "control.out"
+        env["XDG_CACHE_HOME"] = controlHome
+        control = launch(runner, args, env, controlOut)
+        poll(control, 120, "the control Wine loop", startupDetails(controlRoot, controlOut)):
+          for pdir in prefixesNamed(controlRoot):
+            if marker in logTail(pdir.parentDir.parentDir / log): controlPrefix = pdir
+          if controlPrefix.len > 0: break
+        doAssert controlPrefix.len > 0 and control.running,
+          "the control Wine loop did not start" & startupDetails(controlRoot, controlOut)
+        for (pid, cmd) in wineProcesses(controlPrefix):
+          if ("wineserver" in cmd and "-f" in cmd.splitWhitespace) or
+              cmd.strip.endsWith("twloop.exe"):
+            controlPids.add pid
+        doAssert controlPids.len >= 2, "missing control Wine processes: " &
+          $wineProcesses(controlPrefix)
+      if teardown:
+        doAssert posix.kill(child.processID.Pid, SIGTERM) == 0
+        poll(child, 8, "the stalled wineserver -k", logTail(outFile)):
+          if fileExists(stopMarker): break
+        doAssert child.running and fileExists(stopMarker), "Wine teardown did not start"
       doAssert posix.kill(child.processID.Pid, sig) == 0
       poll(child, 30, "exit after signal " & $sig.int, logTail(outFile)):
         discard
@@ -405,16 +479,33 @@ while true: sleep 100
           if alive(p[0]): left.add p
         let runnersGone = not viaNim or
           toSeq(walkDirs(cacheHome / "nimvba-tester-*")).len == 0
-        if left.len == 0 and not alive(runnerPid) and runnersGone: break
+        if left.len == 0 and not alive(runnerPid) and runnersGone and
+            not dirExists(prefix) and not dirExists(wineTemp): break
         sleep(100)
       doAssert not alive(runnerPid), "runner survived signal to Nim"
       doAssert left.len == 0, "Wine processes left after signal " & $sig.int & ": " & $left
       doAssert not dirExists(prefix), "prefix left after signal " & $sig.int & ": " & prefix
-      doAssert not dirExists(run / "tmp") and not dirExists(run / "build"), run
+      doAssert not dirExists(wineTemp), "Wine TMPDIR left after signal " & $sig.int
+      if sig == SIGKILL:
+        doAssert marker in logTail(run / log), "Wine log removed during crash cleanup"
+        if boot:
+          doAssert fileExists(stopMarker) and readFile(stopMarker).splitLines() ==
+            @[prefix, wineTemp, ""], "wineserver -k missed the run's Wine environment"
+          doAssert "wineserver -k timed out" in logTail(run / "winecleanup.log"),
+            "the stalled wineserver -k was not reported"
+      else:
+        doAssert not dirExists(run / "tmp") and not dirExists(run / "build"), run
+      if control != nil:
+        doAssert control.running and dirExists(controlPrefix) and
+          dirExists(controlPrefix.parentDir / "wine") and controlPids.allIt(alive(it)),
+          "crash cleanup disturbed the control Wine run"
       if viaNim:
         let runners = toSeq(walkDirs(cacheHome / "nimvba-tester-*"))
         doAssert runners.len == 0, "nimvba-tester directory left " & $runners
 
+    stopSleepingWine(SIGKILL)
+    stopSleepingWine(SIGKILL, boot = true)
+    stopSleepingWine(SIGKILL, teardown = true)
     stopSleepingWine(SIGTERM)
     stopSleepingWine(SIGHUP, viaNim = true)
     stopSleepingWine(SIGTERM, viaNim = true, boot = true)

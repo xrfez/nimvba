@@ -347,8 +347,11 @@ Linux it is cross-compiled for x64 Windows with the Zig flags of `nim winRelease
 x64 builds are native there; those flags precede the build-mode flags) and run with
 Wine, headless, in a private prefix that each invocation creates once and removes,
 after stopping its Wine server, at the end, on a stop as described above, and when
-the runner dies from an unhandled exception. If SIGKILL ends the runner, the Wine
-server, its processes and the prefix (about 0.7 GB) stay until removed by hand.
+the runner dies from an unhandled exception. On Linux, a detached helper starts
+before Wine setup and waits on a pipe held by the runner. If SIGKILL ends the
+runner, the helper stops that run's Wine server and processes, then removes its
+private prefix and Wine `TMPDIR`. It keeps the run's logs and
+records cleanup errors in `winecleanup.log`.
 The prefix is
 `nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
 temporary directory when that is unset. Without `zig`, `wine` or `wineserver` on
