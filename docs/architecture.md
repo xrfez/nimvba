@@ -115,6 +115,8 @@ calls them.
   and `outlook`. Excel is the default and supplies worksheet adaptations. Word and
   PowerPoint also get OneDrive lookup. Access uses `CodeProject.Path`, PowerPoint uses
   `ActivePresentation.Path`, and Outlook uses the profile folder beside `VbaProject.otm`.
+  That file cannot be moved or opened, so a path of 260 characters or more advises a
+  shorter module name, and a second 453 advises restarting Outlook.
 - `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
   `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
   that is not a VBA module name (including `ThisWorkbook`, `MacroContainer`, `CodeProject`,

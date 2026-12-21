@@ -145,7 +145,7 @@ Private Function MissingText(ByVal path As String) As String
 End Function
 Private Function TooLongText(ByVal path As String) As String
     TooLongText = path & " is too long (" & Len(path) & _
-        " characters). Move the VbaProject.otm and MyLib.dll to a shorter folder."
+        " characters). Use a shorter module name."
 End Function
 Private Function LoadText(ByVal path As String, ByVal code As Long) As String
     If code = 193 Then
@@ -179,7 +179,7 @@ End Sub
 ' Error 453 from a Declare: bind again and repeat that call once.
 Private Sub nvs_Again(ByRef nvl_tries As Long, ByVal nvl_proc As String)
     If Err.Number <> 453 Then Err.Raise Err.Number, Err.Source, Err.Description
-    If nvl_tries > 0 Then Err.Raise 20001, "MyLib", nvl_proc & ": MyLib.dll was replaced while Outlook ran and VBA still holds the old copy. Close Outlook and open the VbaProject.otm again."
+    If nvl_tries > 0 Then Err.Raise 20001, "MyLib", nvl_proc & ": MyLib.dll was replaced while Outlook ran and VBA still holds the old copy. Restart Outlook."
     nvl_tries = 1
     ready = False
     Bind

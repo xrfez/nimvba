@@ -319,13 +319,18 @@ func bindLines(module: string; exports: openArray[ExportInfo]; spec: HostSpec): 
 
 func messageLines(module: string; spec: HostSpec): seq[string] =
   ## The texts of `Bind`'s errors. `OtherCopyText` names the folder of the loaded copy.
-  ## `TooLongText` names a path of 260 characters or more, with its length.
+  ## `TooLongText` names a path of 260 characters or more, with its length. When the file
+  ## is `VbaProject.otm`, it advises a shorter module name, because that file cannot be
+  ## moved. Otherwise it advises moving the file and the DLL to a shorter folder.
   let dll = module & ".dll"
   let advice =
     if spec.locationAdvice.len == 0:
       "save this " & spec.fileNoun & " beside it in a local folder"
     else:
       spec.locationAdvice
+  let tooLong =
+    if spec.fileNoun == "VbaProject.otm": "Use a shorter module name."
+    else: "Move the " & spec.fileNoun & " and " & dll & " to a shorter folder."
   @[
     "Private Function LocationText(ByVal path As String) As String",
     "    LocationText = \"" & dll & " cannot be located: " & advice & " (\" & _",
@@ -338,7 +343,7 @@ func messageLines(module: string; spec: HostSpec): seq[string] =
     "End Function",
     "Private Function TooLongText(ByVal path As String) As String",
     "    TooLongText = path & \" is too long (\" & Len(path) & _",
-    "        \" characters). Move the " & spec.fileNoun & " and " & dll & " to a shorter folder.\"",
+    "        \" characters). " & tooLong & "\"",
     "End Function",
     "Private Function LoadText(ByVal path As String, ByVal code As Long) As String",
     "    If code = 193 Then",
@@ -475,15 +480,19 @@ func oneDriveLines(module: string; spec: HostSpec): seq[string] =
 
 func againLines(module: string; spec: HostSpec): seq[string] =
   ## `nvs_Again`: error 453 from a Declare marks the module not ready, runs `Bind` and
-  ## returns, so `Resume` repeats that call once. A second 453 raises 20001. Any other
-  ## error is re-raised with its number, source and description. `Bind`'s own error
-  ## leaves this procedure.
+  ## returns, so `Resume` repeats that call once. A second 453 raises 20001. When the
+  ## file is `VbaProject.otm`, that text advises restarting the program; otherwise it
+  ## advises closing the program and opening the file again. Any other error is
+  ## re-raised with its number, source and description. `Bind`'s own error leaves this
+  ## procedure.
   let tries = freeName("tries")
   let called = freeName("proc")
   let dll = module & ".dll"
+  let closing =
+    if spec.fileNoun == "VbaProject.otm": "Restart " & spec.program & "."
+    else: "Close " & spec.program & " and open the " & spec.fileNoun & " again."
   let replaced = ": " & dll & " was replaced while " & spec.program &
-      " ran and VBA still holds the " &
-    "old copy. Close " & spec.program & " and open the " & spec.fileNoun & " again."
+    " ran and VBA still holds the old copy. " & closing
   @[
     "' Error 453 from a Declare: bind again and repeat that call once.",
     "Private Sub nvs_Again(ByRef " & tries & " As Long, ByVal " & called & " As String)",

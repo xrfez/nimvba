@@ -1145,6 +1145,19 @@ block every_builtin_spec_renders:
     doAssert throughSpec == renderBas("MyLib", [], host = host), $host
     doAssert "nvl_path = " & spec(host).folderExpr in throughSpec, $host
 
+block outlook_otm_is_not_moved_or_reopened:
+  ## Saw fail first: TooLongText said `Move the VbaProject.otm and MyLib.dll to a shorter folder.`
+  ## and the second 453 said `open the VbaProject.otm again.`
+  let text = renderBas("MyLib", [], spec(vhOutlook))
+  doAssert "Use a shorter module name." in text,
+    "too-long text does not advise a shorter module name"
+  doAssert "Move the VbaProject.otm" notin text, "too-long text still moves VbaProject.otm"
+  doAssert "Restart Outlook." in text, "second 453 does not advise restarting Outlook"
+  doAssert "open the VbaProject.otm again" notin text, "second 453 still reopens VbaProject.otm"
+  let excel = renderBas("MyLib", [])
+  doAssert "Move the workbook and MyLib.dll to a shorter folder." in excel
+  doAssert "Close Excel and open the workbook again." in excel
+
 block another_copy_is_the_bound_file:
   ## Saw fail first: comparing paths with SameFile, this fails with
   ## `handle comparison is missing`.
