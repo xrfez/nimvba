@@ -32,6 +32,8 @@ block emptyOutput:
   copyFile(root / "config.nims", folder / "config.nims")
   createDir(folder / "tools")
   copyFile(root / "tools/zigcommand.nim", folder / "tools/zigcommand.nim")
+  createDir(folder / "src" / "nimvba")
+  copyFile(root / "src" / "nimvba" / "hosts.nim", folder / "src" / "nimvba" / "hosts.nim")
   let cmd = @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "hostcheckKit"]
   for host in ["word", "access", "powerpoint", "outlook"]:
     let (log, code) = execCmdEx(quoteShellCommand(cmd & host), workingDir = folder, env = env)
@@ -41,6 +43,11 @@ block emptyOutput:
     let (log, code) = execCmdEx(quoteShellCommand(cmd & args), workingDir = folder, env = env)
     doAssert code == 2 and "usage: nim hostcheckKit word|access|powerpoint|outlook" in log,
       "hostcheckKit accepted " & $args & ": " & log
+
+block kitHostsComeFromVbaHost:
+  ## Saw fail first: config.nims listed `word|access|powerpoint|outlook` itself.
+  doAssert "word|access|powerpoint|outlook" notin readFile(root / "config.nims"),
+    "hostcheckKit keeps its own host list"
 
 block kitReadme:
   ## Saw fail first: Outlook step 1 said to enable macros and reopen if asked, which

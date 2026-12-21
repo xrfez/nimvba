@@ -113,7 +113,9 @@ calls them.
 - `src/nimvba/hosts.nim` supplies the module header and the DLL folder lookup. The build
   define `nimvbaHost` and the manifest accept `excel`, `word`, `access`, `powerpoint`
   and `outlook`. Excel is the default and supplies worksheet adaptations. Word and
-  PowerPoint also get OneDrive lookup. Access uses `CodeProject.Path`, PowerPoint uses
+  PowerPoint also get OneDrive lookup. The miss text uses "an" before a file noun that
+  starts with a vowel, so PowerPoint reads "an active presentation". Access uses
+  `CodeProject.Path`, PowerPoint uses
   `ActivePresentation.Path`, and Outlook uses the profile folder beside `VbaProject.otm`.
   That file cannot be moved or opened, so a path of 260 characters or more advises a
   shorter module name, and a second 453 advises restarting Outlook.
@@ -397,7 +399,7 @@ still report its result.
 `nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
 before printing its diagnostic.
 
-`nim hostcheckKit <host>` writes the Word, Access, PowerPoint or Outlook kit to
+`nim hostcheckKit <host>` writes one kit for each `VbaHost` except excel and other to
 `dist/<host>/`. Each kit has the host's generated module with the common runner appended,
 the DLL and instructions for its VBA project. Set `NIMVBA_KIT_OUT` to change the parent folder. An empty setting is an error. The VBA runner finds the folder
 of the loaded DLL by its last backslash and closes the report after each row. The final

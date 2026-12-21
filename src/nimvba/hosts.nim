@@ -20,10 +20,10 @@ type
     worksheet*: bool        ## Range adaptation, worksheet helpers and the Excel module header.
 
 const
-  ExcelHost* = HostSpec(program: "Excel", fileNoun: "workbook",
+  ExcelHost = HostSpec(program: "Excel", fileNoun: "workbook",
     folderExpr: "ThisWorkbook.Path", canHaveWebPath: true,
     worksheet: true)  ## Excel workbook lookup.
-  WordHost* = HostSpec(program: "Word", fileNoun: "document or template",
+  WordHost = HostSpec(program: "Word", fileNoun: "document or template",
     folderExpr: "MacroContainer.Path", canHaveWebPath: true,
     worksheet: false) ## Word document or template lookup.
 

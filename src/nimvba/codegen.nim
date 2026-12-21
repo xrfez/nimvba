@@ -370,11 +370,17 @@ func messageLines(module: string; spec: HostSpec): seq[string] =
     "        \" missing). Import the " & module & ".bas built with this DLL.\"",
     "End Function"]
 
+func article(noun: string): string =
+  ## The indefinite article for `noun`: "an" when it starts with a vowel, otherwise "a".
+  if noun.len > 0 and noun[0] in {'A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u'}: "an"
+  else: "a"
+
 func oneDriveLines(module: string; spec: HostSpec): seq[string] =
   ## D34: for a host file whose location is a web address, the DLL is looked for under each
   ## local OneDrive folder Windows names, at the longest tail of the address that exists.
   ## A candidate of 260 characters or more is an error; it is not skipped for a shorter one.
-  ## Emitted only when `spec.canHaveWebPath`.
+  ## Emitted only when `spec.canHaveWebPath`. The miss text uses "an" before a file noun
+  ## that starts with a vowel.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   @[
@@ -429,7 +435,8 @@ func oneDriveLines(module: string; spec: HostSpec): seq[string] =
     "    End If",
     "    If nvl_longest < 0 Then",
     "        Err.Raise 20001, " & m & ", \"" & dll &
-    " could not be found for a " & spec.fileNoun & " opened from \" & _",
+    " could not be found for " & article(spec.fileNoun) & " " & spec.fileNoun &
+    " opened from \" & _",
     "            \"OneDrive or SharePoint (\" & address & \"). Move the " & spec.fileNoun &
     " and " & dll &
     " \" & _",

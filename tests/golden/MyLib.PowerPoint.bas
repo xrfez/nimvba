@@ -217,7 +217,7 @@ Private Function OneDriveDll(ByVal address As String) As String
             "). Move the active presentation and MyLib.dll to a folder outside OneDrive."
     End If
     If nvl_longest < 0 Then
-        Err.Raise 20001, "MyLib", "MyLib.dll could not be found for a active presentation opened from " & _
+        Err.Raise 20001, "MyLib", "MyLib.dll could not be found for an active presentation opened from " & _
             "OneDrive or SharePoint (" & address & "). Move the active presentation and MyLib.dll " & _
             "to a folder outside OneDrive."
     End If

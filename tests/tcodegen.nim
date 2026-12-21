@@ -999,6 +999,15 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
     other, "the 20001 text does not name the DLL"
   doAssert "Err.Raise 20001, \"Other\"" in other
 
+block host_words_do_not_leak:
+  ## Saw fail first: a planted `database` in the Word module was still accepted.
+  for host in vhExcel..vhOutlook:
+    let text = renderBas("MyLib", [], spec(host))
+    for other in vhExcel..vhOutlook:
+      if other != host:
+        doAssert spec(other).fileNoun notin text, $host & " contains " & spec(other).fileNoun
+        doAssert spec(other).program notin text, $host & " contains " & spec(other).program
+
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
 
@@ -1085,7 +1094,7 @@ block a_host_without_web_paths_skips_onedrive:
   doAssert "nvl_path = Container.Path" in text
   doAssert "nvl_path = nvl_path & \"\\MyLib.dll\"" in text
   doAssert blockProblem(text).len == 0, blockProblem(text)
-  doAssert renderBas("MyLib", goldenExports(), ExcelHost) ==
+  doAssert renderBas("MyLib", goldenExports(), spec(vhExcel)) ==
     renderBas("MyLib", goldenExports())
 
 block unsupported_module_host:
@@ -1235,6 +1244,15 @@ block a_multi_area_range_is_an_error:
   doAssert "remove the module, then import again" in text
   let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
   doAssert "remove the module, then import again" in readme
+
+block powerpoint_miss_text_uses_an:
+  ## Saw fail first: the miss text said `a active presentation`.
+  let text = renderBas("MyLib", [], spec(vhPowerPoint))
+  doAssert "could not be found for an active presentation opened from" in text
+  doAssert "for a active presentation" notin text
+  doAssert "could not be found for a workbook opened from" in renderBas("MyLib", [])
+  doAssert "could not be found for a document or template opened from" in
+    renderBas("MyLib", [], spec(vhWord))
 
 block web_address_is_looked_up_in_the_onedrive_folders:
   let text = renderBas("MyLib", goldenExports())
@@ -1807,9 +1825,17 @@ block the_example_builds_a_module_and_a_manifest:
       $host & " used the wrong OneDrive rule"
     doAssert excelOnlyName(text).len == 0, $host & " module contains " & excelOnlyName(text)
     doAssert folderNames[index] notin bas, "Excel module contains " & folderNames[index]
+    doAssert spec(host).fileNoun notin bas, "Excel module contains " & spec(host).fileNoun
+    doAssert spec(host).program notin bas, "Excel module contains " & spec(host).program
     for other, folder in folderNames:
       if other != index:
         doAssert folder notin text, $host & " module contains " & folder
+        let otherHost = VbaHost(other)
+        if otherHost != host:
+          doAssert spec(otherHost).fileNoun notin text,
+            $host & " module contains " & spec(otherHost).fileNoun
+          doAssert spec(otherHost).program notin text,
+            $host & " module contains " & spec(otherHost).program
     doAssert blockProblem(text) == "", blockProblem(text)
     let program = ["Word", "Access", "PowerPoint", "Outlook"][index - 1]
     doAssert elseProblem(text, program) == "", elseProblem(text, program)
