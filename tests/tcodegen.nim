@@ -1200,6 +1200,16 @@ block continuation_limit:
 # Names VBA cannot hold
 # ---------------------------------------------------------------------------
 
+block macrocontainer_is_refused:
+  ## Saw fail first: without `macrocontainer` in `vbanames.ModuleNames`,
+  ## `exportNameProblem` accepted `MacroContainer`.
+  const why = "'MacroContainer' is the name of a procedure or value the " &
+    "generated module uses; rename the proc"
+  doAssert exportNameProblem(anExport("MacroContainer", @[]), "MyLib") == why,
+    "MacroContainer was accepted"
+  doAssert exportNameProblem(anExport("MACROCONTAINER", @[]), "MyLib") ==
+    why.replace("MacroContainer", "MACROCONTAINER")
+
 block cell_references_keywords_and_module_names:
   for name in ["a1", "A1", "XFD1048576", "r1c1", "RC2", "R2C", "Double", "select", "Bind",
       "ready", "MyLib", "mylib_put", "MyLib_Unload", "nv_x", "nvl_x",
@@ -1262,6 +1272,9 @@ block refusals_at_the_proc_line:
         "parameter 'b2' is a cell reference", 3),
       ("usedProc", ok & "proc Mid(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'Mid' is the name of a procedure or value the generated module uses", 3),
+      ("macroContainer", ok & "proc MacroContainer(a: int32) {.vbaExport.} = discard\n",
+        "--app:lib -o:Kit.dll",
+        "'MacroContainer' is the name of a procedure or value the generated module uses", 3),
       ("usedParam", ok & "proc total(Mid: int32) {.vbaExport.} = discard\n",
         "--app:lib -o:Kit.dll",
         "parameter 'Mid' is the name of a procedure or value the generated module uses", 3),
