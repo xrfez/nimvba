@@ -380,6 +380,10 @@ still report its result.
 `nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
 before printing its diagnostic.
 
+`nim hostcheckKit word` writes the Word kit to `dist/word/`. The appended VBA runner
+closes the report after each row. `nim hostcheckRead <file>` prints the report and requires
+a PASS for each row.
+
 The nested builds in `ttesterwine` use the caller's Zig global cache. Its timeouts
 include available output tails, and a missed Wine start names its startup stage.
 

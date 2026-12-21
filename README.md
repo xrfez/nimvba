@@ -764,6 +764,8 @@ On Windows, build the example with
 `nimble example_mylib`. With Zig and Bash on Linux, `nim winRelease` cross-compiles the same
 Windows x64 DLL.
 
+`nim hostcheckKit word` builds the [Word host check](examples/hostcheck/README.txt).
+
 `nim acceptanceKit` builds the Excel acceptance kit with the same flags: the DLLs, one
 workbook `Acceptance.xlsm` with its six modules inside, the `.bas` files, `README.txt` and
 `KIT.txt` (the commit and each file's SHA-256), in `dist/NimAccept/` and

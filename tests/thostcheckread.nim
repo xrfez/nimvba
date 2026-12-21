@@ -1,0 +1,44 @@
+## The public reader task accepts the complete report and refuses unsuccessful or absent rows.
+## Saw fail first: the reader task was absent. With each reader check removed separately,
+## the corresponding invalid report was accepted.
+import std/[assertions, encodings, os, osproc, strutils]
+
+const
+  nim = getCurrentCompilerExe()
+  complete = "Row\tResult\tDetail\r\n" &
+    "SelfCheck\tPASS\tok, nimvba 1.0.1\r\n" &
+    "Number\tPASS\t7\r\nText\tPASS\thello, Jörg\r\nList\tPASS\t2,4\r\n" &
+    "Table\tPASS\t1,2;3,4\r\nCell\tPASS\tTrue\r\nWriteBack\tPASS\t9\r\n" &
+    "Sub\tPASS\tcalled\r\nDefault\tPASS\t10\r\nError\tPASS\t20003\r\n" &
+    "Unload\tPASS\tunloaded\r\nReload\tPASS\t7\r\n"
+  lastRow = "Reload\tPASS\t7\r\n"
+
+let path = getAppDir() / "HostCheck results.txt"
+
+proc readReport(text: string): tuple[output: string, exitCode: int] =
+  writeFile(path, text)
+  execCmdEx(quoteShellCommand(@[nim, "--hints:off", "hostcheckRead", path]))
+
+for text in [complete, "\xff\xfe" & convert(complete, "UTF-16LE", "UTF-8")]:
+  let good = readReport(text)
+  doAssert good.exitCode == 0 and "Text\tPASS\thello, Jörg" in good.output and
+    "Reload\tPASS\t7" in good.output, good.output
+
+let missing = readReport(complete.replace(lastRow, ""))
+doAssert missing.exitCode != 0 and "missing row: Reload" in missing.output,
+  "reader accepted missing Reload: " & missing.output
+
+for status in ["FAIL", "NOT RUN"]:
+  let bad = readReport(complete.replace(lastRow, "Reload\t" & status & "\tinterrupted\r\n"))
+  doAssert bad.exitCode != 0 and "Reload\t" & status & "\tinterrupted" in bad.output,
+    "reader accepted " & status & ": " & bad.output
+
+let badHeader = readReport(complete.replace("Row\tResult", "Name\tResult"))
+doAssert badHeader.exitCode != 0 and "invalid report header" in badHeader.output,
+  "reader accepted invalid header: " & badHeader.output
+
+for (text, row) in [(complete.replace(lastRow, "Reload\tPASS\r\n"), "Reload"),
+    (complete & "Invalid\tPASS\t7\r\n", "Invalid"), (complete & lastRow, "Reload")]:
+  let bad = readReport(text)
+  doAssert bad.exitCode != 0 and "invalid result row: " & row in bad.output,
+    "reader accepted invalid or duplicate row: " & bad.output

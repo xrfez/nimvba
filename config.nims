@@ -1,6 +1,6 @@
 # Library configuration and development tasks. Run tasks as `nim <task>`.
 
-import std/[os, strutils]
+import std/[hashes, os, strutils]
 from system {.all.} import rawExec
 import "tools/zigcommand"
 
@@ -128,6 +128,37 @@ task acceptanceRead, "Print a returned workbook's result table (--work: the seco
   echo output
   # The exit status is the reader's: 0 only when every row reads ok or fact.
   quit code
+
+task hostcheckKit, "Build the Word host check kit into dist/word":
+  if taskArgs("hostcheckKit") != @["word"]:
+    quit "usage: nim hostcheckKit word", 2
+  let kitOut = getEnv("NIMVBA_KIT_OUT", "dist")
+  let output = if isAbsolute(kitOut): kitOut else: thisDir() / kitOut
+  let source = thisDir() / "examples" / "hostcheck"
+  let build = thisDir() / ".nimcache" / "hostcheck" / $hash(output)
+  let temp = build / "tmp"
+  mkDir(temp)
+  putEnv("TMPDIR", temp)
+  putEnv("TEMP", temp)
+  putEnv("TMP", temp)
+  buildKitDll(build, "HostCheck", "examples/hostcheck/hostcheck.nim", "-d:nimvbaHost=word")
+  let runner = readFile(source / "runner.bas").replace("\r\n", "\n").replace("\n", "\r\n")
+  let moduleText = readFile(build / "HostCheck.bas") & "\r\n" & runner
+  let dest = output / "word"
+  mkDir(dest)
+  cpFile(build / "HostCheck.dll", dest / "HostCheck.dll")
+  writeFile(dest / "HostCheck.bas", moduleText)
+  cpFile(source / "README.txt", dest / "README.txt")
+
+task hostcheckRead, "Print a returned Word host check report":
+  let python = when hostOS == "windows": "python" else: "python3"
+  var cmd = python & " -X utf8 -B " &
+    quoteShell(thisDir() / "examples" / "hostcheck" / "results.py")
+  for arg in taskArgs("hostcheckRead"):
+    let path = if isAbsolute(arg): arg else: getCurrentDir() / arg
+    cmd.add " " & quoteShell(path)
+  hint("QuitCalled", false)
+  quit rawExec(cmd)
 
 proc runTests(taskName: string; extraCompilerArgs = ""): int =
   ## Build the runner with private artifacts and forward the task arguments. `all` as the
