@@ -1,3 +1,8 @@
+## Ignoring the Word define changed MyLib.Word.bas line 2. Defaulting its manifest to
+## Excel changed MyLib.Word.json at the host field.
+## Without the header check a mismatched module passed. Applying the Excel refusal
+## to Word rejected greet, and omitting host validation accepted {"exports":[]}.
+## Without build host validation, bogus and access compiled at the first export.
 ## `renderBas` against golden files in tests/golden, built from `ExportInfo` values by hand,
 ## compared byte for byte. To regenerate them after an intended change, run
 ## `NIMVBA_UPDATE_GOLDEN=1 nim test tcodegen` and read the diff.
@@ -28,8 +33,9 @@ import nimvba/codegen
 import nimvba/vbanames
 from nimvba/vbanames {.all.} import Keywords
 import vbakeywords
+from ../tools/nimvbacheck/manifest import parseManifest, ManifestError
 from ../tools/nimvbacheck/vbamodule import Call, Signature, Token, TokenKind, calls, publicProcs,
-  tokens
+  tokens, formatProblems, refusalProblems
 
 # ---------------------------------------------------------------------------
 # Golden files
@@ -83,6 +89,33 @@ func goldenExports(): seq[ExportInfo] =
       param("theFourthParameterWithAVeryLongName", etFloat64)], form = efSub)]
 
 const goldenDir = currentSourcePath().parentDir / "golden"
+
+block module_host_and_refusals:
+  for host in [vhExcel, vhWord]:
+    let data = renderBas("MyLib", goldenExports(), host = host)
+    let m = parseManifest(renderManifest("MyLib", goldenExports(), host), "MyLib.json")
+    doAssert m.host == host, "wrong manifest host for " & $host
+    let other = if host == vhExcel: vhWord else: vhExcel
+    doAssert formatProblems(data, "MyLib.bas", host).len == 0
+    doAssert formatProblems(data, "MyLib.bas", other).len == 1, "accepted mismatched host"
+    let p = publicProcs(data).filterIt(it.name == "greet")[0]
+    doAssert toSeq(refusalProblems(data, p.line, p.name, host, true)).len == 0,
+      "wrong refusal for " & $host
+    let problem = toSeq(refusalProblems(data, p.line, p.name, other, true)).join
+    doAssert "worksheet cell" in problem, "accepted refusal rules for " & $other
+    if other == vhWord:
+      doAssert "Word" in problem, problem
+
+block required_manifest_host:
+  for (content, reason) in [
+      ("""{"exports":[]}""", "is missing"),
+      ("""{"exports":[],"host":false}""", "is not text"),
+      ("""{"exports":[],"host":"access"}""", "expected excel or word")]:
+    try:
+      discard parseManifest(content, "Bad.json")
+      doAssert false, "accepted " & content
+    except ManifestError as e:
+      doAssert "host" in e.msg and reason in e.msg, e.msg
 
 proc checkGolden(file, text: string) =
   let path = goldenDir / file
@@ -996,7 +1029,7 @@ block word_module:
   doAssert "save this document or template beside it" in text
   doAssert "nvl_path = OneDriveDll(nvl_path)" in text
   doAssert blockProblem(text).len == 0, blockProblem(text)
-  checkGolden("MyLib.Word.bas", text)
+  checkGolden("Synthetic.Word.bas", text)
 
 block worksheet_switch_is_on_the_host_spec:
   ## Saw fail first: helpers followed a separate `excel` flag, so a non-Excel spec with
@@ -1317,6 +1350,10 @@ block refusals_at_the_proc_line:
   createDir(dir)
   const ok = "proc fine(a: int32) {.vbaExport.} = discard\n"
   for (name, source, flags, needle, line) in [
+      ("unknownHost", ok, "--app:lib -d:nimvbaHost=bogus",
+        "nimvbaHost=bogus, expected excel or word", 2),
+      ("unsupportedHost", ok, "--app:lib -d:nimvbaHost=access",
+        "nimvbaHost=access, expected excel or word", 2),
       ("keyword", ok & "proc `end`(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
         "'end' is a VBA keyword", 3),
       ("cell", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
@@ -1584,12 +1621,15 @@ block the_example_builds_a_module_and_a_manifest:
   let root = currentSourcePath().parentDir.parentDir
   let dir = getTempDir() / "nimvba-tcodegen-design-" & $getCurrentProcessId()
   createDir(dir)
-  let (log, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-    " c --compileOnly --app:lib --hints:off --warnings:off --path:" &
-    quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
-    " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(dir / "MyLib.dll") & " " &
-    quoteShell(root / "examples" / "mylib" / "mylib.nim"))
-  doAssert code == 0, log
+  proc build(flags: string) =
+    let (log, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
+      " c " & flags & " --compileOnly --app:lib --hints:off --warnings:off --path:" &
+      quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
+      " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(dir / "MyLib.dll") & " " &
+      quoteShell(root / "examples" / "mylib" / "mylib.nim"))
+    doAssert code == 0, log
+
+  build("")
   let bas = readFile(dir / "MyLib.bas")
   doAssert blockProblem(bas) == "", blockProblem(bas)
   doAssert elseProblem(bas) == "", elseProblem(bas)
@@ -1639,4 +1679,13 @@ block the_example_builds_a_module_and_a_manifest:
       doAssert e["result"]["vba"].getStr == vba, w.name
     else:
       doAssert e["result"].kind == JNull, w.name
+  let excel = readFile(dir / "MyLib.json")
+  build("-d:nimvbaHost=excel")
+  doAssert readFile(dir / "MyLib.bas") == bas
+  doAssert readFile(dir / "MyLib.json") == excel
+  build("-d:nimvbaHost=word")
+  checkGolden("MyLib.Word.bas", readFile(dir / "MyLib.bas"))
+  let word = readFile(dir / "MyLib.json")
+  checkGolden("MyLib.Word.json", word)
+  doAssert word == excel.replace("\"host\": \"excel\"", "\"host\": \"word\"")
   removeDir(dir)

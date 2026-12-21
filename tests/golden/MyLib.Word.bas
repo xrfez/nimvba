@@ -8,34 +8,18 @@ Private Declare PtrSafe Function GetProcAddress Lib "kernel32" (ByVal dll As Lon
 Private Declare PtrSafe Function GetFileAttributesW Lib "kernel32" (ByVal path As LongPtr) As Long
 Private Declare PtrSafe Function GetModuleFileNameW Lib "kernel32" (ByVal dll As LongPtr, ByVal name As LongPtr, ByVal size As Long) As Long
 Private Declare PtrSafe Function FreeLibrary Lib "kernel32" (ByVal dll As LongPtr) As Long
-Private Declare PtrSafe Function nv_addInts Lib "MyLib.dll" Alias "addInts_0123abcd" ( _
+Private Declare PtrSafe Function nv_addInts Lib "MyLib.dll" Alias "addInts_1a011fbc" ( _
     ByVal a As Long, ByVal b As Long, ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_scaleBy Lib "MyLib.dll" Alias "scaleBy_0123abcd" ( _
+Private Declare PtrSafe Function nv_scaleBy Lib "MyLib.dll" Alias "scaleBy_9cee3ff1" ( _
     ByRef values As Variant, ByVal factor As Double, ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_summarize Lib "MyLib.dll" Alias "summarize_0123abcd" ( _
+Private Declare PtrSafe Function nv_summarize Lib "MyLib.dll" Alias "summarize_3e3ab5b8" ( _
     ByRef cells As Variant, ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_greet Lib "MyLib.dll" Alias "greet_0123abcd" ( _
+Private Declare PtrSafe Function nv_greet Lib "MyLib.dll" Alias "greet_929d7ea8" ( _
     ByVal name As LongPtr, ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_normalizeRows Lib "MyLib.dll" Alias "normalizeRows_0123abcd" ( _
+Private Declare PtrSafe Function nv_normalizeRows Lib "MyLib.dll" Alias "normalizeRows_eadbda71" ( _
     ByRef values As Variant, ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_twice Lib "MyLib.dll" Alias "twice_0123abcd" ( _
+Private Declare PtrSafe Function nv_twice Lib "MyLib.dll" Alias "twice_08945281" ( _
     ByRef c As Variant, ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_typed Lib "MyLib.dll" Alias "typed_0123abcd" ( _
-    ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLong, ByVal u As Byte, _
-    ByVal s As Single, ByVal flag As Long, ByVal label As LongPtr, _
-    ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_isIt Lib "MyLib.dll" Alias "isIt_0123abcd" ( _
-    ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_combine Lib "MyLib.dll" Alias "combine_0123abcd" ( _
-    ByRef first As Variant, ByRef second As Variant, ByRef into As Variant, ByVal sep As LongPtr, _
-    ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_r Lib "MyLib.dll" Alias "r_0123abcd" ( _
-    ByRef held As Variant, ByVal result As Double, ByRef nvl_result As Variant) As Long
-Private Declare PtrSafe Function nv_longNames Lib "MyLib.dll" Alias "longNames_0123abcd" ( _
-    ByVal theFirstParameterWithAVeryLongName As Double, _
-    ByVal theSecondParameterWithAVeryLongName As Double, _
-    ByVal theThirdParameterWithAVeryLongName As Double, _
-    ByVal theFourthParameterWithAVeryLongName As Double, ByRef nvl_result As Variant) As Long
 Private Declare PtrSafe Function nvs_selfcheck Lib "MyLib.dll" Alias "nimvba_selfcheck" ( _
     ByRef probe As Variant, ByRef nvl_result As Variant) As Long
 Private ready As Boolean
@@ -85,7 +69,6 @@ nvl_stale:
     Resume
 End Function
 ' Text in, text out.
-' Second line, ends _.
 Public Function greet(ByVal name As String) As String
     Dim nvl_r As Variant
     Dim nvl_c As Long, nvl_n As Long
@@ -100,7 +83,7 @@ nvl_stale:
     nvs_Again nvl_n, "greet"
     Resume
 End Function
-' Rewrites the caller's variable.
+' Rewrites the caller's variable: every row sums to 1.
 Public Sub normalizeRows(ByRef values As Variant)
     Dim nvl_r As Variant
     Dim nvl_c As Long, nvl_n As Long
@@ -114,6 +97,7 @@ nvl_stale:
     nvs_Again nvl_n, "normalizeRows"
     Resume
 End Sub
+' Called once per cell of whatever VBA passes; same shape back. The form for very big ranges.
 Public Function twice(ByRef c As Variant) As Variant
     Dim nvl_r As Variant
     Dim nvl_c As Long, nvl_n As Long
@@ -128,82 +112,6 @@ nvl_stale:
     nvs_Again nvl_n, "twice"
     Resume
 End Function
-Public Function typed(ByVal i As Integer, ByVal l As LongLong, ByVal n As LongLong, _
-    ByVal u As Byte, ByVal s As Single, ByVal flag As Boolean, _
-    Optional ByVal label As String = "x") As LongLong
-    Dim nvl_r As Variant
-    Dim nvl_c As Long, nvl_n As Long
-    If Not ready Then Bind
-    On Error GoTo nvl_stale
-    nvl_c = nv_typed(i, l, n, u, s, flag, StrPtr(label), nvl_r)
-    On Error GoTo 0
-    If nvl_c <> 0 Then Fail "typed", nvl_r
-    typed = nvl_r
-    Exit Function
-nvl_stale:
-    nvs_Again nvl_n, "typed"
-    Resume
-End Function
-Public Function isIt() As Boolean
-    Dim nvl_r As Variant
-    Dim nvl_c As Long, nvl_n As Long
-    If Not ready Then Bind
-    On Error GoTo nvl_stale
-    nvl_c = nv_isIt(nvl_r)
-    On Error GoTo 0
-    If nvl_c <> 0 Then Fail "isIt", nvl_r
-    isIt = nvl_r
-    Exit Function
-nvl_stale:
-    nvs_Again nvl_n, "isIt"
-    Resume
-End Function
-Public Function combine(ByRef first As Variant, ByRef second As Variant, ByRef into As Variant, _
-    ByVal sep As String) As Variant
-    Dim nvl_r As Variant
-    Dim nvl_c As Long, nvl_n As Long
-    If Not ready Then Bind
-    On Error GoTo nvl_stale
-    nvl_c = nv_combine(first, second, into, StrPtr(sep), nvl_r)
-    On Error GoTo 0
-    If nvl_c <> 0 Then Fail "combine", nvl_r
-    combine = nvl_r
-    Exit Function
-nvl_stale:
-    nvs_Again nvl_n, "combine"
-    Resume
-End Function
-Public Function r(ByRef held As Variant, ByVal result As Double) As Single
-    Dim nvl_r As Variant
-    Dim nvl_c As Long, nvl_n As Long
-    If Not ready Then Bind
-    On Error GoTo nvl_stale
-    nvl_c = nv_r(held, result, nvl_r)
-    On Error GoTo 0
-    If nvl_c <> 0 Then Fail "r", nvl_r
-    r = nvl_r
-    Exit Function
-nvl_stale:
-    nvs_Again nvl_n, "r"
-    Resume
-End Function
-Public Sub longNames(ByVal theFirstParameterWithAVeryLongName As Double, _
-    ByVal theSecondParameterWithAVeryLongName As Double, _
-    ByVal theThirdParameterWithAVeryLongName As Double, _
-    ByVal theFourthParameterWithAVeryLongName As Double)
-    Dim nvl_r As Variant
-    Dim nvl_c As Long, nvl_n As Long
-    If Not ready Then Bind
-    On Error GoTo nvl_stale
-    nvl_c = nv_longNames(theFirstParameterWithAVeryLongName, theSecondParameterWithAVeryLongName, _
-        theThirdParameterWithAVeryLongName, theFourthParameterWithAVeryLongName, nvl_r)
-    On Error GoTo 0
-    If nvl_c <> 0 Then Fail "longNames", nvl_r
-    Exit Sub
-nvl_stale:
-    nvs_Again nvl_n, "longNames"
-    Resume
-End Sub
 Private Sub Bind()
     Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String
     Dim nvl_bare As String
@@ -222,17 +130,12 @@ Private Sub Bind()
     nvl_dll = LoadLibraryW(StrPtr(nvl_path))
     If nvl_dll = 0 Then Err.Raise 20001, "MyLib", LoadText(nvl_path, Err.LastDllError)
     If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
-    If GetProcAddress(nvl_dll, "addInts_0123abcd") = 0 Then nvl_stale = nvl_stale & ", addInts"
-    If GetProcAddress(nvl_dll, "scaleBy_0123abcd") = 0 Then nvl_stale = nvl_stale & ", scaleBy"
-    If GetProcAddress(nvl_dll, "summarize_0123abcd") = 0 Then nvl_stale = nvl_stale & ", summarize"
-    If GetProcAddress(nvl_dll, "greet_0123abcd") = 0 Then nvl_stale = nvl_stale & ", greet"
-    If GetProcAddress(nvl_dll, "normalizeRows_0123abcd") = 0 Then nvl_stale = nvl_stale & ", normalizeRows"
-    If GetProcAddress(nvl_dll, "twice_0123abcd") = 0 Then nvl_stale = nvl_stale & ", twice"
-    If GetProcAddress(nvl_dll, "typed_0123abcd") = 0 Then nvl_stale = nvl_stale & ", typed"
-    If GetProcAddress(nvl_dll, "isIt_0123abcd") = 0 Then nvl_stale = nvl_stale & ", isIt"
-    If GetProcAddress(nvl_dll, "combine_0123abcd") = 0 Then nvl_stale = nvl_stale & ", combine"
-    If GetProcAddress(nvl_dll, "r_0123abcd") = 0 Then nvl_stale = nvl_stale & ", r"
-    If GetProcAddress(nvl_dll, "longNames_0123abcd") = 0 Then nvl_stale = nvl_stale & ", longNames"
+    If GetProcAddress(nvl_dll, "addInts_1a011fbc") = 0 Then nvl_stale = nvl_stale & ", addInts"
+    If GetProcAddress(nvl_dll, "scaleBy_9cee3ff1") = 0 Then nvl_stale = nvl_stale & ", scaleBy"
+    If GetProcAddress(nvl_dll, "summarize_3e3ab5b8") = 0 Then nvl_stale = nvl_stale & ", summarize"
+    If GetProcAddress(nvl_dll, "greet_929d7ea8") = 0 Then nvl_stale = nvl_stale & ", greet"
+    If GetProcAddress(nvl_dll, "normalizeRows_eadbda71") = 0 Then nvl_stale = nvl_stale & ", normalizeRows"
+    If GetProcAddress(nvl_dll, "twice_08945281") = 0 Then nvl_stale = nvl_stale & ", twice"
     If Len(nvl_stale) > 0 Then Err.Raise 20002, "MyLib", StaleText(Mid$(nvl_stale, 3))
     ready = True
 End Sub
@@ -428,27 +331,6 @@ End Sub
 Public Function twice(ByRef c As Variant) As Variant
     Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Word for Windows."
 End Function
-Public Function typed(ByRef i As Variant, ByRef l As Variant, ByRef n As Variant, _
-    ByRef u As Variant, ByRef s As Variant, ByRef flag As Variant, _
-    Optional ByRef label As Variant = "x") As Variant
-    Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Word for Windows."
-End Function
-Public Function isIt() As Variant
-    Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Word for Windows."
-End Function
-Public Function combine(ByRef first As Variant, ByRef second As Variant, ByRef into As Variant, _
-    ByRef sep As Variant) As Variant
-    Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Word for Windows."
-End Function
-Public Function r(ByRef held As Variant, ByRef result As Variant) As Variant
-    Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Word for Windows."
-End Function
-Public Sub longNames(ByRef theFirstParameterWithAVeryLongName As Variant, _
-    ByRef theSecondParameterWithAVeryLongName As Variant, _
-    ByRef theThirdParameterWithAVeryLongName As Variant, _
-    ByRef theFourthParameterWithAVeryLongName As Variant)
-    Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Word for Windows."
-End Sub
 Public Function MyLib_SelfCheck() As Variant
     Err.Raise 20001, "MyLib", "MyLib.dll is a 64-bit library and needs 64-bit Word for Windows."
 End Function

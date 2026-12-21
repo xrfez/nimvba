@@ -1,6 +1,7 @@
 {
   "dll": "MyLib.dll",
   "module": "MyLib",
+  "host": "excel",
   "nimvba": "1.0.1",
   "exports": [
     {

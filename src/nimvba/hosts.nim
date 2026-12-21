@@ -21,7 +21,14 @@ type
 const
   ExcelHost* = HostSpec(program: "Excel", fileNoun: "workbook",
     folderExpr: "ThisWorkbook.Path", canHaveWebPath: true,
-    worksheet: true) ## Excel workbook lookup.
+    worksheet: true)  ## Excel workbook lookup.
   WordHost* = HostSpec(program: "Word", fileNoun: "document or template",
     folderExpr: "MacroContainer.Path", canHaveWebPath: true,
     worksheet: false) ## Word document or template lookup.
+
+func parseHost*(name: string): VbaHost =
+  ## Returns the host of a build or manifest. Raises ValueError for unsupported names.
+  case name
+  of "excel": vhExcel
+  of "word": vhWord
+  else: raise newException(ValueError, name & ", expected excel or word")

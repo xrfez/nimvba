@@ -25,8 +25,9 @@
 ## `As Long`; a Variant is `ByRef`.
 ## Each `Public` wrapper, continuations joined with single spaces, is checked against
 ## `vbaSignature`, and its result type against `result` when that field is present. A
-## function with `"cell": false` must first refuse a call from a worksheet cell, and no
-## other procedure may refuse one.
+## function in Excel with `"cell": false` must first refuse a call from a worksheet cell, and no
+## other procedure may refuse one. The required manifest `host` (excel or word) must
+## match the module header.
 ##
 ## `--usage FILE` (with `--bas`) checks a hand-written module that calls the generated one:
 ## every call to a procedure the generated module declares `Public` passes an argument count
@@ -390,34 +391,9 @@ proc checkStub(r: var Run; c: Command; e: Export; d: Declare) =
     let got = if d.returns.len == 0: "no return type" else: "As " & d.returns
     r.fail(c.bas, at & ": expected As Long, got " & got, e.name, d.line)
 
-func sameCode(s, want: seq[Token]): bool =
-  ## Whether two statements are the same tokens, case aside.
-  s.len == want.len and zip(s, want).allIt(it[0].kind == it[1].kind and
-    cmpIgnoreCase(it[0].text, it[1].text) == 0)
-
-func raisesRefusal(s: seq[Token]; name: string): bool =
-  ## An `Err.Raise` with the text of the refusal of a call from a cell of export `name`.
-  let text = name & " cannot be used in a cell: it is not marked vbaFormula"
-  s.len > 3 and sameCode(s[0 .. 2], tokens("Err.Raise")) and
-    s.anyIt(it.kind == tkText and it.text == text)
-
-proc checkRefusal(r: var Run; c: Command; e: Export; data: string; line: int) =
-  ## A function the manifest marks `"cell": false` first refuses a call from a worksheet
-  ## cell; every other procedure has no such refusal.
-  let body = procBody(data, line)
-  let at = c.bas & " line " & $line & ": export " & e.name
-  if e.form == "function" and not e.cell:
-    let test = tokens("If TypeName(Application.Caller) = \"Range\" Then")
-    if body.len < 2 or not sameCode(body[0], test) or not raisesRefusal(body[1], e.name):
-      r.fail(c.bas, at & " is \"cell\": false, but its function does not first refuse a " &
-        "call from a worksheet cell", e.name, line)
-  elif body.anyIt(raisesRefusal(it, e.name)):
-    r.fail(c.bas, at & " refuses a call from a worksheet cell, but is not a function with " &
-      "\"cell\": false", e.name, line)
-
 proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
   ## Each export's `Public` wrapper matches `vbaSignature`, its result type matches
-  ## `result` when that field is present, and it refuses a worksheet cell as `cell` says.
+  ## `result` when that field is present, and its cell refusal follows the host and `cell`.
   let procs = publicProcs(data)
   for e in m.exports:
     var k = -1
@@ -438,7 +414,9 @@ proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
     elif got != expected:
       r.fail(c.bas, at & " wrapper is \"" & got & "\"; expected \"" & expected &
         "\" (vbaSignature)", e.name, procs[k].line)
-    checkRefusal(r, c, e, data, procs[k].line)
+    for problem in refusalProblems(data, procs[k].line, e.name, m.host,
+      e.form == "function" and not e.cell):
+      r.fail(c.bas, at & problem, e.name, procs[k].line)
     if e.resultSeen:
       let gotType = signatureResult(got)
       let expType = if e.hasResult: e.resultVba else: ""
@@ -450,7 +428,7 @@ proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
 proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
   ## The generated module's file rules, name, `Declare` aliases, stub shape and wrappers.
   let data = readText(c.bas, "VBA module")
-  for p in formatProblems(data, c.bas):
+  for p in formatProblems(data, c.bas, m.host):
     r.fail(c.bas, p.message, line = p.line)
   let base = c.dll.splitFile.name
   let dllName = c.dll.extractFilename
