@@ -3,6 +3,7 @@
 ## `renderBas` gives the whole text of the VBA module of a DLL: private `Declare`s of the
 ## stubs, one public `Function` or `Sub` per export, `<Name>_SelfCheck`, `<Name>_Unload`
 ## and the private helpers they share. Excel modules also provide `<Name>_Put`.
+## For other VBA programs, `-d:nimvbaHost=other` adds `<Name>_Use` to set the DLL folder.
 ## Generated locals use the `nvl_` prefix, which an export or a parameter cannot start with.
 ## In Excel, the function of an export no cell may use refuses a call from a worksheet cell.
 ## A wrapper that gets error 453 from its Declare marks the module not ready, runs `Bind`
@@ -272,7 +273,7 @@ func wrapperLines(e: ExportInfo; module: string; spec: HostSpec): seq[string]
 # ---------------------------------------------------------------------------
 
 func bindLines(module: string; exports: openArray[ExportInfo]; spec: HostSpec): seq[string] =
-  ## `Bind`: finds the DLL beside the host file, loads it, refuses another copy already
+  ## `Bind`: finds the DLL in the host folder, loads it, refuses another copy already
   ## bound to the bare DLL name and checks that every export resolves. The copy check
   ## compares module handles: the handle of the bare name before `LoadLibraryW`, and the
   ## handle that call returned. A path of 260 characters or more is an error, not a load.
@@ -322,25 +323,33 @@ func messageLines(module: string; spec: HostSpec): seq[string] =
   ## `TooLongText` names a path of 260 characters or more, with its length. When
   ## `fixedFile` is set, it says a shorter module name may help, and that a redirected
   ## or roaming APPDATA folder may be too long by itself. That file cannot be moved.
-  ## Otherwise it advises moving the file and the DLL to a shorter folder.
+  ## For an author-supplied folder, name the setter even when no folder was set.
   let dll = module & ".dll"
-  let advice =
-    if spec.locationAdvice.len == 0:
-      "save this " & spec.fileNoun & " beside it in a local folder"
-    else:
-      spec.locationAdvice
-  const fixedTooLong = "A shorter module name may help. A redirected or roaming " &
-    "APPDATA folder may be too long by itself."
-  let tooLong =
-    if spec.fixedFile: fixedTooLong
-    else: "Move the " & spec.fileNoun & " and " & dll & " to a shorter folder."
+  var advice, missing, tooLong: string
+  if spec.suppliedFolder:
+    advice = "call " & module & "_Use \"\"<folder>\"\" with a local drive or UNC folder"
+    missing = "in the " & spec.fileNoun
+    tooLong = "Move " & dll & " to a shorter folder and call " & module & "_Use again."
+  else:
+    advice =
+      if spec.locationAdvice.len == 0:
+        "save this " & spec.fileNoun & " beside it in a local folder"
+      else:
+        spec.locationAdvice
+    missing = "beside this " & spec.fileNoun
+    tooLong =
+      if spec.fixedFile:
+        "A shorter module name may help. A redirected or roaming " &
+          "APPDATA folder may be too long by itself."
+      else:
+        "Move the " & spec.fileNoun & " and " & dll & " to a shorter folder."
   @[
     "Private Function LocationText(ByVal path As String) As String",
     "    LocationText = \"" & dll & " cannot be located: " & advice & " (\" & _",
     "        path & \").\"",
     "End Function",
     "Private Function MissingText(ByVal path As String) As String",
-    "    MissingText = \"" & dll & " was not found beside this " & spec.fileNoun &
+    "    MissingText = \"" & dll & " was not found " & missing &
     " (\" & path & _",
     "        \"). Copy it into that folder.\"",
     "End Function",
@@ -491,7 +500,7 @@ func oneDriveLines(module: string; spec: HostSpec): seq[string] =
 func againLines(module: string; spec: HostSpec): seq[string] =
   ## `nvs_Again`: error 453 from a Declare marks the module not ready, runs `Bind` and
   ## returns, so `Resume` repeats that call once. A second 453 raises 20001. When
-  ## `fixedFile` is set, that text advises restarting the program; otherwise it
+  ## `fixedFile` or `suppliedFolder` is set, that text advises restarting the program. Otherwise it
   ## advises closing the program and opening the file again. Any other error is
   ## re-raised with its number, source and description. `Bind`'s own error leaves this
   ## procedure.
@@ -499,7 +508,7 @@ func againLines(module: string; spec: HostSpec): seq[string] =
   let called = freeName("proc")
   let dll = module & ".dll"
   let closing =
-    if spec.fixedFile: "Restart " & spec.program & "."
+    if spec.fixedFile or spec.suppliedFolder: "Restart " & spec.program & "."
     else: "Close " & spec.program & " and open the " & spec.fileNoun & " again."
   let replaced = ": " & dll & " was replaced while " & spec.program &
     " ran and VBA still holds the old copy. " & closing
@@ -568,6 +577,19 @@ func putLines(module: string): seq[string] =
     "        End If",
     "    End If",
     "    anchor.Resize(nvl_rows, nvl_columns).Value2 = value",
+    "End Sub"]
+
+func useLines(module, variable: string): seq[string] =
+  ## Keep the bound folder until Unload makes the next call bind again.
+  @[
+    "Public Sub " & module & "_Use(ByVal folder As String)",
+    "    If ready Then",
+    "        If StrComp(folder, " & variable & ", vbTextCompare) <> 0 Then Err.Raise 20001, " &
+      "\"" & module & "\", \"Call " & module & "_Unload before changing the folder for " &
+      module & ".dll.\"",
+    "    Else",
+    "        " & variable & " = folder",
+    "    End If",
     "End Sub"]
 
 func unloadLines(module: string; spec: HostSpec): seq[string] =
@@ -660,10 +682,12 @@ func stubParam(p: ExportParam): string =
 func publicStub(module, kind, name: string; params: openArray[string]; spec: HostSpec): seq[string]
     {.raises: [ValueError].} =
   ## A public procedure 32-bit VBA can compile, whose only act is to raise 20001.
+  let target = if spec.suppliedFolder: "a 64-bit version of " & spec.program
+    else: "64-bit " & spec.program
   let tail = if kind == "Sub": ")" else: ") As Variant"
   result = statement("Public " & kind & " " & name & "(", params, tail)
   result.add "    Err.Raise 20001, \"" & module & "\", \"" & module &
-    ".dll is a 64-bit library and needs 64-bit " & spec.program & " for Windows.\""
+    ".dll is a 64-bit library and needs " & target & " for Windows.\""
   result.add "End " & kind
 
 func bitnessStubs(module: string; exports: openArray[ExportInfo];
@@ -679,6 +703,8 @@ func bitnessStubs(module: string; exports: openArray[ExportInfo];
   if spec.worksheet:
     result.add publicStub(module, "Sub", module & "_Put",
       ["ByRef anchor As Variant", "ByRef value As Variant"], spec)
+  if spec.suppliedFolder:
+    result.add publicStub(module, "Sub", module & "_Use", ["ByVal folder As Variant"], spec)
   result.add publicStub(module, "Sub", module & "_Unload", [], spec)
 
 func singleLineAscii(s: string): bool =
@@ -713,8 +739,10 @@ func moduleText(name: string; exports: openArray[ExportInfo]; source: string;
   lines.add statement("Private Declare PtrSafe Function nvs_selfcheck Lib \"" & dll &
     "\" Alias \"nimvba_selfcheck\" (", ["ByRef probe As Variant",
     "ByRef " & freeName("result") & " As Variant"], ") As Long", breakFirst = true)
-  lines.add [
-    "Private ready As Boolean"]
+  lines.add "Private ready As Boolean"
+  if spec.suppliedFolder:
+    lines.add "Private " & spec.folderExpr & " As String"
+    lines.add useLines(name, spec.folderExpr)
   for e in exports:
     lines.add wrapperLines(e, name, spec)
   lines.add bindLines(name, exports, spec)
@@ -746,7 +774,8 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
   ## Invalid text raises `ValueError` before a line is rendered. `canHaveWebPath` false
   ## omits the OneDrive lookup. `worksheet` false omits Range adaptation, worksheet
   ## helpers and the Excel header. `fixedFile` true uses the fixed-file too-long and
-  ## restart texts; the file noun does not select them.
+  ## restart texts. With `suppliedFolder`, `folderExpr` names the private variable set by
+  ## `<name>_Use`. An export with that name raises `ValueError`.
   var why = ""
   if not singleLineAscii(spec.program):
     why = "host program is not single-line ASCII"
@@ -758,16 +787,22 @@ func renderBas*(name: string; exports: openArray[ExportInfo]; spec: HostSpec;
     why = "host locationAdvice is not single-line ASCII"
   if why.len > 0:
     raise newException(ValueError, why)
+  if spec.suppliedFolder:
+    for e in exports:
+      if strutils.cmpIgnoreCase(e.name, name & "_Use") == 0:
+        raise newException(ValueError, "'" & e.name &
+          "' is the name of a procedure the module generates; rename the proc")
   result = moduleText(name, exports, source, spec)
 
 func renderBas*(name: string; exports: openArray[ExportInfo]; source = "";
     host = vhExcel): string {.raises: [ValueError].} =
   ## Renders the module `<name>` for `<name>.dll` in the selected VBA host, with ASCII and CRLF.
   ## Excel adapts Range arguments and supplies worksheet helpers. The other hosts pass
-  ## arguments directly. Each host supplies the folder where the module looks for its DLL.
+  ## arguments directly. For `vhOther` call `<name>_Use "<folder>"` before the first
+  ## call and `<name>_Unload` before changing a bound folder.
   ## A host whose folder cannot be a web address gets no OneDrive lookup.
   ## `source` is the Nim file named in the header, when given. A character of a doc comment
-  ## outside ASCII is written as `?`. Raises `ValueError` for an unsupported host, for a
+  ## outside ASCII is written as `?`. Raises `ValueError` for a `_Use` name collision, a
   ## built-in spec that breaks the `HostSpec` text rule, or for a VBA line over the limit.
   ## Declares, helpers and the real procedures are under `#If Win64`. The `#Else` repeats
   ## every public name as a `Variant` stub that only raises 20001, so 32-bit VBA compiles.
@@ -881,7 +916,7 @@ proc writeVbaFiles*(procDef: NimNode; pragma = "{.vbaExport.}") {.compileTime.} 
   ## on names made from it, wait. Nothing is checked or written unless the output is a
   ## library, and `nim check` writes nothing. A path that cannot be written is a compile
   ## error at that same line. `-d:nimvbaHost` selects excel (default), word, access,
-  ## powerpoint or outlook.
+  ## powerpoint, outlook or other.
   if appType != "lib":
     return
   var host: VbaHost

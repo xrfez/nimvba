@@ -1,5 +1,5 @@
 ## The manifest `<Name>.json` beside a DLL: a JSON object with a required `host`
-## (excel, word, access, powerpoint or outlook) whose `exports` array holds, per
+## (excel, word, access, powerpoint, outlook or other) whose `exports` array holds, per
 ## export, `name`, `symbol`, `form` (`function`, `sub` or `map`), `cell` (a Boolean:
 ## whether a worksheet cell may use it), `doc`, `params` (each
 ## `name`, `nim`, `vba`, `writeBack`, `default`), `result` (`{nim, vba}` or null) and

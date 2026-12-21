@@ -13,12 +13,15 @@ type
   HostSpec* = object
     ## The names and folder lookup used to render a host's module.
     program*: string        ## Program name used in messages.
-    fileNoun*: string       ## The host's term for the file containing the module.
+    fileNoun*: string       ## The host file or the folder specified by the author.
     folderExpr*: string     ## VBA expression for the folder. Not placed in a string literal.
-    locationAdvice*: string ## Instructions for an unusable folder. Empty uses save advice.
+    locationAdvice*: string ## Advice for an unusable host path. Empty uses save advice.
     canHaveWebPath*: bool   ## Whether the folder can be a web address. False omits OneDrive lookup.
     worksheet*: bool        ## Range adaptation, worksheet helpers and the Excel module header.
-    fixedFile*: bool        ## Shorter name may help; APPDATA may be too long; restart.
+    fixedFile*: bool
+      ## True selects the fixed-file texts: a shorter module name may help, the APPDATA
+      ## folder may be too long by itself, restart the program.
+    suppliedFolder*: bool ## The author sets the private folder variable with `<Name>_Use`.
 
 const
   ExcelHost = HostSpec(program: "Excel", fileNoun: "workbook",
@@ -38,14 +41,15 @@ const
     locationAdvice: "put it beside VbaProject.otm in the local Outlook profile folder",
     fixedFile: true)
 
-  HostSpecs: array[vhExcel..vhOutlook, HostSpec] =
-    [ExcelHost, WordHost, AccessHost, PowerPointHost, OutlookHost]
+  OtherHost = HostSpec(program: "this program", fileNoun: "specified folder",
+    folderExpr: "nvs_folder", suppliedFolder: true)
 
-func spec*(host: VbaHost): HostSpec {.raises: [ValueError].} =
-  ## Returns the metadata for a built host. Raises ValueError for a reserved host.
-  case host
-  of vhOther: raise newException(ValueError, "cannot render a VBA module for " & $host)
-  else: HostSpecs[host]
+  HostSpecs: array[VbaHost, HostSpec] =
+    [ExcelHost, WordHost, AccessHost, PowerPointHost, OutlookHost, OtherHost]
+
+func spec*(host: VbaHost): HostSpec {.raises: [].} =
+  ## Returns the metadata for a build, including the author-supplied folder for `vhOther`.
+  HostSpecs[host]
 
 func headerLabel*(spec: HostSpec): string =
   ## The host clause `renderBas` writes after the DLL name. Empty for a worksheet host.
@@ -53,7 +57,8 @@ func headerLabel*(spec: HostSpec): string =
 
 func parseHost*(name: string): VbaHost =
   ## Returns the host of a build or manifest. Raises ValueError for unsupported names.
-  for host in low(HostSpecs)..high(HostSpecs):
+  for host in VbaHost:
     if name == $host:
       return host
-  raise newException(ValueError, name & ", expected excel, word, access, powerpoint or outlook")
+  raise newException(ValueError, name &
+    ", expected excel, word, access, powerpoint, outlook or other")
