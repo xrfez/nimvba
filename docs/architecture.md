@@ -365,7 +365,7 @@ the runner dies from an unhandled exception. On Linux, a detached helper starts
 before Wine setup and waits on a pipe held by the runner. If SIGKILL ends the
 runner, the helper stops that run's Wine server and processes, then removes its
 private prefix and Wine `TMPDIR`. It keeps the run's logs and
-its build directory, and records cleanup errors in `winecleanup.log`. If the helper does not become ready,
+its build directory, and records cleanup errors in `winecleanup.log`. If the helper cannot start or does not become ready,
 every Wine test fails with that reason and the other tests still run.
 If the helper cannot open `winecleanup.log`, that failure is an early exit on the
 readiness pipe, not a missing log.

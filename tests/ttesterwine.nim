@@ -36,7 +36,9 @@
 ## the Wine test with the helper's message from the readiness pipe.
 ## A cleanup failure after the release (`-d:testerCleanupFail` raises in the helper) must
 ## reach `winecleanup.log`; closing that log before the handler writes the cause loses it
-## and leaves "Bad file descriptor".
+## and leaves "Bad file descriptor". Making the helper's pipes fail with EMFILE
+## (`-d:testerCleanupNoPipes`) must fail only the Wine test; dropping OSError from the
+## start's handler ends the runner with a traceback.
 ## A second looping run and its server must survive the first run's cleanup.
 ## Disarming at receipt of the release byte leaks Wine if the runner dies in teardown.
 ## During Wine setup a stalled `wineserver -k` must be ended and the remaining processes
@@ -371,6 +373,21 @@ while true: sleep 100
           "the helper's cause is not in its log: " & text
         doAssert "Bad file descriptor" notin text, text
     doAssert logs == 1, "the helper's log was found " & $logs & " times"
+
+  block helperPipesFail:
+    # The cleanup build fails making the helper's pipes with an out-of-descriptors error.
+    # That fails the Wine test with the reason; the native test still runs.
+    let pipes = buildRunner("pipes", @["-d:testerCleanupNoPipes=true"])
+    writeFile(tests / "tnative.nim", "echo \"NATIVE-OK\"\n")
+    defer: removeFile(tests / "tnative.nim")
+    let (output, code) = invoke(pipes, @["tnative", "twpass", "--once"],
+      cacheHome = fx / "cache-pipes")
+    doAssert "unhandled exception" notin output, output
+    doAssert code == 1, output
+    doAssert "PASS   tnative" in output, output
+    doAssert "FAIL   twpass (exit 1," in output, output
+    doAssert "Too many open files" in output, output
+    doAssert "1 of 2 passed, 1 FAILED, 0 flaky" in output, output
 
   block runUnderWine:
     # A wineserver that starts late: the runner must wait until it listens, or the first

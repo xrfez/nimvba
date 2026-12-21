@@ -213,6 +213,7 @@ const testerNim {.strdefine.} = ""
 const testerSkipKills {.intdefine.} = 0
 const testerCleanupHold {.booldefine.} = false
 const testerCleanupFail {.booldefine.} = false
+const testerCleanupNoPipes {.booldefine.} = false
 
 const killWait = 5 # seconds a process may take to end after each kill attempt
 
@@ -312,6 +313,9 @@ when defined(linux):
     # The helper sets this in its own environment after exec, so the runner's sweep of
     # /proc/PID/environ cannot mistake it for a Wine process during normal teardown.
     env.del("WINEPREFIX")
+    when testerCleanupNoPipes:
+      # A test build fails as a process out of descriptors does when it makes the pipes.
+      raiseOSError(OSErrorCode(EMFILE), "creating the Wine cleanup helper's pipes")
     let p = startProcess(getAppFilename(), args = [wineCleanupArg, cache], env = env,
       options = {poStdErrToStdOut})
     try:
@@ -716,6 +720,9 @@ proc main() =
       try:
         wineCleanup = startWineCleanup(cache, environment(true))
       except IOError as e:
+        wineError = e.msg
+        return
+      except OSError as e:
         wineError = e.msg
         return
       if stopped(): return
