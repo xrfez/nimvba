@@ -47,8 +47,9 @@
 ## PID or process group for what remains (never by name), and removes the prefix. On Linux,
 ## a detached helper started before Wine setup takes over if SIGKILL ends the runner. It
 ## stops that run's server and Wine processes, removes its prefix and TMPDIR once idle,
-## and keeps the logs. If the helper does not become ready, every Wine test fails with that
-## reason and the other tests still run. Cleanup errors go to `winecleanup.log` in the run
+## and keeps the logs. If the helper cannot start or does not become ready,
+## every Wine test fails with that reason and the other tests still run.
+## Cleanup errors go to `winecleanup.log` in the run
 ## directory. A failure to open that log is an early exit on the readiness pipe, not a
 ## missing log. The prefix is
 ## `nim/nimvba-tests/run-*/tmp/wineprefix` under XDG_CACHE_HOME (else the temp directory).
