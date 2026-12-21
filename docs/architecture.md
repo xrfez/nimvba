@@ -315,7 +315,10 @@ follow Nim's convention of ignoring case and underscores in task names. Use
 `nim test all` or `nim asan all` to pass runner options without naming a test.
 `all` is reserved: the tasks stop when `tests/all.nim`, `tests/tall.nim` or either
 name under `tests/windows` exists. `nimble test` runs the whole suite through
-`nim test` and refuses any argument.
+`nim test`. The nimble `test` task refuses arguments after `test`: it prints
+`` `nimble test takes no arguments: give test names and options to `nim test` ``
+and exits 1. Nimble's own flags (such as `--help`) are Nimble's and behave as
+Nimble defines.
 `tests/tester.nim` builds each test separately using the runner's build mode and C
 compiler, except a file marked `## Under Wine`, which is always cross-compiled with
 Zig. The ASan task adds required Clang sanitizer flags after the caller's
