@@ -388,7 +388,8 @@ formatting (`tformat`), the CI workflow's public-repository condition on each jo
 the container files' versions and commands (`tcontrib`),
 the test runner (`ttester`, and `ttesterwine` for Wine tests and the runner built for
 Windows), the
-`nim test` and `nim asan` tasks (`trunnercli`), the checker's UTF-8 handling (`tutf8`) and
+`nim test`, `nim asan` and `nimble test` tasks (`trunnercli`, whose nested runners use
+an `XDG_CACHE_HOME` inside the test's temporary directory), the checker's UTF-8 handling (`tutf8`) and
 retried child start (`tretry`), the command that runs `zig cc` and the Windows x64 flags
 (`tzigcommand`), the Excel acceptance kit's rows (`tacceptrows`), kit check
 (`tkitcheck`), workbook writer and reader (`tworkbook`) and result reader (`tacceptread`) and,
