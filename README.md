@@ -17,8 +17,8 @@ Excel is slow for heavy computation.  VBA is faster but still interpreted.
 Nim compiles to native machine code and is called directly from VBA via a
 standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed**.
 
-**Scope:** the generated module is for Excel, 64-bit desktop Excel on Windows
-([Limitations](#limitations)).
+**Scope:** Excel is the default for the generated module, 64-bit desktop Excel on Windows
+([Other Office programs](#other-office-programs), [Limitations](#limitations)).
 
 ---
 
@@ -494,10 +494,16 @@ and build the library twice to use it in two programs.
 | Classic Outlook | `outlook` | Folder of Outlook's `VbaProject.otm` | Ordinary VBA functions | not yet checked |
 | Other VBA program | `other` | Folder given to `<Name>_Use` | Ordinary VBA functions | unproven outside Word |
 
-Enable macros in classic Outlook. Outlook uses a fixed location for `VbaProject.otm`,
-which you cannot move or open separately. If the DLL path is 260 characters or more,
-the error says a shorter module name may help and a redirected or roaming `APPDATA`
-folder may be too long by itself. If the retry also raises error 453, restart Outlook.
+When Excel, Word or PowerPoint opens a file from a web address, the generated module looks
+for the DLL under the local OneDrive folders.
+
+Enable macros in classic Outlook. Outlook's default disables unsigned macros without
+asking, so set File > Options > Trust Center > Trust Center Settings > Macro Settings >
+"Notifications for all macros", then restart Outlook and choose Enable Macros when
+asked. Outlook uses a fixed location for `VbaProject.otm`, which you cannot move or
+open separately. If the DLL path is 260 characters or more, the error says a shorter
+module name may help and a redirected or roaming `APPDATA` folder may be too long by
+itself. A second error 453 is raised as error 20001, whose text says "Restart Outlook."
 
 With `other`, call `<Name>_Use "<folder>"` with a local or UNC folder before calling
 any exports. One trailing backslash is optional, so `C:\libs` and `C:\libs\` select
