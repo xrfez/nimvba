@@ -417,13 +417,17 @@ proc compilerFlags(value: string): seq[string] =
 when defined(linux):
   proc prctl(option: cint): cint {.importc, cdecl, header: "<sys/prctl.h>", varargs.}
   var PR_SET_PDEATHSIG {.importc, header: "<sys/prctl.h>".}: cint
+  # A runner built with -d:testerFailPrctl asks for an invalid signal, so the wrapper's
+  # prctl fails.
+  const testerFailPrctl {.booldefine.} = false
 
   proc dieWithParent(parent: string; sig: cint) =
     ## Linux watches the launching thread, so keep launches on the runner's main thread.
     ## The parent can die before prctl, even before startup. Check its supplied PID after
     ## arming the signal. A test cannot deterministically hit that race.
     if prctl(PR_SET_PDEATHSIG, sig.culong) != 0:
-      raiseOSError(osLastError(), "setting the parent-death signal")
+      raise newException(OSError, "setting the parent-death signal: " &
+        osErrorMsg(osLastError()))
     if $getppid() != parent: quit 1
 
   proc killOwnGroup(sig: cint) {.noconv, gcsafe, raises: [], stackTrace: off.} =
@@ -446,31 +450,36 @@ proc execMode() =
   ## tester --exec <log> <exe> [args]: run exe, save stdout and stderr to log, and exit
   ## with its exit code. On POSIX it first leads a new process group, so a timeout can kill
   ## the whole tree (xvfb-run, Xvfb, the test). On Linux it kills that group when the
-  ## runner dies.
+  ## runner dies, and a failed request for that signal ends it with the reason in log.
   ## tester --exec-direct ... (POSIX): the same, but exe writes straight into log and the
   ## run ends when exe exits. Wine leaves background processes (services.exe, explorer.exe)
   ## that inherit its output; through a pipe they would hold the run open until they end.
   ## On Windows --exec reads only what the pipe holds and ends once exe has ended.
   when not defined(windows):
     discard setsid()
+  let log = paramStr(2)
+  let f = open(log, fmWrite)
   when defined(linux):
     # SIGTERM, caught: fork clears the signal for xvfb-run's children (Xvfb, the test), so
     # the handler kills this wrapper's whole group when the runner dies. sigaction cannot
-    # fail for SIGTERM.
+    # fail for SIGTERM. A failed prctl ends the step with its reason in the log.
     var action: Sigaction
     action.sa_handler = killOwnGroup
     discard sigemptyset(action.sa_mask)
     discard sigaction(SIGTERM, action)
-    dieWithParent(getEnv("NIMVBA_TEST_PARENT"), SIGTERM)
+    try:
+      dieWithParent(getEnv("NIMVBA_TEST_PARENT"), when testerFailPrctl: 1000 else: SIGTERM)
+    except OSError as e:
+      f.writeLine "tester --exec: ", e.msg
+      f.close
+      quit 1
     delEnv("NIMVBA_TEST_PARENT")
     let exe = getAppFilename()
     var args = @["--exec-child", $getpid(), paramStr(3)]
   else:
     let exe = paramStr(3)
     var args: seq[string] = @[]
-  let log = paramStr(2)
   for i in 4 .. paramCount(): args.add paramStr(i)
-  let f = open(log, fmWrite)
   when not defined(windows):
     if paramStr(1) == "--exec-direct":
       discard dup2(f.getFileHandle, STDOUT_FILENO)

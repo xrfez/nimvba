@@ -17,6 +17,8 @@
 ## wrapper armed with SIGKILL, which no handler sees) leaves a `## Needs display` test and
 ## the server its xvfb-run started running after SIGKILL to the runner alone; a stub
 ## xvfb-run stands in, because `xvfb-run -a` would take display :99.
+## Raising a failed prctl in the wrapper, or before the step log exists, printed a traceback
+## instead of a named FAIL with the reason in the step's log.
 ## Signalling only the outer Nim left the runner, wrapper, sleeper and private directories
 ## behind. Reaping Nim first misses the zombie case. Dropping the start time check accepts
 ## a reused PID, treating a missing stat file as live accepts a nonexistent PID, and
@@ -609,6 +611,19 @@ sleep 120_000
           doAssert "START  compile tstuck" in output and "START  run tstuck" in output,
             "no step lines with CI set:\n" & output
           doAssert limitFirst, "the limit line was not in the log before the kill attempts"
+
+    block failedPrctlIsNamed:
+      # A runner built with -d:testerFailPrctl: the wrapper's prctl fails, so the compile
+      # step ends before it starts the compiler.
+      let exe = fx / "tester-noprctl"
+      let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
+        "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
+        "runner-cache-noprctl", "-d:testerFailPrctl", "-o:" & exe, tests / "tester.nim"])
+      doAssert buildCode == 0, build
+      let (output, code) = invoke(exe, @["tquoted", "--once"])
+      doAssert code == 1 and "FAIL   tquoted (exit 1, log" in output and
+        "tester --exec: setting the parent-death signal: " in output and
+        "unhandled exception" notin output, output
 
     block grandchildTimeout:
       # Test starts a child which starts a grandchild, then hangs. Each level appends
