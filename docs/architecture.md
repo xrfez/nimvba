@@ -110,18 +110,25 @@ calls them.
   one named as any of 103 Excel 4.0 macro functions (`step`, `run`, `error`, ...), which Excel
   refuses in a cell formula; that list is the second one in the module, copied from what
   desktop Excel refused in December 2026.
-- `src/nimvba/hosts.nim` supplies the module header and the DLL folder lookup. The build
-  define `nimvbaHost` and the manifest accept `excel`, `word`, `access`, `powerpoint`,
-  `outlook` and `other`. Excel is the default and supplies worksheet adaptations. Word and
-  PowerPoint also get OneDrive lookup. The miss text uses "an" before a file noun that
-  starts with a vowel, so PowerPoint reads "an active presentation". Access uses
-  `CodeProject.Path`, PowerPoint uses
-  `ActivePresentation.Path`, and Outlook uses the profile folder beside `VbaProject.otm`.
-  That file cannot be moved or opened, so a path of 260 characters or more says a
-  shorter module name may help, and that a redirected or roaming APPDATA folder may
-  be too long by itself. A second 453 advises
-  restarting Outlook. `fixedFile` on the Outlook spec selects those texts; the file
-  noun does not.
+- `src/nimvba/hosts.nim` supplies the module header and DLL folder lookup. The build
+  define `nimvbaHost` and the manifest use these host values. Excel is the default
+  and supplies worksheet adaptations.
+
+  | Host | `HostSpec.folderExpr` | `canHaveWebPath` | `fixedFile` | `suppliedFolder` |
+  | --- | --- | --- | --- | --- |
+  | `excel` | `ThisWorkbook.Path` | true | false | false |
+  | `word` | `MacroContainer.Path` | true | false | false |
+  | `access` | `CodeProject.Path` | false | false | false |
+  | `powerpoint` | `ActivePresentation.Path` | true | false | false |
+  | `outlook` | `Environ$("APPDATA") & "\Microsoft\Outlook"` | false | true | false |
+  | `other` | `nvs_folder` | false | false | true |
+
+  `canHaveWebPath` enables OneDrive lookup. The miss text uses "an" before a file noun
+  that starts with a vowel, so PowerPoint reads "an active presentation". Outlook uses
+  the folder beside the fixed `VbaProject.otm` file. Its `fixedFile` flag selects the
+  advice about shorter module names and redirected or roaming `APPDATA` for DLL paths
+  of 260 characters or more, and the advice to restart Outlook on a second error 453.
+
   With `other` (unproven outside Word), the author calls `<Name>_Use "<folder>"` once
   to set the local or UNC folder that `Bind` checks. `<Name>_Use` removes one trailing
   backslash before storing or comparing the folder, except at a drive root such as
