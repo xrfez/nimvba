@@ -367,9 +367,9 @@ termination after 5 seconds; a step still running 5 seconds after that is report
 "could not be stopped" and the runner goes on. On Linux each wrapper requests
 SIGTERM on parent death, whose handler SIGKILLs the process group the wrapper leads
 and calls `_exit(1)` if the kill fails. The wrapper checks that its parent is still
-the runner; a failed request ends the step with its
-reason in the step's log. Fork clears that setting, so the child requests SIGKILL on the
-wrapper's death and checks its parent before exec. Even if SIGKILL ends a nested runner,
+the runner. Fork clears the signal setting, so the child requests SIGKILL on the
+wrapper's death and checks its parent before exec. If either request fails, the step
+exits with status 1 and puts the reason in its log. Even if SIGKILL ends a nested runner,
 its wrappers and their groups die with it: the compiler or test, and xvfb-run with Xvfb.
 A process that leaves its group with its own `setsid`, and the run's build and temporary
 directories, can remain. On Windows the `--exec` wrapper reads only

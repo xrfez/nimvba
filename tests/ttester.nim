@@ -21,6 +21,7 @@
 ## group kill fails. The callback changes the exit status to 97.
 ## Raising a failed prctl in the wrapper, or before the step log exists, printed a traceback
 ## instead of a named FAIL with the reason in the step's log.
+## Letting the exec child's failed prctl escape also printed a traceback.
 ## Signalling only the outer Nim left the runner, wrapper, sleeper and private directories
 ## behind. Reaping Nim first misses the zombie case. Dropping the start time check accepts
 ## a reused PID, treating a missing stat file as live accepts a nonexistent PID, and
@@ -63,7 +64,7 @@
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
 import runnerenv
 when defined(linux):
-  import std/[monotimes, posix, times]
+  import std/[monotimes, posix, streams, times]
 
   proc alive(pid: int): bool =
     ## A zombie has ended; it only waits for its parent.
@@ -652,17 +653,34 @@ __attribute__((constructor)) static void install_exit_probe(void) {
           doAssert limitFirst, "the limit line was not in the log before the kill attempts"
 
     block failedPrctlIsNamed:
-      # A runner built with -d:testerFailPrctl: the wrapper's prctl fails, so the compile
-      # step ends before it starts the compiler.
-      let exe = fx / "tester-noprctl"
-      let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
-        "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
-        "runner-cache-noprctl", "-d:testerFailPrctl", "-o:" & exe, tests / "tester.nim"])
-      doAssert buildCode == 0, build
-      let (output, code) = invoke(exe, @["tquoted", "--once"])
-      doAssert code == 1 and "FAIL   tquoted (exit 1, log" in output and
-        "tester --exec: setting the parent-death signal: " in output and
-        "unhandled exception" notin output, output
+      # Fail the wrapper's or child's request before the compile step starts Nim.
+      for (fault, mode) in [("testerFailPrctl", "--exec"),
+          ("testerFailChildPrctl", "--exec-child")]:
+        let exe = fx / fault
+        let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
+          "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
+          (fault & "-cache"), "-d:" & fault, "-o:" & exe, tests / "tester.nim"])
+        doAssert buildCode == 0, build
+        let reason = "tester " & mode & ": setting the parent-death signal: "
+        let (output, code) = invoke(exe, @["tquoted", "--once"])
+        doAssert code == 1 and "FAIL   tquoted (exit 1, log" in output and
+          reason in output and "unhandled exception" notin output, output
+
+        let env = plainEnv()
+        env["NIMVBA_TEST_PARENT"] = $getCurrentProcessId()
+        let log = state / "failed-prctl.log"
+        let (directOutput, directCode) = invoke(exe, @["--exec-direct", log, "/bin/true"], env)
+        let diagnostic = readFile(log)
+        doAssert directCode == 1 and diagnostic.startsWith(reason) and
+          "unhandled exception" notin diagnostic, directOutput & diagnostic
+
+        if mode == "--exec-child":
+          let child = startProcess(exe, workingDir = fx, env = env,
+            args = [mode, $getCurrentProcessId(), "/bin/true"], options = {})
+          defer: child.close()
+          let error = child.errorStream.readAll()
+          doAssert child.waitForExit() == 1 and child.outputStream.readAll() == "" and
+            error.startsWith(reason) and "unhandled exception" notin error, error
 
     block grandchildTimeout:
       # Test starts a child which starts a grandchild, then hangs. Each level appends
