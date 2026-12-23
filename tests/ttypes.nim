@@ -6,15 +6,17 @@ import std/[macros, options, strutils]
 import nimvba/types
 
 block every_kind_maps_back:
-  for t in etInt16..etString:
+  for t in etInt16 .. etString:
     doAssert exportTypeOf(ExportTypes[t].nimKind) == some(t), $t
 
 block float_is_float64:
   doAssert exportTypeOf(ntyFloat) == some(etFloat64)
 
 block unsupported_kinds_have_no_export_type:
-  for k in [ntyUInt32, ntyUInt, ntyInt8, ntyChar, ntyCString, ntyPointer, ntyPtr, ntyObject,
-      ntyTuple, ntyEnum, ntyArray, ntyOpenArray, ntySequence, ntyRange, ntyDistinct]:
+  for k in [
+    ntyUInt32, ntyUInt, ntyInt8, ntyChar, ntyCString, ntyPointer, ntyPtr, ntyObject,
+    ntyTuple, ntyEnum, ntyArray, ntyOpenArray, ntySequence, ntyRange, ntyDistinct,
+  ]:
     doAssert exportTypeOf(k).isNone, $k
 
 block supported_list_names_every_type:

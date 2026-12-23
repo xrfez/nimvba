@@ -39,7 +39,7 @@ const
   endMark = "############# end Atlas config section   ##########"
 
 type Ctx = object
-  root: string        ## absolute project root
+  root: string ## absolute project root
   lock: JsonNode
   mounts: seq[string] ## absolute mount points of this process
 
@@ -130,15 +130,21 @@ proc writeCfg(c: Ctx) =
     for line in lines(path):
       case state
       of 0:
-        if line == beginMark: state = 1 else: before.add line
+        if line == beginMark:
+          state = 1
+        else:
+          before.add line
       of 1:
-        if line == endMark: state = 2
+        if line == endMark:
+          state = 2
       else:
         after.add line
   var text = ""
-  if before.len > 0: text.add before.join("\n") & "\n"
+  if before.len > 0:
+    text.add before.join("\n") & "\n"
   text.add section
-  if after.len > 0: text.add after.join("\n") & "\n"
+  if after.len > 0:
+    text.add after.join("\n") & "\n"
   writeFile(path, text)
 
 proc nimbleFile(root: string): string =
@@ -150,21 +156,25 @@ proc ownNimble(c: Ctx): string =
   ## The project's nimble file: the one the lock records when it records one (whether or not
   ## it exists: another nimble file does not stand in for it), else the one in the root.
   let recorded = c.lock{"nimbleFile", "filename"}.getStr
-  if recorded.len > 0: c.root / recorded else: nimbleFile(c.root)
+  if recorded.len > 0:
+    c.root / recorded
+  else:
+    nimbleFile(c.root)
 
 type Requirement = object
-  text: string    ## the quoted string, e.g. "winim >= 3.9 [extras]"
+  text: string ## the quoted string, e.g. "winim >= 3.9 [extras]"
   feature: string ## the `feature "name":` block it is in; "" when unconditional
 
 proc requirementsOf(nimble: string): seq[Requirement] =
   ## Every `requires` string of a nimble file, with the feature block it is in. Lists that go
   ## on over lines (a trailing comma, an open parenthesis) keep going over blank and
   ## comment-only lines; `#` comments and `#[ ]#` blocks (nested, over lines) are skipped.
-  if nimble.len == 0 or not fileExists(nimble): return
+  if nimble.len == 0 or not fileExists(nimble):
+    return
   var
     inRequires = false
-    depth = 0          # open parentheses of the current requires
-    blockDepth = 0     # open #[ ]# comments
+    depth = 0 # open parentheses of the current requires
+    blockDepth = 0 # open #[ ]# comments
     feature = ""
     featureIndent = -1 # the indent of the `feature` line whose block we are in
   for raw in lines(nimble):
@@ -176,38 +186,58 @@ proc requirementsOf(nimble: string): seq[Requirement] =
     while i < raw.len:
       let ch = raw[i]
       if blockDepth > 0:
-        if raw.continuesWith("]#", i): dec blockDepth; inc i, 2
-        elif raw.continuesWith("#[", i): inc blockDepth; inc i, 2
-        else: inc i
+        if raw.continuesWith("]#", i):
+          dec blockDepth
+          inc i, 2
+        elif raw.continuesWith("#[", i):
+          inc blockDepth
+          inc i, 2
+        else:
+          inc i
         continue
       if inString:
-        if ch == '\\' and i + 1 < raw.len: cur.add raw[i + 1]; inc i, 2; continue
+        if ch == '\\' and i + 1 < raw.len:
+          cur.add raw[i + 1]
+          inc i, 2
+          continue
         if ch == '"':
           inString = false
           strs.add cur
           cur = ""
           code.add '"'
-        else: cur.add ch
+        else:
+          cur.add ch
         inc i
         continue
       if ch == '"':
         inString = true
         code.add '"'
       elif ch == '#':
-        if raw.continuesWith("#[", i): inc blockDepth; inc i, 2; continue
-        if raw.continuesWith("##[", i): inc blockDepth; inc i, 3; continue
+        if raw.continuesWith("#[", i):
+          inc blockDepth
+          inc i, 2
+          continue
+        if raw.continuesWith("##[", i):
+          inc blockDepth
+          inc i, 3
+          continue
         break # a line comment
       else:
         code.add ch
       inc i
     let line = code.strip
-    if line.len == 0: continue # blank or only comment: changes nothing
+    if line.len == 0:
+      continue # blank or only comment: changes nothing
     let indent = code.len - code.strip(trailing = false).len
     if featureIndent >= 0 and indent <= featureIndent:
       feature = ""
       featureIndent = -1
     if line.startsWith("feature") and line.endsWith(":"):
-      feature = if strs.len > 0: strs[0] else: "?"
+      feature =
+        if strs.len > 0:
+          strs[0]
+        else:
+          "?"
       featureIndent = indent
       inRequires = false
       continue
@@ -215,7 +245,8 @@ proc requirementsOf(nimble: string): seq[Requirement] =
       inRequires = true
       depth = 0
     if inRequires:
-      for t in strs: result.add Requirement(text: t, feature: feature)
+      for t in strs:
+        result.add Requirement(text: t, feature: feature)
       depth += line.count('(') - line.count(')')
       inRequires = depth > 0 or line.endsWith(",")
 
@@ -225,13 +256,14 @@ proc featuresOf(req: string): seq[string] =
   let b = req.find(']', a + 1)
   if a >= 0 and b > a:
     for f in req[a + 1 ..< b].split(','):
-      if f.strip.len > 0: result.add f.strip
+      if f.strip.len > 0:
+        result.add f.strip
 
 func aliasEnd(t: string): int =
   ## The `:` of a forge alias ("gh:owner/name"), else -1.
   let c = t.find(':')
-  if c > 0 and "://" notin t and not t.startsWith("git@") and t[0 ..< c].allCharsInSet(Letters): c
-  else: -1
+  if c > 0 and "://" notin t and not t.startsWith("git@") and
+      t[0 ..< c].allCharsInSet(Letters): c else: -1
 
 func isUrl(target: string): bool =
   "://" in target or target.startsWith("git@") or target.aliasEnd > 0
@@ -241,21 +273,25 @@ proc targetOf(req: string): string =
   ## >= 1.0" → the URL; "bar#head" → "bar"; "git@github.com:a/foo" and "gh:a/foo" stay whole.
   result = req.strip
   var stops = {' ', '\t', '>', '<', '=', '#', '^', '~', '['}
-  if not result.isUrl: stops.incl '@'
+  if not result.isUrl:
+    stops.incl '@'
   for i, ch in result:
-    if ch in stops: return result[0 ..< i]
+    if ch in stops:
+      return result[0 ..< i]
 
 proc packageOf(req: string): string =
   ## "https://github.com/a/foo >= 1.0" → "foo"; "bar#head" → "bar".
   var name = targetOf(req).strip(chars = {'/'})
-  if name.endsWith(".git"): name.setLen(name.len - 4)
+  if name.endsWith(".git"):
+    name.setLen(name.len - 4)
   name.rsplit({'/', ':'}, maxsplit = 1)[^1]
 
 proc pinOf(req: string): string =
   ## A full commit a requirement pins ("winim#<40 hex digits>"), lowercase; "" for none (a tag,
   ## a branch or #head is not a pin).
   let h = req.find('#')
-  if h < 0: return
+  if h < 0:
+    return
   var t = req[h + 1 .. ^1]
   for i, ch in t:
     if ch in Whitespace or ch == '[':
@@ -274,25 +310,31 @@ proc urlId(url: string): string =
     let alias = result[0 ..< a].toLowerAscii
     var host = alias & ":"
     for (k, v) in forges:
-      if k == alias: host = v & "/"
+      if k == alias:
+        host = v & "/"
     result = host & result[a + 1 .. ^1]
   result = result.toLowerAscii
   for scheme in ["https://", "http://", "ssh://", "git://"]:
-    if result.startsWith(scheme): result = result[scheme.len .. ^1]
+    if result.startsWith(scheme):
+      result = result[scheme.len .. ^1]
   if result.startsWith("git@"):
     result = result[4 .. ^1]
     let colon = result.find(':')
-    if colon > 0 and (result.find('/') < 0 or colon < result.find('/')): result[colon] = '/'
+    if colon > 0 and (result.find('/') < 0 or colon < result.find('/')):
+      result[colon] = '/'
   result = result.strip(leading = false, chars = {'/'})
-  if result.endsWith(".git"): result.setLen(result.len - 4)
+  if result.endsWith(".git"):
+    result.setLen(result.len - 4)
 
 func normName(s: string): string =
   ## Atlas-style directory name: lowercase, without a nim- prefix or -nim suffix.
   result = s.toLowerAscii
   for p in ["nim-", "nim_"]:
-    if result.startsWith(p) and result.len > p.len: result = result[p.len .. ^1]
+    if result.startsWith(p) and result.len > p.len:
+      result = result[p.len .. ^1]
   for p in ["-nim", "_nim", ".nim"]:
-    if result.endsWith(p) and result.len > p.len: result.setLen(result.len - p.len)
+    if result.endsWith(p) and result.len > p.len:
+      result.setLen(result.len - p.len)
 
 proc lockKeyOf(c: Ctx, req: string): string =
   ## The lock entry a requirement names; "" when none does. A URL must be the locked URL
@@ -301,7 +343,8 @@ proc lockKeyOf(c: Ctx, req: string): string =
   let target = targetOf(req)
   if target.isUrl:
     for key, item in c.lock["items"]:
-      if urlId(item["url"].getStr) == urlId(target): return key
+      if urlId(item["url"].getStr) == urlId(target):
+        return key
     return
   let want = packageOf(target).normName
   for key, item in c.lock["items"]:
@@ -323,48 +366,67 @@ proc requiresAgree(c: Ctx): bool =
   ## commit, and every lock entry is required. Prints every problem.
   var ok = true
   let own = c.ownNimble
-  if own.len == 0: return true
+  if own.len == 0:
+    return true
   if not fileExists(own):
-    echo "the lock records ", own.lastPathPart, " but there is no such file: its requires ",
+    echo "the lock records ",
+      own.lastPathPart, " but there is no such file: its requires ",
       "cannot be checked (restore it; after a rename, deps regen)"
     return false
-  var done: seq[(string, string)] # (lock key, feature) whose requirements were read; "" = none
+  var done: seq[(string, string)]
+    # (lock key, feature) whose requirements were read; "" = none
   var todo: seq[(string, seq[string])]
-  proc need(who: string; reqs: seq[Requirement]) =
+  proc need(who: string, reqs: seq[Requirement]) =
     for r in reqs:
-      if r.text.isNim: continue
+      if r.text.isNim:
+        continue
       let key = c.lockKeyOf(r.text)
       if key.len == 0:
-        echo who, " requires ", r.text, " but the lock has no ", targetOf(r.text),
+        echo who,
+          " requires ",
+          r.text,
+          " but the lock has no ",
+          targetOf(r.text),
           " (fix: deps add <git-url> --ref:<tag>)"
         ok = false
         continue
       let pin = pinOf(r.text)
       let locked = c.lock["items"][key]["commit"].getStr.toLowerAscii
       if pin.len > 0 and pin != locked:
-        echo who, " requires ", r.text, " but the lock has ", key, " at ", locked,
+        echo who,
+          " requires ", r.text, " but the lock has ", key, " at ", locked,
           " (fix: move the lock to that commit and deps sync, or change the requirement)"
         ok = false
       todo.add (key, @[""] & featuresOf(r.text))
+
   need(own.lastPathPart, requirementsOf(own).filterIt(it.feature.len == 0))
   var unread = false # a locked checkout is missing: its requirements are unknown
   while todo.len > 0:
     let (key, features) = todo.pop
     let fresh = features.filterIt((key, it) notin done)
-    if fresh.len == 0: continue
-    for f in fresh: done.add (key, f)
+    if fresh.len == 0:
+      continue
+    for f in fresh:
+      done.add (key, f)
     let dir = c.root / c.lock["items"][key].dirOf
     if not dirExists(dir):
       unread = true
       continue
     let theirs = nimbleFile(dir)
-    need(key & " (" & theirs.lastPathPart & ")",
-      requirementsOf(theirs).filterIt(it.feature in fresh))
-  if unread: return ok # "missing path" already failed; deps sync, then check again
+    need(
+      key & " (" & theirs.lastPathPart & ")",
+      requirementsOf(theirs).filterIt(it.feature in fresh),
+    )
+  if unread:
+    return ok # "missing path" already failed; deps sync, then check again
   for key, item in c.lock["items"]:
     if not done.anyIt(it[0] == key):
-      echo "entry ", key, " is in the lock but nothing requires it: add `requires \"",
-        item["url"].getStr, " >= <version>\"` to ", own.lastPathPart,
+      echo "entry ",
+        key,
+        " is in the lock but nothing requires it: add `requires \"",
+        item["url"].getStr,
+        " >= <version>\"` to ",
+        own.lastPathPart,
         " if the code imports it, else remove it from the lock"
       ok = false
   ok
@@ -375,7 +437,9 @@ proc status(c: Ctx) =
   for key, item in c.lock["items"]:
     let dir = item.dirOf
     let locked = item["commit"].getStr
-    var line = key.alignLeft(16) & " " & dir.alignLeft(24) & " lock " & locked[0 ..< min(10, locked.len)]
+    var line =
+      key.alignLeft(16) & " " & dir.alignLeft(24) & " lock " &
+      locked[0 ..< min(10, locked.len)]
     if not dirExists(c.root / dir / ".git") and not fileExists(c.root / dir / ".git"):
       line.add "  MISSING (run sync)"
     else:
@@ -383,7 +447,8 @@ proc status(c: Ctx) =
       line.add " head " & head[0 ..< 10]
       if c.isMounted(dir):
         let branch = git("-C", c.root / dir, "branch", "--show-current").output
-        line.add "  [MOUNTED live repo" & (if branch.len > 0: ", branch " & branch else: "") & "]"
+        line.add "  [MOUNTED live repo" &
+          (if branch.len > 0: ", branch " & branch else: "") & "]"
       elif head != locked:
         line.add "  MISMATCH (run sync)"
       if git("-C", c.root / dir, "status", "--porcelain").output.len > 0:
@@ -411,13 +476,15 @@ proc sync(c: Ctx) =
       echo "ok    ", key
       continue
     if git("-C", abs, "status", "--porcelain").output.len > 0:
-      fail dir & " has local changes and is not at the locked commit; commit or move them first"
+      fail dir &
+        " has local changes and is not at the locked commit; commit or move them first"
     discard gitOrFail("-C", abs, "checkout", "-q", "--detach", commit)
     echo "moved ", key, " ", head[0 ..< 10], " -> ", commit[0 ..< 10]
 
 proc nimbleCopyCurrent(c: Ctx): bool =
   let f = c.ownNimble
-  if f.len == 0 or not fileExists(f) or not c.lock.hasKey("nimbleFile"): return true
+  if f.len == 0 or not fileExists(f) or not c.lock.hasKey("nimbleFile"):
+    return true
   let copy = c.lock["nimbleFile"]["content"].getElems.mapIt(it.getStr)
   readFile(f).split('\n') == copy
 
@@ -430,7 +497,9 @@ proc check(c: Ctx): bool =
   for p in c.pathLines:
     let dir = p["--path:".len .. ^1].strip(chars = {'"'})
     if '\\' in dir:
-      echo "path ", dir, " uses \\ (Nim stops reading nim.cfg there): write it with / in the lock's nimcfg, then deps regen"
+      echo "path ",
+        dir,
+        " uses \\ (Nim stops reading nim.cfg there): write it with / in the lock's nimcfg, then deps regen"
       result = false
     if not dirExists(c.root / dir):
       echo "missing path ", dir, " (fix: deps sync)"
@@ -451,10 +520,14 @@ proc check(c: Ctx): bool =
 proc regen(c: var Ctx) =
   c.writeCfg
   # The recorded nimble file, else the one there now (after a rename).
-  let f = if fileExists(c.ownNimble): c.ownNimble else: nimbleFile(c.root)
+  let f =
+    if fileExists(c.ownNimble):
+      c.ownNimble
+    else:
+      nimbleFile(c.root)
   if f.len > 0:
-    c.lock["nimbleFile"] = %*{"filename": f.lastPathPart,
-                              "content": readFile(f).split('\n')}
+    c.lock["nimbleFile"] =
+      %*{"filename": f.lastPathPart, "content": readFile(f).split('\n')}
   c.saveLock
   echo "deps: rewrote nim.cfg's Atlas section and the lock's nimble copy"
 
@@ -472,27 +545,33 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
     # Left by an add that stopped before writing the lock? Reuse it only when it is
     # plainly that: a git checkout of this URL with no local changes. Never remove it.
     let isRepo = dirExists(abs / ".git") or fileExists(abs / ".git")
-    let origin = if isRepo: git("-C", abs, "remote", "get-url", "origin").output else: ""
+    let origin =
+      if isRepo:
+        git("-C", abs, "remote", "get-url", "origin").output
+      else:
+        ""
     let clean = isRepo and git("-C", abs, "status", "--porcelain").output.len == 0
     if not (isRepo and origin == url and clean):
-      fail dir & " already exists and is not in the lock" &
-        (if not isRepo: " (not a git checkout)"
-          elif origin != url: " (its origin is " & origin & ", not " & url & ")"
-          else: " (it has local changes)") &
-        ". Nothing was changed. Keep it with `mv " & dir & " " & dir & ".old`, or use another " &
-        "--dir:NAME, then run this add again."
+      fail dir & " already exists and is not in the lock" & (
+        if not isRepo: " (not a git checkout)"
+        elif origin != url: " (its origin is " & origin & ", not " & url & ")"
+        else: " (it has local changes)"
+      ) & ". Nothing was changed. Keep it with `mv " & dir & " " & dir &
+        ".old`, or use another " & "--dir:NAME, then run this add again."
     reused = true
     echo "reuse ", dir, " (a clone of ", url, " not yet in the lock)"
   else:
     # Clone beside the target and rename it into place only when everything worked, so a
     # failed clone or checkout leaves no half-made deps/NAME behind.
     let tmp = c.root / "deps" / ("." & name & ".adding")
-    if dirExists(tmp): removeDir(tmp) # our own leftover from an earlier failed add
+    if dirExists(tmp):
+      removeDir(tmp) # our own leftover from an earlier failed add
     proc step(args: varargs[string]) =
       let (output, code) = git(args)
       if code != 0:
         removeDir(tmp)
         fail "git " & args.toSeq.join(" ") & " failed (nothing was changed):\n" & output
+
     step("clone", "-q", url, tmp)
     if gitRef.len > 0:
       step("-C", tmp, "checkout", "-q", "--detach", gitRef)
@@ -512,17 +591,33 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
   if sub.len == 0 and toSeq(walkFiles(abs / "src" / "*.nim")).len > 0:
     sub = "src"
   sub = sub.slashed.strip(chars = {'/'})
-  let modPath = if sub.len > 0 and sub != ".": dir & "/" & sub else: dir
-  echo "add   ", key, " @ ", commit[0 ..< 10], (if tag.len > 0 and not tag.startsWith(
-      "fatal"): " (" & tag & ")" else: ""),
-    " -> ", dir, ", --path:\"", modPath, "\""
+  let modPath =
+    if sub.len > 0 and sub != ".":
+      dir & "/" & sub
+    else:
+      dir
+  echo "add   ",
+    key,
+    " @ ",
+    commit[0 ..< 10],
+    (if tag.len > 0 and not tag.startsWith("fatal"): " (" & tag & ")"
+    else: ""),
+    " -> ",
+    dir,
+    ", --path:\"",
+    modPath,
+    "\""
   var missing: seq[string]
   for r in requirementsOf(nimble):
     let req = r.text
-    if r.feature.len > 0 or req.isNim: continue
+    if r.feature.len > 0 or req.isNim:
+      continue
     let pkg = packageOf(req)
-    let itself = if targetOf(req).isUrl: urlId(targetOf(req)) == urlId(url)
-                 else: pkg.normName == key.normName
+    let itself =
+      if targetOf(req).isUrl:
+        urlId(targetOf(req)) == urlId(url)
+      else:
+        pkg.normName == key.normName
     if c.isLocked(req) or itself:
       echo "      requires ", req, "  (in the lock)"
     else:
@@ -535,8 +630,8 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
       removeDir(abs)
       echo "deps: dry run, nothing written (clone removed)"
     return
-  c.lock["items"][key] = %*{"dir": "$deps/" & name, "url": url,
-                            "commit": commit, "version": ""}
+  c.lock["items"][key] =
+    %*{"dir": "$deps/" & name, "url": url, "commit": commit, "version": ""}
   c.setPathLines(c.pathLines & ("--path:\"" & modPath & "\""))
   c.saveLock
   c.writeCfg
@@ -552,29 +647,43 @@ proc main() =
     dry = false
   for kind, k, v in getopt():
     case kind
-    of cmdArgument: args.add k
+    of cmdArgument:
+      args.add k
     of cmdLongOption, cmdShortOption:
       case k
-      of "root": root = v
-      of "ref": gitRef = v
-      of "dir": dirArg = v
-      of "path": pathArg = v
-      of "dry": dry = true
-      else: fail "unknown option --" & k
-    of cmdEnd: discard
+      of "root":
+        root = v
+      of "ref":
+        gitRef = v
+      of "dir":
+        dirArg = v
+      of "path":
+        pathArg = v
+      of "dry":
+        dry = true
+      else:
+        fail "unknown option --" & k
+    of cmdEnd:
+      discard
   if args.len == 0:
     fail "usage: deps status|sync|check|regen|add <git-url> [--ref:R] [--dir:D] [--path:P] [--dry] [--root:DIR]"
   var c = Ctx(root: absolutePath(root).normalizedPath, mounts: readMounts())
   c.lock = loadLock(c.root)
   case args[0]
-  of "status": c.status
-  of "sync": c.sync
+  of "status":
+    c.status
+  of "sync":
+    c.sync
   of "check":
-    if not c.check: quit 1
-  of "regen": c.regen
+    if not c.check:
+      quit 1
+  of "regen":
+    c.regen
   of "add":
-    if args.len < 2: fail "add needs a git URL"
+    if args.len < 2:
+      fail "add needs a git URL"
     c.add(args[1], gitRef, dirArg, pathArg, dry)
-  else: fail "unknown command " & args[0]
+  else:
+    fail "unknown command " & args[0]
 
 main()

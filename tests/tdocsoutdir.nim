@@ -24,13 +24,16 @@ proc main() =
   let proj = scratch / "proj"
   let outDir = proj / "htmldocs"
   removeDir(scratch)
-  defer: removeDir(scratch)
+  defer:
+    removeDir(scratch)
   createDir(proj / "src" / "nimvba")
   createDir(proj / "tools")
   copyFile(root / "config.nims", proj / "config.nims")
   copyFile(root / "tools" / "zigcommand.nim", proj / "tools" / "zigcommand.nim")
   writeFile(proj / "src" / "nimvba.nim", "## Probe.\nproc hello*() = discard\n")
-  writeFile(proj / "src" / "nimvba" / "piece.nim", "## Probe piece.\nproc piece*() = discard\n")
+  writeFile(
+    proj / "src" / "nimvba" / "piece.nim", "## Probe piece.\nproc piece*() = discard\n"
+  )
   writeFile(proj / "tools" / "doclinks.nim", "quit 0\n")
 
   block symlink:
@@ -85,10 +88,12 @@ proc main() =
     writeFile(decoy, "decoy\n")
     writeFile(outDir / "marker.txt", "marker\n")
     let (output, code) = runDocs(sub)
-    doAssert readFile(decoy) == "decoy\n", "subdirectory htmldocs was deleted\n" & output
+    doAssert readFile(decoy) == "decoy\n",
+      "subdirectory htmldocs was deleted\n" & output
     doAssert not fileExists(sub / "htmldocs" / "nimvba.html"), output
     doAssert code == 0, "from a subdirectory: " & output
-    doAssert not fileExists(outDir / "marker.txt"), "did not empty project htmldocs\n" & output
+    doAssert not fileExists(outDir / "marker.txt"),
+      "did not empty project htmldocs\n" & output
     doAssert fileExists(outDir / "nimvba.html"), output
     doAssert fileExists(outDir / "piece.html"), output
     doAssert fileExists(outDir / "theindex.html"), output

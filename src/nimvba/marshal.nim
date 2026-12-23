@@ -20,12 +20,15 @@
 ## then moves the new one in and frees the caller's old value; ``prepare`` and
 ## ``commit`` are its two halves, for several write-back arguments at once.
 
-when defined(nimvbaFaults): include nimvba/faultcalls
-else: import winim/inc/[objbase, windef, winerror]
+when defined(nimvbaFaults):
+  include nimvba/faultcalls
+else:
+  import winim/inc/[objbase, windef, winerror]
 import nimvba/cell
 type
   MarshalError* = object of ValueError ## A worksheet value could not be read or written.
-  Borrow* = object ## A view of one borrowed worksheet value, valid inside its `withBorrow`.
+  Borrow* = object
+    ## A view of one borrowed worksheet value, valid inside its `withBorrow`.
     data: pointer
     vt: VARTYPE
     rows: int
@@ -33,27 +36,35 @@ type
     rank: int
     elemSize: int
     variantElems: bool
+
   Form = enum
-    fVariant, fRaw, fArray
+    fVariant
+    fRaw
+    fArray
+
   Resolved = object
     form: Form
     vt: VARTYPE
     sa: ptr SAFEARRAY
     p: pointer
+
   Elem = object
     raw: bool
     vt: VARTYPE
     p: pointer
+
   Num = object
     exact: bool
     i: int64
     f: float64
 
-proc `=copy`*(dest: var Borrow; src: Borrow) {.error.}
+proc `=copy`*(dest: var Borrow, src: Borrow) {.error.}
   ## A view cannot be copied: it points into the caller's value.
+
 proc `=dup`*(src: Borrow): Borrow {.error.}
   ## A view cannot be duplicated: it points into the caller's value.
-proc `=sink`*(dest: var Borrow; src: Borrow) {.error.}
+
+proc `=sink`*(dest: var Borrow, src: Borrow) {.error.}
   ## A view cannot be moved into another variable: it is valid only inside its
   ## `withBorrow` block.
 
@@ -87,8 +98,9 @@ proc `=wasMoved`*(r: var Replacement) =
   r.oldArray = nil
   r.old.vt = VT_EMPTY
 
-proc `=copy`*(dest: var Replacement; src: Replacement) {.error.}
+proc `=copy`*(dest: var Replacement, src: Replacement) {.error.}
   ## A replacement cannot be copied: two would own, and free, one built value. Move it.
+
 proc `=dup`*(src: Replacement): Replacement {.error.}
   ## A replacement cannot be duplicated, for the same reason as `=copy`. Move it.
 
@@ -106,23 +118,34 @@ proc baseType(vt: VARTYPE): VARTYPE {.inline.} =
 proc place(row, col: int): string =
   "row " & $(row + 1) & ", column " & $(col + 1)
 
-proc located(view: Borrow; row, col: int): string =
+proc located(view: Borrow, row, col: int): string =
   # A scalar is not a cell: naming it row 1, column 1 is false.
-  if view.rank == 0: "the value" else: place(row, col)
+  if view.rank == 0:
+    "the value"
+  else:
+    place(row, col)
 
 proc kindName(vt: VARTYPE): string =
   case vt
-  of VT_EMPTY: "Empty"
-  of VT_NULL: "Null"
-  of VT_DECIMAL: "a Decimal"
-  of VT_BSTR: "text"
-  of VT_BOOL: "a Boolean"
-  of VT_ERROR: "an error"
-  of VT_DISPATCH, VT_UNKNOWN: "an object"
+  of VT_EMPTY:
+    "Empty"
+  of VT_NULL:
+    "Null"
+  of VT_DECIMAL:
+    "a Decimal"
+  of VT_BSTR:
+    "text"
+  of VT_BOOL:
+    "a Boolean"
+  of VT_ERROR:
+    "an error"
+  of VT_DISPATCH, VT_UNKNOWN:
+    "an object"
   of VT_I1, VT_UI1, VT_I2, VT_UI2, VT_I4, VT_UI4, VT_I8, VT_INT, VT_UINT, VT_R4, VT_R8,
       VT_DATE, VT_CY:
     "a number"
-  else: "an unsupported value"
+  else:
+    "an unsupported value"
 
 proc refuse(where, kind, expected: string) =
   raise newException(MarshalError, where & " holds " & kind & ", expected " & expected)
@@ -132,26 +155,36 @@ proc refuseInteger(where, what: string) =
 
 proc scalarSupported(vt: VARTYPE): bool =
   case vt
-  of VT_EMPTY, VT_I1, VT_UI1, VT_I2, VT_UI2, VT_I4, VT_UI4, VT_I8, VT_INT, VT_UINT, VT_R4,
-      VT_R8, VT_CY, VT_DATE, VT_BSTR, VT_ERROR, VT_BOOL, VT_NULL, VT_DECIMAL:
+  of VT_EMPTY, VT_I1, VT_UI1, VT_I2, VT_UI2, VT_I4, VT_UI4, VT_I8, VT_INT, VT_UINT,
+      VT_R4, VT_R8, VT_CY, VT_DATE, VT_BSTR, VT_ERROR, VT_BOOL, VT_NULL, VT_DECIMAL:
     true
-  else: false
+  else:
+    false
 
 proc arraySupported(vt: VARTYPE): bool =
   case vt
-  of VT_VARIANT, VT_R8, VT_R4, VT_I2, VT_I4, VT_I8, VT_UI1, VT_BOOL, VT_BSTR, VT_DATE, VT_CY:
+  of VT_VARIANT, VT_R8, VT_R4, VT_I2, VT_I4, VT_I8, VT_UI1, VT_BOOL, VT_BSTR, VT_DATE,
+      VT_CY:
     true
-  else: false
+  else:
+    false
 
 proc elementSize(vt: VARTYPE): int =
   case vt
-  of VT_UI1: 1
-  of VT_I2, VT_BOOL: 2
-  of VT_I4, VT_R4: 4
-  of VT_I8, VT_R8, VT_DATE, VT_CY: 8
-  of VT_BSTR: sizeof(BSTR)
-  of VT_VARIANT: sizeof(VARIANT)
-  else: 0
+  of VT_UI1:
+    1
+  of VT_I2, VT_BOOL:
+    2
+  of VT_I4, VT_R4:
+    4
+  of VT_I8, VT_R8, VT_DATE, VT_CY:
+    8
+  of VT_BSTR:
+    sizeof(BSTR)
+  of VT_VARIANT:
+    sizeof(VARIANT)
+  else:
+    0
 
 proc resolveByRef(src: ptr VARIANT): Resolved =
   ## Follows Variant, typed-scalar and array references to the value VBA passed.
@@ -181,10 +214,14 @@ proc resolveByRef(src: ptr VARIANT): Resolved =
       return Resolved(form: fArray, vt: baseType(vt), sa: nil)
     var kind: VARTYPE
     if SafeArrayGetVartype(sa, addr kind) < 0:
-      raise newException(MarshalError, "the worksheet array type does not match its contents")
+      raise newException(
+        MarshalError, "the worksheet array type does not match its contents"
+      )
     let tagged = baseType(vt)
     if tagged != 0 and tagged != kind:
-      raise newException(MarshalError, "the worksheet array type does not match its contents")
+      raise newException(
+        MarshalError, "the worksheet array type does not match its contents"
+      )
     result = Resolved(form: fArray, vt: kind, sa: sa)
   elif hasByRef(vt):
     if cur[].byref == nil:
@@ -193,9 +230,10 @@ proc resolveByRef(src: ptr VARIANT): Resolved =
   else:
     result = Resolved(form: fVariant, vt: vt, p: cast[pointer](cur))
 
-proc axisLen(sa: ptr SAFEARRAY; axis: UINT): int =
+proc axisLen(sa: ptr SAFEARRAY, axis: UINT): int =
   var lower, upper: LONG
-  if SafeArrayGetLBound(sa, axis, addr lower) < 0 or SafeArrayGetUBound(sa, axis, addr upper) < 0:
+  if SafeArrayGetLBound(sa, axis, addr lower) < 0 or
+      SafeArrayGetUBound(sa, axis, addr upper) < 0:
     raise newException(MarshalError, "the worksheet array bounds could not be read")
   if upper < lower:
     return 0
@@ -209,7 +247,7 @@ proc product(rows, cols: int): int =
     raise newException(MarshalError, "the worksheet array is too large")
   result = rows * cols
 
-proc lockArray(found: Resolved; dest: var Borrow): ptr SAFEARRAY =
+proc lockArray(found: Resolved, dest: var Borrow): ptr SAFEARRAY =
   ## Returns the array it locked, or nil when there is nothing to lock.
   result = nil
   let sa = found.sa
@@ -231,8 +269,16 @@ proc lockArray(found: Resolved; dest: var Borrow): ptr SAFEARRAY =
   let size = elementSize(vt)
   if size == 0 or int(SafeArrayGetElemsize(sa)) != size:
     raise newException(MarshalError, "the worksheet array element size is wrong")
-  let rows = if dims == 1: 1 else: axisLen(sa, 1)
-  let cols = if dims == 1: axisLen(sa, 1) else: axisLen(sa, 2)
+  let rows =
+    if dims == 1:
+      1
+    else:
+      axisLen(sa, 1)
+  let cols =
+    if dims == 1:
+      axisLen(sa, 1)
+    else:
+      axisLen(sa, 2)
   let count = product(rows, cols)
   if count > 0 and size > high(int) div count:
     raise newException(MarshalError, "the worksheet array is too large")
@@ -251,7 +297,7 @@ proc lockArray(found: Resolved; dest: var Borrow): ptr SAFEARRAY =
   dest.elemSize = size
   dest.variantElems = vt == VT_VARIANT
 
-proc acceptScalar(found: Resolved; dest: var Borrow) =
+proc acceptScalar(found: Resolved, dest: var Borrow) =
   if hasByRef(found.vt) or isArrayTag(found.vt):
     raise newException(MarshalError, "the worksheet value is not a supported type")
   if found.vt == VT_DISPATCH or found.vt == VT_UNKNOWN:
@@ -260,8 +306,10 @@ proc acceptScalar(found: Resolved; dest: var Borrow) =
     raise newException(MarshalError, "the worksheet value is not a supported type")
   if found.vt == VT_ERROR:
     let code =
-      if found.form == fRaw: cast[ptr int32](found.p)[]
-      else: cast[ptr VARIANT](found.p)[].scode
+      if found.form == fRaw:
+        cast[ptr int32](found.p)[]
+      else:
+        cast[ptr VARIANT](found.p)[].scode
     if code == DISP_E_PARAMNOTFOUND:
       raise newException(MarshalError, "the argument is missing")
   dest.vt = found.vt
@@ -272,7 +320,7 @@ proc acceptScalar(found: Resolved; dest: var Borrow) =
   dest.variantElems = found.form != fRaw
   dest.data = found.p
 
-proc attach(view: var Borrow; src: ptr VARIANT): ptr SAFEARRAY =
+proc attach(view: var Borrow, src: ptr VARIANT): ptr SAFEARRAY =
   # Fills the view; returns the array it locked, or nil. Unlocks before any raise.
   result = nil
   if src == nil:
@@ -283,12 +331,12 @@ proc attach(view: var Borrow; src: ptr VARIANT): ptr SAFEARRAY =
   else:
     acceptScalar(found, view)
 
-proc release(locked: ptr SAFEARRAY; report: bool) =
+proc release(locked: ptr SAFEARRAY, report: bool) =
   # A failed unlock fails the read, unless the read has already failed for another reason.
   if locked != nil and SafeArrayUnaccessData(locked) < 0 and report:
     raise newException(MarshalError, "the worksheet array could not be unlocked")
 
-template withBorrow*(src: ptr VARIANT; name, body: untyped) =
+template withBorrow*(src: ptr VARIANT, name, body: untyped) =
   ## Borrows the Variant VBA passed by reference and runs `body` with `name`
   ## as a `var Borrow` view of it. A scalar, a one-dimensional array or a
   ## two-dimensional array of Variants or of a typed element is accepted,
@@ -315,13 +363,15 @@ template withBorrow*(src: ptr VARIANT; name, body: untyped) =
     # Reached through a pointer, the view is never a local's last read, so
     # every copy or move of it out of the statement is a compile error.
     let viewAddr = addr viewStorage
-    template name(): var Borrow {.used.} = viewAddr[]
+    template name(): var Borrow {.used.} =
+      viewAddr[]
+
     body
     finished = true
   finally:
     release(locked, finished)
 
-proc openVariant(start: ptr VARIANT; where: string): Elem =
+proc openVariant(start: ptr VARIANT, where: string): Elem =
   if start == nil:
     raise newException(MarshalError, where & " is missing")
   var cur = start
@@ -343,7 +393,7 @@ proc openVariant(start: ptr VARIANT; where: string): Elem =
     return Elem(raw: true, vt: baseType(vt), p: cur[].byref)
   result = Elem(raw: false, vt: vt, p: cast[pointer](cur))
 
-proc openElem(view: Borrow; row, col: int): Elem =
+proc openElem(view: Borrow, row, col: int): Elem =
   let where = located(view, row, col)
   if row < 0 or col < 0 or row >= view.rows or col >= view.cols:
     raise newException(MarshalError, where & " is outside the worksheet value")
@@ -358,60 +408,57 @@ proc openElem(view: Borrow; row, col: int): Elem =
   result = Elem(raw: true, vt: view.vt, p: cast[pointer](slot))
 
 proc i8Of(e: Elem): int8 =
-  if e.raw: cast[int8](cast[ptr uint8](e.p)[])
-  else: cast[int8](cast[ptr VARIANT](e.p)[].cVal)
+  if e.raw:
+    cast[int8](cast[ptr uint8](e.p)[])
+  else:
+    cast[int8](cast[ptr VARIANT](e.p)[].cVal)
 
 proc u8Of(e: Elem): uint8 =
-  if e.raw: cast[ptr uint8](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].bVal
+  if e.raw: cast[ptr uint8](e.p)[] else: cast[ptr VARIANT](e.p)[].bVal
 
 proc i16Of(e: Elem): int16 =
-  if e.raw: cast[ptr int16](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].iVal
+  if e.raw: cast[ptr int16](e.p)[] else: cast[ptr VARIANT](e.p)[].iVal
 
 proc u16Of(e: Elem): uint16 =
-  if e.raw: cast[ptr uint16](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].uiVal
+  if e.raw: cast[ptr uint16](e.p)[] else: cast[ptr VARIANT](e.p)[].uiVal
 
 proc i32Of(e: Elem): int32 =
-  if e.raw: cast[ptr int32](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].lVal
+  if e.raw: cast[ptr int32](e.p)[] else: cast[ptr VARIANT](e.p)[].lVal
 
 proc u32Of(e: Elem): uint32 =
-  if e.raw: cast[ptr uint32](e.p)[]
-  else: cast[uint32](cast[ptr VARIANT](e.p)[].ulVal)
+  if e.raw:
+    cast[ptr uint32](e.p)[]
+  else:
+    cast[uint32](cast[ptr VARIANT](e.p)[].ulVal)
 
 proc i64Of(e: Elem): int64 =
-  if e.raw: cast[ptr int64](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].llVal
+  if e.raw: cast[ptr int64](e.p)[] else: cast[ptr VARIANT](e.p)[].llVal
 
 proc f32Of(e: Elem): float32 =
-  if e.raw: cast[ptr float32](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].fltVal
+  if e.raw: cast[ptr float32](e.p)[] else: cast[ptr VARIANT](e.p)[].fltVal
 
 proc f64Of(e: Elem): float64 =
-  if e.raw: cast[ptr float64](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].dblVal
+  if e.raw: cast[ptr float64](e.p)[] else: cast[ptr VARIANT](e.p)[].dblVal
 
 proc boolOf(e: Elem): int16 =
-  if e.raw: cast[ptr int16](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].boolVal
+  if e.raw: cast[ptr int16](e.p)[] else: cast[ptr VARIANT](e.p)[].boolVal
 
 proc bstrOf(e: Elem): BSTR =
-  if e.raw: cast[ptr BSTR](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].bstrVal
+  if e.raw: cast[ptr BSTR](e.p)[] else: cast[ptr VARIANT](e.p)[].bstrVal
 
 proc scodeOf(e: Elem): int32 =
-  if e.raw: cast[ptr int32](e.p)[]
-  else: cast[ptr VARIANT](e.p)[].scode
+  if e.raw: cast[ptr int32](e.p)[] else: cast[ptr VARIANT](e.p)[].scode
 
 proc isMissing(e: Elem): bool =
   e.vt == VT_ERROR and scodeOf(e) == DISP_E_PARAMNOTFOUND
 
 proc kindName(e: Elem): string =
-  if isMissing(e): "a missing argument" else: kindName(e.vt)
+  if isMissing(e):
+    "a missing argument"
+  else:
+    kindName(e.vt)
 
-proc asNumber(e: Elem; where: string): Num =
+proc asNumber(e: Elem, where: string): Num =
   case e.vt
   of VT_I1:
     let i = i8Of(e).int64
@@ -448,7 +495,7 @@ proc asNumber(e: Elem; where: string): Num =
   else:
     refuse(where, kindName(e), "a number")
 
-proc numberAt*(view: var Borrow; row, col: int): float64 =
+proc numberAt*(view: var Borrow, row, col: int): float64 =
   ## Returns the cell as a float64. Dates and currency count as numbers.
   ## Empty, text, a Boolean, an error, Null, a Decimal and a missing argument
   ## fail. A scalar says "the value"; a cell is named with one-based
@@ -457,7 +504,7 @@ proc numberAt*(view: var Borrow; row, col: int): float64 =
   let e = openElem(view, row, col)
   result = asNumber(e, located(view, row, col)).f
 
-proc integerAt(view: var Borrow; row, col: int; lo, hi: int64; what: string): int64 =
+proc integerAt(view: var Borrow, row, col: int, lo, hi: int64, what: string): int64 =
   let where = located(view, row, col)
   let e = openElem(view, row, col)
   let n = asNumber(e, where)
@@ -468,7 +515,9 @@ proc integerAt(view: var Borrow; row, col: int; lo, hi: int64; what: string): in
   if n.f != n.f or n.f < -ExactIntLimit or n.f > ExactIntLimit:
     # Beyond 2^53 a Double may already be rounded from the value it stood for.
     if n.f >= lo.float64 and n.f < hi.float64:
-      raise newException(MarshalError, where & " holds a number too large to convert exactly")
+      raise newException(
+        MarshalError, where & " holds a number too large to convert exactly"
+      )
     refuseInteger(where, what)
   let i = int64(n.f)
   if i.float64 != n.f or i < lo or i > hi:
@@ -477,8 +526,7 @@ proc integerAt(view: var Borrow; row, col: int; lo, hi: int64; what: string): in
 
 type Units = ptr UncheckedArray[uint16]
 
-
-proc addUtf8(s: var string; cp: uint32) =
+proc addUtf8(s: var string, cp: uint32) =
   if cp < 0x80:
     s.add char(cp)
   elif cp < 0x800:
@@ -494,7 +542,7 @@ proc addUtf8(s: var string; cp: uint32) =
     s.add char(0x80 or ((cp shr 6) and 0x3F))
     s.add char(0x80 or (cp and 0x3F))
 
-proc decodeUtf16*(text: BSTR; dest: var string): int =
+proc decodeUtf16*(text: BSTR, dest: var string): int =
   ## The library's one UTF-16 to UTF-8 conversion: the text of `text`, whose length prefix
   ## gives its size (embedded NULs are kept), strictly into `dest`. Returns 0, -1 when the
   ## byte length is odd, or the 1-based position of the first unpaired surrogate; `dest`
@@ -510,18 +558,20 @@ proc decodeUtf16*(text: BSTR; dest: var string): int =
   var i = 0
   while i < n:
     let u = uint32(units[i])
-    if u in 0xD800'u32..0xDBFF'u32 and i + 1 < n and
-        uint32(units[i + 1]) in 0xDC00'u32..0xDFFF'u32:
-      dest.addUtf8(0x10000'u32 + ((u - 0xD800) shl 10) + (uint32(units[i + 1]) - 0xDC00))
+    if u in 0xD800'u32 .. 0xDBFF'u32 and i + 1 < n and
+        uint32(units[i + 1]) in 0xDC00'u32 .. 0xDFFF'u32:
+      dest.addUtf8(
+        0x10000'u32 + ((u - 0xD800) shl 10) + (uint32(units[i + 1]) - 0xDC00)
+      )
       i += 2
-    elif u in 0xD800'u32..0xDFFF'u32:
+    elif u in 0xD800'u32 .. 0xDFFF'u32:
       return i + 1
     else:
       dest.addUtf8(u)
       inc i
   0
 
-proc nextCodePoint(s: string; i: var int): int32 =
+proc nextCodePoint(s: string, i: var int): int32 =
   ## Decodes the UTF-8 sequence at `i` and moves past it. An invalid sequence (truncated,
   ## overlong, a surrogate or above U+10FFFF) gives -1 and moves one byte.
   let b0 = uint32(s[i])
@@ -530,11 +580,11 @@ proc nextCodePoint(s: string; i: var int): int32 =
   if b0 < 0x80:
     inc i
     return int32(b0)
-  elif b0 in 0xC2'u32..0xDF'u32:
+  elif b0 in 0xC2'u32 .. 0xDF'u32:
     (need, cp, least) = (1, b0 and 0x1F, 0x80'u32)
-  elif b0 in 0xE0'u32..0xEF'u32:
+  elif b0 in 0xE0'u32 .. 0xEF'u32:
     (need, cp, least) = (2, b0 and 0x0F, 0x800'u32)
-  elif b0 in 0xF0'u32..0xF4'u32:
+  elif b0 in 0xF0'u32 .. 0xF4'u32:
     (need, cp, least) = (3, b0 and 0x07, 0x10000'u32)
   else:
     inc i
@@ -542,19 +592,19 @@ proc nextCodePoint(s: string; i: var int): int32 =
   if i + need >= s.len:
     inc i
     return -1
-  for k in 1..need:
+  for k in 1 .. need:
     let b = uint32(s[i + k])
     if (b and 0xC0) != 0x80:
       inc i
       return -1
     cp = (cp shl 6) or (b and 0x3F)
-  if cp < least or cp > 0x10FFFF or cp in 0xD800'u32..0xDFFF'u32:
+  if cp < least or cp > 0x10FFFF or cp in 0xD800'u32 .. 0xDFFF'u32:
     inc i
     return -1
   i += need + 1
   int32(cp)
 
-proc toBstr*(s: string; strict: bool): BSTR {.raises: [ValueError].} =
+proc toBstr*(s: string, strict: bool): BSTR {.raises: [ValueError].} =
   ## The library's one UTF-8 to UTF-16 conversion: a fresh BSTR holding `s` as UTF-16.
   ## Invalid UTF-8 (truncated, overlong, a surrogate or above U+10FFFF) raises `ValueError`
   ## when `strict`, and becomes U+FFFD otherwise. Nil when the allocation fails.
@@ -564,8 +614,9 @@ proc toBstr*(s: string; strict: bool): BSTR {.raises: [ValueError].} =
     let at = i
     let cp = nextCodePoint(s, i)
     if cp < 0 and strict:
-      raise newException(ValueError,
-        "the result is not valid UTF-8 text (byte " & $(at + 1) & ")")
+      raise newException(
+        ValueError, "the result is not valid UTF-8 text (byte " & $(at + 1) & ")"
+      )
     n += (if cp >= 0x10000: 2 else: 1)
   result = SysAllocStringLen(nil, UINT(n))
   if pointer(result) == nil:
@@ -587,14 +638,14 @@ proc toBstr*(s: string; strict: bool): BSTR {.raises: [ValueError].} =
       units[j] = uint16(cp)
       inc j
 
-proc readText(text: BSTR; where: string): string =
+proc readText(text: BSTR, where: string): string =
   let fault = decodeUtf16(text, result)
   if fault == -1:
     raise newException(MarshalError, where & " holds text with a broken length")
   if fault > 0:
     raise newException(MarshalError, where & " holds text that is not valid Unicode")
 
-proc textAt*(view: var Borrow; row, col: int): string =
+proc textAt*(view: var Borrow, row, col: int): string =
   ## Returns the cell's text as UTF-8. Only a string cell is accepted.
   ## Embedded NUL bytes are kept. Invalid UTF-16 is an error. A null string is empty.
   let where = located(view, row, col)
@@ -603,7 +654,7 @@ proc textAt*(view: var Borrow; row, col: int): string =
     refuse(where, kindName(e), "text")
   result = readText(bstrOf(e), where)
 
-proc boolAt*(view: var Borrow; row, col: int): bool =
+proc boolAt*(view: var Borrow, row, col: int): bool =
   ## Returns the cell's Boolean. Only a Boolean cell is accepted.
   ## Any non-zero Boolean is true.
   let e = openElem(view, row, col)
@@ -613,7 +664,7 @@ proc boolAt*(view: var Borrow; row, col: int): bool =
 
 const cellExpected = "a number, text, a Boolean, an error or Empty"
 
-proc cellAt*(view: var Borrow; row, col: int): Cell =
+proc cellAt*(view: var Borrow, row, col: int): Cell =
   ## Returns the cell, keeping Empty and the error code exact.
   ## Dates and currency are numbers. Text keeps embedded NUL bytes.
   ## Null, a Decimal, an object and a missing argument fail, and the message
@@ -621,40 +672,53 @@ proc cellAt*(view: var Borrow; row, col: int): Cell =
   let where = located(view, row, col)
   let e = openElem(view, row, col)
   case e.vt
-  of VT_EMPTY: result = emptyCell()
-  of VT_BOOL: result = booleanCell(boolOf(e) != VARIANT_FALSE)
+  of VT_EMPTY:
+    result = emptyCell()
+  of VT_BOOL:
+    result = booleanCell(boolOf(e) != VARIANT_FALSE)
   of VT_ERROR:
     if isMissing(e):
       refuse(where, "a missing argument", cellExpected)
     result = errorCell(scodeOf(e))
-  of VT_BSTR: result = stringCell(readText(bstrOf(e), where))
+  of VT_BSTR:
+    result = stringCell(readText(bstrOf(e), where))
   of VT_DISPATCH, VT_UNKNOWN:
     refuse(where, "an object", cellExpected)
-  of VT_I1, VT_UI1, VT_I2, VT_UI2, VT_I4, VT_UI4, VT_I8, VT_INT, VT_UINT, VT_R4, VT_R8, VT_DATE,
-      VT_CY:
+  of VT_I1, VT_UI1, VT_I2, VT_UI2, VT_I4, VT_UI4, VT_I8, VT_INT, VT_UINT, VT_R4, VT_R8,
+      VT_DATE, VT_CY:
     result = numberCell(asNumber(e, where).f)
   else:
     refuse(where, kindName(e), cellExpected)
 
-proc load[E](view: var Borrow; row, col: int): E =
-  when E is Cell: result = cellAt(view, row, col)
-  elif E is string: result = textAt(view, row, col)
-  elif E is bool: result = boolAt(view, row, col)
-  elif E is float64: result = numberAt(view, row, col)
+proc load[E](view: var Borrow, row, col: int): E =
+  when E is Cell:
+    result = cellAt(view, row, col)
+  elif E is string:
+    result = textAt(view, row, col)
+  elif E is bool:
+    result = boolAt(view, row, col)
+  elif E is float64:
+    result = numberAt(view, row, col)
   elif E is float32:
     let n = numberAt(view, row, col)
     let where = located(view, row, col)
     if n != n or n == Inf or n == NegInf:
-      raise newException(MarshalError, where & " holds a number that is not a 32-bit number")
+      raise newException(
+        MarshalError, where & " holds a number that is not a 32-bit number"
+      )
     result = float32(n)
     if result != result or result == Inf or result == -Inf:
-      raise newException(MarshalError, where & " holds a number that is not a 32-bit number")
+      raise newException(
+        MarshalError, where & " holds a number that is not a 32-bit number"
+      )
   elif E is int16:
-    result = int16(integerAt(view, row, col, low(int16).int64, high(int16).int64,
-      "a 16-bit integer"))
+    result = int16(
+      integerAt(view, row, col, low(int16).int64, high(int16).int64, "a 16-bit integer")
+    )
   elif E is int32:
-    result = int32(integerAt(view, row, col, low(int32).int64, high(int32).int64,
-      "a 32-bit integer"))
+    result = int32(
+      integerAt(view, row, col, low(int32).int64, high(int32).int64, "a 32-bit integer")
+    )
   elif E is int64 or E is int:
     result = E(integerAt(view, row, col, low(int64), high(int64), "a 64-bit integer"))
   elif E is uint8:
@@ -662,7 +726,7 @@ proc load[E](view: var Borrow; row, col: int): E =
   else:
     {.error: "unsupported worksheet element".}
 
-proc counted(n: int; noun: string): string =
+proc counted(n: int, noun: string): string =
   $n & " " & noun & (if n == 1: "" else: "s")
 
 proc shapeName(view: Borrow): string =
@@ -675,10 +739,15 @@ proc vectorLen(view: Borrow): int =
     return view.cols
   if view.cols == 1:
     return view.rows
-  raise newException(MarshalError, "expected one row or one column, found " & shapeName(view))
+  raise newException(
+    MarshalError, "expected one row or one column, found " & shapeName(view)
+  )
 
-proc vectorAt(view: Borrow; index: int): tuple[row, col: int] =
-  if view.rows == 1: (0, index) else: (index, 0)
+proc vectorAt(view: Borrow, index: int): tuple[row, col: int] =
+  if view.rows == 1:
+    (0, index)
+  else:
+    (index, 0)
 
 proc readVector[E](view: var Borrow): seq[E] =
   let n = vectorLen(view)
@@ -723,44 +792,81 @@ proc readTable[E](view: var Borrow): seq[seq[E]] =
 
 proc readScalar[E](view: var Borrow): E =
   if view.rows != 1 or view.cols != 1:
-    let found = if view.rows == 0 or view.cols == 0: "none" else: shapeName(view)
+    let found =
+      if view.rows == 0 or view.cols == 0:
+        "none"
+      else:
+        shapeName(view)
     raise newException(MarshalError, "expected one value, found " & found)
   result = load[E](view, 0, 0)
 
-template readAs(view: var Borrow; T: typedesc): untyped =
-  when T is int16: readScalar[int16](view)
-  elif T is int32: readScalar[int32](view)
-  elif T is int64: readScalar[int64](view)
-  elif T is int: readScalar[int](view)
-  elif T is uint8: readScalar[uint8](view)
-  elif T is float32: readScalar[float32](view)
-  elif T is float64: readScalar[float64](view)
-  elif T is bool: readScalar[bool](view)
-  elif T is string: readScalar[string](view)
-  elif T is Cell: readScalar[Cell](view)
-  elif T is seq[int16]: readVector[int16](view)
-  elif T is seq[int32]: readVector[int32](view)
-  elif T is seq[int64]: readVector[int64](view)
-  elif T is seq[int]: readVector[int](view)
-  elif T is seq[uint8]: readVector[uint8](view)
-  elif T is seq[float32]: readVector[float32](view)
-  elif T is seq[float64]: readVector[float64](view)
-  elif T is seq[bool]: readVector[bool](view)
-  elif T is seq[string]: readVector[string](view)
-  elif T is seq[Cell]: readVector[Cell](view)
-  elif T is seq[seq[int16]]: readTable[int16](view)
-  elif T is seq[seq[int32]]: readTable[int32](view)
-  elif T is seq[seq[int64]]: readTable[int64](view)
-  elif T is seq[seq[int]]: readTable[int](view)
-  elif T is seq[seq[uint8]]: readTable[uint8](view)
-  elif T is seq[seq[float32]]: readTable[float32](view)
-  elif T is seq[seq[float64]]: readTable[float64](view)
-  elif T is seq[seq[bool]]: readTable[bool](view)
-  elif T is seq[seq[string]]: readTable[string](view)
-  elif T is seq[seq[Cell]]: readTable[Cell](view)
+template readAs(view: var Borrow, T: typedesc): untyped =
+  when T is int16:
+    readScalar[int16](view)
+  elif T is int32:
+    readScalar[int32](view)
+  elif T is int64:
+    readScalar[int64](view)
+  elif T is int:
+    readScalar[int](view)
+  elif T is uint8:
+    readScalar[uint8](view)
+  elif T is float32:
+    readScalar[float32](view)
+  elif T is float64:
+    readScalar[float64](view)
+  elif T is bool:
+    readScalar[bool](view)
+  elif T is string:
+    readScalar[string](view)
+  elif T is Cell:
+    readScalar[Cell](view)
+  elif T is seq[int16]:
+    readVector[int16](view)
+  elif T is seq[int32]:
+    readVector[int32](view)
+  elif T is seq[int64]:
+    readVector[int64](view)
+  elif T is seq[int]:
+    readVector[int](view)
+  elif T is seq[uint8]:
+    readVector[uint8](view)
+  elif T is seq[float32]:
+    readVector[float32](view)
+  elif T is seq[float64]:
+    readVector[float64](view)
+  elif T is seq[bool]:
+    readVector[bool](view)
+  elif T is seq[string]:
+    readVector[string](view)
+  elif T is seq[Cell]:
+    readVector[Cell](view)
+  elif T is seq[seq[int16]]:
+    readTable[int16](view)
+  elif T is seq[seq[int32]]:
+    readTable[int32](view)
+  elif T is seq[seq[int64]]:
+    readTable[int64](view)
+  elif T is seq[seq[int]]:
+    readTable[int](view)
+  elif T is seq[seq[uint8]]:
+    readTable[uint8](view)
+  elif T is seq[seq[float32]]:
+    readTable[float32](view)
+  elif T is seq[seq[float64]]:
+    readTable[float64](view)
+  elif T is seq[seq[bool]]:
+    readTable[bool](view)
+  elif T is seq[seq[string]]:
+    readTable[string](view)
+  elif T is seq[seq[Cell]]:
+    readTable[Cell](view)
   else:
-    {.error: "read supports int16, int32, int64, int, uint8, float32, float64, bool, " &
-      "string, Cell and sequences of those".}
+    {.
+      error:
+        "read supports int16, int32, int64, int, uint8, float32, float64, bool, " &
+        "string, Cell and sequences of those"
+    .}
 
 proc read*[T](view: var Borrow): T =
   ## Reads the borrowed value as `T`.
@@ -787,15 +893,19 @@ proc read*[T](src: ptr VARIANT): T =
   withBorrow(src, view):
     result = read[T](view)
 
-proc textFault(row, col: int; located: bool): string =
-  if located: place(row, col) & " holds text that is not valid UTF-8"
-  else: "text is not valid UTF-8"
+proc textFault(row, col: int, located: bool): string =
+  if located:
+    place(row, col) & " holds text that is not valid UTF-8"
+  else:
+    "text is not valid UTF-8"
 
-proc putText(dest: ptr VARIANT; text: string; row, col: int; located: bool) =
+proc putText(dest: ptr VARIANT, text: string, row, col: int, located: bool) =
   if text.len > high(int32).int:
     let msg =
-      if located: place(row, col) & " holds text that is too long"
-      else: "text is too long"
+      if located:
+        place(row, col) & " holds text that is too long"
+      else:
+        "text is too long"
     raise newException(MarshalError, msg)
   var owned: BSTR
   try:
@@ -807,7 +917,7 @@ proc putText(dest: ptr VARIANT; text: string; row, col: int; located: bool) =
   dest[].vt = VT_BSTR
   dest[].bstrVal = owned
 
-proc putCell(dest: ptr VARIANT; cell: Cell; row, col: int; located: bool) =
+proc putCell(dest: ptr VARIANT, cell: Cell, row, col: int, located: bool) =
   case cell.kind
   of ckEmpty:
     dest[].vt = VT_EMPTY
@@ -829,10 +939,11 @@ proc fitsDouble(i: int64): bool {.inline.} =
   let f = float64(i)
   f < 9.223372036854775808e18 and int64(f) == i
 
-proc refuseInexact(i: int64; row, col: int) =
+proc refuseInexact(i: int64, row, col: int) =
   if not fitsDouble(i):
-    raise newException(MarshalError, place(row, col) &
-      " holds an integer a double cannot store exactly")
+    raise newException(
+      MarshalError, place(row, col) & " holds an integer a double cannot store exactly"
+    )
 
 proc columnCount[E](rows: seq[seq[E]]): int =
   if rows.len == 0:
@@ -840,10 +951,12 @@ proc columnCount[E](rows: seq[seq[E]]): int =
   result = rows[0].len
   for r in 1 ..< rows.len:
     if rows[r].len != result:
-      raise newException(MarshalError, "row " & $(r + 1) & " has " & $rows[r].len &
-        " columns, expected " & $result)
+      raise newException(
+        MarshalError,
+        "row " & $(r + 1) & " has " & $rows[r].len & " columns, expected " & $result,
+      )
 
-proc freshArray(elem: VARTYPE; rank, rows, cols: int): ptr SAFEARRAY =
+proc freshArray(elem: VARTYPE, rank, rows, cols: int): ptr SAFEARRAY =
   if rows < 0 or cols < 0 or rows > high(int32).int or cols > high(int32).int:
     raise newException(MarshalError, "the result could not be allocated")
   var bounds: array[2, SAFEARRAYBOUND]
@@ -857,11 +970,11 @@ proc freshArray(elem: VARTYPE; rank, rows, cols: int): ptr SAFEARRAY =
   if result == nil:
     raise newException(MarshalError, "the result could not be allocated")
 
-proc attachArray(dest: ptr VARIANT; elem: VARTYPE; sa: ptr SAFEARRAY) =
+proc attachArray(dest: ptr VARIANT, elem: VARTYPE, sa: ptr SAFEARRAY) =
   dest[].vt = VT_ARRAY or elem
   dest[].parray = sa
 
-proc putElem[E](slot: ptr VARIANT; value: E; row, col: int) =
+proc putElem[E](slot: ptr VARIANT, value: E, row, col: int) =
   when E is bool:
     slot[].vt = VT_BOOL
     slot[].boolVal = if value: VARIANT_TRUE else: VARIANT_FALSE
@@ -873,24 +986,28 @@ proc putElem[E](slot: ptr VARIANT; value: E; row, col: int) =
     {.error: "a variant array holds bool, string or Cell".}
 
 template elemTagOf(E: typedesc): VARTYPE =
-  when E is bool or E is string or E is Cell: VT_VARIANT
+  when E is bool or E is string or E is Cell:
+    VT_VARIANT
   elif E is int16 or E is int32 or E is int64 or E is int or E is uint8 or E is float32 or
       E is float64:
     VT_R8
   else:
-    {.error: "write supports int16, int32, int64, int, uint8, float32, float64, bool, string, Cell and sequences of those".}
+    {.
+      error:
+        "write supports int16, int32, int64, int, uint8, float32, float64, bool, string, Cell and sequences of those"
+    .}
 
 proc lockData(sa: ptr SAFEARRAY): pointer =
   if SafeArrayAccessData(sa, addr result) < 0 or result == nil:
     raise newException(MarshalError, "the result could not be allocated")
 
-proc unlockData(sa: ptr SAFEARRAY; report: bool) =
+proc unlockData(sa: ptr SAFEARRAY, report: bool) =
   # A result handed over still locked could never be freed: a failed unlock fails the write,
   # unless the write has already failed for another reason.
   if SafeArrayUnaccessData(sa) < 0 and report:
     raise newException(MarshalError, "the result could not be unlocked")
 
-proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
+proc emitVector[E](dest: ptr VARIANT, values: seq[E]) =
   when E is int64 or E is int:
     for c in 0 ..< values.len:
       refuseInexact(int64(values[c]), 0, c)
@@ -915,7 +1032,7 @@ proc emitVector[E](dest: ptr VARIANT; values: seq[E]) =
   finally:
     unlockData(sa, filled)
 
-proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
+proc emitTable[E](dest: ptr VARIANT, rows: seq[seq[E]]) =
   let cols = columnCount(rows)
   when E is int64 or E is int:
     for r in 0 ..< rows.len:
@@ -950,7 +1067,7 @@ proc emitTable[E](dest: ptr VARIANT; rows: seq[seq[E]]) =
   finally:
     unlockData(sa, filled)
 
-proc emit[T](dest: ptr VARIANT; value: T) =
+proc emit[T](dest: ptr VARIANT, value: T) =
   when T is int16:
     dest[].vt = VT_I2
     dest[].iVal = value
@@ -976,34 +1093,57 @@ proc emit[T](dest: ptr VARIANT; value: T) =
     putText(dest, value, 0, 0, false)
   elif T is Cell:
     putCell(dest, value, 0, 0, false)
-  elif T is seq[int16]: emitVector(dest, value)
-  elif T is seq[int32]: emitVector(dest, value)
-  elif T is seq[int64]: emitVector(dest, value)
-  elif T is seq[int]: emitVector(dest, value)
-  elif T is seq[uint8]: emitVector(dest, value)
-  elif T is seq[float32]: emitVector(dest, value)
-  elif T is seq[float64]: emitVector(dest, value)
-  elif T is seq[bool]: emitVector(dest, value)
-  elif T is seq[string]: emitVector(dest, value)
-  elif T is seq[Cell]: emitVector(dest, value)
-  elif T is seq[seq[int16]]: emitTable(dest, value)
-  elif T is seq[seq[int32]]: emitTable(dest, value)
-  elif T is seq[seq[int64]]: emitTable(dest, value)
-  elif T is seq[seq[int]]: emitTable(dest, value)
-  elif T is seq[seq[uint8]]: emitTable(dest, value)
-  elif T is seq[seq[float32]]: emitTable(dest, value)
-  elif T is seq[seq[float64]]: emitTable(dest, value)
-  elif T is seq[seq[bool]]: emitTable(dest, value)
-  elif T is seq[seq[string]]: emitTable(dest, value)
-  elif T is seq[seq[Cell]]: emitTable(dest, value)
+  elif T is seq[int16]:
+    emitVector(dest, value)
+  elif T is seq[int32]:
+    emitVector(dest, value)
+  elif T is seq[int64]:
+    emitVector(dest, value)
+  elif T is seq[int]:
+    emitVector(dest, value)
+  elif T is seq[uint8]:
+    emitVector(dest, value)
+  elif T is seq[float32]:
+    emitVector(dest, value)
+  elif T is seq[float64]:
+    emitVector(dest, value)
+  elif T is seq[bool]:
+    emitVector(dest, value)
+  elif T is seq[string]:
+    emitVector(dest, value)
+  elif T is seq[Cell]:
+    emitVector(dest, value)
+  elif T is seq[seq[int16]]:
+    emitTable(dest, value)
+  elif T is seq[seq[int32]]:
+    emitTable(dest, value)
+  elif T is seq[seq[int64]]:
+    emitTable(dest, value)
+  elif T is seq[seq[int]]:
+    emitTable(dest, value)
+  elif T is seq[seq[uint8]]:
+    emitTable(dest, value)
+  elif T is seq[seq[float32]]:
+    emitTable(dest, value)
+  elif T is seq[seq[float64]]:
+    emitTable(dest, value)
+  elif T is seq[seq[bool]]:
+    emitTable(dest, value)
+  elif T is seq[seq[string]]:
+    emitTable(dest, value)
+  elif T is seq[seq[Cell]]:
+    emitTable(dest, value)
   else:
-    {.error: "write supports int16, int32, int64, int, uint8, float32, float64, bool, string, Cell and sequences of those".}
+    {.
+      error:
+        "write supports int16, int32, int64, int, uint8, float32, float64, bool, string, Cell and sequences of those"
+    .}
 
-proc cleanupResult(dest: ptr VARIANT; original: var array[sizeof(VARIANT), byte]) =
+proc cleanupResult(dest: ptr VARIANT, original: var array[sizeof(VARIANT), byte]) =
   discard VariantClear(dest)
   copyMem(dest, addr original[0], sizeof(VARIANT))
 
-proc write*[T](dest: ptr VARIANT; value: T) =
+proc write*[T](dest: ptr VARIANT, value: T) =
   ## Writes `value` into an empty result Variant.
   ## `T` is `int16`, `int32`, `int64`, `int`, `uint8`, `float32`, `float64`,
   ## `bool`, `string`, `Cell`, a `seq` of one of those, or a `seq` of such a
@@ -1032,20 +1172,23 @@ proc write*[T](dest: ptr VARIANT; value: T) =
 
 const
   ExcelValueError* = 0x800A07DF'i32 ## `CVErr(xlErrValue)`, `#VALUE!`
-  ExcelNumError* = 0x800A07F4'i32   ## `CVErr(xlErrNum)`, `#NUM!`
+  ExcelNumError* = 0x800A07F4'i32 ## `CVErr(xlErrNum)`, `#NUM!`
 
-proc mapAt(view: var Borrow; row, col: int): Cell {.inline.} =
+proc mapAt(view: var Borrow, row, col: int): Cell {.inline.} =
   # The common cells of a Variant array without naming the cell; the rest through cellAt.
   if view.rank >= 1 and view.variantElems:
     let p = cast[ptr VARIANT](cast[uint](view.data) +
       uint(col * view.rows + row) * uint(view.elemSize))
     case p[].vt
-    of VT_R8: return numberCell(p[].dblVal)
-    of VT_EMPTY: return emptyCell()
-    else: discard
+    of VT_R8:
+      return numberCell(p[].dblVal)
+    of VT_EMPTY:
+      return emptyCell()
+    else:
+      discard
   cellAt(view, row, col)
 
-proc numberStep(fn: proc (x: float64): float64 {.nimcall.}; c: Cell): Cell {.inline.} =
+proc numberStep(fn: proc(x: float64): float64 {.nimcall.}, c: Cell): Cell {.inline.} =
   # Worksheet arithmetic (D4): an error passes through, a cell that is not a number is
   # #VALUE! and a result that is not finite is #NUM!, in that cell.
   if c.kind == ckError:
@@ -1056,7 +1199,10 @@ proc numberStep(fn: proc (x: float64): float64 {.nimcall.}; c: Cell): Cell {.inl
   except ValueError:
     return errorCell(ExcelValueError)
   let y = fn(x)
-  if y != y or y == Inf or y == NegInf: errorCell(ExcelNumError) else: numberCell(y)
+  if y != y or y == Inf or y == NegInf:
+    errorCell(ExcelNumError)
+  else:
+    numberCell(y)
 
 template delivering(body: untyped): untyped =
   # A result that cannot be built or handed over is the call's failure (status 2), not an
@@ -1066,7 +1212,7 @@ template delivering(body: untyped): untyped =
   except MarshalError as e:
     raise newException(ValueError, e.msg)
 
-template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
+template mapInto(src, dest: ptr VARIANT, c, step: untyped) =
   ## Calls `step` (an expression of the cell `c`) once per cell of `src` and writes a
   ## fresh value of the same shape into the empty `dest`.
   if dest == nil:
@@ -1080,7 +1226,8 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
       if view.rank == 0:
         let c = mapAt(view, 0, 0)
         let made =
-          try: step
+          try:
+            step
           except Exception as e:
             e.msg = "the value: " & e.msg
             raise
@@ -1098,7 +1245,8 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
               for row in 0 ..< rows:
                 let c = mapAt(view, row, col)
                 let made =
-                  try: step
+                  try:
+                    step
                   except Exception as e:
                     e.msg = place(row, col) & ": " & e.msg
                     raise
@@ -1110,7 +1258,7 @@ template mapInto(src, dest: ptr VARIANT; c, step: untyped) =
     cleanupResult(dest, original)
     raise
 
-proc mapCells*(src, dest: ptr VARIANT; fn: proc (c: Cell): Cell {.nimcall.}) =
+proc mapCells*(src, dest: ptr VARIANT, fn: proc(c: Cell): Cell {.nimcall.}) =
   ## Calls `fn` once per cell of the Variant VBA passed (borrowed as by `withBorrow`: a
   ## scalar, a one- or two-dimensional array of Variants or of a typed element) and writes
   ## the cells it returns into the empty result Variant `dest`, in the same shape: a
@@ -1124,7 +1272,7 @@ proc mapCells*(src, dest: ptr VARIANT; fn: proc (c: Cell): Cell {.nimcall.}) =
   ## unlocked; an input whose unlock fails raises `MarshalError`.
   mapInto(src, dest, c, fn(c))
 
-proc mapNumbers*(src, dest: ptr VARIANT; fn: proc (x: float64): float64 {.nimcall.}) =
+proc mapNumbers*(src, dest: ptr VARIANT, fn: proc(x: float64): float64 {.nimcall.}) =
   ## `mapCells` with worksheet arithmetic (D4): each cell becomes a number by `toNumber`
   ## (Empty 0, a Boolean 1 or 0, plain decimal text) and `fn`'s result is a number cell.
   ## An error cell passes through unchanged; a cell that is not a number is `#VALUE!`
@@ -1132,34 +1280,42 @@ proc mapNumbers*(src, dest: ptr VARIANT; fn: proc (x: float64): float64 {.nimcal
   ## that cell: neither fails the call.
   mapInto(src, dest, c, numberStep(fn, c))
 
-const typedArrayMsg = "a typed array cannot hold this value; declare the variable As Variant"
+const typedArrayMsg =
+  "a typed array cannot hold this value; declare the variable As Variant"
 
 proc builtElement(built: VARIANT): VARTYPE =
   if not isArrayTag(built.vt):
     return VARTYPE(0)
   baseType(built.vt)
 
-proc arrayKind(sa: ptr SAFEARRAY; tagged: VARTYPE): VARTYPE =
+proc arrayKind(sa: ptr SAFEARRAY, tagged: VARTYPE): VARTYPE =
   var kind: VARTYPE
   if SafeArrayGetVartype(sa, addr kind) < 0:
-    raise newException(MarshalError, "the worksheet array type does not match its contents")
+    raise
+      newException(MarshalError, "the worksheet array type does not match its contents")
   if tagged != VARTYPE(0) and tagged != kind:
-    raise newException(MarshalError, "the worksheet array type does not match its contents")
+    raise
+      newException(MarshalError, "the worksheet array type does not match its contents")
   kind
 
 proc refuseFixed(sa: ptr SAFEARRAY) =
   # VBA frees these arrays itself; destroying one corrupts its memory.
   const unfreeable = FADF_AUTO or FADF_STATIC or FADF_EMBEDDED or FADF_FIXEDSIZE
   if (int(sa.fFeatures) and unfreeable) != 0:
-    raise newException(MarshalError,
-      "a fixed-size array cannot be replaced; declare it without bounds or As Variant")
+    raise newException(
+      MarshalError,
+      "a fixed-size array cannot be replaced; declare it without bounds or As Variant",
+    )
 
 proc refuseLocked(sa: ptr SAFEARRAY) =
   # `replace` does not know our own borrow's lock: a lock here is VBA's, or
   # a stub that calls `replace` inside the `withBorrow` block of its argument.
   if sa.cLocks > 0:
-    raise newException(MarshalError, "the array is locked, by VBA or by a withBorrow " &
-      "block still open; replace runs after the withBorrow block of its argument has ended")
+    raise newException(
+      MarshalError,
+      "the array is locked, by VBA or by a withBorrow " &
+        "block still open; replace runs after the withBorrow block of its argument has ended",
+    )
 
 proc refuseTyped(have, need: VARTYPE) =
   if have != need:
@@ -1180,7 +1336,7 @@ proc target(dest: ptr VARIANT): ptr VARIANT =
   if result == nil:
     raise newException(MarshalError, "missing worksheet value")
 
-proc checkTarget(cur: ptr VARIANT; built: VARIANT; readKind: bool) =
+proc checkTarget(cur: ptr VARIANT, built: VARIANT, readKind: bool) =
   ## Raises unless `built` can replace what `cur` holds; changes nothing. A typed array's
   ## element type is the variable's declared one; with `readKind` it is also read through
   ## Windows and must match. Without `readKind` it calls nothing of Windows.
@@ -1195,7 +1351,11 @@ proc checkTarget(cur: ptr VARIANT; built: VARIANT; readKind: bool) =
     else:
       refuseFixed(sa)
       refuseLocked(sa)
-      let have = if readKind: arrayKind(sa, baseType(vt)) else: baseType(vt)
+      let have =
+        if readKind:
+          arrayKind(sa, baseType(vt))
+        else:
+          baseType(vt)
       refuseTyped(have, builtElement(built))
   elif hasByRef(vt):
     raise newException(MarshalError, "the worksheet value is not a supported type")
@@ -1208,7 +1368,7 @@ proc checkTarget(cur: ptr VARIANT; built: VARIANT; readKind: bool) =
     refuseFixed(cur[].parray)
     refuseLocked(cur[].parray)
 
-proc swapIn(cur: ptr VARIANT; r: var Replacement) =
+proc swapIn(cur: ptr VARIANT, r: var Replacement) =
   ## Moves `r.built` into `cur` and keeps what `cur` held in `r`, which frees it when it is
   ## destroyed; `checkTarget` has passed. Makes no Windows call, so it cannot fail.
   if isArrayTag(cur[].vt) and hasByRef(cur[].vt):
@@ -1219,7 +1379,7 @@ proc swapIn(cur: ptr VARIANT; r: var Replacement) =
     copyMem(cur, addr r.built, sizeof(VARIANT))
   zeroMem(addr r.built, sizeof(VARIANT))
 
-proc prepare*[T](dest: ptr VARIANT; value: T): Replacement =
+proc prepare*[T](dest: ptr VARIANT, value: T): Replacement =
   ## Builds `value` for the caller's Variant `dest` and checks that `dest` can take it,
   ## without changing `dest`: the first half of `replace`. `T` and the rules are those of
   ## `replace`; a refusal raises `MarshalError` here. Several write-back parameters are
@@ -1254,7 +1414,7 @@ proc commit*(r: var Replacement) =
   swapIn(cur, r)
   r.ready = false
 
-proc replace*[T](dest: ptr VARIANT; value: T) =
+proc replace*[T](dest: ptr VARIANT, value: T) =
   ## Replaces the caller's Variant with `value` after the replacement is built.
   ## `T` is the same closed list as `write`. A by-reference Variant is followed.
   ## The new value is built completely first. Only then is the new one moved in

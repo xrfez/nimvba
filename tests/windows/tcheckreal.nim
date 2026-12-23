@@ -21,7 +21,8 @@ const
   wordBas = staticRead(root & "/tests/golden/MyLib.Word.bas")
   wordManifest = staticRead(root & "/tests/golden/MyLib.Word.json")
 
-proc run(args: varargs[string]): Outcome = runTool(toolExe, args)
+proc run(args: varargs[string]): Outcome =
+  runTool(toolExe, args)
 
 proc lineOf(text, part: string): int =
   ## The 1-based number of the first line of `text` that holds `part`.
@@ -63,14 +64,18 @@ proc main() =
       names.add e["name"].getStr
       cells.add e["cell"].getBool
     doAssert cells == @[true, true, true, false, false, true], $cells
-    doAssert names == @["addInts", "scaleBy", "summarize", "greet", "normalizeRows", "twice"],
-      $names
+    doAssert names ==
+      @["addInts", "scaleBy", "summarize", "greet", "normalizeRows", "twice"], $names
 
   block staleManifest:
-    let stale = copyOf("Stale.json", manifestText.plant("\"" & symbol("addInts") & "\"",
-      "\"addInts_00000000\""))
-    run(dll, "--manifest", stale).expectError(1, dll & " has no symbol addInts_00000000 " &
-      "for export addInts listed in " & stale)
+    let stale = copyOf(
+      "Stale.json",
+      manifestText.plant("\"" & symbol("addInts") & "\"", "\"addInts_00000000\""),
+    )
+    run(dll, "--manifest", stale).expectError(
+      1,
+      dll & " has no symbol addInts_00000000 " & "for export addInts listed in " & stale,
+    )
 
   block generatedModule:
     let o = run(dll, "--bas", bas)
@@ -94,33 +99,57 @@ proc main() =
     proc refusal(name: string): string =
       test & "        Err.Raise 20003, \"MyLib\", \"" & name &
         " cannot be used in a cell: it is not marked vbaFormula\"\r\n    End If\r\n"
+
     let greetHeader = "Public Function greet(ByVal name As String) As String\r\n"
-    let lost = copyOf("Lost.bas", basText.plant(greetHeader & refusal("greet"), greetHeader))
-    run(dll, "--bas", lost).expectError(1, lost & " line " & $basText.lineOf(greetHeader.strip) &
-      ": export greet is \"cell\": false, but its function does not first refuse")
-    let late = copyOf("Late.bas", basText.plant(greetHeader & refusal("greet"),
-      greetHeader & "    Dim x As Long\r\n" & refusal("greet")))
+    let lost =
+      copyOf("Lost.bas", basText.plant(greetHeader & refusal("greet"), greetHeader))
+    run(dll, "--bas", lost).expectError(
+      1,
+      lost & " line " & $basText.lineOf(greetHeader.strip) &
+        ": export greet is \"cell\": false, but its function does not first refuse",
+    )
+    let late = copyOf(
+      "Late.bas",
+      basText.plant(
+        greetHeader & refusal("greet"),
+        greetHeader & "    Dim x As Long\r\n" & refusal("greet"),
+      ),
+    )
     run(dll, "--bas", late).expectError(1, "export greet is \"cell\": false")
     let addHeader =
       "Public Function addInts(ByVal a As Long, ByVal b As Long) As Long\r\n"
-    let extra = copyOf("Extra.bas", basText.plant(addHeader, addHeader & refusal("addInts")))
-    run(dll, "--bas", extra).expectError(1, "export addInts refuses a call from a worksheet " &
-      "cell, but is not a function with \"cell\": false")
-    let notBool = copyOf("NotBool.json", manifestText.replace("\"cell\": false", "\"cell\": 0"))
-    run(dll, "--manifest", notBool).expectError(2, "field \"cell\" is not true or false")
+    let extra =
+      copyOf("Extra.bas", basText.plant(addHeader, addHeader & refusal("addInts")))
+    run(dll, "--bas", extra).expectError(
+      1,
+      "export addInts refuses a call from a worksheet " &
+        "cell, but is not a function with \"cell\": false",
+    )
+    let notBool =
+      copyOf("NotBool.json", manifestText.replace("\"cell\": false", "\"cell\": 0"))
+    run(dll, "--manifest", notBool).expectError(
+      2, "field \"cell\" is not true or false"
+    )
 
   block staleAlias:
     let alias = "Alias \"" & symbol("addInts") & "\""
     let path = copyOf("Alias.bas", basText.plant(alias, "Alias \"addInts_deadbeef\""))
     let o = run(dll, "--bas", path)
-    o.expectError(1, path & " line " & $basText.lineOf(alias) &
-      ": Alias \"addInts_deadbeef\" (export addInts) is in neither MyLib.dll nor ")
+    o.expectError(
+      1,
+      path & " line " & $basText.lineOf(alias) &
+        ": Alias \"addInts_deadbeef\" (export addInts) is in neither MyLib.dll nor ",
+    )
 
   block removedParameter:
     let line = basText.lineOf("Alias \"" & symbol("scaleBy") & "\"")
-    let path = copyOf("Param.bas", basText.plant("ByVal factor As Double, ByRef", "ByRef"))
-    run(dll, "--bas", path).expectError(1, path & " line " & $line &
-      ": Declare for export scaleBy parameter factor: expected ByVal factor As Double")
+    let path =
+      copyOf("Param.bas", basText.plant("ByVal factor As Double, ByRef", "ByRef"))
+    run(dll, "--bas", path).expectError(
+      1,
+      path & " line " & $line &
+        ": Declare for export scaleBy parameter factor: expected ByVal factor As Double",
+    )
 
   block handWrittenModule:
     let o = run(dll, "--bas", bas, "--usage", usage)
@@ -131,14 +160,19 @@ proc main() =
     # The scan reports an unknown name when it looks like the library's: `MyLib_...`.
     let call = "MyLib_Put Range(\"K1\"),"
     let path = copyOf("Name.bas", usageText.plant(call, "MyLib_Store Range(\"K1\"),"))
-    run(dll, "--bas", bas, "--usage", path).expectError(1, path & " line " &
-      $usageText.lineOf(call) & ": MyLib_Store is not declared in " & bas)
+    run(dll, "--bas", bas, "--usage", path).expectError(
+      1,
+      path & " line " & $usageText.lineOf(call) & ": MyLib_Store is not declared in " &
+        bas,
+    )
 
   block wrongArgumentCount:
     let call = "addInts(3, 4)"
     let path = copyOf("Count.bas", usageText.plant(call, "addInts(3)"))
-    run(dll, "--bas", bas, "--usage", path).expectError(1, path & " line " &
-      $usageText.lineOf(call) & ": addInts is called with 1 argument; ")
+    run(dll, "--bas", bas, "--usage", path).expectError(
+      1,
+      path & " line " & $usageText.lineOf(call) & ": addInts is called with 1 argument; ",
+    )
 
   proc call(name, args: string): Outcome =
     ## The arguments go through a file: Wine mangles non-ASCII ones on the command line
@@ -160,21 +194,32 @@ proc main() =
     # The factor left out is the manifest's default, 2.
     for args in ["[[[1, 2], [3, 4]], 2]", "[[[1, 2], [3, 4]]]"]:
       gives("scaleBy", args, """{"status": 0, "result": [[2.0, 4.0], [6.0, 8.0]]}""")
-    gives("summarize", """[[[1, "a"], [null, 2], [true, {"error": 7}]]]""",
-      """{"status": 0, "result": [["numbers", 2.0], ["rows", 3.0]]}""")
-    gives("greet", """["Jörg 😀"]""", """{"status": 0, "result": "hello, Jörg 😀"}""")
+    gives(
+      "summarize", """[[[1, "a"], [null, 2], [true, {"error": 7}]]]""",
+      """{"status": 0, "result": [["numbers", 2.0], ["rows", 3.0]]}""",
+    )
+    gives(
+      "greet", """["Jörg 😀"]""", """{"status": 0, "result": "hello, Jörg 😀"}"""
+    )
     gives("greet", """["Jörg"]""", """{"status": 0, "result": "hello, Jörg"}""")
     raises("greet", """[""]""", "greet: name is empty")
-    gives("normalizeRows", "[[[1, 3]]]",
-      """{"status": 0, "result": null, "writeBack": {"values": [[0.25, 0.75]]}}""")
+    gives(
+      "normalizeRows", "[[[1, 3]]]",
+      """{"status": 0, "result": null, "writeBack": {"values": [[0.25, 0.75]]}}""",
+    )
     raises("normalizeRows", "[[[1, 2], [0, 0]]]", "normalizeRows: a row sums to zero")
-    gives("twice", """[[[1.5, "x", null]]]""",
-      """{"status": 0, "result": [[3.0, "x", null]]}""")
+    gives(
+      "twice", """[[[1.5, "x", null]]]""",
+      """{"status": 0, "result": [[3.0, "x", null]]}""",
+    )
 
   block onlyManifestProcs:
     # `call` takes an export of the manifest; the library's own symbols are not offered.
     doAssert "nimvba_selfcheck" notin manifestText
-    call("nimvba_selfcheck", "[]").expectError(1, " has no export nimvba_selfcheck; it lists " &
-      "addInts, scaleBy, summarize, greet, normalizeRows, twice")
+    call("nimvba_selfcheck", "[]").expectError(
+      1,
+      " has no export nimvba_selfcheck; it lists " &
+        "addInts, scaleBy, summarize, greet, normalizeRows, twice",
+    )
 
 main()

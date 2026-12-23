@@ -14,8 +14,7 @@ block reportFolder:
 block summary:
   doAssert runner.count("MsgBox ") == 1 and
     "Next row\n    MsgBox written & \" rows written, \" & failed & \" failed.\" & vbCrLf & report" in
-        runner,
-    "expected one completion message with row count, failures and report path"
+    runner, "expected one completion message with row count, failures and report path"
   doAssert "stream.Close\n        written = written + 1" in runner
   doAssert "If outcome = \"FAIL\" Then failed = failed + 1" in runner,
     "count only failed rows"
@@ -28,20 +27,29 @@ block emptyOutput:
   # A copy of config.nims in a temporary folder: with the guard broken, the kit is written
   # there (or the build fails there), never into <repo>/word.
   let folder = createTempDir("hostcheck empty ", "")
-  defer: removeDir(folder)
+  defer:
+    removeDir(folder)
   copyFile(root / "config.nims", folder / "config.nims")
   createDir(folder / "tools")
   copyFile(root / "tools/zigcommand.nim", folder / "tools/zigcommand.nim")
   createDir(folder / "src" / "nimvba")
-  copyFile(root / "src" / "nimvba" / "hosts.nim", folder / "src" / "nimvba" / "hosts.nim")
-  let cmd = @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "hostcheckKit"]
+  copyFile(
+    root / "src" / "nimvba" / "hosts.nim", folder / "src" / "nimvba" / "hosts.nim"
+  )
+  let cmd =
+    @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "hostcheckKit"]
   for host in ["word", "access", "powerpoint", "outlook"]:
-    let (log, code) = execCmdEx(quoteShellCommand(cmd & host), workingDir = folder, env = env)
+    let (log, code) =
+      execCmdEx(quoteShellCommand(cmd & host), workingDir = folder, env = env)
     doAssert code == 2 and "nim hostcheckKit: NIMVBA_KIT_OUT is empty" in log,
       host & " did not reach the output check: " & log
-  for args in [newSeq[string](), @["excel"], @["other"], @["bogus"], @["word", "access"]]:
-    let (log, code) = execCmdEx(quoteShellCommand(cmd & args), workingDir = folder, env = env)
-    doAssert code == 2 and "usage: nim hostcheckKit word|access|powerpoint|outlook" in log,
+  for args in [
+    newSeq[string](), @["excel"], @["other"], @["bogus"], @["word", "access"]
+  ]:
+    let (log, code) =
+      execCmdEx(quoteShellCommand(cmd & args), workingDir = folder, env = env)
+    doAssert code == 2 and
+      "usage: nim hostcheckKit word|access|powerpoint|outlook" in log,
       "hostcheckKit accepted " & $args & ": " & log
 
 block kitHostsComeFromVbaHost:
@@ -55,22 +63,26 @@ block kitReadme:
   ## for all macros" and restarted Outlook but did not say to choose "Enable Macros"
   ## in the security notice shown when the VBA project loads.
   for (file, hostSetup, runFrom) in [
-      ("README.txt", ".docm", "Macros dialog"),
-      ("README.access.txt", ".accdb", "Immediate window"),
-      ("README.powerpoint.txt", ".pptm", "Macros dialog"),
-      ("README.outlook.txt", "%APPDATA%\\Microsoft\\Outlook", "VBA editor")]:
-    let readme = "\n" & readFile(root / "examples/hostcheck" / file).replace("\r\n", "\n")
+    ("README.txt", ".docm", "Macros dialog"),
+    ("README.access.txt", ".accdb", "Immediate window"),
+    ("README.powerpoint.txt", ".pptm", "Macros dialog"),
+    ("README.outlook.txt", "%APPDATA%\\Microsoft\\Outlook", "VBA editor"),
+  ]:
+    let readme =
+      "\n" & readFile(root / "examples/hostcheck" / file).replace("\r\n", "\n")
     var starts: seq[int]
-    for step in 1..5:
+    for step in 1 .. 5:
       doAssert readme.count("\n" & $step & ". ") == 1, file & " must have step " & $step
       starts.add readme.find("\n" & $step & ". ")
     doAssert starts == sorted(starts), file & " steps are out of order"
     let step1 = readme[starts[0] ..< starts[1]]
     if file == "README.outlook.txt":
-      for words in [hostSetup, "File > Options > Trust Center",
-          "Trust Center Settings > Macro Settings", "Notifications for all macros",
-          "disables unsigned macros without asking", "restart Outlook",
-          "security notice", "VBA project loads", "Enable Macros"]:
+      for words in [
+        hostSetup, "File > Options > Trust Center",
+        "Trust Center Settings > Macro Settings", "Notifications for all macros",
+        "disables unsigned macros without asking", "restart Outlook", "security notice",
+        "VBA project loads", "Enable Macros",
+      ]:
         doAssert words in step1, file & " step 1 lacks " & words
     else:
       for words in [hostSetup, "Enable macros", "reopen"]:
@@ -78,6 +90,7 @@ block kitReadme:
     let step2 = readme[starts[1] ..< starts[2]]
     for words in ["HostCheck.bas", "Import File", "Debug > Compile"]:
       doAssert words in step2, file & " step 2 lacks " & words
-    doAssert runFrom in readme[starts[2] ..< starts[3]], file & " step 3 lacks " & runFrom
+    doAssert runFrom in readme[starts[2] ..< starts[3]],
+      file & " step 3 lacks " & runFrom
     doAssert "completion message" in readme[starts[3] ..< starts[4]],
       file & " step 4 must describe the completion message"

@@ -9,18 +9,21 @@ proc greet(name: string): string {.vbaExport.} =
     raise newException(ValueError, "name is empty")
   "héllo, " & name
 
-proc addInts(a, b: int32): int32 {.vbaExport.} = a + b
+proc addInts(a, b: int32): int32 {.vbaExport.} =
+  a + b
 
-proc mix(a: int16; b: uint8; c: float32; d: int64; e: float64): float64 {.vbaExport.} =
+proc mix(a: int16, b: uint8, c: float32, d: int64, e: float64): float64 {.vbaExport.} =
   ## Every number kind at once; the fifth argument goes on the stack. The manifest gives `e`
   ## the default 0.5 (the export macro takes no defaults yet), so a call may omit it.
   float64(a) + float64(b) + float64(c) + float64(d) + e
 
-proc isOn(flag: bool): bool {.vbaExport.} = flag
+proc isOn(flag: bool): bool {.vbaExport.} =
+  flag
 
 var touched = 0
 
-proc touch() {.vbaExport.} = inc touched
+proc touch() {.vbaExport.} =
+  inc touched
 
 # Lists, tables and `Cell` are not export types yet: these take the stub's C signature by
 # hand (`VARIANT *` arguments, then `VARIANT *result`), so the checker's Variant arguments
@@ -30,7 +33,7 @@ import std/[exitprocs, os, widestrs]
 import winim/inc/[objbase, windef, winbase]
 import nimvba/abi
 
-proc setText(res: ptr VARIANT; text: string) =
+proc setText(res: ptr VARIANT, text: string) =
   let w = newWideCString(text)
   res[].bstrVal = SysAllocString(cast[ptr OLECHAR](toWideCString(w)))
   res[].vt = VT_BSTR
@@ -42,14 +45,20 @@ proc echoCell(value, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
 
 proc cellText(v: ptr VARIANT): string =
   case v[].vt
-  of VT_EMPTY: "Empty"
-  of VT_R8: $v[].dblVal
-  of VT_BSTR: $cast[WideCString](v[].bstrVal)
-  of VT_BOOL: $(v[].boolVal != 0)
-  of VT_ERROR: "Error " & $(v[].scode and 0xFFFF)
-  else: "VT " & $v[].vt
+  of VT_EMPTY:
+    "Empty"
+  of VT_R8:
+    $v[].dblVal
+  of VT_BSTR:
+    $cast[WideCString](v[].bstrVal)
+  of VT_BOOL:
+    $(v[].boolVal != 0)
+  of VT_ERROR:
+    "Error " & $(v[].scode and 0xFFFF)
+  else:
+    "VT " & $v[].vt
 
-proc addElement(text: var string; a: ptr SAFEARRAY; indices: openArray[LONG]) =
+proc addElement(text: var string, a: ptr SAFEARRAY, indices: openArray[LONG]) =
   var e: VARIANT
   discard SafeArrayGetElement(a, addr indices[0], addr e)
   text.add " " & cellText(addr e)
@@ -84,8 +93,8 @@ proc describe(value, res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
 proc doubleTable(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## A 2 x 3 `Double()` array from (1, 1): row * 10 + column.
   discard startNim()
-  var bounds = [SAFEARRAYBOUND(cElements: 2, lLbound: 1), SAFEARRAYBOUND(cElements: 3,
-      lLbound: 1)]
+  var bounds =
+    [SAFEARRAYBOUND(cElements: 2, lLbound: 1), SAFEARRAYBOUND(cElements: 3, lLbound: 1)]
   let a = SafeArrayCreate(VT_R8, 2, addr bounds[0])
   for r in 1 .. 2:
     for c in 1 .. 3:
@@ -117,7 +126,10 @@ proc oleCrash(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
 proc quitPrinting(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   ## Calls `quit(4)` after adding an exit proc that prints.
   discard startNim()
-  addExitProc(proc () = echo "exit proc ran")
+  addExitProc(
+    proc() =
+      echo "exit proc ran"
+  )
   quit(4)
 
 proc prints(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
@@ -133,8 +145,9 @@ proc badUtf8(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   discard startNim()
   var bytes = "ok\xff\xfe\x80 mid\xed\xa0\x80 end"
   var wrote: DWORD
-  discard WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), addr bytes[0], DWORD(bytes.len),
-    addr wrote, nil)
+  discard WriteFile(
+    GetStdHandle(STD_OUTPUT_HANDLE), addr bytes[0], DWORD(bytes.len), addr wrote, nil
+  )
   res[].lVal = 2
   res[].vt = VT_I4
   0
@@ -146,8 +159,18 @@ proc spawns(res: ptr VARIANT): int32 {.exportc, dynlib, stdcall.} =
   var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))
   var pi: PROCESS_INFORMATION
   let cmd = newWideCString("cmd.exe")
-  if CreateProcessW(nil, cast[LPWSTR](toWideCString(cmd)), nil, nil, TRUE, CREATE_SUSPENDED,
-      nil, nil, addr si, addr pi) == 0:
+  if CreateProcessW(
+    nil,
+    cast[LPWSTR](toWideCString(cmd)),
+    nil,
+    nil,
+    TRUE,
+    CREATE_SUSPENDED,
+    nil,
+    nil,
+    addr si,
+    addr pi,
+  ) == 0:
     setText(res, "spawns: CreateProcessW failed")
     return 1
   discard CloseHandle(pi.hThread)

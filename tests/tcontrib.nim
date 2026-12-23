@@ -52,10 +52,14 @@ proc installedPrograms(text: string): seq[string] =
     let name = word.strip(chars = {'\\'})
     if name.len > 0:
       result.add name
-  if "nim-${NIM_VERSION}-linux_x64.tar.xz" in text: result.add "nim"
-  if "zig-x86_64-linux-${ZIG_VERSION}.tar.xz" in text: result.add "zig"
-  if "/opt/nim/bin/nimble" in text: result.add "nimble"
-  if "/tmp/nph.tar.gz -C /usr/local/bin" in text: result.add "nph"
+  if "nim-${NIM_VERSION}-linux_x64.tar.xz" in text:
+    result.add "nim"
+  if "zig-x86_64-linux-${ZIG_VERSION}.tar.xz" in text:
+    result.add "zig"
+  if "/opt/nim/bin/nimble" in text:
+    result.add "nimble"
+  if "/tmp/nph.tar.gz -C /usr/local/bin" in text:
+    result.add "nph"
 
 let
   root = currentSourcePath().parentDir.parentDir
@@ -72,7 +76,8 @@ let
   container = workflow.between("\n  container:\n", "\n  windows:\n")
 
 let imageUser = dockerfile.between("\nUSER ", "\n")
-let runtimeDir = "RUN install -d -m 0700 -o " & imageUser & " -g \"$(id -g " & imageUser &
+let runtimeDir =
+  "RUN install -d -m 0700 -o " & imageUser & " -g \"$(id -g " & imageUser &
   ")\" \"/run/user/$(id -u " & imageUser & ")\""
 doAssert "\n" & runtimeDir & "\n\nUSER " & imageUser & "\n" in dockerfile,
   "the Dockerfile does not create /run/user/<uid> owned by the image user with mode 0700"
@@ -81,34 +86,48 @@ doAssert "\n" & runtimeParent & "\n" in dockerfile,
   "the Dockerfile does not make /run/user mode 1777 and root-owned"
 
 for (arg, ci, address) in [
-    ("NIM_VERSION", linux.between("nim-version: '", "'"),
-      "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz"),
-    ("ZIG_VERSION", linux.between("mlugg/setup-zig@v2\n        with:\n          version: '", "'"),
-      "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"),
-    ("NPH_VERSION", linux.between("NPH_VERSION: '", "'"),
-      "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz")]:
+  (
+    "NIM_VERSION",
+    linux.between("nim-version: '", "'"),
+    "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz",
+  ),
+  (
+    "ZIG_VERSION",
+    linux.between("mlugg/setup-zig@v2\n        with:\n          version: '", "'"),
+    "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz",
+  ),
+  (
+    "NPH_VERSION",
+    linux.between("NPH_VERSION: '", "'"),
+    "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz",
+  ),
+]:
   let image = dockerfile.between("\nARG " & arg & "=", "\n")
-  doAssert image == ci, arg & ": the Dockerfile has " & image & ", ci.yml's Linux job " & ci
+  doAssert image == ci,
+    arg & ": the Dockerfile has " & image & ", ci.yml's Linux job " & ci
   doAssert address in dockerfile, "the Dockerfile does not download " & address
 
 let devcontainer = readFile(dir / "devcontainer.json")
 let config = parseJson(devcontainer)
 doAssert config{"build", "dockerfile"}.getStr == "Dockerfile",
   "devcontainer.json does not build the Dockerfile"
-const postStart = "if [ ! -d /run/user/$(id -u) ]; then mkdir -m 0700 /run/user/$(id -u); fi"
+const postStart =
+  "if [ ! -d /run/user/$(id -u) ]; then mkdir -m 0700 /run/user/$(id -u); fi"
 doAssert config{"postStartCommand"}.getStr == postStart,
   "devcontainer.json has no top-level postStartCommand creating /run/user/$(id -u) " &
-  "mode 0700 when absent"
+    "mode 0700 when absent"
 
 let readme = readFile(dir / "README.md")
 doAssert readme.splitLines.anyIt(
-  it.startsWith("docker build ") and it.endsWith(" " & folder)),
-  "the README has no `docker build` command for " & folder
-const asanSentence = "The image runs `nim test all`. The sanitizer run, `nim asan`, needs " &
+  it.startsWith("docker build ") and it.endsWith(" " & folder)
+), "the README has no `docker build` command for " & folder
+const asanSentence =
+  "The image runs `nim test all`. The sanitizer run, `nim asan`, needs " &
   "Clang with its AddressSanitizer runtime, which the image leaves out."
 doAssert asanSentence in readme.splitWhitespace.join(" "),
   "the README does not say: " & asanSentence
-const runtimeSentence = "The image makes `/run/user/1000` for `ubuntu` at build time, and " &
+const runtimeSentence =
+  "The image makes `/run/user/1000` for `ubuntu` at build time, and " &
   "the devcontainer's start makes `/run/user/<uid>` for the current uid if it is missing " &
   "(a plain `docker run --user <other uid>` does not), so Wine can use it."
 doAssert runtimeSentence in readme.splitWhitespace.join(" "),
@@ -118,7 +137,8 @@ doAssert not listed.anyIt(it.startsWith("- ") and "clang" in it.toLowerAscii),
   "the README lists Clang among the image's contents"
 
 # The programs the suite starts by name, and `wine64`, without which Wine runs no 64-bit program.
-const needed = ["gcc", "git", "nim", "nimble", "nph", "python3", "wine", "wine64", "zig"]
+const needed =
+  ["gcc", "git", "nim", "nimble", "nph", "python3", "wine", "wine64", "zig"]
 var missing: seq[string]
 let have = installedPrograms(dockerfile)
 doAssert "clang" notin have, "the Dockerfile installs clang"
@@ -129,7 +149,8 @@ doAssert missing.len == 0, "the Dockerfile does not install " & missing.join(", 
 
 # The commands of the container job's `run:` lines, so a line commented out does not count.
 let runs = container.splitLines.mapIt(it.strip).filterIt(it.startsWith("run: ")).mapIt(
-  it.substr("run: ".len))
+    it.substr("run: ".len)
+  )
 doAssert runs.anyIt(it.startsWith("docker build ") and it.endsWith(" " & folder)),
   "ci.yml's container job does not build the image from " & folder
 for command in ["nim test all", "nim winRelease"]:
@@ -143,5 +164,7 @@ for banned in ["--user", "GITHUB_WORKSPACE:", "HOME="]:
 
 # `docker run -w /work` creates a missing /work itself, so a later plain `mkdir /work` fails with
 # "File exists": the job must say `mkdir -p`. (Checked by putting the plain form back.)
-doAssert "mkdir /work" notin container, "ci.yml's container job runs a plain `mkdir /work`"
-doAssert "mkdir -p /work" in container, "ci.yml's container job does not run `mkdir -p /work`"
+doAssert "mkdir /work" notin container,
+  "ci.yml's container job runs a plain `mkdir /work`"
+doAssert "mkdir -p /work" in container,
+  "ci.yml's container job does not run `mkdir -p /work`"

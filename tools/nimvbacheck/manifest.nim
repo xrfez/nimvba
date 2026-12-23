@@ -20,24 +20,28 @@ type
     akUInt8 = "Byte"
     akFloat32 = "Single"
     akFloat64 = "Double"
-    akBool = "Boolean"    ## an `int32`: 0 or -1
-    akText = "String"     ## `const OLECHAR *`, the string's UTF-16 with a BSTR length prefix
+    akBool = "Boolean" ## an `int32`: 0 or -1
+    akText = "String" ## `const OLECHAR *`, the string's UTF-16 with a BSTR length prefix
     akVariant = "Variant" ## `VARIANT *`: a list, a table or a `Cell`
 
-  Param* = object    ## One argument of an export: its names, its VBA type, whether the stub
-                     ## writes it back, and the VBA literal an omitted argument takes.
+  Param* = object
+    ## One argument of an export: its names, its VBA type, whether the stub
+    ## writes it back, and the VBA literal an omitted argument takes.
     name*, nim*: string
     kind*: ArgKind
-    writeBack*: bool ## the stub may replace the argument's Variant; a Variant parameter only
-    default*: string ## VBA literal text an omitted argument takes; "" when it is required
+    writeBack*: bool
+      ## the stub may replace the argument's Variant; a Variant parameter only
+    default*: string
+      ## VBA literal text an omitted argument takes; "" when it is required
 
-  Export* = object    ## One DLL export: the VBA name, the stub symbol, `form`, the
-                      ## signature, the parameters and the result.
+  Export* = object
+    ## One DLL export: the VBA name, the stub symbol, `form`, the
+    ## signature, the parameters and the result.
     name*, symbol*, form*, doc*, vbaSignature*: string
     params*: seq[Param]
-    cell*: bool       ## a worksheet cell may use it; required, true or false
+    cell*: bool ## a worksheet cell may use it; required, true or false
     resultSeen*: bool ## `result` is present: null, or `{nim, vba}`
-    hasResult*: bool  ## `result` is `{nim, vba}`, not null
+    hasResult*: bool ## `result` is `{nim, vba}`, not null
     resultNim*, resultVba*: string
 
   StubParam* = object
@@ -46,7 +50,7 @@ type
     name*, typ*: string
 
   Manifest* = object ## The exports of one `<Name>.json`, and the path it was read from.
-    host*: VbaHost   ## The program for which the module was generated.
+    host*: VbaHost ## The program for which the module was generated.
     path*: string
     exports*: seq[Export]
 
@@ -60,14 +64,14 @@ func requiredParams*(e: Export): int =
     if p.default.len > 0:
       return i
 
-func find*(m: Manifest; name: string): int =
+func find*(m: Manifest, name: string): int =
   ## The index of the export called `name`, or -1.
   for i, e in m.exports:
     if e.name == name:
       return i
   -1
 
-func findSymbol*(m: Manifest; symbol: string): int =
+func findSymbol*(m: Manifest, symbol: string): int =
   ## The index of the export whose stub is `symbol`, or -1.
   for i, e in m.exports:
     if e.symbol == symbol:
@@ -97,7 +101,7 @@ func stubParams*(e: Export): seq[StubParam] =
 proc fail(path, where, what: string) {.noreturn.} =
   raise newException(ManifestError, path & ": " & where & ": " & what)
 
-proc text(n: JsonNode; field, path, where: string; required = true): string =
+proc text(n: JsonNode, field, path, where: string, required = true): string =
   let v = n.getOrDefault(field)
   if v == nil or v.kind == JNull:
     if required:
@@ -107,7 +111,7 @@ proc text(n: JsonNode; field, path, where: string; required = true): string =
   else:
     fail(path, where, "field \"" & field & "\" is not text")
 
-proc readParam(n: JsonNode; path, where: string): Param =
+proc readParam(n: JsonNode, path, where: string): Param =
   if n.kind != JObject:
     fail(path, where, "a parameter is not an object")
   result = Param(name: text(n, "name", path, where), nim: text(n, "nim", path, where))
@@ -115,24 +119,36 @@ proc readParam(n: JsonNode; path, where: string): Param =
   try:
     result.kind = parseEnum[ArgKind](vba)
   except ValueError:
-    fail(path, where & " parameter " & result.name, "VBA type \"" & vba &
-      "\" is not one a stub takes (Integer, Long, LongLong, Byte, Single, Double, Boolean, " &
-      "String, Variant)")
+    fail(
+      path,
+      where & " parameter " & result.name,
+      "VBA type \"" & vba &
+        "\" is not one a stub takes (Integer, Long, LongLong, Byte, Single, Double, Boolean, " &
+        "String, Variant)",
+    )
   let wb = n.getOrDefault("writeBack")
   result.writeBack = wb != nil and wb.kind == JBool and wb.getBool
   if result.writeBack and result.kind != akVariant:
-    fail(path, where & " parameter " & result.name, "\"writeBack\" is true but VBA type \"" &
-      vba & "\" is not Variant: only a Variant is written back")
+    fail(
+      path,
+      where & " parameter " & result.name,
+      "\"writeBack\" is true but VBA type \"" & vba &
+        "\" is not Variant: only a Variant is written back",
+    )
   let d = n.getOrDefault("default")
   if d == nil or d.kind == JNull:
     result.default = ""
   elif d.kind == JString:
     result.default = d.getStr
   else:
-    fail(path, where & " parameter " & result.name, "field \"default\" is not the VBA " &
-      "literal text (\"\" for none, \"2\", \"0.5\", \"True\", \"\\\"text\\\"\")")
+    fail(
+      path,
+      where & " parameter " & result.name,
+      "field \"default\" is not the VBA " &
+        "literal text (\"\" for none, \"2\", \"0.5\", \"True\", \"\\\"text\\\"\")",
+    )
 
-proc readResult(n: JsonNode; path, where: string; e: var Export) =
+proc readResult(n: JsonNode, path, where: string, e: var Export) =
   let r = n.getOrDefault("result")
   if r == nil:
     return
@@ -145,7 +161,7 @@ proc readResult(n: JsonNode; path, where: string; e: var Export) =
   e.resultNim = text(r, "nim", path, where & " result")
   e.resultVba = text(r, "vba", path, where & " result")
 
-proc readExport(n: JsonNode; path: string; index: int): Export =
+proc readExport(n: JsonNode, path: string, index: int): Export =
   var where = "exports[" & $index & "]"
   if n.kind != JObject:
     fail(path, where, "not an object")
@@ -176,7 +192,11 @@ proc parseManifest*(content, path: string): Manifest =
       parseJson(content)
     except JsonParsingError, ValueError:
       fail(path, "not JSON", getCurrentExceptionMsg())
-  let list = if root.kind == JObject: root.getOrDefault("exports") else: nil
+  let list =
+    if root.kind == JObject:
+      root.getOrDefault("exports")
+    else:
+      nil
   if list == nil or list.kind != JArray:
     fail(path, "top level", "expected an object with an \"exports\" array")
   let host = text(root, "host", path, "top level")

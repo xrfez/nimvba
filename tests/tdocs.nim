@@ -10,17 +10,22 @@ let
   root = currentSourcePath().parentDir.parentDir
   scratch = getTempDir() / "nimvba-tdocs-" & $getCurrentProcessId()
   output = scratch / "module.json"
-  modules = sorted(["src", "tools"].mapIt(toSeq(walkDirRec(root / it))).concat.filterIt(
-    it.endsWith(".nim")))
+  modules = sorted(
+    ["src", "tools"].mapIt(toSeq(walkDirRec(root / it))).concat.filterIt(
+      it.endsWith(".nim")
+    )
+  )
 
 doAssert modules.len > 0, "no module found under " & root
 createDir(scratch)
 var undocumented: seq[string]
 for module in modules:
   for (label, flags) in [("native", ""), ("windows", "--os:windows --cpu:amd64")]:
-    let (log, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-      " jsondoc --hints:off --warnings:off " & flags & " --nimcache:" &
-      quoteShell(scratch / "cache") & " -o:" & quoteShell(output) & " " & quoteShell(module))
+    let (log, code) = execCmdEx(
+      quoteShell(getCurrentCompilerExe()) & " jsondoc --hints:off --warnings:off " &
+        flags & " --nimcache:" & quoteShell(scratch / "cache") & " -o:" &
+        quoteShell(output) & " " & quoteShell(module)
+    )
     doAssert code == 0, module & " (" & label & "):\n" & log
     for entry in parseFile(output)["entries"]:
       if entry{"description"}.getStr.len == 0:

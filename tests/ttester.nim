@@ -81,22 +81,29 @@ when defined(linux):
 proc main() =
   let testDir = currentSourcePath().parentDir
   let fx = createTempDir("nimvba-ttester-", "")
-  defer: removeDir(fx)
+  defer:
+    removeDir(fx)
   let tests = fx / "tests"
   let spaced = fx / "dir with space"
   let state = fx / "state"
-  for d in [tests, spaced, state]: createDir(d)
+  for d in [tests, spaced, state]:
+    createDir(d)
   copyFile(testDir / "tester.nim", tests / "tester.nim")
   writeFile(spaced / "spacemod.nim", "proc spaced*(): int = 7\n")
-  writeFile(tests / "tquoted.nim", """
+  writeFile(
+    tests / "tquoted.nim",
+    """
 import spacemod
 const label {.strdefine.} = ""
 static:
   doAssert label == "C:\\dir with \"spaces\"", "quoted definition changed: " & label
 doAssert spaced() == 7
-""")
+""",
+  )
   # Each records its temporary directory; it must be empty, and is left with a file in it.
-  writeFile(tests / "probe.nim", """
+  writeFile(
+    tests / "probe.nim",
+    """
 import std/[os, sequtils]
 const compileTmp = getEnv("TMPDIR")
 static:
@@ -116,10 +123,13 @@ let f = open(getEnv("FX_STATE") / "dirs", fmAppend)
 f.writeLine compileTmp
 f.writeLine t
 f.close
-""")
+""",
+  )
   for n in ["ta", "tb"]:
     writeFile(tests / n & ".nim", "include probe\n")
-  writeFile(tests / "tflaky.nim", """
+  writeFile(
+    tests / "tflaky.nim",
+    """
 include probe
 let mark = getEnv("FX_STATE") / "flaky.mark"
 if not fileExists(mark):
@@ -130,19 +140,32 @@ when defined(failAgain):
   echo "RETRY-DIAGNOSTIC"
   quit 4
 echo "retry passed"
-""")
+""",
+  )
 
   let runner = fx / "tester".addFileExt(ExeExt)
-  proc invoke(exe: string; args: seq[string]; env = plainEnv()): (string, int) =
-    let child = startProcess(exe, workingDir = fx, args = args, env = env,
-      options = {poStdErrToStdOut})
-    defer: child.close()
+  proc invoke(exe: string, args: seq[string], env = plainEnv()): (string, int) =
+    let child = startProcess(
+      exe, workingDir = fx, args = args, env = env, options = {poStdErrToStdOut}
+    )
+    defer:
+      child.close()
     let (lines, code) = child.readLines()
     result = (lines.join("\n"), code)
 
-  let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
-    "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx / "runner-cache",
-    "-o:" & runner, tests / "tester.nim"])
+  let (build, buildCode) = invoke(
+    getCurrentCompilerExe(),
+    @[
+      "c",
+      "--skipParentCfg:on",
+      "--skipUserCfg:on",
+      "--hints:off",
+      "--warnings:off",
+      "--nimcache:" & fx / "runner-cache",
+      "-o:" & runner,
+      tests / "tester.nim",
+    ],
+  )
   doAssert buildCode == 0, build
   putEnv("FX_STATE", state)
   putEnv("XDG_CACHE_HOME", fx / "cache")
@@ -154,67 +177,110 @@ echo "retry passed"
   block nestedBuildFlags:
     defer:
       for key in keys:
-        if saved.hasKey(key): putEnv(key, saved[key])
-        else: delEnv(key)
+        if saved.hasKey(key):
+          putEnv(key, saved[key])
+        else:
+          delEnv(key)
     let probe = tests / "tflags.nim"
-    defer: removeFile(probe)
-    writeFile(probe, """
+    defer:
+      removeFile(probe)
+    writeFile(
+      probe,
+      """
 import std/os
 const compiled = getEnv("NIM_TEST_FLAGS")
 const compiler = when defined(clang): "--cc:clang" else: "--cc:gcc"
 let expected = compiler & getEnv("FX_FLAGS")
 doAssert getEnv("NIM_TEST_FLAGS") == expected, "wrong runtime NIM_TEST_FLAGS"
 doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
-""")
+""",
+    )
     putEnv("NIM_TEST_FLAGS", "-d:stale")
     putEnv("FX_FLAGS", "")
     let (plain, plainCode) = invoke(runner, @["tflags", "--once"])
     doAssert plainCode == 0 and "PASS   tflags" in plain, plain
 
     let releaseRunner = fx / "releaseTester".addFileExt(ExeExt)
-    let (built, code) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
-      "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx / "release-cache",
-      "-d:release", "-d:testerRequiredFlags=-d:required", "-o:" & releaseRunner, tests / "tester.nim"])
+    let (built, code) = invoke(
+      getCurrentCompilerExe(),
+      @[
+        "c",
+        "--skipParentCfg:on",
+        "--skipUserCfg:on",
+        "--hints:off",
+        "--warnings:off",
+        "--nimcache:" & fx / "release-cache",
+        "-d:release",
+        "-d:testerRequiredFlags=-d:required",
+        "-o:" & releaseRunner,
+        tests / "tester.nim",
+      ],
+    )
     doAssert code == 0, built
-    putEnv("FX_FLAGS", " " & quoteShellCommand(["-d:release", "--path:" & spaced,
-      "-d:caller", "-d:required"]))
-    let (output, runCode) = invoke(releaseRunner, @["tflags", "--once",
-      "--flags:--path:\"" & spaced & "\" -d:caller"])
+    putEnv(
+      "FX_FLAGS",
+      " " &
+        quoteShellCommand(
+          ["-d:release", "--path:" & spaced, "-d:caller", "-d:required"]
+        ),
+    )
+    let (output, runCode) = invoke(
+      releaseRunner,
+      @["tflags", "--once", "--flags:--path:\"" & spaced & "\" -d:caller"],
+    )
     doAssert runCode == 0 and "PASS   tflags" in output, output
 
   for key in keys:
-    doAssert existsEnv(key) == saved.hasKey(key) and getEnv(key) == saved.getOrDefault(key),
-      "leaked " & key
+    doAssert existsEnv(key) == saved.hasKey(key) and
+      getEnv(key) == saved.getOrDefault(key), "leaked " & key
 
   block argumentErrors:
     var errors: seq[string] = @[]
     for (arg, message) in [
-        ("--jobs:many", "--jobs needs a whole number, not 'many'"),
-        ("--jobs:bad\nvalue", "--jobs needs a whole number, not 'bad\\nvalue'"),
-        ("--jobs:0", "--jobs needs 1 or more, not 0"),
-        ("-j:0", "-j needs 1 or more, not 0"),
-        ("-j:-1", "-j needs 1 or more, not -1"),
-        ("--timeout:", "--timeout needs a whole number, not ''"),
-        ("--timeout:1.5", "--timeout needs a whole number, not '1.5'"),
-        ("--timeout:999999999999999999999",
-          "--timeout needs a whole number, not '999999999999999999999'"),
-        ("--timeout:-1", "--timeout needs 0 or more, not -1"),
-        ("--flags:-rd:x",
-          "--flags must not contain -rd:x: the tester runs the tests itself"),
-        ("--flags:-Rd:x",
-          "--flags must not contain -Rd:x: the tester runs the tests itself"),
-        ("--flags:-fr",
-          "--flags must not contain -fr: the tester runs the tests itself"),
-        ("--flags:-dr",
-          "--flags must not contain -dr: the tester runs the tests itself"),
-        ("--flags:-r", "--flags must not contain -r: the tester runs the tests itself"),
-        ("--flags:--run", "--flags must not contain --run: the tester runs the tests itself"),
-        ("--flags:-d:x --run:on",
-          "--flags must not contain --run:on: the tester runs the tests itself"),
-        ("--flags:'--R=on'", "--flags must not contain --R=on: the tester runs the tests itself"),
-        ("--flags:--r_uN", "--flags must not contain --r_uN: the tester runs the tests itself"),
-        ("--flags:--path:'missing quote",
-          "--flags has an unterminated quote: --path:'missing quote")]:
+      ("--jobs:many", "--jobs needs a whole number, not 'many'"),
+      ("--jobs:bad\nvalue", "--jobs needs a whole number, not 'bad\\nvalue'"),
+      ("--jobs:0", "--jobs needs 1 or more, not 0"),
+      ("-j:0", "-j needs 1 or more, not 0"),
+      ("-j:-1", "-j needs 1 or more, not -1"),
+      ("--timeout:", "--timeout needs a whole number, not ''"),
+      ("--timeout:1.5", "--timeout needs a whole number, not '1.5'"),
+      (
+        "--timeout:999999999999999999999",
+        "--timeout needs a whole number, not '999999999999999999999'",
+      ),
+      ("--timeout:-1", "--timeout needs 0 or more, not -1"),
+      (
+        "--flags:-rd:x",
+        "--flags must not contain -rd:x: the tester runs the tests itself",
+      ),
+      (
+        "--flags:-Rd:x",
+        "--flags must not contain -Rd:x: the tester runs the tests itself",
+      ),
+      ("--flags:-fr", "--flags must not contain -fr: the tester runs the tests itself"),
+      ("--flags:-dr", "--flags must not contain -dr: the tester runs the tests itself"),
+      ("--flags:-r", "--flags must not contain -r: the tester runs the tests itself"),
+      (
+        "--flags:--run",
+        "--flags must not contain --run: the tester runs the tests itself",
+      ),
+      (
+        "--flags:-d:x --run:on",
+        "--flags must not contain --run:on: the tester runs the tests itself",
+      ),
+      (
+        "--flags:'--R=on'",
+        "--flags must not contain --R=on: the tester runs the tests itself",
+      ),
+      (
+        "--flags:--r_uN",
+        "--flags must not contain --r_uN: the tester runs the tests itself",
+      ),
+      (
+        "--flags:--path:'missing quote",
+        "--flags has an unterminated quote: --path:'missing quote",
+      ),
+    ]:
       # Argument errors must precede even the unknown test diagnostic.
       let (output, code) = invoke(runner, @["tmissing", "--compile-only", arg])
       if code != 2 or output != "tester: " & message:
@@ -229,9 +295,10 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
     let root = testDir.parentDir
     let phrase = "--timeout:0 turns the limit off"
     for (name, path) in [
-        ("usage", testDir / "tester.nim"),
-        ("README", root / "README.md"),
-        ("architecture", root / "docs" / "architecture.md")]:
+      ("usage", testDir / "tester.nim"),
+      ("README", root / "README.md"),
+      ("architecture", root / "docs" / "architecture.md"),
+    ]:
       doAssert phrase in readFile(path).replace("`", ""),
         name & " does not say " & phrase
 
@@ -243,9 +310,11 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
     defer:
       removeFile(exitProbe)
       removeFile(timeoutProbe)
-    let (output, code) = invoke(runner, @["t124", "tslow", "--jobs:2", "--once", "--timeout:2"])
+    let (output, code) =
+      invoke(runner, @["t124", "tslow", "--jobs:2", "--once", "--timeout:2"])
     doAssert code == 1 and "0 of 2 passed, 2 FAILED, 0 flaky" in output, output
-    doAssert "FAIL   t124 (exit 124," in output, "exit 124 was reported as a timeout:\n" & output
+    doAssert "FAIL   t124 (exit 124," in output,
+      "exit 124 was reported as a timeout:\n" & output
     doAssert "FAIL   tslow (timed out after 2s," in output,
       "sleeping test was not reported as timed out:\n" & output
 
@@ -253,22 +322,28 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
     let (out1, code1) = invoke(runner, @["--jobs:1", "--flags:" & quotedFlags])
     doAssert "PASS   tquoted" in out1, out1
     doAssert code1 == 1 and "FLAKY  tflaky (first run exit 3" in out1, out1
-    doAssert "FIRST-RUN-DIAGNOSTIC" in out1, "the failing run's output is not shown:\n" & out1
-    let firstRun = toSeq(walkDirs(cache / "run-*")).filterIt(fileExists(it / "tflaky.fail.log"))[0]
+    doAssert "FIRST-RUN-DIAGNOSTIC" in out1,
+      "the failing run's output is not shown:\n" & out1
+    let firstRun =
+      toSeq(walkDirs(cache / "run-*")).filterIt(fileExists(it / "tflaky.fail.log"))[0]
     doAssert "FIRST-RUN-DIAGNOSTIC" in readFile(firstRun / "tflaky.fail.log")
     doAssert "retry passed" in readFile(firstRun / "tflaky.log")
 
     let (out2, code2) = invoke(runner, @["ta", "tflaky", "--jobs:1"])
     doAssert code2 == 0 and "2 of 2 passed" in out2, out2
-    let otherRuns = toSeq(walkDirs(cache / "run-*")).filterIt(it != firstRun and
-      fileExists(it / "ta.log"))
+    let otherRuns = toSeq(walkDirs(cache / "run-*")).filterIt(
+        it != firstRun and fileExists(it / "ta.log")
+      )
     doAssert otherRuns.len == 1, $otherRuns
-    doAssert not fileExists(otherRuns[0] / "tflaky.fail.log"), "a stale failure log was used"
-    doAssert fileExists(firstRun / "tflaky.fail.log"), "the earlier invocation lost its log"
+    doAssert not fileExists(otherRuns[0] / "tflaky.fail.log"),
+      "a stale failure log was used"
+    doAssert fileExists(firstRun / "tflaky.fail.log"),
+      "the earlier invocation lost its log"
     let dirs = readFile(state / "dirs").strip.splitLines
     # A compile and a run for ta, tb, two tflaky attempts, then ta and tflaky again.
     doAssert dirs.len == 12, $dirs
-    doAssert dirs.deduplicate.len == dirs.len, "a temporary directory was shared: " & $dirs
+    doAssert dirs.deduplicate.len == dirs.len,
+      "a temporary directory was shared: " & $dirs
     for d in dirs:
       doAssert not dirExists(d), "temporary directory left behind: " & d
 
@@ -282,23 +357,37 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
   block quotedFlagsThroughNimTest:
     copyFile(testDir.parentDir / "config.nims", fx / "config.nims")
     createDir(fx / "tools") # config.nims imports it
-    copyFile(testDir.parentDir / "tools" / "zigcommand.nim", fx / "tools" / "zigcommand.nim")
-    let (output, code) = invoke(getCurrentCompilerExe(), @["--skipParentCfg:on", "test",
-      "tquoted", "--compile-only", "--flags:" & quotedFlags])
+    copyFile(
+      testDir.parentDir / "tools" / "zigcommand.nim", fx / "tools" / "zigcommand.nim"
+    )
+    let (output, code) = invoke(
+      getCurrentCompilerExe(),
+      @[
+        "--skipParentCfg:on",
+        "test",
+        "tquoted",
+        "--compile-only",
+        "--flags:" & quotedFlags,
+      ],
+    )
     doAssert code == 0 and "1 of 1 compiled, 0 FAILED" in output, output
 
   when defined(linux):
     block inheritedShellDir:
       copyFile(testDir.parentDir / "config.nims", fx / "config.nims")
       createDir(fx / "tools")
-      copyFile(testDir.parentDir / "tools" / "zigcommand.nim",
-        fx / "tools" / "zigcommand.nim")
+      copyFile(
+        testDir.parentDir / "tools" / "zigcommand.nim", fx / "tools" / "zigcommand.nim"
+      )
       let probe = tests / "tinheriteddir.nim"
-      writeFile(probe, "import std/os\n" &
-        "echo getEnv(\"dir\")\n" &
-        "if existsEnv(\"nimvba_tester_dir\"): echo getEnv(\"nimvba_tester_dir\")\n" &
-        "else: echo \"absent\"\n")
-      defer: removeFile(probe)
+      writeFile(
+        probe,
+        "import std/os\n" & "echo getEnv(\"dir\")\n" &
+          "if existsEnv(\"nimvba_tester_dir\"): echo getEnv(\"nimvba_tester_dir\")\n" &
+          "else: echo \"absent\"\n",
+      )
+      defer:
+        removeFile(probe)
       proc runTask(task: string) =
         let home = fx / ("direnv-" & task)
         createDir(home)
@@ -306,20 +395,27 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
         env["dir"] = "caller"
         env["nimvba_tester_dir"] = "caller-export"
         env["XDG_CACHE_HOME"] = home
-        let child = startProcess(getCurrentCompilerExe(), workingDir = fx, env = env,
+        let child = startProcess(
+          getCurrentCompilerExe(),
+          workingDir = fx,
+          env = env,
           args = ["--skipParentCfg:on", task, "tinheriteddir", "--once"],
-          options = {poStdErrToStdOut})
+          options = {poStdErrToStdOut},
+        )
         let (lines, code) = child.readLines()
         child.close()
         let output = lines.join("\n")
         doAssert code == 0, task & " failed:\n" & output
         var logs: seq[string] = @[]
         for path in walkDirRec(home):
-          if path.endsWith("/tinheriteddir.log"): logs.add path
-        doAssert logs.len == 1, task & ": expected one log, got " & $logs & "\n" & output
+          if path.endsWith("/tinheriteddir.log"):
+            logs.add path
+        doAssert logs.len == 1,
+          task & ": expected one log, got " & $logs & "\n" & output
         let printed = readFile(logs[0]).strip.splitLines
         doAssert printed == @["caller", "absent"],
           task & ": fixture printed " & printed.join(" | ")
+
       runTask("test")
       if findExe("clang").len > 0:
         runTask("asan")
@@ -327,13 +423,15 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
     block emptyRemovalRefused:
       let wrapper = readFile(testDir.parentDir / "config.nims")
       const removal = "\\\"${nimvba_tester_dir:?}\\\""
-      doAssert removal in wrapper, "private runner removal is not a quoted empty refusal"
+      doAssert removal in wrapper,
+        "private runner removal is not a quoted empty refusal"
       let stubDir = fx / "rm-stub"
       createDir(stubDir)
       let called = state / "rm-called"
       writeFile(stubDir / "rm", "#!/bin/sh\necho called > " & quoteShell(called) & "\n")
       inclFilePermissions(stubDir / "rm", {fpUserExec})
-      let shell = "PATH=" & quoteShell(stubDir) & ":$PATH; nimvba_tester_dir=; rm -r -- \"" &
+      let shell =
+        "PATH=" & quoteShell(stubDir) & ":$PATH; nimvba_tester_dir=; rm -r -- \"" &
         "${nimvba_tester_dir:?}" & "\""
       var shells = @["/bin/sh"]
       let bash = findExe("bash")
@@ -343,15 +441,20 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
         createSymlink(bash, asSh)
         shells.add asSh
       for sh in shells:
-        if fileExists(called): removeFile(called)
-        let (refused, refusedCode) = execCmdEx(quoteShell(sh) & " -c " & quoteShell(shell))
+        if fileExists(called):
+          removeFile(called)
+        let (refused, refusedCode) =
+          execCmdEx(quoteShell(sh) & " -c " & quoteShell(shell))
         doAssert refusedCode != 0 and not fileExists(called),
-          sh & ": exit " & $refusedCode & ", rm called " & $fileExists(called) & "\n" & refused
+          sh & ": exit " & $refusedCode & ", rm called " & $fileExists(called) & "\n" &
+            refused
 
     block stoppedOuterNim:
       let sleeper = tests / "touter.nim"
       let ready = state / "outer.pids"
-      writeFile(sleeper, """
+      writeFile(
+        sleeper,
+        """
 import std/[os, posix]
 const inherited = existsEnv("NIMVBA_TEST_OWNER")
 let state = getEnv("FX_STATE")
@@ -359,13 +462,16 @@ writeFile(state / "outer.tmp", $getCurrentProcessId() & " " & $getppid() & " " &
   $(inherited or existsEnv("NIMVBA_TEST_OWNER")))
 moveFile(state / "outer.tmp", state / "outer.pids")
 sleep 120_000
-""")
-      defer: removeFile(sleeper)
+""",
+      )
+      defer:
+        removeFile(sleeper)
       # After Nim dies, its shell is reparented here, so the shell's exit status is visible.
       doAssert prctl(prSetChildSubreaper, 1.culong) == 0
-      defer: discard prctl(prSetChildSubreaper, 0.culong)
+      defer:
+        discard prctl(prSetChildSubreaper, 0.culong)
 
-      proc stopOuter(task: string; sig: cint; group = false) =
+      proc stopOuter(task: string, sig: cint, group = false) =
         let label = task & " signal " & $sig & (if group: " group" else: "")
         let home = fx / label
         createDir(home)
@@ -376,36 +482,57 @@ sleep 120_000
         # A group signal must not include this test. setsid execs Nim as the session leader.
         let outer =
           if group:
-            startProcess(findExe("setsid"), workingDir = fx, env = env,
-              args = ["-w", getCurrentCompilerExe(), "--skipParentCfg:on", task, "touter",
-                "--once"], options = {poParentStreams})
+            startProcess(
+              findExe("setsid"),
+              workingDir = fx,
+              env = env,
+              args = [
+                "-w",
+                getCurrentCompilerExe(),
+                "--skipParentCfg:on",
+                task,
+                "touter",
+                "--once",
+              ],
+              options = {poParentStreams},
+            )
           else:
-            startProcess(getCurrentCompilerExe(), workingDir = fx, env = env,
+            startProcess(
+              getCurrentCompilerExe(),
+              workingDir = fx,
+              env = env,
               args = ["--skipParentCfg:on", task, "touter", "--once"],
-              options = {poParentStreams})
+              options = {poParentStreams},
+            )
         var tree: seq[int] = @[]
         var shellPid = 0
         defer:
-          if outer.running: outer.kill()
+          if outer.running:
+            outer.kill()
           discard outer.waitForExit()
           outer.close()
           if shellPid > 0:
-            if alive(shellPid): discard posix.kill(shellPid.Pid, SIGKILL)
+            if alive(shellPid):
+              discard posix.kill(shellPid.Pid, SIGKILL)
             var st: cint
             discard waitpid(shellPid.Pid, st, 0)
           for pid in tree:
-            if alive(pid): discard posix.kill(pid.Pid, SIGKILL)
-        for _ in 1..1200:
-          if fileExists(ready) or not outer.running: break
+            if alive(pid):
+              discard posix.kill(pid.Pid, SIGKILL)
+        for _ in 1 .. 1200:
+          if fileExists(ready) or not outer.running:
+            break
           sleep(50)
         doAssert fileExists(ready) and outer.running, label & ": sleeper did not start"
         let info = readFile(ready).splitWhitespace()
         let wrapper = parseInt(info[1])
-        let parent = readFile("/proc/" & $wrapper & "/stat").rsplit(')', 1)[1].splitWhitespace()[1]
+        let parent =
+          readFile("/proc/" & $wrapper & "/stat").rsplit(')', 1)[1].splitWhitespace()[1]
         tree = @[parseInt(info[0]), wrapper, parseInt(parent)]
         # The shell is the runner's parent and exits with the runner's status.
-        shellPid = parseInt(readFile("/proc/" & parent & "/stat").rsplit(')', 1)[1].
-          splitWhitespace()[1])
+        shellPid = parseInt(
+          readFile("/proc/" & parent & "/stat").rsplit(')', 1)[1].splitWhitespace()[1]
+        )
         let run = toSeq(walkDirs(home / "nim" / "nimvba-tests" / "run-*"))[0]
         let privateDir = toSeq(walkDirs(home / "nimvba-tester-*"))[0]
         let dirs = @[run / "build", run / "tmp", privateDir]
@@ -417,24 +544,30 @@ sleep 120_000
           if line.startsWith("SigIgn:"):
             ignoresInt = (parseHexInt(line.splitWhitespace()[1]) and 2) != 0
         if group:
-          let pgrp = parseInt(readFile("/proc/" & $outer.processID &
-            "/stat").rsplit(')', 1)[1].splitWhitespace()[2])
+          let pgrp = parseInt(
+            readFile("/proc/" & $outer.processID & "/stat").rsplit(')', 1)[1].splitWhitespace()[
+              2
+            ]
+          )
           doAssert pgrp == outer.processID, label & ": not its own process group"
           doAssert posix.kill(-outer.processID.Pid, sig) == 0
         else:
           doAssert posix.kill(outer.processID.Pid, sig) == 0
         if not group and sig == SIGINT and ignoresInt:
-          doAssert outer.running and tree.allIt(alive(it)), "ignored INT stopped the run"
+          doAssert outer.running and tree.allIt(alive(it)),
+            "ignored INT stopped the run"
           doAssert posix.kill(outer.processID.Pid, SIGTERM) == 0
         # Leave HUP's zombie in /proc until the runner has noticed it.
-        for _ in 1..100:
-          if sig != SIGHUP: discard outer.running
+        for _ in 1 .. 100:
+          if sig != SIGHUP:
+            discard outer.running
           if not alive(outer.processID) and not tree.anyIt(alive(it)) and
-              not dirs.anyIt(dirExists(it)): break
+              not dirs.anyIt(dirExists(it)):
+            break
           sleep(50)
         doAssert not alive(outer.processID), label & ": Nim did not exit"
-        doAssert not tree.anyIt(alive(it)), label & ": surviving test, wrapper or runner " &
-          $tree.filterIt(alive(it))
+        doAssert not tree.anyIt(alive(it)),
+          label & ": surviving test, wrapper or runner " & $tree.filterIt(alive(it))
         if not group:
           var shellCode = -1
           for _ in 1 .. 100:
@@ -451,8 +584,8 @@ sleep 120_000
         if group:
           let left = toSeq(walkDirs(home / "nimvba-tester-*"))
           doAssert left.len == 0, label & ": nimvba-tester directory left " & $left
-        doAssert not dirs.anyIt(dirExists(it)), label & ": directories left " &
-          $dirs.filterIt(dirExists(it))
+        doAssert not dirs.anyIt(dirExists(it)),
+          label & ": directories left " & $dirs.filterIt(dirExists(it))
         doAssert info[2] == "false", label & ": private marker inherited"
 
       for sig in [SIGTERM, SIGINT, SIGHUP]:
@@ -466,10 +599,17 @@ sleep 120_000
       let env = plainEnv()
       for marker in [$getCurrentProcessId() & ":9999999999999999999", "0:1"]:
         env["NIMVBA_TEST_OWNER"] = marker
-        let stale = startProcess(runner, workingDir = fx, env = env,
-          args = ["--invalid"], options = {poParentStreams})
-        defer: stale.close()
-        doAssert stale.waitForExit() == 143, "stale owner accepted at startup: " & marker
+        let stale = startProcess(
+          runner,
+          workingDir = fx,
+          env = env,
+          args = ["--invalid"],
+          options = {poParentStreams},
+        )
+        defer:
+          stale.close()
+        doAssert stale.waitForExit() == 143,
+          "stale owner accepted at startup: " & marker
 
     proc groupMembers(pgrp: int): seq[int] =
       ## Live processes in process group pgrp.
@@ -484,18 +624,21 @@ sleep 120_000
           if fields.len > 2 and fields[2] == $pgrp and fields[0] != "Z":
             result.add parseInt(name)
 
-    proc stopNativeRun(sig: cint; display = false) =
+    proc stopNativeRun(sig: cint, display = false) =
       # The test records its pid and its parent's (the runner's `--exec` wrapper, or
       # xvfb-run for a `## Needs display` test), then sleeps.
       let pids = state / "sleep.pids"
       removeFile(pids)
       let sleeper = tests / "tstopsleep.nim"
       let mark = if display: "## Needs display: a fixture under xvfb-run\n" else: ""
-      writeFile(sleeper, mark & "import std/[os, posix]\n" &
-        "writeFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", " &
-        "$getCurrentProcessId() & \" \" & $getppid())\n" &
-        "moveFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", getEnv(\"FX_STATE\") / " &
-        "\"sleep.pids\")\nsleep 120_000\n")
+      writeFile(
+        sleeper,
+        mark & "import std/[os, posix]\n" &
+          "writeFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", " &
+          "$getCurrentProcessId() & \" \" & $getppid())\n" &
+          "moveFile(getEnv(\"FX_STATE\") / \"sleep.pids.tmp\", getEnv(\"FX_STATE\") / " &
+          "\"sleep.pids\")\nsleep 120_000\n",
+      )
       let env = plainEnv()
       let server = state / "server.pid"
       if display:
@@ -504,49 +647,67 @@ sleep 120_000
         # server: `xvfb-run -a` would take display :99.
         let stubs = fx / "stubs"
         createDir(stubs)
-        writeFile(stubs / "xvfb-run", "#!/bin/sh\nsleep 120 &\necho $! > \"$FX_STATE/" &
-          "server.pid\"\nfor arg; do exe=$arg; done\n\"$exe\"\n")
+        writeFile(
+          stubs / "xvfb-run",
+          "#!/bin/sh\nsleep 120 &\necho $! > \"$FX_STATE/" &
+            "server.pid\"\nfor arg; do exe=$arg; done\n\"$exe\"\n",
+        )
         setFilePermissions(stubs / "xvfb-run", {fpUserRead, fpUserWrite, fpUserExec})
         env["PATH"] = stubs & ":" & getEnv("PATH")
         removeFile(server)
-      let child = startProcess(runner, workingDir = fx, args = ["tstopsleep", "--once",
-        "--timeout:180"], env = env, options = {poParentStreams})
+      let child = startProcess(
+        runner,
+        workingDir = fx,
+        args = ["tstopsleep", "--once", "--timeout:180"],
+        env = env,
+        options = {poParentStreams},
+      )
       var children: seq[int] = @[]
       defer:
         if child.running:
           discard posix.kill(child.processID.Pid, SIGKILL)
           discard child.waitForExit()
         child.close()
-        for pid in children: discard posix.kill(pid.Pid, SIGKILL)
+        for pid in children:
+          discard posix.kill(pid.Pid, SIGKILL)
         removeFile(sleeper)
       for _ in 1 .. 1200:
-        if fileExists(pids) or not child.running: break
+        if fileExists(pids) or not child.running:
+          break
         sleep(100)
       doAssert fileExists(pids) and child.running, "the sleeping test did not start"
       children = readFile(pids).splitWhitespace.mapIt(parseInt(it))
-      doAssert children.len == 2 and children.allIt(alive(it)), "missing test or wrapper"
+      doAssert children.len == 2 and children.allIt(alive(it)),
+        "missing test or wrapper"
       if display:
         # The wrapper leads the group of xvfb-run, its server and the test.
-        let wrapper = parseInt(readFile("/proc/" & $children[0] & "/stat").rsplit(')', 1)[1].
-          splitWhitespace()[2])
+        let wrapper = parseInt(
+          readFile("/proc/" & $children[0] & "/stat").rsplit(')', 1)[1].splitWhitespace()[
+            2
+          ]
+        )
         children = groupMembers(wrapper)
         doAssert fileExists(server), "the stub xvfb-run started no server"
         let serverPid = parseInt(readFile(server).strip)
         doAssert wrapper != child.processID and serverPid in children and
-          wrapper in children and children.len >= 4, "group of the display test: " & $children
+          wrapper in children and children.len >= 4,
+          "group of the display test: " & $children
       doAssert posix.kill(child.processID.Pid, sig) == 0
       if sig == SIGTERM:
         for _ in 1 .. 300:
-          if not child.running: break
+          if not child.running:
+            break
           sleep(100)
         doAssert not child.running, "runner did not exit after SIGTERM"
         let code = child.waitForExit()
         doAssert code == 143, "SIGTERM exited " & $code
-      let deadline = getMonoTime() + initDuration(seconds = if sig == SIGKILL: 2 else: 5)
+      let deadline =
+        getMonoTime() + initDuration(seconds = if sig == SIGKILL: 2 else: 5)
       while getMonoTime() < deadline and children.anyIt(alive(it)):
         sleep(20)
       let left = children.filterIt(alive(it))
-      doAssert left.len == 0, "processes left after signal " & $sig & " (test, --exec): " & $left
+      doAssert left.len == 0,
+        "processes left after signal " & $sig & " (test, --exec): " & $left
 
     block killedRunnerLeavesNoStep:
       stopNativeRun(SIGKILL)
@@ -560,12 +721,17 @@ sleep 120_000
     block groupKillFailureExitsImmediately:
       let exe = fx / "tester-kill-denied"
       let source = tests / "killdenied.nim"
-      writeFile(source, """
+      writeFile(
+        source,
+        """
 {.passL: "-Wl,--wrap=kill".}
 {.compile: "killdenied.c".}
 include tester
-""")
-      writeFile(tests / "killdenied.c", """
+""",
+      )
+      writeFile(
+        tests / "killdenied.c",
+        """
 #include <errno.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -582,51 +748,99 @@ static void on_exit_probe(void) {
 __attribute__((constructor)) static void install_exit_probe(void) {
   atexit(on_exit_probe);
 }
-""")
-      let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
-        "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
-        "runner-cache-kill-denied", "-o:" & exe, source])
+""",
+      )
+      let (build, buildCode) = invoke(
+        getCurrentCompilerExe(),
+        @[
+          "c",
+          "--skipParentCfg:on",
+          "--skipUserCfg:on",
+          "--hints:off",
+          "--warnings:off",
+          "--nimcache:" & fx / "runner-cache-kill-denied",
+          "-o:" & exe,
+          source,
+        ],
+      )
       doAssert buildCode == 0, build
       let env = plainEnv()
       env["NIMVBA_TEST_PARENT"] = $getCurrentProcessId()
       for mode in ["--exec", "--exec-direct"]:
-        let (output, code) = invoke(exe, @[mode, state / "kill-denied.log", "/bin/sh", "-c",
-          "kill -TERM \"$PPID\" && exec sleep 5"], env)
-        doAssert code == 1, mode & " after denied group kill exited " & $code & "\n" & output
+        let (output, code) = invoke(
+          exe,
+          @[
+            mode,
+            state / "kill-denied.log",
+            "/bin/sh",
+            "-c",
+            "kill -TERM \"$PPID\" && exec sleep 5",
+          ],
+          env,
+        )
+        doAssert code == 1,
+          mode & " after denied group kill exited " & $code & "\n" & output
 
     block unstoppableRun:
       # Runners built with -d:testerSkipKills: 1 skips the kill of the process group, 2 also
       # its fallback. tstuck records its pid and its `--exec` wrapper's, then sleeps.
       let pids = state / "stuck.pids"
       let stuck = tests / "tstuck.nim"
-      writeFile(stuck, "import std/[os, posix]\n" &
-        "writeFile(getEnv(\"FX_STATE\") / \"stuck.pids.tmp\", " &
-        "$getCurrentProcessId() & \" \" & $getppid())\n" &
-        "moveFile(getEnv(\"FX_STATE\") / \"stuck.pids.tmp\", getEnv(\"FX_STATE\") / " &
-        "\"stuck.pids\")\nsleep 120_000\n")
+      writeFile(
+        stuck,
+        "import std/[os, posix]\n" &
+          "writeFile(getEnv(\"FX_STATE\") / \"stuck.pids.tmp\", " &
+          "$getCurrentProcessId() & \" \" & $getppid())\n" &
+          "moveFile(getEnv(\"FX_STATE\") / \"stuck.pids.tmp\", getEnv(\"FX_STATE\") / " &
+          "\"stuck.pids\")\nsleep 120_000\n",
+      )
       var left: seq[int]
       defer:
-        for pid in left: discard posix.kill(pid.Pid, SIGKILL)
+        for pid in left:
+          discard posix.kill(pid.Pid, SIGKILL)
         removeFile(stuck)
       for skip in [1, 2]:
         let exe = fx / "tester-skip" & $skip
-        let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
-          "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
-          "runner-cache-skip" & $skip, "-d:testerSkipKills=" & $skip, "-o:" & exe,
-          tests / "tester.nim"])
+        let (build, buildCode) = invoke(
+          getCurrentCompilerExe(),
+          @[
+            "c",
+            "--skipParentCfg:on",
+            "--skipUserCfg:on",
+            "--hints:off",
+            "--warnings:off",
+            "--nimcache:" & fx / "runner-cache-skip" & $skip,
+            "-d:testerSkipKills=" & $skip,
+            "-o:" & exe,
+            tests / "tester.nim",
+          ],
+        )
         doAssert buildCode == 0, build
         removeFile(pids)
         let env = plainEnv()
-        if skip == 2: env["CI"] = "true"
+        if skip == 2:
+          env["CI"] = "true"
         # Into a file, not a pipe: a wrapper that outlives the runner would hold a pipe open.
         let outFile = fx / "stuck" & $skip & ".out"
-        let child = startProcess("/bin/sh", workingDir = fx, env = env, args = ["-c",
-          "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", outFile, exe, "tstuck",
-          "--once", "--timeout:2"], options = {})
+        let child = startProcess(
+          "/bin/sh",
+          workingDir = fx,
+          env = env,
+          args = [
+            "-c", "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", outFile, exe,
+            "tstuck", "--once", "--timeout:2",
+          ],
+          options = {},
+        )
         var limitFirst = false
         for _ in 1 .. 900:
-          if not child.running: break
-          let seen = if fileExists(outFile): readFile(outFile) else: ""
+          if not child.running:
+            break
+          let seen =
+            if fileExists(outFile):
+              readFile(outFile)
+            else:
+              ""
           if not limitFirst and "LIMIT  run tstuck passed its limit of 2s" in seen:
             limitFirst = "could not be stopped" notin seen and child.running
           sleep(100)
@@ -635,15 +849,20 @@ __attribute__((constructor)) static void install_exit_probe(void) {
           discard posix.kill(child.processID.Pid, SIGKILL)
         let code = child.waitForExit()
         child.close()
-        if fileExists(pids): left.add readFile(pids).splitWhitespace.mapIt(parseInt(it))
+        if fileExists(pids):
+          left.add readFile(pids).splitWhitespace.mapIt(parseInt(it))
         let output = readFile(outFile)
-        doAssert ended, "runner did not end: the wait after a kill has no limit\n" & output
+        doAssert ended,
+          "runner did not end: the wait after a kill has no limit\n" & output
         doAssert code == 1 and "0 of 1 passed, 1 FAILED, 0 flaky" in output, output
-        doAssert "LIMIT  run tstuck passed its limit of 2s; stopping it" in output, output
+        doAssert "LIMIT  run tstuck passed its limit of 2s; stopping it" in output,
+          output
         if skip == 1:
           doAssert "FAIL   tstuck (timed out after 2s, log" in output and
-            "could not be stopped" notin output, "the fallback kill did not stop it:\n" & output
-          doAssert left.len == 2, "the sleeper did not record its PID and its wrapper's PID"
+            "could not be stopped" notin output,
+            "the fallback kill did not stop it:\n" & output
+          doAssert left.len == 2,
+            "the sleeper did not record its PID and its wrapper's PID"
           let deadline = getMonoTime() + initDuration(seconds = 2)
           while getMonoTime() < deadline and left.anyIt(alive(it)):
             sleep(20)
@@ -654,11 +873,12 @@ __attribute__((constructor)) static void install_exit_probe(void) {
         else:
           doAssert "FAIL   tstuck (timed out after 2s and could not be stopped, log" in
             output, output
-          doAssert "LIMIT  run tstuck could not be stopped; going on without it" in output,
-            output
+          doAssert "LIMIT  run tstuck could not be stopped; going on without it" in
+            output, output
           doAssert "START  compile tstuck" in output and "START  run tstuck" in output,
             "no step lines with CI set:\n" & output
-          doAssert limitFirst, "the limit line was not in the log before the kill attempts"
+          doAssert limitFirst,
+            "the limit line was not in the log before the kill attempts"
 
     block staleParentPreventsLaunch:
       let env = plainEnv()
@@ -666,22 +886,45 @@ __attribute__((constructor)) static void install_exit_probe(void) {
       var launched: seq[string] = @[]
       for mode in ["--exec", "--exec-direct", "--exec-child"]:
         let marker = state / (mode & ".started")
-        let parentOrLog = if mode == "--exec-child": "0" else: state / "stale-parent.log"
-        let (output, code) = invoke(runner, @[mode, parentOrLog, "/bin/sh", "-c",
-          "printf started > \"$1\"; exit 1", "sh", marker], env)
-        doAssert code == 1, mode & " with a stale parent PID exited " & $code & "\n" & output
+        let parentOrLog =
+          if mode == "--exec-child":
+            "0"
+          else:
+            state / "stale-parent.log"
+        let (output, code) = invoke(
+          runner,
+          @[
+            mode, parentOrLog, "/bin/sh", "-c", "printf started > \"$1\"; exit 1", "sh",
+            marker,
+          ],
+          env,
+        )
+        doAssert code == 1,
+          mode & " with a stale parent PID exited " & $code & "\n" & output
         if fileExists(marker):
           launched.add(mode)
       doAssert launched.len == 0, "steps launched with a stale parent PID: " & $launched
 
     block failedPrctlIsNamed:
       # Fail the wrapper's or child's request before the compile step starts Nim.
-      for (fault, mode) in [("testerFailPrctl", "--exec"),
-          ("testerFailChildPrctl", "--exec-child")]:
+      for (fault, mode) in [
+        ("testerFailPrctl", "--exec"), ("testerFailChildPrctl", "--exec-child")
+      ]:
         let exe = fx / fault
-        let (build, buildCode) = invoke(getCurrentCompilerExe(), @["c", "--skipParentCfg:on",
-          "--skipUserCfg:on", "--hints:off", "--warnings:off", "--nimcache:" & fx /
-          (fault & "-cache"), "-d:" & fault, "-o:" & exe, tests / "tester.nim"])
+        let (build, buildCode) = invoke(
+          getCurrentCompilerExe(),
+          @[
+            "c",
+            "--skipParentCfg:on",
+            "--skipUserCfg:on",
+            "--hints:off",
+            "--warnings:off",
+            "--nimcache:" & fx / (fault & "-cache"),
+            "-d:" & fault,
+            "-o:" & exe,
+            tests / "tester.nim",
+          ],
+        )
         doAssert buildCode == 0, build
         let reason = "tester " & mode & ": setting the parent-death signal: "
         let (output, code) = invoke(exe, @["tquoted", "--once"])
@@ -691,15 +934,22 @@ __attribute__((constructor)) static void install_exit_probe(void) {
         let env = plainEnv()
         env["NIMVBA_TEST_PARENT"] = $getCurrentProcessId()
         let log = state / "failed-prctl.log"
-        let (directOutput, directCode) = invoke(exe, @["--exec-direct", log, "/bin/true"], env)
+        let (directOutput, directCode) =
+          invoke(exe, @["--exec-direct", log, "/bin/true"], env)
         let diagnostic = readFile(log)
         doAssert directCode == 1 and diagnostic.startsWith(reason) and
           "unhandled exception" notin diagnostic, directOutput & diagnostic
 
         if mode == "--exec-child":
-          let child = startProcess(exe, workingDir = fx, env = env,
-            args = [mode, $getCurrentProcessId(), "/bin/true"], options = {})
-          defer: child.close()
+          let child = startProcess(
+            exe,
+            workingDir = fx,
+            env = env,
+            args = [mode, $getCurrentProcessId(), "/bin/true"],
+            options = {},
+          )
+          defer:
+            child.close()
           let error = child.errorStream.readAll()
           doAssert child.waitForExit() == 1 and child.outputStream.readAll() == "" and
             error.startsWith(reason) and "unhandled exception" notin error, error
@@ -711,7 +961,9 @@ __attribute__((constructor)) static void install_exit_probe(void) {
       # are closed once, so a survivor cannot hold the runner's output open.
       let pids = state / "grand.pid"
       let grand = tests / "tgrand.nim"
-      writeFile(grand, """
+      writeFile(
+        grand,
+        """
 import std/[os, osproc, posix]
 proc closeExtra() =
   for fd in 3 .. 64:
@@ -733,29 +985,44 @@ elif paramStr(1) == "child":
 else:
   notePid(state)
   sleep 120_000
-""")
+""",
+      )
       defer:
-        if fileExists(grand): removeFile(grand)
+        if fileExists(grand):
+          removeFile(grand)
         if fileExists(pids):
           for word in readFile(pids).splitWhitespace:
             let pid = parseInt(word)
-            if alive(pid): discard posix.kill(pid.Pid, SIGKILL)
+            if alive(pid):
+              discard posix.kill(pid.Pid, SIGKILL)
           removeFile(pids)
       # Into a file, not a pipe: a grandchild that outlives the runner would hold a pipe open.
       let outFile = fx / "grand.out"
-      let child = startProcess("/bin/sh", workingDir = fx, env = plainEnv(), args = ["-c",
-        "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", outFile, runner, "tgrand",
-        "--once", "--timeout:2"], options = {})
+      let child = startProcess(
+        "/bin/sh",
+        workingDir = fx,
+        env = plainEnv(),
+        args = [
+          "-c", "out=$1; shift; exec \"$@\" > \"$out\" 2>&1", "sh", outFile, runner,
+          "tgrand", "--once", "--timeout:2",
+        ],
+        options = {},
+      )
       var ended = false
       for _ in 1 .. 900:
         if not child.running:
           ended = true
           break
         sleep(100)
-      if not ended: discard posix.kill(child.processID.Pid, SIGKILL)
+      if not ended:
+        discard posix.kill(child.processID.Pid, SIGKILL)
       let code = child.waitForExit()
       child.close()
-      let output = if fileExists(outFile): readFile(outFile) else: ""
+      let output =
+        if fileExists(outFile):
+          readFile(outFile)
+        else:
+          ""
       doAssert ended, "runner did not end after the grandchild timeout:\n" & output
       doAssert code == 1 and "0 of 1 passed, 1 FAILED, 0 flaky" in output, output
       doAssert "FAIL   tgrand (timed out after 2s," in output,
@@ -763,12 +1030,14 @@ else:
       doAssert "could not be stopped" notin output, output
       doAssert fileExists(pids), "no pid recorded before the limit:\n" & output
       let tree = readFile(pids).splitWhitespace.mapIt(parseInt(it))
-      doAssert tree.len == 3, "grandchild had not recorded its pid when the limit fired (have " &
-        $tree & "):\n" & output
+      doAssert tree.len == 3,
+        "grandchild had not recorded its pid when the limit fired (have " & $tree &
+          "):\n" & output
       var left: seq[int] = @[]
       for _ in 1 .. 50:
         left = tree.filterIt(alive(it))
-        if left.len == 0: break
+        if left.len == 0:
+          break
         sleep(100)
       # tree is test, child, grandchild. A kill of the test process alone leaves the last.
       doAssert tree[2] notin left, "grandchild still running after the timeout"

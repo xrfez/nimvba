@@ -19,22 +19,37 @@ func twiceNumbers(c: Cell): Cell =
 
 block mixedCallback:
   let unicodeWithNul = "café\0表🙂"
-  let input = [numberCell(1.25), stringCell(unicodeWithNul), booleanCell(true), emptyCell(),
-    stringCell(""), errorCell(2007), numberCell(-3.5), errorCell(2042), booleanCell(false),
-    stringCell("12")]
+  let input = [
+    numberCell(1.25),
+    stringCell(unicodeWithNul),
+    booleanCell(true),
+    emptyCell(),
+    stringCell(""),
+    errorCell(2007),
+    numberCell(-3.5),
+    errorCell(2042),
+    booleanCell(false),
+    stringCell("12"),
+  ]
   let output = input.map(twiceNumbers)
 
-  doAssert output[0].kind == ckNumber and output[0].number == 2.5, "fractional number doubles"
+  doAssert output[0].kind == ckNumber and output[0].number == 2.5,
+    "fractional number doubles"
   doAssert output[1].kind == ckString and output[1].text == unicodeWithNul,
     "Unicode and embedded NUL survive"
   doAssert output[2].kind == ckBoolean and output[2].boolean, "true stays Boolean"
   doAssert output[3].kind == ckEmpty, "Empty stays Empty"
-  doAssert output[4].kind == ckString and output[4].text == "", "empty string stays text"
-  doAssert output[5].kind == ckError and output[5].errorCode == 2007, "#DIV/0! code survives"
-  doAssert output[6].kind == ckNumber and output[6].number == -7.0, "negative number doubles"
-  doAssert output[7].kind == ckError and output[7].errorCode == 2042, "#N/A code survives"
+  doAssert output[4].kind == ckString and output[4].text == "",
+    "empty string stays text"
+  doAssert output[5].kind == ckError and output[5].errorCode == 2007,
+    "#DIV/0! code survives"
+  doAssert output[6].kind == ckNumber and output[6].number == -7.0,
+    "negative number doubles"
+  doAssert output[7].kind == ckError and output[7].errorCode == 2042,
+    "#N/A code survives"
   doAssert output[8].kind == ckBoolean and not output[8].boolean, "false stays Boolean"
-  doAssert output[9].kind == ckString and output[9].text == "12", "numeric text stays text"
+  doAssert output[9].kind == ckString and output[9].text == "12",
+    "numeric text stays text"
   doAssert input[0].number == 1.25, "callback leaves its input number intact"
 
 block ownedText:
@@ -74,22 +89,64 @@ block worksheetNumber:
   doAssert valueError(toNumber(errorCell(2042))) == "worksheet error 2042"
 
 block plainDecimal:
-  for (text, number) in [("1.5", 1.5), ("+3", 3.0), ("-2", -2.0), ("007", 7.0), ("1.", 1.0),
-      (".5", 0.5), ("-.5", -0.5), ("1E+2", 100.0), ("2.5e-1", 0.25), ("   12   ", 12.0),
-      ("1e-400", 0.0)]:
+  for (text, number) in [
+    ("1.5", 1.5),
+    ("+3", 3.0),
+    ("-2", -2.0),
+    ("007", 7.0),
+    ("1.", 1.0),
+    (".5", 0.5),
+    ("-.5", -0.5),
+    ("1E+2", 100.0),
+    ("2.5e-1", 0.25),
+    ("   12   ", 12.0),
+    ("1e-400", 0.0),
+  ]:
     doAssert toNumber(stringCell(text)) == number, text
-  for text in ["1,000", "$5", "50%", "1/2/2020", "1_000", "(5)", "\t5", "5\t", "0x10", "inf",
-      "-inf", "nan", "Infinity", ".", "-", "+", "+.", "e5", ".e5", "1e", "1e+", "1e5.0", "--1",
-      "+-1", "1 2", "- 1", "1.2.3", "1 e5", "\0" & "1", "1\0", "\u00a05"]:
+  for text in [
+    "1,000",
+    "$5",
+    "50%",
+    "1/2/2020",
+    "1_000",
+    "(5)",
+    "\t5",
+    "5\t",
+    "0x10",
+    "inf",
+    "-inf",
+    "nan",
+    "Infinity",
+    ".",
+    "-",
+    "+",
+    "+.",
+    "e5",
+    ".e5",
+    "1e",
+    "1e+",
+    "1e5.0",
+    "--1",
+    "+-1",
+    "1 2",
+    "- 1",
+    "1.2.3",
+    "1 e5",
+    "\0" & "1",
+    "1\0",
+    "\u00a05",
+  ]:
     doAssert valueError(toNumber(stringCell(text))) == "text is not a number", text
 
 block nonFinite:
   for number in [Inf, NegInf, NaN]:
     doAssert valueError(toNumber(numberCell(number))) == "the number is not finite"
   for text in ["1e400", "-1e400", "  1e309 "]:
-    doAssert valueError(toNumber(stringCell(text))) == "text is a number too large for a cell"
+    doAssert valueError(toNumber(stringCell(text))) ==
+      "text is a number too large for a cell"
 
-func bits(v: float64): uint64 = cast[uint64](v)
+func bits(v: float64): uint64 =
+  cast[uint64](v)
 
 block exactText:
   # Section 1 of the readers' step-back: each text and the value the exact
@@ -121,11 +178,16 @@ block exactText:
 
 when defined(linux):
   import std/random
-  proc cStrtod(s: cstring; endp: ptr cstring): cdouble {.importc: "strtod",
-    header: "<stdlib.h>".}
-  proc setlocale(cat: cint; loc: cstring): cstring {.importc: "setlocale",
-    header: "<locale.h>".}
-  {.emit: """
+  proc cStrtod(
+    s: cstring, endp: ptr cstring
+  ): cdouble {.importc: "strtod", header: "<stdlib.h>".}
+
+  proc setlocale(
+    cat: cint, loc: cstring
+  ): cstring {.importc: "setlocale", header: "<locale.h>".}
+
+  {.
+    emit: """
   #include <math.h>
   #include <stdio.h>
   static void midstr(double a, double b, char* buf, int n) {
@@ -133,41 +195,52 @@ when defined(linux):
     snprintf(buf, (size_t)n, "%.1100Le", m);
   }
   static double upOf(double a) { return nextafter(a, 1.0/0.0); }
-  """.}
-  proc midstr(a, b: cdouble; buf: cstring; n: cint) {.importc, nodecl.}
+  """
+  .}
+  proc midstr(a, b: cdouble, buf: cstring, n: cint) {.importc, nodecl.}
   proc nextup(a: cdouble): cdouble {.importc: "upOf", nodecl.}
 
-  proc digitsOf(r: var Rand; n: int): string =
+  proc digitsOf(r: var Rand, n: int): string =
     result = newString(n)
-    for i in 0 ..< n: result[i] = char(ord('0') + r.rand(9))
+    for i in 0 ..< n:
+      result[i] = char(ord('0') + r.rand(9))
 
   proc randomPlain(r: var Rand): string =
     case r.rand(4)
-    of 0: result.add '-'
-    of 1: result.add '+'
-    else: discard
+    of 0:
+      result.add '-'
+    of 1:
+      result.add '+'
+    else:
+      discard
     let shape = r.rand(4)
     if shape == 0:
       result.add digitsOf(r, r.rand(1 .. 12))
-      if r.rand(1) == 0: result.add '.' & digitsOf(r, r.rand(0 .. 6))
+      if r.rand(1) == 0:
+        result.add '.' & digitsOf(r, r.rand(0 .. 6))
       if r.rand(1) == 0:
         result.add (if r.rand(1) == 0: "e" else: "E")
-        if r.rand(1) == 0: result.add '-'
-        elif r.rand(1) == 0: result.add '+'
+        if r.rand(1) == 0:
+          result.add '-'
+        elif r.rand(1) == 0:
+          result.add '+'
         result.add '0'.repeat(r.rand(0 .. 3)) & $r.rand(0 .. 30)
     elif shape == 1:
       result.add digitsOf(r, r.rand(16 .. 80))
-      if r.rand(1) == 0: result.add "e" & $r.rand(-40 .. 40)
+      if r.rand(1) == 0:
+        result.add "e" & $r.rand(-40 .. 40)
     elif shape == 2:
       result.add digitsOf(r, r.rand(1 .. 4)) & '.' & digitsOf(r, r.rand(40 .. 240))
-      if r.rand(1) == 0: result.add "e" & $r.rand(-80 .. 80)
+      if r.rand(1) == 0:
+        result.add "e" & $r.rand(-80 .. 80)
     else:
       result.add digitsOf(r, r.rand(1 .. 8)) & "e" & $r.rand(-400 .. 400)
     if r.rand(5) == 0:
       result = " ".repeat(r.rand(0 .. 2)) & result & " ".repeat(r.rand(0 .. 2))
 
-  proc converted(text: string): tuple[ok: bool; v: float64] =
-    try: (true, toNumber(stringCell(text)))
+  proc converted(text: string): tuple[ok: bool, v: float64] =
+    try:
+      (true, toNumber(stringCell(text)))
     except ValueError as e:
       doAssert "too large" in e.msg, text & ": " & e.msg
       (false, Inf)
@@ -182,13 +255,15 @@ when defined(linux):
       doAssert not got.ok, text & " accepted " & $got.v
     else:
       doAssert got.ok, text & " refused " & $want
-      doAssert bits(got.v) == cast[uint64](want), text & " got " & $got.v & " want " & $want
+      doAssert bits(got.v) == cast[uint64](want),
+        text & " got " & $got.v & " want " & $want
 
   block againstStrtod:
     # Fails while parseFloat drops digits: a seeded text then disagrees with strtod.
     discard setlocale(0, "C")
     var r = initRand(20261210)
-    for _ in 0 ..< 100_000: agreeStrtod(randomPlain(r))
+    for _ in 0 ..< 100_000:
+      agreeStrtod(randomPlain(r))
 
   block midpoints:
     # Fails when the conversion rounds a constructed tie the wrong way.
@@ -198,8 +273,10 @@ when defined(linux):
     var k = 0
     while made < 3_000:
       var word = r.next() and 0x7FFF_FFFF_FFFF_FFFF'u64
-      if k mod 4 == 0: word = word and 0x000F_FFFF_FFFF_FFFF'u64
-      if k mod 4 == 1: word = word and 0x0000_0000_0000_00FF'u64
+      if k mod 4 == 0:
+        word = word and 0x000F_FFFF_FFFF_FFFF'u64
+      if k mod 4 == 1:
+        word = word and 0x0000_0000_0000_00FF'u64
       inc k
       let a = cast[float64](word)
       if a == a and a != Inf and nextup(a) != Inf:
@@ -218,10 +295,12 @@ when defined(linux):
         doAssert up.ok and bits(up.v) == bits(b), above
         var below = tie
         var last = e - 1
-        while below[last] in {'0', '.'}: dec last
+        while below[last] in {'0', '.'}:
+          dec last
         below[last] = char(ord(below[last]) - 1)
         for i in last + 1 ..< e:
-          if below[i] == '0': below[i] = '9'
+          if below[i] == '0':
+            below[i] = '9'
         let down = converted(below)
         doAssert down.ok and bits(down.v) == bits(a), below
         inc made

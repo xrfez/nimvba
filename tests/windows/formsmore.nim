@@ -2,4 +2,5 @@
 ## built-in exports are still emitted once.
 import nimvba/exports
 
-proc fromSecond(a: int32): int32 {.vbaExport.} = a + 1
+proc fromSecond(a: int32): int32 {.vbaExport.} =
+  a + 1

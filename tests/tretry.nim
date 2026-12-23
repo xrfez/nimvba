@@ -10,6 +10,7 @@ block error5IsNotRetried:
   proc start(): int =
     inc calls
     5
+
   doAssert startWithRetry(start) == 5, "error 5 was not returned"
   doAssert calls == 1, "error 5 was retried: starter called " & $calls & " times"
 
@@ -23,6 +24,7 @@ block first1359ThenSuccess:
   proc start(): int =
     inc calls
     if calls == 1: errorInternalError else: 0
+
   doAssert startWithRetry(start) == 0, "a second success was not returned"
   doAssert calls == 2, "starter called " & $calls & " times, expected 2"
 
@@ -31,5 +33,7 @@ block threeFailuresGiveTheError:
   proc start(): int =
     inc calls
     errorInternalError
-  doAssert startWithRetry(start) == errorInternalError, "three failures did not return 1359"
+
+  doAssert startWithRetry(start) == errorInternalError,
+    "three failures did not return 1359"
   doAssert calls == 3, "starter called " & $calls & " times, expected 3"

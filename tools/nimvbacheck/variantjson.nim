@@ -26,7 +26,7 @@ const
   excelErrorBase = 0x800A0000'u32 ## CVErr(n) is this SCODE plus n
   maxSingle = 3.4028234663852886e38
 
-proc refuse(where, expected: string; got: JsonNode) {.noreturn.} =
+proc refuse(where, expected: string, got: JsonNode) {.noreturn.} =
   raise newException(ArgumentError, where & ": expected " & expected & ", got " & $got)
 
 proc utf16(s, where: string): seq[uint16] =
@@ -43,52 +43,67 @@ proc utf16(s, where: string): seq[uint16] =
 
 proc toBstr(s, where: string): BSTR =
   let units = utf16(s, where)
-  result = SysAllocStringLen(if units.len > 0: cast[ptr OLECHAR](addr units[0]) else: nil,
-    UINT(units.len))
+  result = SysAllocStringLen(
+    if units.len > 0:
+      cast[ptr OLECHAR](addr units[0])
+    else:
+      nil,
+    UINT(units.len),
+  )
   if pointer(result) == nil:
     raise newException(OSError, "SysAllocStringLen failed")
 
 proc fromBstr(b: BSTR): string =
   ## The UTF-8 of a BSTR, embedded NULs kept; an unpaired surrogate becomes U+FFFD.
   let units = cast[ptr UncheckedArray[uint16]](b)
-  let n = if pointer(b) == nil: 0 else: int(SysStringLen(b))
+  let n =
+    if pointer(b) == nil:
+      0
+    else:
+      int(SysStringLen(b))
   var i = 0
   while i < n:
     let u = int(units[i])
     var cp = u
-    if u in 0xD800..0xDBFF and i + 1 < n and int(units[i + 1]) in 0xDC00..0xDFFF:
+    if u in 0xD800 .. 0xDBFF and i + 1 < n and int(units[i + 1]) in 0xDC00 .. 0xDFFF:
       cp = 0x10000 + ((u - 0xD800) shl 10) + (int(units[i + 1]) - 0xDC00)
       inc i
-    elif u in 0xD800..0xDFFF:
+    elif u in 0xD800 .. 0xDFFF:
       cp = 0xFFFD
     result.add toUTF8(Rune(cp))
     inc i
 
-proc wholeNumber(j: JsonNode; lo, hi: int64; where, vba: string): int64 =
+proc wholeNumber(j: JsonNode, lo, hi: int64, where, vba: string): int64 =
   if j.kind != JInt or j.getBiggestInt < lo or j.getBiggestInt > hi:
     refuse(where, "a whole number from " & $lo & " to " & $hi & " (" & vba & ")", j)
   j.getBiggestInt
 
-proc number(j: JsonNode; limit: float64; where, vba: string): float64 =
+proc number(j: JsonNode, limit: float64, where, vba: string): float64 =
   result =
     case j.kind
-    of JInt: float64(j.getBiggestInt)
-    of JFloat: j.getFloat
-    else: refuse(where, "a number (" & vba & ")", j)
+    of JInt:
+      float64(j.getBiggestInt)
+    of JFloat:
+      j.getFloat
+    else:
+      refuse(where, "a number (" & vba & ")", j)
   if abs(result) > limit:
     refuse(where, "a number a " & vba & " holds", j)
 
-proc errorScode(j: JsonNode; where: string): SCODE =
+proc errorScode(j: JsonNode, where: string): SCODE =
   ## `{"error": n}`: n from 0 to 65535 is the worksheet error CVErr(n); another int32 is
   ## the SCODE itself.
   let n = j.getOrDefault("error")
-  if j.len != 1 or n == nil or n.kind != JInt or n.getBiggestInt notin
-      int64(low(int32))..int64(high(int32)):
+  if j.len != 1 or n == nil or n.kind != JInt or
+      n.getBiggestInt notin int64(low(int32)) .. int64(high(int32)):
     refuse(where, "{\"error\": <code>} for an error value", j)
   let code = n.getBiggestInt
-  if code in 0..0xFFFF: cast[SCODE](excelErrorBase or uint32(code)) else: SCODE(code)
+  if code in 0 .. 0xFFFF:
+    cast[SCODE](excelErrorBase or uint32(code))
+  else:
+    SCODE(code)
 
-proc scalarVariant(j: JsonNode; v: var VARIANT; where: string) =
+proc scalarVariant(j: JsonNode, v: var VARIANT, where: string) =
   case j.kind
   of JNull:
     v.vt = VT_EMPTY
@@ -116,7 +131,7 @@ proc newArray(dims: openArray[(int, int)]): ptr SAFEARRAY =
   if result == nil:
     raise newException(OSError, "SafeArrayCreate failed")
 
-proc put(a: ptr SAFEARRAY; indices: openArray[LONG]; j: JsonNode; where: string) =
+proc put(a: ptr SAFEARRAY, indices: openArray[LONG], j: JsonNode, where: string) =
   var v: VARIANT
   scalarVariant(j, v, where)
   let hr = SafeArrayPutElement(a, addr indices[0], addr v)
@@ -124,14 +139,18 @@ proc put(a: ptr SAFEARRAY; indices: openArray[LONG]; j: JsonNode; where: string)
   if hr != S_OK:
     raise newException(OSError, "SafeArrayPutElement failed: " & $hr)
 
-proc arrayVariant(j: JsonNode; v: var VARIANT; where: string) =
+proc arrayVariant(j: JsonNode, v: var VARIANT, where: string) =
   ## A JSON array as a 1-D Variant array from 0, or an array of rows as a 2-D one from
   ## (1, 1); the shape is checked before anything is allocated.
   var rows = false
   for e in j:
     rows = rows or e.kind == JArray
   if rows:
-    let width = if j.len > 0: j[0].len else: 0
+    let width =
+      if j.len > 0:
+        j[0].len
+      else:
+        0
     for r, row in j.elems:
       if row.kind != JArray:
         refuse(where & " row " & $(r + 1), "an array like row 1 (a table)", row)
@@ -139,9 +158,16 @@ proc arrayVariant(j: JsonNode; v: var VARIANT; where: string) =
         refuse(where & " row " & $(r + 1), $width & " values like row 1", row)
       for c, e in row.elems:
         if e.kind == JArray:
-          refuse(where & " row " & $(r + 1) & " column " & $(c + 1),
-            "one value (a table has two levels)", e)
-  let a = if rows: newArray([(1, j.len), (1, j[0].len)]) else: newArray([(0, j.len)])
+          refuse(
+            where & " row " & $(r + 1) & " column " & $(c + 1),
+            "one value (a table has two levels)",
+            e,
+          )
+  let a =
+    if rows:
+      newArray([(1, j.len), (1, j[0].len)])
+    else:
+      newArray([(0, j.len)])
   try:
     for r, row in j.elems:
       if rows:
@@ -155,10 +181,13 @@ proc arrayVariant(j: JsonNode; v: var VARIANT; where: string) =
   v.vt = VT_ARRAY or VT_VARIANT
   v.parray = a
 
-proc toVariant*(j: JsonNode; v: var VARIANT; where: string) =
+proc toVariant*(j: JsonNode, v: var VARIANT, where: string) =
   ## The Variant a stub's `VARIANT *` parameter receives for `j`; `v` must be Empty. Raises
   ## `ArgumentError`, naming `where`, for a value it cannot take.
-  if j.kind == JArray: arrayVariant(j, v, where) else: scalarVariant(j, v, where)
+  if j.kind == JArray:
+    arrayVariant(j, v, where)
+  else:
+    scalarVariant(j, v, where)
 
 func vbaNumber(text: string): bool =
   ## `text` is a VBA number: optional sign, digits, optional fraction, optional exponent.
@@ -170,7 +199,7 @@ func vbaNumber(text: string): bool =
   var exp = false
   while i < text.len:
     let c = text[i]
-    if c in {'0'..'9'}:
+    if c in {'0' .. '9'}:
       digit = true
     elif c == '.' and not dot and not exp:
       dot = true
@@ -193,8 +222,11 @@ func vbaLiteral*(text, where: string): JsonNode =
     return %false
   if text.len >= 2 and text[0] == '"':
     if text[^1] != '"':
-      raise newException(ArgumentError, where & ": default " & text &
-        " is not a VBA literal (a number, True, False, or a \"quoted\" string)")
+      raise newException(
+        ArgumentError,
+        where & ": default " & text &
+          " is not a VBA literal (a number, True, False, or a \"quoted\" string)",
+      )
     var s = ""
     var i = 1
     while i < text.len - 1:
@@ -203,8 +235,10 @@ func vbaLiteral*(text, where: string): JsonNode =
           s.add '"'
           i += 2
         else:
-          raise newException(ArgumentError, where & ": default " & text &
-            " has a quote that is not doubled")
+          raise newException(
+            ArgumentError,
+            where & ": default " & text & " has a quote that is not doubled",
+          )
       else:
         s.add text[i]
         inc i
@@ -217,10 +251,13 @@ func vbaLiteral*(text, where: string): JsonNode =
     var frac: float
     if parseFloat(text, frac) == text.len:
       return %frac
-  raise newException(ArgumentError, where & ": default \"" & text &
-    "\" is not a VBA literal (a number, True, False, or a \"quoted\" string)")
+  raise newException(
+    ArgumentError,
+    where & ": default \"" & text &
+      "\" is not a VBA literal (a number, True, False, or a \"quoted\" string)",
+  )
 
-proc toArg*(j: JsonNode; kind: ArgKind; v: var VARIANT; where: string): VARTYPE =
+proc toArg*(j: JsonNode, kind: ArgKind, v: var VARIANT, where: string): VARTYPE =
   ## Fills `v` with the by-value argument of a scalar parameter and returns the type
   ## `DispCallFunc` passes it as. Integers are stored sign-extended to 64 bits, the width
   ## `DispCallFunc` copies. Raises `ArgumentError`, naming `where`, for a value it cannot take.
@@ -262,10 +299,14 @@ proc toArg*(j: JsonNode; kind: ArgKind; v: var VARIANT; where: string): VARTYPE 
 
 proc floatJson(x: float64): JsonNode =
   case classify(x)
-  of fcNan: %"NaN"
-  of fcInf: %"Infinity"
-  of fcNegInf: %"-Infinity"
-  else: %x
+  of fcNan:
+    %"NaN"
+  of fcInf:
+    %"Infinity"
+  of fcNegInf:
+    %"-Infinity"
+  else:
+    %x
 
 proc toJson*(v: ptr VARIANT): JsonNode
   ## The JSON of the Variant at `v`, which stays as it is: nothing is cleared, freed or
@@ -273,30 +314,48 @@ proc toJson*(v: ptr VARIANT): JsonNode
   ## array becomes an array, or an array of rows, an error cell `{"error": code}`, and a
   ## type with no JSON form `{"vartype": n}`.
 
-proc scalarJson(vt: VARTYPE; p: pointer): JsonNode =
+proc scalarJson(vt: VARTYPE, p: pointer): JsonNode =
   ## The JSON of a value of type `vt` stored at `p`.
   case vt
-  of VT_EMPTY: newJNull()
-  of VT_I2: %cast[ptr int16](p)[]
-  of VT_I4, VT_INT: %cast[ptr int32](p)[]
-  of VT_I8: %cast[ptr int64](p)[]
-  of VT_UI1: %cast[ptr uint8](p)[]
-  of VT_R4: floatJson(float64(cast[ptr float32](p)[]))
-  of VT_R8, VT_DATE: floatJson(cast[ptr float64](p)[])
-  of VT_CY: %(float64(cast[ptr int64](p)[]) / 10000)
-  of VT_BOOL: %(cast[ptr int16](p)[] != 0)
-  of VT_BSTR: %fromBstr(cast[ptr BSTR](p)[])
+  of VT_EMPTY:
+    newJNull()
+  of VT_I2:
+    %cast[ptr int16](p)[]
+  of VT_I4, VT_INT:
+    %cast[ptr int32](p)[]
+  of VT_I8:
+    %cast[ptr int64](p)[]
+  of VT_UI1:
+    %cast[ptr uint8](p)[]
+  of VT_R4:
+    floatJson(float64(cast[ptr float32](p)[]))
+  of VT_R8, VT_DATE:
+    floatJson(cast[ptr float64](p)[])
+  of VT_CY:
+    %(float64(cast[ptr int64](p)[]) / 10000)
+  of VT_BOOL:
+    %(cast[ptr int16](p)[] != 0)
+  of VT_BSTR:
+    %fromBstr(cast[ptr BSTR](p)[])
   of VT_ERROR:
     let scode = cast[ptr uint32](p)[]
-    if (scode and 0xFFFF0000'u32) == excelErrorBase: %*{"error": int(scode and 0xFFFF)}
-    else: %*{"error": cast[int32](scode)}
-  of VT_VARIANT: toJson(cast[ptr VARIANT](p))
-  else: %*{"vartype": int(vt)}
+    if (scode and 0xFFFF0000'u32) == excelErrorBase:
+      %*{"error": int(scode and 0xFFFF)}
+    else:
+      %*{"error": cast[int32](scode)}
+  of VT_VARIANT:
+    toJson(cast[ptr VARIANT](p))
+  else:
+    %*{"vartype": int(vt)}
 
-proc arrayJson(a: ptr SAFEARRAY; vt: VARTYPE): JsonNode =
+proc arrayJson(a: ptr SAFEARRAY, vt: VARTYPE): JsonNode =
   ## 1-D as a JSON array, 2-D as an array of rows; more dimensions by their type only.
-  let dims = if a == nil: 0 else: int(SafeArrayGetDim(a))
-  if dims notin 1..2:
+  let dims =
+    if a == nil:
+      0
+    else:
+      int(SafeArrayGetDim(a))
+  if dims notin 1 .. 2:
     return %*{"vartype": int(vt or VT_ARRAY), "dimensions": dims}
   var lower, upper: array[2, LONG]
   for d in 0 ..< dims:
@@ -306,6 +365,7 @@ proc arrayJson(a: ptr SAFEARRAY; vt: VARTYPE): JsonNode =
     var p: pointer = nil
     discard SafeArrayPtrOfIndex(a, addr indices[0], addr p)
     scalarJson(vt, p)
+
   result = newJArray()
   for r in lower[0] .. upper[0]:
     if dims == 1:
@@ -320,7 +380,8 @@ proc toJson*(v: ptr VARIANT): JsonNode =
   let vt = v[].vt
   let base = VARTYPE(vt.uint16 and not (VT_ARRAY.uint16 or VT_BYREF.uint16))
   if (vt and VT_ARRAY) != 0:
-    let a = if (vt and VT_BYREF) != 0: cast[ptr ptr SAFEARRAY](v[].byref)[] else: v[].parray
+    let a =
+      if (vt and VT_BYREF) != 0: cast[ptr ptr SAFEARRAY](v[].byref)[] else: v[].parray
     arrayJson(a, base)
   elif (vt and VT_BYREF) != 0:
     scalarJson(base, v[].byref)
@@ -329,4 +390,7 @@ proc toJson*(v: ptr VARIANT): JsonNode =
 
 proc text*(v: ptr VARIANT): string =
   ## The text a failing stub leaves in its result, or the result as JSON if it is not text.
-  if v[].vt == VT_BSTR: fromBstr(v[].bstrVal) else: $toJson(v)
+  if v[].vt == VT_BSTR:
+    fromBstr(v[].bstrVal)
+  else:
+    $toJson(v)

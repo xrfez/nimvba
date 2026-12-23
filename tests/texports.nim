@@ -56,8 +56,8 @@ static:
   var names: seq[string]
   for e in list:
     names.add e.name
-  doAssert names == @["nimTwice", "nimAdd", "nimNum", "nimScale", "nimGreeting", "nimSquare"],
-    $names
+  doAssert names ==
+    @["nimTwice", "nimAdd", "nimNum", "nimScale", "nimGreeting", "nimSquare"], $names
   let add = list[1]
   doAssert add.doc == "Adds two whole numbers.", add.doc
   doAssert add.symbol == symbolFor(add) and add.symbol.startsWith("nimAdd_")
@@ -84,8 +84,12 @@ static:
 # ---------------------------------------------------------------------------
 
 block symbol_follows_the_resolved_signature:
-  let base = ExportInfo(name: "f", params: @[ExportParam(name: "a", kind: etInt32)],
-    hasResult: true, resultKind: etInt32)
+  let base = ExportInfo(
+    name: "f",
+    params: @[ExportParam(name: "a", kind: etInt32)],
+    hasResult: true,
+    resultKind: etInt32,
+  )
   doAssert signature(base) == "function f(a: int32 scalar byval): int32 scalar"
   var retyped = base
   retyped.params[0].kind = etInt64
@@ -98,15 +102,21 @@ block symbol_follows_the_resolved_signature:
   doAssert symbolFor(retyped) != symbolFor(base)
   doAssert symbolFor(renamed) != symbolFor(base)
   doAssert symbolFor(noResult) != symbolFor(base)
-  doAssert symbolFor(aliased) == symbolFor(base), "an alias of the same type keeps the symbol"
+  doAssert symbolFor(aliased) == symbolFor(base),
+    "an alias of the same type keeps the symbol"
   doAssert symbolFor(base) == "f_" & symbolFor(base)[2 .. ^1].toLowerAscii
 
 block symbol_covers_every_part_of_the_signature:
   # Removing shape, write-back, default, result shape or form from `signature` makes two
   # of these share a symbol.
-  let scalar = ExportInfo(name: "f", form: efFunction,
+  let scalar = ExportInfo(
+    name: "f",
+    form: efFunction,
     params: @[ExportParam(name: "x", kind: etFloat64, shape: vsScalar)],
-    hasResult: true, resultKind: etFloat64, resultShape: vsScalar)
+    hasResult: true,
+    resultKind: etFloat64,
+    resultShape: vsScalar,
+  )
   var asList = scalar
   asList.params[0].shape = vsList
   var asVar = scalar
@@ -123,25 +133,34 @@ block symbol_covers_every_part_of_the_signature:
   doAssert symbolFor(withDefault) != symbolFor(otherDefault), "a changed default"
   doAssert symbolFor(scalar) != symbolFor(asMap), "function and map"
 
-proc nimCheck(dir, file: string; flags = ""): (string, int) =
+proc nimCheck(dir, file: string, flags = ""): (string, int) =
   ## Compiles to C without linking: `nim check` skips compile-time file writes.
   let root = currentSourcePath().parentDir.parentDir
-  execCmdEx(quoteShell(getCurrentCompilerExe()) & " c --compileOnly --skipParentCfg --hints:off --warnings:off " &
-    flags & " --path:" & quoteShell(root / "src") & " --path:" &
-    quoteShell(root / "deps" / "winim") & " --nimcache:" & quoteShell(dir / file & "-cache") &
-    " " & quoteShell(dir / file & ".nim"))
+  execCmdEx(
+    quoteShell(getCurrentCompilerExe()) &
+      " c --compileOnly --skipParentCfg --hints:off --warnings:off " & flags & " --path:" &
+      quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
+      " --nimcache:" & quoteShell(dir / file & "-cache") & " " &
+      quoteShell(dir / file & ".nim")
+  )
 
 block separateCompiles:
   # Two compiles in one temporary directory: the second sees only its own export.
   let dir = getTempDir() / "nimvba-texports-" & $getCurrentProcessId()
   createDir(dir)
-  writeFile(dir / "first.nim", "import nimvba/exports\nproc first(a: int32) {.vbaExport.} = discard\n")
-  writeFile(dir / "second.nim", """
+  writeFile(
+    dir / "first.nim",
+    "import nimvba/exports\nproc first(a: int32) {.vbaExport.} = discard\n",
+  )
+  writeFile(
+    dir / "second.nim",
+    """
 import nimvba/[exports, registry]
 proc second(a: int32) {.vbaExport.} = discard
 static:
   doAssert vbaExports().len == 1, $vbaExports()
-""")
+""",
+  )
   let (o1, c1) = nimCheck(dir, "first")
   doAssert c1 == 0, o1
   let (o2, c2) = nimCheck(dir, "second")
@@ -153,7 +172,10 @@ block crossCheckWritesNothing:
   # collected, so nothing can land outside a writable folder.
   let dir = getTempDir() / "nimvba-texports-cross-" & $getCurrentProcessId()
   createDir(dir)
-  writeFile(dir / "cross.nim", "import nimvba/exports\nproc cross(a: int32) {.vbaExport.} = discard\n")
+  writeFile(
+    dir / "cross.nim",
+    "import nimvba/exports\nproc cross(a: int32) {.vbaExport.} = discard\n",
+  )
   let saved = (getEnv("TEMP"), getEnv("TMP"))
   delEnv("TEMP")
   delEnv("TMP")
@@ -174,9 +196,11 @@ proc nimCheckEcho(dir, name, source: string): string =
   ## `nim check` of `source` as `<dir>/<name>.nim`; its output, which must say it passed.
   let root = currentSourcePath().parentDir.parentDir
   writeFile(dir / name & ".nim", source)
-  let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-    " check --hints:off --warnings:off --path:" & quoteShell(root / "src") & " --path:" &
-    quoteShell(root / "deps" / "winim") & " " & quoteShell(dir / name & ".nim"))
+  let (output, code) = execCmdEx(
+    quoteShell(getCurrentCompilerExe()) & " check --hints:off --warnings:off --path:" &
+      quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") & " " &
+      quoteShell(dir / name & ".nim")
+  )
   doAssert code == 0, name & ":\n" & output
   output
 
@@ -186,7 +210,8 @@ block symbol_covers_every_form_of_a_real_proc:
   # `f(x: seq[float64])` (or `var`, or two defaults) share one.
   let dir = getTempDir() / "nimvba-texports-forms-" & $getCurrentProcessId()
   createDir(dir)
-  const forms = ["proc f(x: float64) {.vbaExport.} = discard",
+  const forms = [
+    "proc f(x: float64) {.vbaExport.} = discard",
     "proc f(x: seq[float64]) {.vbaExport.} = discard",
     "proc f(x: seq[seq[float64]]) {.vbaExport.} = discard",
     "proc f(x: seq[Cell]) {.vbaExport.} = discard",
@@ -198,15 +223,19 @@ block symbol_covers_every_form_of_a_real_proc:
     "proc f(x = 2.0) {.vbaExport.} = discard",
     "proc f(x: float64): float64 {.vbaExport.} = x",
     "proc f(x: float64): float64 {.vbaMap.} = x",
-    "proc f(x: Cell): Cell {.vbaExport.} = x",
-    "proc f(x: Cell): Cell {.vbaMap.} = x",
+    "proc f(x: Cell): Cell {.vbaExport.} = x", "proc f(x: Cell): Cell {.vbaMap.} = x",
     "proc f(): seq[float64] {.vbaExport.} = @[]",
     "proc f(): seq[seq[float64]] {.vbaExport.} = @[]",
-    "proc f(): float64 {.vbaExport.} = 0"]
+    "proc f(): float64 {.vbaExport.} = 0",
+  ]
   var symbols: seq[string]
   for i, form in forms:
-    let output = nimCheckEcho(dir, "form" & $i, "import nimvba/[cell, exports, registry]\n" &
-      form & "\nstatic: echo \"SYMBOL \", vbaExports()[0].symbol\n")
+    let output = nimCheckEcho(
+      dir,
+      "form" & $i,
+      "import nimvba/[cell, exports, registry]\n" & form &
+        "\nstatic: echo \"SYMBOL \", vbaExports()[0].symbol\n",
+    )
     let at = output.find("SYMBOL ")
     doAssert at >= 0, output
     let symbol = output[at + 7 ..< output.find('\n', at)]
@@ -220,7 +249,9 @@ block a_cell_may_use_formulas_and_maps_only:
   ## marked for cells.
   let dir = getTempDir() / "nimvba-texports-cell-" & $getCurrentProcessId()
   createDir(dir)
-  discard nimCheckEcho(dir, "cells", """
+  discard nimCheckEcho(
+    dir, "cells",
+    """
 import nimvba/[exports, registry]
 proc one(x: float64): float64 {.vbaExport.} = x
 proc two(x: float64): float64 {.vbaFormula.} = x
@@ -231,7 +262,8 @@ static:
   for e in vbaExports():
     marks.add e.cell
   doAssert marks == @[false, true, true, false], $marks
-""")
+""",
+  )
   removeDir(dir)
 
 block proc_func_and_marker_play_no_part:
@@ -239,7 +271,9 @@ block proc_func_and_marker_play_no_part:
   ## compile; with a `*` marking a cell function, `marked` is `true` for `exported`.
   let dir = getTempDir() / "nimvba-texports-kinds-" & $getCurrentProcessId()
   createDir(dir)
-  discard nimCheckEcho(dir, "kinds", """
+  discard nimCheckEcho(
+    dir, "kinds",
+    """
 import nimvba/[exports, registry]
 proc plain(x: float64): float64 {.vbaFormula.} = x
 func pure(x: float64): float64 {.vbaFormula.} = x
@@ -255,7 +289,8 @@ static:
     marked.add e.cell
   doAssert names == @["plain", "pure", "exported", "hidden"], $names
   doAssert marked == @[true, true, false, false], $marked
-""")
+""",
+  )
   removeDir(dir)
 
 block entries_of_every_form:
@@ -263,7 +298,10 @@ block entries_of_every_form:
   let root = currentSourcePath().parentDir.parentDir
   let dir = getTempDir() / "nimvba-texports-entries-" & $getCurrentProcessId()
   createDir(dir)
-  discard nimCheckEcho(dir, "entries", readFile(root / "examples" / "mylib" / "mylib.nim") & """
+  discard nimCheckEcho(
+    dir,
+    "entries",
+    readFile(root / "examples" / "mylib" / "mylib.nim") & """
 
 import nimvba/[registry, types]
 
@@ -286,5 +324,6 @@ static:
   doAssert twin.params[0].shape == vsCell and twin.resultShape == vsCell
   for e in list:
     doAssert e.symbol == symbolFor(e), e.name
-""")
+""",
+  )
   removeDir(dir)

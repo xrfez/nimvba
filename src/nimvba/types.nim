@@ -19,26 +19,29 @@ type
     etFloat64 = "float64" ## also written `float`: the same Nim type
     etBool = "bool"
     etString = "string"
-    etCell = "Cell"       ## `nimvba/cell`'s `Cell`: recognised by its type, not by a kind
+    etCell = "Cell" ## `nimvba/cell`'s `Cell`: recognised by its type, not by a kind
 
-  ExportTypeInfo* = object
-    ## How one `ExportType` is recognised and how VBA sees it.
+  ExportTypeInfo* = object ## How one `ExportType` is recognised and how VBA sees it.
     nimKind*: NimTypeKind ## the kind a resolved type has in a macro (`typeKind`)
-    otherName*: string    ## another name of the same Nim type, listed in messages
-    vbaType*: string      ## the VBA type the caller works with
-    declareType*: string  ## the VBA type of the stub's argument in a `Declare`
+    otherName*: string ## another name of the same Nim type, listed in messages
+    vbaType*: string ## the VBA type the caller works with
+    declareType*: string ## the VBA type of the stub's argument in a `Declare`
 
 const ExportTypes*: array[ExportType, ExportTypeInfo] = [
   etInt16: ExportTypeInfo(nimKind: ntyInt16, vbaType: "Integer", declareType: "Integer"),
   etInt32: ExportTypeInfo(nimKind: ntyInt32, vbaType: "Long", declareType: "Long"),
-  etInt64: ExportTypeInfo(nimKind: ntyInt64, vbaType: "LongLong", declareType: "LongLong"),
+  etInt64:
+    ExportTypeInfo(nimKind: ntyInt64, vbaType: "LongLong", declareType: "LongLong"),
   etInt: ExportTypeInfo(nimKind: ntyInt, vbaType: "LongLong", declareType: "LongLong"),
   etUInt8: ExportTypeInfo(nimKind: ntyUInt8, vbaType: "Byte", declareType: "Byte"),
-  etFloat32: ExportTypeInfo(nimKind: ntyFloat32, vbaType: "Single", declareType: "Single"),
-  etFloat64: ExportTypeInfo(nimKind: ntyFloat, otherName: "float", vbaType: "Double",
-    declareType: "Double"),
+  etFloat32:
+    ExportTypeInfo(nimKind: ntyFloat32, vbaType: "Single", declareType: "Single"),
+  etFloat64: ExportTypeInfo(
+    nimKind: ntyFloat, otherName: "float", vbaType: "Double", declareType: "Double"
+  ),
   etBool: ExportTypeInfo(nimKind: ntyBool, vbaType: "Boolean", declareType: "Long"),
-  etString: ExportTypeInfo(nimKind: ntyString, vbaType: "String", declareType: "LongPtr"),
+  etString:
+    ExportTypeInfo(nimKind: ntyString, vbaType: "String", declareType: "LongPtr"),
   etCell: ExportTypeInfo(nimKind: ntyNone, vbaType: "Variant", declareType: "Variant"),
 ]
   ## How each `ExportType` is recognised in a resolved Nim type and written in VBA. It has an
@@ -61,7 +64,7 @@ func supportedTypes*(): string =
 func exportTypeOf*(kind: NimTypeKind): Option[ExportType] =
   ## The export type whose resolved kind is `kind`, or none. `etCell` has no kind of its own
   ## (every object has `ntyObject`): it is never the answer.
-  for t in etInt16..etString:
+  for t in etInt16 .. etString:
     if ExportTypes[t].nimKind == kind:
       return some(t)
   none(ExportType)

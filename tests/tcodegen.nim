@@ -38,59 +38,151 @@ import nimvba/vbanames
 from nimvba/vbanames {.all.} import Keywords
 import vbakeywords
 from ../tools/nimvbacheck/manifest import parseManifest, ManifestError
-from ../tools/nimvbacheck/vbamodule import Call, Signature, Token, TokenKind, calls, publicProcs,
-  tokens, formatProblems, refusalProblems
+from ../tools/nimvbacheck/vbamodule import
+  Call, Signature, Token, TokenKind, calls, publicProcs, tokens, formatProblems,
+  refusalProblems
 
 # ---------------------------------------------------------------------------
 # Golden files
 # ---------------------------------------------------------------------------
 
-func param(name: string; kind: ExportType; shape = vsScalar; writeBack = false;
-    default = ""; nimType = ""): ExportParam =
-  ExportParam(name: name, nimType: if nimType.len > 0: nimType else: $kind, kind: kind,
-    shape: shape, writeBack: writeBack, default: default)
+func param(
+    name: string,
+    kind: ExportType,
+    shape = vsScalar,
+    writeBack = false,
+    default = "",
+    nimType = "",
+): ExportParam =
+  ExportParam(
+    name: name,
+    nimType:
+      if nimType.len > 0:
+        nimType
+      else:
+        $kind,
+    kind: kind,
+    shape: shape,
+    writeBack: writeBack,
+    default: default,
+  )
 
-func anExport(name: string; params: seq[ExportParam]; form = efFunction; doc = "";
-    res = etFloat64; shape = vsScalar; nimType = ""; cell = false): ExportInfo =
-  var info = ExportInfo(name: name, doc: doc, form: form, params: params,
-    hasResult: form != efSub, cell: cell or form == efMap)
+func anExport(
+    name: string,
+    params: seq[ExportParam],
+    form = efFunction,
+    doc = "",
+    res = etFloat64,
+    shape = vsScalar,
+    nimType = "",
+    cell = false,
+): ExportInfo =
+  var info = ExportInfo(
+    name: name,
+    doc: doc,
+    form: form,
+    params: params,
+    hasResult: form != efSub,
+    cell: cell or form == efMap,
+  )
   if info.hasResult:
     info.resultKind = res
     info.resultShape = shape
-    info.resultNimType = if nimType.len > 0: nimType else: $res
+    info.resultNimType =
+      if nimType.len > 0:
+        nimType
+      else:
+        $res
   info.symbol = name & "_0123abcd"
   info
 
 func goldenExports(): seq[ExportInfo] =
   @[
-    anExport("addInts", @[param("a", etInt32), param("b", etInt32)], res = etInt32,
-      doc = "Adds two whole numbers.", cell = true),
-    anExport("scaleBy", @[param("values", etFloat64, vsTable, nimType = "seq[seq[float64]]"),
-      param("factor", etFloat64, default = "2")], res = etFloat64, shape = vsTable,
-      doc = "Multiplies every number.", cell = true),
-    anExport("summarize", @[param("cells", etFloat64, vsTable, nimType = "seq[seq[Cell]]")],
-      shape = vsTable, doc = "Counts the numbers; the answer has its own shape.", cell = true),
-    anExport("greet", @[param("name", etString, vsText)], res = etString, shape = vsText,
-      doc = "Text in, text out.\nSecond line, ends _"),
-    anExport("normalizeRows", @[param("values", etFloat64, vsTable, writeBack = true)],
-      form = efSub, doc = "Rewrites the caller's variable."),
-    anExport("twice", @[param("c", etFloat64, vsCell, nimType = "Cell")], form = efMap,
-      shape = vsCell),
-    anExport("typed", @[param("i", etInt16), param("l", etInt64), param("n", etInt),
-      param("u", etUInt8), param("s", etFloat32), param("flag", etBool),
-      param("label", etString, vsText, default = "\"x\"")], res = etInt64),
+    anExport(
+      "addInts",
+      @[param("a", etInt32), param("b", etInt32)],
+      res = etInt32,
+      doc = "Adds two whole numbers.",
+      cell = true,
+    ),
+    anExport(
+      "scaleBy",
+      @[
+        param("values", etFloat64, vsTable, nimType = "seq[seq[float64]]"),
+        param("factor", etFloat64, default = "2"),
+      ],
+      res = etFloat64,
+      shape = vsTable,
+      doc = "Multiplies every number.",
+      cell = true,
+    ),
+    anExport(
+      "summarize",
+      @[param("cells", etFloat64, vsTable, nimType = "seq[seq[Cell]]")],
+      shape = vsTable,
+      doc = "Counts the numbers; the answer has its own shape.",
+      cell = true,
+    ),
+    anExport(
+      "greet",
+      @[param("name", etString, vsText)],
+      res = etString,
+      shape = vsText,
+      doc = "Text in, text out.\nSecond line, ends _",
+    ),
+    anExport(
+      "normalizeRows",
+      @[param("values", etFloat64, vsTable, writeBack = true)],
+      form = efSub,
+      doc = "Rewrites the caller's variable.",
+    ),
+    anExport(
+      "twice",
+      @[param("c", etFloat64, vsCell, nimType = "Cell")],
+      form = efMap,
+      shape = vsCell,
+    ),
+    anExport(
+      "typed",
+      @[
+        param("i", etInt16),
+        param("l", etInt64),
+        param("n", etInt),
+        param("u", etUInt8),
+        param("s", etFloat32),
+        param("flag", etBool),
+        param("label", etString, vsText, default = "\"x\""),
+      ],
+      res = etInt64,
+    ),
     anExport("isIt", @[], res = etBool),
-    anExport("combine", @[param("first", etString, vsList, nimType = "seq[string]"),
-      param("second", etFloat64, vsList, nimType = "seq[float64]"),
-      param("into", etFloat64, vsList, writeBack = true), param("sep", etString, vsText)],
-      res = etString, shape = vsList),
-    anExport("r", @[param("held", etFloat64, vsTable), param("result", etFloat64)],
-      res = etFloat32),
-    anExport("longNames", @[
-      param("theFirstParameterWithAVeryLongName", etFloat64),
-      param("theSecondParameterWithAVeryLongName", etFloat64),
-      param("theThirdParameterWithAVeryLongName", etFloat64),
-      param("theFourthParameterWithAVeryLongName", etFloat64)], form = efSub)]
+    anExport(
+      "combine",
+      @[
+        param("first", etString, vsList, nimType = "seq[string]"),
+        param("second", etFloat64, vsList, nimType = "seq[float64]"),
+        param("into", etFloat64, vsList, writeBack = true),
+        param("sep", etString, vsText),
+      ],
+      res = etString,
+      shape = vsList,
+    ),
+    anExport(
+      "r",
+      @[param("held", etFloat64, vsTable), param("result", etFloat64)],
+      res = etFloat32,
+    ),
+    anExport(
+      "longNames",
+      @[
+        param("theFirstParameterWithAVeryLongName", etFloat64),
+        param("theSecondParameterWithAVeryLongName", etFloat64),
+        param("theThirdParameterWithAVeryLongName", etFloat64),
+        param("theFourthParameterWithAVeryLongName", etFloat64),
+      ],
+      form = efSub,
+    ),
+  ]
 
 const goldenDir = currentSourcePath().parentDir / "golden"
 
@@ -119,8 +211,10 @@ block module_host_and_refusals:
         doAssert formatProblems(data, "MyLib.bas", mismatch).len == 1,
           $mismatch & " accepted a " & $host & " header"
         if host == vhExcel or mismatch == vhExcel:
-          let problem = toSeq(refusalProblems(data, p.line, p.name, mismatch, true)).join
-          doAssert "worksheet cell" in problem, "accepted refusal rules for " & $mismatch
+          let problem =
+            toSeq(refusalProblems(data, p.line, p.name, mismatch, true)).join
+          doAssert "worksheet cell" in problem,
+            "accepted refusal rules for " & $mismatch
           if host == vhExcel:
             doAssert "in " & spec(mismatch).program in problem, problem
 
@@ -131,7 +225,8 @@ block supplied_folder:
   doAssert "Private nvs_folder As String" in text, "no private folder"
   doAssert "Public Sub Kit_Use(ByVal folder As String)\r\n" &
     "    If Right$(folder, 1) = \"\\\" And Not (folder Like \"[A-Za-z]:\\\") Then\r\n" &
-    "        folder = Left$(folder, Len(folder) - 1)\r\n    End If\r\n    If ready Then" in text,
+    "        folder = Left$(folder, Len(folder) - 1)\r\n    End If\r\n    If ready Then" in
+    text,
     "Use must trim one trailing backslash before binding or comparing, except at a drive root"
   doAssert "    If ready Then\r\n" &
     "        If StrComp(folder, nvs_folder, vbTextCompare) <> 0 Then Err.Raise 20001, " &
@@ -145,14 +240,19 @@ block supplied_folder:
     "Bind must join the DLL name with one backslash even at a drive root"
   doAssert "Kit.dll cannot be located: call Kit_Use \"\"<folder>\"\"" in text,
     "missing Use instructions"
-  for required in ["If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") " &
+  for required in [
+    "If Not (nvl_path Like \"[A-Za-z]:\\*\" Or nvl_path Like \"\\\\*\") " &
       "Then Err.Raise 20001, \"Kit\", LocationText(nvl_path)",
-      "If Len(nvl_path) >= 260 Then Err.Raise 20001", "GetFileAttributesW(StrPtr(nvl_path))",
-      "If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001",
-      "Kit.dll was not found in the specified folder", "Move Kit.dll to a shorter folder",
-      "Restart this program.", "Close this program to free it."]:
+    "If Len(nvl_path) >= 260 Then Err.Raise 20001",
+    "GetFileAttributesW(StrPtr(nvl_path))",
+    "If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001",
+    "Kit.dll was not found in the specified folder", "Move Kit.dll to a shorter folder",
+    "Restart this program.", "Close this program to free it.",
+  ]:
     doAssert required in text, "missing " & required
-  for unwanted in ["beside this", "save this", "and open the", "OneDrive", "http", "APPDATA"]:
+  for unwanted in [
+    "beside this", "save this", "and open the", "OneDrive", "http", "APPDATA"
+  ]:
     doAssert unwanted notin text, "unexpected " & unwanted
 
 block use_name_is_reserved_only_with_the_setter:
@@ -163,10 +263,13 @@ block use_name_is_reserved_only_with_the_setter:
 
 block required_manifest_host:
   for (content, reason) in [
-      ("""{"exports":[]}""", "is missing"),
-      ("""{"exports":[],"host":false}""", "is not text"),
-      ("""{"exports":[],"host":"bogus"}""",
-      "expected excel, word, access, powerpoint, outlook or other")]:
+    ("""{"exports":[]}""", "is missing"),
+    ("""{"exports":[],"host":false}""", "is not text"),
+    (
+      """{"exports":[],"host":"bogus"}""",
+      "expected excel, word, access, powerpoint, outlook or other",
+    ),
+  ]:
     try:
       discard parseManifest(content, "Bad.json")
       doAssert false, "accepted " & content
@@ -182,21 +285,29 @@ proc checkGolden(file, text: string) =
     let got = text.splitLines
     let lines = want.splitLines
     for i in 0 ..< max(got.len, lines.len):
-      let a = if i < got.len: got[i] else: "<end>"
-      let b = if i < lines.len: lines[i] else: "<end>"
-      doAssert a == b, file & " line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
+      let a =
+        if i < got.len:
+          got[i]
+        else:
+          "<end>"
+      let b =
+        if i < lines.len:
+          lines[i]
+        else:
+          "<end>"
+      doAssert a == b,
+        file & " line " & $(i + 1) & ": got '" & a & "', golden '" & b & "'"
     doAssert false, file & " differs in line ends"
 
 # ---------------------------------------------------------------------------
 # Names a generated local must not hide
 # ---------------------------------------------------------------------------
 
-type
-  VbaProc = object
-    name: string
-    params: seq[string]
-    locals: seq[string]
-    calls: seq[string]
+type VbaProc = object
+  name: string
+  params: seq[string]
+  locals: seq[string]
+  calls: seq[string]
 
 func logicalLines(text: string): seq[string] =
   var current = ""
@@ -214,7 +325,7 @@ func logicalLines(text: string): seq[string] =
         result.add current
       current = ""
 
-func identAt(s: string; i: var int): string =
+func identAt(s: string, i: var int): string =
   let start = i
   while i < s.len and s[i] in IdentChars:
     inc i
@@ -357,7 +468,8 @@ func nameProblem(text: string): string =
       continue
     if skipElse:
       continue
-    if line.len == 0 or line[0] == '\'' or line.startsWith("Attribute ") or line[0] == '#':
+    if line.len == 0 or line[0] == '\'' or line.startsWith("Attribute ") or
+        line[0] == '#':
       continue
     if line.startsWith("End Sub") or line.startsWith("End Function"):
       inProc = false
@@ -377,15 +489,18 @@ func nameProblem(text: string): string =
       moduleNames.add name
       declares.add name
       continue
-    if not inProc and (line.startsWith("Private ") or line.startsWith("Public ") or
-        line.startsWith("Dim ") or line.startsWith("Const ")):
+    if not inProc and (
+      line.startsWith("Private ") or line.startsWith("Public ") or
+      line.startsWith("Dim ") or line.startsWith("Const ")
+    ):
       moduleNames.add namesOfDim(line)
       continue
-    if inProc and procs.len > 0 and (line.startsWith("Dim ") or line.startsWith("Const ")):
+    if inProc and procs.len > 0 and
+        (line.startsWith("Dim ") or line.startsWith("Const ")):
       procs[^1].locals.add namesOfDim(line)
     if inProc and procs.len > 0:
       procs[^1].calls.add nvCalls(line)
-  func seen(names: seq[string]; where: string): string =
+  func seen(names: seq[string], where: string): string =
     for i, name in names:
       for other in names.toOpenArray(0, i - 1):
         if sameName(name, other):
@@ -442,17 +557,26 @@ proc assertClean(label, text: string) =
   doAssert problem.len == 0, label & ": " & problem
 
 proc hostileExports(): seq[seq[ExportInfo]] =
-  const stems = ["r", "held", "text", "path", "result", "upper", "rows", "columns", "bound",
-    "dll", "stale", "buffer", "folder", "name", "value", "code", "i", "a", "b", "left",
-    "nv_r", "nvl_r", "IsList", "LoadLibraryW", "Bind", "ready"]
+  const stems = [
+    "r", "held", "text", "path", "result", "upper", "rows", "columns", "bound", "dll",
+    "stale", "buffer", "folder", "name", "value", "code", "i", "a", "b", "left", "nv_r",
+    "nvl_r", "IsList", "LoadLibraryW", "Bind", "ready",
+  ]
   var one: seq[ExportInfo]
   for stem in stems:
     let bare = anExport(stem, @[], res = etFloat32)
     if exportNameProblem(bare, "MyLib").len == 0:
       one.add bare
       result.add @[bare]
-    let withHeld = anExport(stem, @[param("held", etFloat64, vsTable),
-      param("result", etFloat64), param("text", etString, vsText)], res = etFloat32)
+    let withHeld = anExport(
+      stem,
+      @[
+        param("held", etFloat64, vsTable),
+        param("result", etFloat64),
+        param("text", etString, vsText),
+      ],
+      res = etFloat32,
+    )
     if exportNameProblem(withHeld, "MyLib").len == 0:
       result.add @[withHeld]
   if one.len > 0:
@@ -462,8 +586,10 @@ proc hostileExports(): seq[seq[ExportInfo]] =
 block readme_names_only_the_examples_there_are:
   # Saw fail first: with the section that lists the removed examples still in README.md.
   let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
-  for gone in ["examples/basic", "examples/arrays", "examples/ranges", "examples/worksheet",
-      "nimble example_basic"]:
+  for gone in [
+    "examples/basic", "examples/arrays", "examples/ranges", "examples/worksheet",
+    "nimble example_basic",
+  ]:
     doAssert gone notin readme, gone
   doAssert "examples/mylib" in readme
 
@@ -482,19 +608,16 @@ block no_declared_name_is_reserved:
   const planted = [
     "Private Declare PtrSafe Function Local Lib \"a\" () As Long",
     "Private Declare PtrSafe Sub f Lib \"a\" (ByRef local As Long)",
-    "Private local As Long",
-    "Public Sub S(ByVal LOCAL As Long)\nEnd Sub",
+    "Private local As Long", "Public Sub S(ByVal LOCAL As Long)\nEnd Sub",
     "Public Sub S()\n    Dim a As Long, local As Long\nEnd Sub",
     "Public Function local() As Long\nEnd Function",
     "Private Declare PtrSafe Function local$ Lib \"a\" ()",
-    "Public Sub S(ByVal local%)\nEnd Sub",
-    "Private Const local# = 1",
+    "Public Sub S(ByVal local%)\nEnd Sub", "Private Const local# = 1",
     "Public Function local!()\nEnd Function",
     "Declare Function foo& Lib \"a\" (ByVal local As Long)",
-    "Declare Function local& Lib \"a\" ()",
-    "Declare Function local^ Lib \"a\" ()",
-    "Declare Sub local Lib \"a\"",
-    "Declare Sub local Lib \"a\" Alias \"x\""]
+    "Declare Function local& Lib \"a\" ()", "Declare Function local^ Lib \"a\" ()",
+    "Declare Sub local Lib \"a\"", "Declare Sub local Lib \"a\" Alias \"x\"",
+  ]
   for text in planted:
     doAssert nameProblem(text) == "'local' is a VBA keyword", text
   for suffix in "$%&!#@^":
@@ -507,7 +630,8 @@ block no_declared_name_is_reserved:
   var files: seq[string]
   for folder in ["examples", "tests"]:
     for file in walkDirRec(root / folder):
-      if file.endsWith(".bas"): files.add file
+      if file.endsWith(".bas"):
+        files.add file
   files.sort()
   doAssert root / "examples" / "mylib" / "MyLib_Usage.bas" in files
   doAssert root / "tests" / "golden" / "MyLib.bas" in files
@@ -544,7 +668,11 @@ func blockProblem(text: string): string =
       words.delete(0)
     if words.len == 0:
       continue
-    let next = if words.len > 1: words[1] else: ""
+    let next =
+      if words.len > 1:
+        words[1]
+      else:
+        ""
     var opens, closes, within = ""
     case words[0]
     of "if":
@@ -572,7 +700,11 @@ func blockProblem(text: string): string =
       within = "#if"
     else:
       discard
-    let top = if open.len > 0: open[^1] else: "nothing"
+    let top =
+      if open.len > 0:
+        open[^1]
+      else:
+        "nothing"
     if within.len > 0 and top != within:
       return procName & ": '" & line & "' is not inside " & within
     if closes.len > 0:
@@ -590,7 +722,7 @@ func blockProblem(text: string): string =
   if open.len > 0:
     return procName & ": unclosed " & open[^1]
 
-func demoOf(text: string; prefix = ""): string =
+func demoOf(text: string, prefix = ""): string =
   ## The lines of `Sub Demo()` up to its `End Sub`, with `prefix` cut from each.
   var inside = false
   for line in text.splitLines:
@@ -616,14 +748,19 @@ block the_demo_is_one_text_and_calls_what_exists:
   let demo = demoOf(usage)
   doAssert demo.endsWith("End Sub\n"), "MyLib_Usage.bas has no whole Demo"
   doAssert blockProblem(usage) == "", blockProblem(usage)
-  for (file, prefix) in [("README.md", ""), ("examples/mylib/README.md", ""),
-      ("src/nimvba.nim", "## ")]:
+  for (file, prefix) in [
+    ("README.md", ""), ("examples/mylib/README.md", ""), ("src/nimvba.nim", "## ")
+  ]:
     let text = readFile(root / file)
-    doAssert demoOf(text, prefix) == demo, file & ": its Demo is not that of MyLib_Usage.bas"
-    doAssert "Error 20003: greet: name is empty" in text, file & ": the error line is not shown"
+    doAssert demoOf(text, prefix) == demo,
+      file & ": its Demo is not that of MyLib_Usage.bas"
+    doAssert "Error 20003: greet: name is empty" in text,
+      file & ": the error line is not shown"
   # Every name that is not VBA's own is a Public procedure of the generated module.
-  const vbaWords = ["Sub", "Demo", "End", "Dim", "v", "As", "Variant", "Range", "Debug",
-    "ChrW", "On", "Error", "Resume", "Next", "GoTo", "Err", "Evaluate"]
+  const vbaWords = [
+    "Sub", "Demo", "End", "Dim", "v", "As", "Variant", "Range", "Debug", "ChrW", "On",
+    "Error", "Resume", "Next", "GoTo", "Err", "Evaluate",
+  ]
   let procs = publicProcs(readFile(goldenDir / "MyLib.bas"))
   var names: seq[string]
   for p in procs:
@@ -632,8 +769,10 @@ block the_demo_is_one_text_and_calls_what_exists:
   for line in demo.splitLines:
     let words = tokens(withoutComment(line))
     for i, t in words:
-      if t.kind == tkWord and t.text notin vbaWords and (i == 0 or words[i - 1].text != "."):
-        doAssert t.text in names, "Demo uses " & t.text & ", which MyLib.bas does not declare"
+      if t.kind == tkWord and t.text notin vbaWords and
+          (i == 0 or words[i - 1].text != "."):
+        doAssert t.text in names,
+          "Demo uses " & t.text & ", which MyLib.bas does not declare"
         doAssert found.anyIt(it.name == t.text), "no call of " & t.text & " was seen"
   for call in found:
     for p in procs:
@@ -711,28 +850,53 @@ Sub Real()
 End Sub
 """
   let found = calls(real, "MyLib", names).mapIt((it.line, it.name, it.args))
-  doAssert found == @[(2, "step", 1), (3, "error", 1), (4, "error", 1), (5, "error", 2),
-    (6, "error", 1), (7, "error", 1), (8, "error", 0), (9, "alias", 1), (9, "lib", 2),
-    (9, "ptrsafe", 0), (10, "step", 1), (11, "step", 0), (11, "step", 1), (12, "step", 0),
-    (12, "step", 2), (13, "step", 1), (14, "step", 0), (15, "step", 1), (16, "step", 1),
-    (17, "error", 2), (17, "alias", 1), (18, "step", 2), (19, "step", 0)], $found
+  doAssert found ==
+    @[
+      (2, "step", 1),
+      (3, "error", 1),
+      (4, "error", 1),
+      (5, "error", 2),
+      (6, "error", 1),
+      (7, "error", 1),
+      (8, "error", 0),
+      (9, "alias", 1),
+      (9, "lib", 2),
+      (9, "ptrsafe", 0),
+      (10, "step", 1),
+      (11, "step", 0),
+      (11, "step", 1),
+      (12, "step", 0),
+      (12, "step", 2),
+      (13, "step", 1),
+      (14, "step", 0),
+      (15, "step", 1),
+      (16, "step", 1),
+      (17, "error", 2),
+      (17, "alias", 1),
+      (18, "step", 2),
+      (19, "step", 0),
+    ], $found
 
 block block_check_finds_planted_faults:
   for (text, want) in [
-      ("Sub S()\n    If a Then\nEnd Sub", "S: 'End Sub' while if is open"),
-      ("Sub S()\n    Next i\nEnd Sub", "'Next i' while sub is open"),
-      ("Sub S()\n    For i = 1 To 2\n    Loop\nEnd Sub", "'Loop' while for is open"),
-      ("Sub S()\n    Else\nEnd Sub", "'Else' is not inside if"),
-      ("Sub S()\n    ElseIf a Then\nEnd Sub", "is not inside if"),
-      ("#Else", "'#Else' is not inside #if"),
-      ("#If Win64 Then\nSub S()\nEnd Sub", "module: unclosed #if"),
-      ("Sub S()\n    Do While a", "S: unclosed do"),
-      ("Sub S()\n    While a\nEnd Sub", "while while is open"),
-      ("Sub S()\n    With a\nEnd Sub", "while with is open"),
-      ("Sub S()\n    Select Case a\nEnd Sub", "while select is open"),
-      ("Private Function F()\nPublic Sub S()\nEnd Sub\nEnd Function", "inside a procedure"),
-      ("Sub S()\n    If a Then ' note\nEnd Sub", "while if is open"),
-      ("Sub S()\n    If a And _\n        b Then\nEnd Sub", "while if is open")]:
+    ("Sub S()\n    If a Then\nEnd Sub", "S: 'End Sub' while if is open"),
+    ("Sub S()\n    Next i\nEnd Sub", "'Next i' while sub is open"),
+    ("Sub S()\n    For i = 1 To 2\n    Loop\nEnd Sub", "'Loop' while for is open"),
+    ("Sub S()\n    Else\nEnd Sub", "'Else' is not inside if"),
+    ("Sub S()\n    ElseIf a Then\nEnd Sub", "is not inside if"),
+    ("#Else", "'#Else' is not inside #if"),
+    ("#If Win64 Then\nSub S()\nEnd Sub", "module: unclosed #if"),
+    ("Sub S()\n    Do While a", "S: unclosed do"),
+    ("Sub S()\n    While a\nEnd Sub", "while while is open"),
+    ("Sub S()\n    With a\nEnd Sub", "while with is open"),
+    ("Sub S()\n    Select Case a\nEnd Sub", "while select is open"),
+    (
+      "Private Function F()\nPublic Sub S()\nEnd Sub\nEnd Function",
+      "inside a procedure",
+    ),
+    ("Sub S()\n    If a Then ' note\nEnd Sub", "while if is open"),
+    ("Sub S()\n    If a And _\n        b Then\nEnd Sub", "while if is open"),
+  ]:
     let problem = blockProblem(text)
     doAssert want in problem, text & "\ngave: " & problem
   const sound = """
@@ -773,15 +937,15 @@ End Function
 block every_module_closes_its_blocks:
   ## Saw fail first: `RangeValues` without the `End If` of its `Areas` check fails with
   ## `RangeValues: 'End Function' while if is open`.
-  let scalars = @[anExport("addInts", @[param("a", etInt32), param("b", etInt32)],
-    res = etInt32)]
+  let scalars =
+    @[anExport("addInts", @[param("a", etInt32), param("b", etInt32)], res = etInt32)]
   var batches = hostileExports()
   batches.add scalars
   for batch in batches:
     let problem = blockProblem(renderBas("MyLib", batch))
     doAssert problem.len == 0, batch[0].name & ": " & problem
 
-func conditionalBranch(text, head: string; wantElse: bool): string =
+func conditionalBranch(text, head: string, wantElse: bool): string =
   ## The body of the first `#If` line starting with `head`, or of its `#Else`.
   ## Nested `#If` blocks stay in the branch that contains them.
   var depth = 0
@@ -811,7 +975,7 @@ func publicProcNames(text: string): seq[string] =
     if line.startsWith("Public Function ") or line.startsWith("Public Sub "):
       result.add procStart(line)
 
-func elseProblem(text: string; program = "Excel"): string =
+func elseProblem(text: string, program = "Excel"): string =
   ## "" when the `#Else` of `#If Win64` is only Variant stubs that raise 20001, with no
   ## `LongLong`, `LongPtr`, `PtrSafe` or `Declare`, and the same public names as `#If`.
   let win = conditionalBranch(text, "#If Win64", false)
@@ -821,8 +985,11 @@ func elseProblem(text: string; program = "Excel"): string =
   for banned in ["LongLong", "LongPtr", "PtrSafe", "Declare"]:
     if banned in other:
       return "#Else contains " & banned
-  let target = if program == "this program": "a 64-bit version of this program"
-    else: "64-bit " & program
+  let target =
+    if program == "this program":
+      "a 64-bit version of this program"
+    else:
+      "64-bit " & program
   let message = "MyLib.dll is a 64-bit library and needs " & target & " for Windows."
   if message notin other:
     return "missing 20001 text"
@@ -838,8 +1005,10 @@ func elseProblem(text: string; program = "Excel"): string =
       name = procStart(line)
       signature = line
       body = @[]
-      for kind in [" As Long", " As Double", " As String", " As Integer", " As Single",
-          " As Boolean", " As Range", " As Byte"]:
+      for kind in [
+        " As Long", " As Double", " As String", " As Integer", " As Single",
+        " As Boolean", " As Range", " As Byte",
+      ]:
         if kind in line:
           return name & " stub is not all Variant"
       if "(" in line and "()" notin line and "As Variant" notin line:
@@ -888,7 +1057,7 @@ func win64Lines(text: string): seq[string] =
     if on:
       result.add line
 
-func bodyOf(lines: seq[string]; name: string): seq[string] =
+func bodyOf(lines: seq[string], name: string): seq[string] =
   var inside = false
   for line in lines:
     if not inside:
@@ -924,7 +1093,7 @@ func isDllCall(line: string): bool =
     i = at + 3
   false
 
-func indexOf(body: seq[string]; needle: string): int =
+func indexOf(body: seq[string], needle: string): int =
   for i, line in body:
     if needle in line:
       return i
@@ -934,7 +1103,8 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
   ## Saw fail first: before the handler, this fails on
   ## `Declare call in addInts is not an assignment under the handler`.
   ## A cell function (`addInts`, `twice`) uses the same handler as any other wrapper.
-  const replaced = "MyLib.dll was replaced while Excel ran and VBA still holds the " &
+  const replaced =
+    "MyLib.dll was replaced while Excel ran and VBA still holds the " &
     "old copy. Close Excel and open the workbook again."
   const forms = [
     ("addInts", 1, "addInts"),
@@ -949,7 +1119,8 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
     ("nvc_combine", 1, "combine"),
     ("r", 2, "r"),
     ("longNames", 1, "longNames"),
-    ("MyLib_SelfCheck", 1, "MyLib_SelfCheck")]
+    ("MyLib_SelfCheck", 1, "MyLib_SelfCheck"),
+  ]
   let text = renderBas("MyLib", goldenExports())
   let lines = win64Lines(text)
   for form in forms:
@@ -961,10 +1132,10 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
       inc calls
       doAssert line.startsWith("nvl_c = "),
         "Declare call in " & form[0] & " is not an assignment under the handler"
-      doAssert i > 0 and body[i - 1] == "On Error GoTo nvl_stale" and
-        i + 1 < body.len and body[i + 1] == "On Error GoTo 0",
+      doAssert i > 0 and body[i - 1] == "On Error GoTo nvl_stale" and i + 1 < body.len and
+        body[i + 1] == "On Error GoTo 0",
         "On Error GoTo 0 missing after the Declare in " & form[0] &
-        ": handler left active"
+          ": handler left active"
       doAssert "Fail " notin line and "NeedsVariable" notin line and
         "RangeValues" notin line and "Err.Raise" notin line,
         "handler in " & form[0] & " covers more than the Declare"
@@ -998,8 +1169,9 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
     indexOf(writeBack, "On Error GoTo nvl_stale"),
     "NeedsVariable in normalizeRows is under the handler"
   let again = bodyOf(lines, "nvs_Again")
-  let not453 = indexOf(again,
-    "If Err.Number <> 453 Then Err.Raise Err.Number, Err.Source, Err.Description")
+  let not453 = indexOf(
+    again, "If Err.Number <> 453 Then Err.Raise Err.Number, Err.Source, Err.Description"
+  )
   let second = indexOf(again, "If nvl_tries > 0 Then")
   let armed = indexOf(again, "nvl_tries = 1")
   let marked = indexOf(again, "ready = False")
@@ -1009,19 +1181,18 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
   doAssert second > not453 and "Err.Raise 20001, \"MyLib\"" in again[second] and
     replaced in again[second],
     "a second 453 does not raise 20001 with the replaced text"
-  doAssert armed > second,
-    "the counter is not set, so a second 453 does not raise"
-  doAssert marked > armed,
-    "retry does not mark the module not ready before Bind"
-  doAssert bound > marked and again[bound] == "Bind",
-    "retry does not run Bind"
+  doAssert armed > second, "the counter is not set, so a second 453 does not raise"
+  doAssert marked > armed, "retry does not mark the module not ready before Bind"
+  doAssert bound > marked and again[bound] == "Bind", "retry does not run Bind"
   doAssert "ByRef nvl_tries As Long" in text,
     "the retry counter is not ByRef, so a second 453 does not raise"
   doAssert "Private Sub nvs_Again(ByRef nvl_tries As Long, ByVal nvl_proc As String)" in
     text, "nvs_Again parameters have no reserved prefix"
-  const known = ["Bind", "LocationText", "MissingText", "TooLongText", "LoadText",
-    "OtherCopyText", "StaleText", "OneDriveDll", "UrlDecode", "Fail", "RangeValues",
-    "NeedsVariable", "IsList"]
+  const known = [
+    "Bind", "LocationText", "MissingText", "TooLongText", "LoadText", "OtherCopyText",
+    "StaleText", "OneDriveDll", "UrlDecode", "Fail", "RangeValues", "NeedsVariable",
+    "IsList",
+  ]
   for line in lines:
     if line.startsWith("Private Sub ") or line.startsWith("Private Function "):
       let name = procStart(line)
@@ -1031,7 +1202,8 @@ block a_declare_that_raises_453_binds_again_and_repeats_once:
     if line.startsWith("Dim "):
       for name in namesOfDim(line):
         if name.len > 0 and name[0] in Letters:
-          doAssert name.startsWith("nvl_"), "local '" & name & "' has no reserved prefix"
+          doAssert name.startsWith("nvl_"),
+            "local '" & name & "' has no reserved prefix"
   for line in text.splitLines:
     let bare = line.strip
     if bare.len > 1 and bare[^1] == ':' and bare[0] in Letters and ' ' notin bare:
@@ -1055,8 +1227,10 @@ block host_words_do_not_leak:
     let text = renderBas("MyLib", [], spec(host))
     for other in VbaHost:
       if other != host:
-        doAssert spec(other).fileNoun notin text, $host & " contains " & spec(other).fileNoun
-        doAssert spec(other).program notin text, $host & " contains " & spec(other).program
+        doAssert spec(other).fileNoun notin text,
+          $host & " contains " & spec(other).fileNoun
+        doAssert spec(other).program notin text,
+          $host & " contains " & spec(other).program
 
 block golden_module:
   checkGolden("MyLib.bas", renderBas("MyLib", goldenExports(), "mylib.nim"))
@@ -1070,9 +1244,17 @@ func hasWord(text, word: string): bool =
     let at = low.find(w, start)
     if at < 0:
       return false
-    let before = if at == 0: ' ' else: low[at - 1]
+    let before =
+      if at == 0:
+        ' '
+      else:
+        low[at - 1]
     let after = at + w.len
-    let nextc = if after >= low.len: ' ' else: low[after]
+    let nextc =
+      if after >= low.len:
+        ' '
+      else:
+        low[after]
     if before notin IdentChars and nextc notin IdentChars:
       return true
     start = at + 1
@@ -1082,8 +1264,10 @@ func excelOnlyName(text: string): string =
   for form in ["Application.Caller", ".Value2"]:
     if form.toLowerAscii in text.toLowerAscii:
       return form
-  for word in ["Range", "ThisWorkbook", "Worksheet", "MyLib_Put", "Excel", "workbook",
-      "RangeValues", "NeedsVariable", "IsList"]:
+  for word in [
+    "Range", "ThisWorkbook", "Worksheet", "MyLib_Put", "Excel", "workbook",
+    "RangeValues", "NeedsVariable", "IsList",
+  ]:
     if hasWord(text, word):
       return word
 
@@ -1096,11 +1280,13 @@ block word_module:
   noted[0].doc = "Arrange the Excelsior."
   let notedText = renderBas("MyLib", noted, host = vhWord)
   doAssert "Arrange the Excelsior." in notedText
-  doAssert excelOnlyName(notedText).len == 0, "Word module contains " & excelOnlyName(notedText)
+  doAssert excelOnlyName(notedText).len == 0,
+    "Word module contains " & excelOnlyName(notedText)
   noted[0].doc = "Returns intervals as ranges."
   let ranges = renderBas("MyLib", noted, host = vhWord)
   doAssert "Returns intervals as ranges." in ranges
-  doAssert excelOnlyName(ranges).len == 0, "Word module contains " & excelOnlyName(ranges)
+  doAssert excelOnlyName(ranges).len == 0,
+    "Word module contains " & excelOnlyName(ranges)
   doAssert excelOnlyName(renderBas("MyLib", goldenExports())).len > 0
   doAssert "nvl_path = MacroContainer.Path" in text
   doAssert "save this document or template beside it" in text
@@ -1111,20 +1297,32 @@ block word_module:
 block worksheet_switch_is_on_the_host_spec:
   ## Saw fail first: helpers followed a separate `excel` flag, so a non-Excel spec with
   ## `worksheet` true had no caller check.
-  let on = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path",
-    canHaveWebPath: false, worksheet: true)
-  let off = HostSpec(program: "Excel", fileNoun: "workbook",
-    folderExpr: "ThisWorkbook.Path", canHaveWebPath: true, worksheet: false)
+  let on = HostSpec(
+    program: "Host",
+    fileNoun: "file",
+    folderExpr: "Container.Path",
+    canHaveWebPath: false,
+    worksheet: true,
+  )
+  let off = HostSpec(
+    program: "Excel",
+    fileNoun: "workbook",
+    folderExpr: "ThisWorkbook.Path",
+    canHaveWebPath: true,
+    worksheet: false,
+  )
   let withHelpers = renderBas("MyLib", goldenExports(), on)
   let without = renderBas("MyLib", goldenExports(), off)
-  doAssert "Application.Caller" in withHelpers, "worksheet spec omitted the caller check"
+  doAssert "Application.Caller" in withHelpers,
+    "worksheet spec omitted the caller check"
   doAssert "Private Function RangeValues" in withHelpers,
     "worksheet spec omitted RangeValues"
   doAssert "ByVal anchor As Range" in withHelpers, "worksheet spec omitted _Put"
   doAssert "Public Sub MyLib_Put(ByRef anchor As Variant" in withHelpers,
     "worksheet spec omitted the 32-bit _Put stub"
   doAssert ", for Host" notin withHelpers, "worksheet spec used the non-Excel header"
-  doAssert "Application.Caller" notin without, "worksheet false still emitted the caller check"
+  doAssert "Application.Caller" notin without,
+    "worksheet false still emitted the caller check"
   doAssert "Private Function RangeValues" notin without,
     "worksheet false still emitted RangeValues"
   doAssert "MyLib_Put" notin without, "worksheet false still emitted _Put"
@@ -1135,8 +1333,12 @@ block worksheet_switch_is_on_the_host_spec:
 block a_host_without_web_paths_skips_onedrive:
   ## Saw fail first: the http branch and `OneDriveDll` were emitted for every host, so
   ## this failed with `http branch in a host that has no web path`.
-  let spec = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path",
-    canHaveWebPath: false)
+  let spec = HostSpec(
+    program: "Host",
+    fileNoun: "file",
+    folderExpr: "Container.Path",
+    canHaveWebPath: false,
+  )
   let text = renderBas("MyLib", goldenExports(), spec)
   doAssert "Like \"http" notin text, "http branch in a host that has no web path"
   doAssert "UrlDecode" notin text, "UrlDecode in a host that has no web path"
@@ -1150,7 +1352,7 @@ block a_host_without_web_paths_skips_onedrive:
 block custom_host_text_is_single_line_ascii:
   ## Saw fail first: program = "\u00C9diteur" was rendered, putting UTF-8 in the header.
   let base = HostSpec(program: "Host", fileNoun: "file", folderExpr: "Container.Path")
-  proc refused(spec: HostSpec; field: string; example = "") =
+  proc refused(spec: HostSpec, field: string, example = "") =
     var raised = false
     try:
       discard renderBas("MyLib", [], spec)
@@ -1158,6 +1360,7 @@ block custom_host_text_is_single_line_ascii:
       raised = true
       doAssert field in e.msg and "single-line ASCII" in e.msg, e.msg
     doAssert raised, field & " was rendered " & example
+
   var spec = base
   spec.program = "\u00C9diteur"
   refused(spec, "program")
@@ -1216,9 +1419,11 @@ block outlook_otm_is_not_moved_or_reopened:
     "too-long text still always advises a shorter module name"
   doAssert "APPDATA folder itself is too long" notin text,
     "too-long text still says the APPDATA folder itself is too long"
-  doAssert "Move the VbaProject.otm" notin text, "too-long text still moves VbaProject.otm"
+  doAssert "Move the VbaProject.otm" notin text,
+    "too-long text still moves VbaProject.otm"
   doAssert "Restart Outlook." in text, "second 453 does not advise restarting Outlook"
-  doAssert "open the VbaProject.otm again" notin text, "second 453 still reopens VbaProject.otm"
+  doAssert "open the VbaProject.otm again" notin text,
+    "second 453 still reopens VbaProject.otm"
   let excel = renderBas("MyLib", [])
   doAssert "Move the workbook and MyLib.dll to a shorter folder." in excel
   doAssert "Close Excel and open the workbook again." in excel
@@ -1230,8 +1435,9 @@ block fixed_file_selects_outlook_texts:
   doAssert spec(vhOutlook).fixedFile, "Outlook spec does not mark a fixed file"
   for host in [vhExcel, vhWord, vhAccess, vhPowerPoint]:
     doAssert not spec(host).fixedFile, $host & " marks a fixed file"
-  let fixed = HostSpec(program: "Host", fileNoun: "store",
-    folderExpr: "Container.Path", fixedFile: true)
+  let fixed = HostSpec(
+    program: "Host", fileNoun: "store", folderExpr: "Container.Path", fixedFile: true
+  )
   let fixedText = renderBas("MyLib", [], fixed)
   doAssert "A shorter module name may help." in fixedText,
     "fixedFile did not select the too-long text"
@@ -1240,8 +1446,9 @@ block fixed_file_selects_outlook_texts:
   doAssert "Restart Host." in fixedText, "fixedFile did not select the restart text"
   doAssert "Move the store" notin fixedText, "fixedFile still moves the file"
   doAssert "open the store again" notin fixedText, "fixedFile still reopens the file"
-  let nounOnly = HostSpec(program: "Outlook", fileNoun: "VbaProject.otm",
-    folderExpr: "Container.Path")
+  let nounOnly = HostSpec(
+    program: "Outlook", fileNoun: "VbaProject.otm", folderExpr: "Container.Path"
+  )
   let nounText = renderBas("MyLib", [], nounOnly)
   doAssert "Move the VbaProject.otm and MyLib.dll to a shorter folder." in nounText,
     "fileNoun alone selected the fixed-file too-long text"
@@ -1258,9 +1465,10 @@ block another_copy_is_the_bound_file:
   let text = renderBas("MyLib", goldenExports())
   let bound = text.find("nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))")
   let load = text.find("nvl_dll = LoadLibraryW(StrPtr(nvl_path))")
-  let compare = text.find(
-    "If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001,")
-  doAssert bound >= 0 and load > bound, "the bare-name lookup is not before LoadLibraryW"
+  let compare =
+    text.find("If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001,")
+  doAssert bound >= 0 and load > bound,
+    "the bare-name lookup is not before LoadLibraryW"
   doAssert compare > load, "handle comparison is missing"
   doAssert text.find("nvl_bound = GetModuleHandleW", bound + 1) < 0, "second lookup"
   doAssert "SameFile" notin text
@@ -1271,15 +1479,16 @@ block another_copy_is_the_bound_file:
 block bind_messages_are_the_failure_table:
   let text = renderBas("MyLib", goldenExports())
   for needle in [
-      "\"MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows.\"",
-      "MyLib.dll was not found beside this workbook (\" & path & _",
-      "\"). Copy it into that folder.\"",
-      " is not a 64-bit Windows library (Windows error 193).\"",
-      "\"Another MyLib.dll is already loaded from \" & nvl_folder",
-      "\". Close Excel, or keep one copy.\"",
-      "\"MyLib.bas does not match MyLib.dll (\" & names & \" changed or \"",
-      "Import the MyLib.bas built with this DLL.",
-      "Err.Raise 20002, \"MyLib\", StaleText(", "#If Win64 Then", "#Else"]:
+    "\"MyLib.dll is a 64-bit library and needs 64-bit Excel for Windows.\"",
+    "MyLib.dll was not found beside this workbook (\" & path & _",
+    "\"). Copy it into that folder.\"",
+    " is not a 64-bit Windows library (Windows error 193).\"",
+    "\"Another MyLib.dll is already loaded from \" & nvl_folder",
+    "\". Close Excel, or keep one copy.\"",
+    "\"MyLib.bas does not match MyLib.dll (\" & names & \" changed or \"",
+    "Import the MyLib.bas built with this DLL.",
+    "Err.Raise 20002, \"MyLib\", StaleText(", "#If Win64 Then", "#Else",
+  ]:
     doAssert needle in text, needle
 
 block a_path_of_260_characters_is_an_error:
@@ -1290,7 +1499,8 @@ block a_path_of_260_characters_is_an_error:
   let besideAttr = text.find("GetFileAttributesW(StrPtr(nvl_path))")
   let candidate = text.find("If Len(nvl_candidate) >= 260 Then Err.Raise 20001,")
   let candidateAttr = text.find("GetFileAttributesW(StrPtr(nvl_candidate))")
-  doAssert beside >= 0 and beside < besideAttr, "beside-workbook length check is missing"
+  doAssert beside >= 0 and beside < besideAttr,
+    "beside-workbook length check is missing"
   doAssert candidate >= 0 and candidate < candidateAttr,
     "OneDrive length check is missing"
   doAssert "is too long (\" & Len(path)" in text
@@ -1315,8 +1525,10 @@ block the_readme_says_a_call_clears_err:
   let table = readme.find("\n| 20003 |")
   doAssert table >= 0, "no table of error numbers"
   let after = readme.find("\n\n", table) + 2
-  doAssert readme.continuesWith("A call of a library function clears `Err`, so read `Err` " &
-    "before the next call.", after), readme[after ..< min(readme.len, after + 80)]
+  doAssert readme.continuesWith(
+    "A call of a library function clears `Err`, so read `Err` " & "before the next call.",
+    after,
+  ), readme[after ..< min(readme.len, after + 80)]
 
 block a_multi_area_range_is_an_error:
   ## Saw fail first: reading Value2 with no Areas check fails the golden compare.
@@ -1324,7 +1536,8 @@ block a_multi_area_range_is_an_error:
   let check = text.find("If source.Areas.Count > 1 Then")
   let raised = text.find("Err.Raise 20003,", check)
   let value = text.find("RangeValues = source.Value2")
-  doAssert check >= 0 and raised > check and raised < value, "multi-area check is missing"
+  doAssert check >= 0 and raised > check and raised < value,
+    "multi-area check is missing"
   doAssert ": a Range with more than one area" in text
   doAssert "remove the module, then import again" in text
   let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
@@ -1342,12 +1555,12 @@ block powerpoint_miss_text_uses_an:
 block web_address_is_looked_up_in_the_onedrive_folders:
   let text = renderBas("MyLib", goldenExports())
   for needle in [
-      "nvl_path = OneDriveDll(nvl_path)",
-      "Array(\"OneDrive\", \"OneDriveCommercial\", \"OneDriveConsumer\")",
-      "For nvl_tail = nvl_count To 0 Step -1",
-      "nvl_folders(nvl_count) = UrlDecode(nvl_parts(nvl_i))",
-      "could not be found for a workbook opened from",
-      "was found in two OneDrive folders"]:
+    "nvl_path = OneDriveDll(nvl_path)",
+    "Array(\"OneDrive\", \"OneDriveCommercial\", \"OneDriveConsumer\")",
+    "For nvl_tail = nvl_count To 0 Step -1",
+    "nvl_folders(nvl_count) = UrlDecode(nvl_parts(nvl_i))",
+    "could not be found for a workbook opened from", "was found in two OneDrive folders",
+  ]:
     doAssert needle in text, needle
 
 block put_and_unload_stay_the_vba_comparing_goes:
@@ -1357,18 +1570,22 @@ block put_and_unload_stay_the_vba_comparing_goes:
   ## fails on `Chr`.
   let text = renderBas("MyLib", goldenExports())
   for needle in [
-      "Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)",
-      "    anchor.Resize(nvl_rows, nvl_columns).Value2 = value\r\nEnd Sub",
-      "Public Sub MyLib_Unload()", "If FreeLibrary(nvl_dll) = 0 Then Exit For",
-      "    ready = False\r\n    For nvl_i = 1 To 1000"]:
+    "Public Sub MyLib_Put(ByVal anchor As Range, ByRef value As Variant)",
+    "    anchor.Resize(nvl_rows, nvl_columns).Value2 = value\r\nEnd Sub",
+    "Public Sub MyLib_Unload()", "If FreeLibrary(nvl_dll) = 0 Then Exit For",
+    "    ready = False\r\n    For nvl_i = 1 To 1000",
+  ]:
     doAssert needle in text, needle
-  for gone in ["SameTable", "EchoProblem", "nimvba_about", "nimvba_echo", "nvs_about",
-      "nvs_echo", "MsgBox", "nvl_file"]:
+  for gone in [
+    "SameTable", "EchoProblem", "nimvba_about", "nimvba_echo", "nvs_about", "nvs_echo",
+    "MsgBox", "nvl_file",
+  ]:
     doAssert gone notin text, gone
   for name in ["EchoProblem", "SameTable", "MsgBox", "Join", "Chr"]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
   doAssert "the module generates" in
-    exportNameProblem(anExport("mylib_selfcheck", @[]), "MyLib"), "MyLib_SelfCheck is refused"
+    exportNameProblem(anExport("mylib_selfcheck", @[]), "MyLib"),
+    "MyLib_SelfCheck is refused"
 
 block self_check_renders_the_one_list:
   ## Saw fail first: with the first value written as a literal in `selfCheckLines`, this
@@ -1378,25 +1595,17 @@ block self_check_renders_the_one_list:
     "Public Function MyLib_SelfCheck() As String",
     "    Dim nvl_table(1 To 2, 1 To 2) As Variant",
     "    Dim nvl_nested As Variant, nvl_probe As Variant, nvl_r As Variant",
-    "    Dim nvl_c As Long, nvl_n As Long",
-    "    If Not ready Then Bind",
-    "    nvl_table(1, 1) = 1.5",
-    "    nvl_table(1, 2) = \"a\"",
-    "    nvl_table(2, 1) = False",
-    "    nvl_table(2, 2) = CLng(7)",
+    "    Dim nvl_c As Long, nvl_n As Long", "    If Not ready Then Bind",
+    "    nvl_table(1, 1) = 1.5", "    nvl_table(1, 2) = \"a\"",
+    "    nvl_table(2, 1) = False", "    nvl_table(2, 2) = CLng(7)",
     "    nvl_nested = nvl_table",
     "    nvl_probe = Array(CLng(123456), CLngLng(5000000000#), 2.5, True, _",
     "        \"J\" & ChrW(246) & \"rg \"\"quoted\"\"\", \"\", Empty, CVErr(2042), nvl_nested)",
-    "    On Error GoTo nvl_stale",
-    "    nvl_c = nvs_selfcheck(nvl_probe, nvl_r)",
-    "    On Error GoTo 0",
-    "    If nvl_c <> 0 Then Fail \"MyLib_SelfCheck\", nvl_r",
-    "    MyLib_SelfCheck = nvl_r",
-    "    Exit Function",
-    "nvl_stale:",
-    "    nvs_Again nvl_n, \"MyLib_SelfCheck\"",
-    "    Resume",
-    "End Function"]
+    "    On Error GoTo nvl_stale", "    nvl_c = nvs_selfcheck(nvl_probe, nvl_r)",
+    "    On Error GoTo 0", "    If nvl_c <> 0 Then Fail \"MyLib_SelfCheck\", nvl_r",
+    "    MyLib_SelfCheck = nvl_r", "    Exit Function", "nvl_stale:",
+    "    nvs_Again nvl_n, \"MyLib_SelfCheck\"", "    Resume", "End Function",
+  ]
   let text = renderBas("MyLib", goldenExports())
   doAssert function.join("\r\n") in text
   doAssert "Alias \"nimvba_selfcheck\"" in text
@@ -1427,7 +1636,8 @@ block every_export_has_declare_wrapper_and_bind_line:
   let text = renderBas("MyLib", goldenExports())
   for e in goldenExports():
     doAssert ("Lib \"MyLib.dll\" Alias \"" & e.symbol & "\"") in text, e.name
-    doAssert ("Public " & (if e.form == efSub: "Sub " else: "Function ") & e.name & "(") in text, e.name
+    doAssert ("Public " & (if e.form == efSub: "Sub " else: "Function ") & e.name & "(") in
+      text, e.name
     doAssert ("GetProcAddress(nvl_dll, \"" & e.symbol & "\")") in text, e.name
 
 func firstStatement(text, name: string): string =
@@ -1442,11 +1652,15 @@ func firstStatement(text, name: string): string =
 block a_function_no_cell_may_use_refuses_one_first:
   ## Saw fail first: before the refusal, `plain` began with its `Dim`. Dropping `not e.cell`
   ## from `refusalLines` gives `formula` the refusal; adding it after the `Dim` fails `plain`.
-  let text = renderBas("MyLib", [
-    anExport("plain", @[param("values", etFloat64, vsTable)]),
-    anExport("formula", @[param("values", etFloat64, vsTable)], cell = true),
-    anExport("mapped", @[param("c", etFloat64, vsCell)], form = efMap, shape = vsCell),
-    anExport("acts", @[param("values", etFloat64, vsTable)], form = efSub)])
+  let text = renderBas(
+    "MyLib",
+    [
+      anExport("plain", @[param("values", etFloat64, vsTable)]),
+      anExport("formula", @[param("values", etFloat64, vsTable)], cell = true),
+      anExport("mapped", @[param("c", etFloat64, vsCell)], form = efMap, shape = vsCell),
+      anExport("acts", @[param("values", etFloat64, vsTable)], form = efSub),
+    ],
+  )
   const refusal = "If TypeName(Application.Caller) = \"Range\" Then"
   doAssert firstStatement(text, "plain") == refusal, firstStatement(text, "plain")
   doAssert "Err.Raise 20003, \"MyLib\", " &
@@ -1461,7 +1675,8 @@ block a_sub_has_no_refusal:
   let acts = @[param("values", etFloat64, vsTable, writeBack = true)]
   let plain = renderBas("MyLib", [anExport("acts", acts, form = efSub)])
   doAssert "Application.Caller" notin plain
-  doAssert plain == renderBas("MyLib", [anExport("acts", acts, form = efSub, cell = true)])
+  doAssert plain ==
+    renderBas("MyLib", [anExport("acts", acts, form = efSub, cell = true)])
 
 block continuation_limit:
   var params: seq[ExportParam]
@@ -1477,7 +1692,8 @@ block continuation_limit:
 block macrocontainer_is_refused:
   ## Saw fail first: without `macrocontainer` in `vbanames.ModuleNames`,
   ## `exportNameProblem` accepted `MacroContainer`.
-  const why = "'MacroContainer' is the name of a procedure or value the " &
+  const why =
+    "'MacroContainer' is the name of a procedure or value the " &
     "generated module uses; rename the proc"
   doAssert exportNameProblem(anExport("MacroContainer", @[]), "MyLib") == why,
     "MacroContainer was accepted"
@@ -1485,15 +1701,34 @@ block macrocontainer_is_refused:
     why.replace("MacroContainer", "MACROCONTAINER")
 
 block cell_references_keywords_and_module_names:
-  for name in ["a1", "A1", "XFD1048576", "r1c1", "RC2", "R2C", "Double", "select", "Bind",
-      "ready", "MyLib", "mylib_put", "MyLib_Unload", "nv_x", "nvl_x",
-      "Environ",
-      "caf\u00e9", "x" & repeat('y', 260)]:
+  for name in [
+    "a1",
+    "A1",
+    "XFD1048576",
+    "r1c1",
+    "RC2",
+    "R2C",
+    "Double",
+    "select",
+    "Bind",
+    "ready",
+    "MyLib",
+    "mylib_put",
+    "MyLib_Unload",
+    "nv_x",
+    "nvl_x",
+    "Environ",
+    "caf\u00e9",
+    "x" & repeat('y', 260),
+  ]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib").len > 0, name
-  for name in ["a", "XFE1", "A0", "A1048577", "AAAA1", "X1Y", "XFD1048577", "rc", "total1x",
-      "name", "text", "c", "r", "rb", "cr", "rcx", "r_"]:
+  for name in [
+    "a", "XFE1", "A0", "A1048577", "AAAA1", "X1Y", "XFD1048577", "rc", "total1x",
+    "name", "text", "c", "r", "rb", "cr", "rcx", "r_",
+  ]:
     doAssert exportNameProblem(anExport(name, @[]), "MyLib") == "", name
-    doAssert exportNameProblem(anExport("f", @[param(name, etInt32)]), "MyLib") == "", name
+    doAssert exportNameProblem(anExport("f", @[param(name, etInt32)]), "MyLib") == "",
+      name
   doAssert exportNameProblem(anExport("ABC1", @[]), "MyLib").len > 0
   for module in ["", "1lib", "my-lib", "my.lib", "Double", "VB_Kit", repeat('m', 32)]:
     doAssert moduleNameProblem(module).len > 0, module
@@ -1502,19 +1737,22 @@ block cell_references_keywords_and_module_names:
 block folder_objects_cannot_name_the_module:
   ## Saw fail first: removing a folder name from FolderObjects allowed that module name.
   const why = "is a host's folder object and cannot name the module"
-  for module in ["MacroContainer", "ThisWorkbook", "MACROCONTAINER", "thisworkbook",
-      "CodeProject", "codePROJECT", "ActivePresentation", "activePRESENTATION", "Environ",
-      "ENVIRON"]:
+  for module in [
+    "MacroContainer", "ThisWorkbook", "MACROCONTAINER", "thisworkbook", "CodeProject",
+    "codePROJECT", "ActivePresentation", "activePRESENTATION", "Environ", "ENVIRON",
+  ]:
     let problem = moduleNameProblem(module)
     doAssert why in problem, module & " was accepted: " & problem
     doAssert "the DLL name '" & module & "' (from -o)" in problem, problem
-    doAssert "the generated module uses" in exportNameProblem(anExport(module, @[]), "MyLib"),
+    doAssert "the generated module uses" in
+      exportNameProblem(anExport(module, @[]), "MyLib"),
       module & " was accepted as an export"
   doAssert moduleNameProblem("MyLib") == ""
 
 block parameter_names:
   proc problemOf(params: seq[ExportParam]): string =
     exportNameProblem(anExport("f", params), "MyLib")
+
   doAssert "'b1' is a cell reference" in problemOf(@[param("b1", etInt32)])
   doAssert "'Sub' is a VBA keyword" in problemOf(@[param("Sub", etInt32)])
   for name in ["spc", "tab", "abs", "fix", "int", "sgn", "len"]:
@@ -1534,63 +1772,120 @@ block parameter_names:
     problemOf(@[param("x", etInt32, default = "1"), param("y", etInt32)])
   doAssert problemOf(@[param("left", etInt32), param("y", etInt32, default = "1")]) == ""
 
-proc nimCheck(dir, name, source, flags: string; command = "check"): (string, int) =
+proc nimCheck(dir, name, source, flags: string, command = "check"): (string, int) =
   let path = dir / name & ".nim"
   writeFile(path, "import nimvba/exports\n" & source)
   let root = currentSourcePath().parentDir.parentDir
-  execCmdEx(quoteShell(getCurrentCompilerExe()) & " " & command & " --hints:off --warnings:off " &
-    flags & " --path:" & quoteShell(root / "src") & " --path:" &
-    quoteShell(root / "deps" / "winim") & " --nimcache:" & quoteShell(dir / name & "-cache") &
-    " " & quoteShell(path))
+  execCmdEx(
+    quoteShell(getCurrentCompilerExe()) & " " & command & " --hints:off --warnings:off " &
+      flags & " --path:" & quoteShell(root / "src") & " --path:" &
+      quoteShell(root / "deps" / "winim") & " --nimcache:" &
+      quoteShell(dir / name & "-cache") & " " & quoteShell(path)
+  )
 
 block refusals_at_the_proc_line:
   let dir = getTempDir() / "nimvba-tcodegen-" & $getCurrentProcessId()
   createDir(dir)
   const ok = "proc fine(a: int32) {.vbaExport.} = discard\n"
   for (name, source, flags, needle, line) in [
-      ("unknownHost", ok, "--app:lib -d:nimvbaHost=bogus",
-        "nimvbaHost=bogus, expected excel, word, access, powerpoint, outlook or other", 2),
-      ("useCollision", "proc kit_USE() {.vbaExport.} = discard\n",
-        "--app:lib -d:nimvbaHost=other -o:Kit.dll", "'kit_USE' is the name of a procedure", 2),
-      ("keyword", ok & "proc `end`(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
-        "'end' is a VBA keyword", 3),
-      ("cell", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
-        "parameter 'b2' is a cell reference", 3),
-      # A check without -o has no DLL name, and still applies the rules that need none.
-      ("keywordNoOut", ok & "proc `end`(a: int32) {.vbaExport.} = discard\n", "--app:lib",
-        "'end' is a VBA keyword", 3),
-      ("cellNoOut", ok & "proc total(b2: int32) {.vbaExport.} = discard\n", "--app:lib",
-        "parameter 'b2' is a cell reference", 3),
-      ("usedProc", ok & "proc Mid(a: int32) {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
-        "'Mid' is the name of a procedure or value the generated module uses", 3),
-      ("macroContainer", ok & "proc MacroContainer(a: int32) {.vbaExport.} = discard\n",
-        "--app:lib -o:Kit.dll",
-        "'MacroContainer' is the name of a procedure or value the generated module uses", 3),
-      ("usedParam", ok & "proc total(Mid: int32) {.vbaExport.} = discard\n",
-        "--app:lib -o:Kit.dll",
-        "parameter 'Mid' is the name of a procedure or value the generated module uses", 3),
-      ("helper", "proc Kit_Put() {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
-        "'Kit_Put' is the name of a procedure the module generates", 2),
-      ("module", ok & ok.replace("fine", "other"), "--app:lib -o:my-lib.dll",
-        "the DLL name 'my-lib' (from -o) is not a VBA module name", 2),
-      ("folderMacro", ok, "--app:lib -o:MacroContainer.dll",
-        "the DLL name 'MacroContainer' (from -o) is a host's folder object", 2),
-      ("folderBook", ok, "--app:lib -o:ThisWorkbook.dll",
-        "the DLL name 'ThisWorkbook' (from -o) is a host's folder object", 2)]:
+    (
+      "unknownHost", ok, "--app:lib -d:nimvbaHost=bogus",
+      "nimvbaHost=bogus, expected excel, word, access, powerpoint, outlook or other", 2,
+    ),
+    (
+      "useCollision", "proc kit_USE() {.vbaExport.} = discard\n",
+      "--app:lib -d:nimvbaHost=other -o:Kit.dll",
+      "'kit_USE' is the name of a procedure", 2,
+    ),
+    (
+      "keyword",
+      ok & "proc `end`(a: int32) {.vbaExport.} = discard\n",
+      "--app:lib -o:Kit.dll",
+      "'end' is a VBA keyword",
+      3,
+    ),
+    (
+      "cell",
+      ok & "proc total(b2: int32) {.vbaExport.} = discard\n",
+      "--app:lib -o:Kit.dll",
+      "parameter 'b2' is a cell reference",
+      3,
+    ),
+    # A check without -o has no DLL name, and still applies the rules that need none.
+    (
+      "keywordNoOut",
+      ok & "proc `end`(a: int32) {.vbaExport.} = discard\n",
+      "--app:lib",
+      "'end' is a VBA keyword",
+      3,
+    ),
+    (
+      "cellNoOut",
+      ok & "proc total(b2: int32) {.vbaExport.} = discard\n",
+      "--app:lib",
+      "parameter 'b2' is a cell reference",
+      3,
+    ),
+    (
+      "usedProc",
+      ok & "proc Mid(a: int32) {.vbaExport.} = discard\n",
+      "--app:lib -o:Kit.dll",
+      "'Mid' is the name of a procedure or value the generated module uses",
+      3,
+    ),
+    (
+      "macroContainer",
+      ok & "proc MacroContainer(a: int32) {.vbaExport.} = discard\n",
+      "--app:lib -o:Kit.dll",
+      "'MacroContainer' is the name of a procedure or value the generated module uses",
+      3,
+    ),
+    (
+      "usedParam",
+      ok & "proc total(Mid: int32) {.vbaExport.} = discard\n",
+      "--app:lib -o:Kit.dll",
+      "parameter 'Mid' is the name of a procedure or value the generated module uses",
+      3,
+    ),
+    (
+      "helper", "proc Kit_Put() {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll",
+      "'Kit_Put' is the name of a procedure the module generates", 2,
+    ),
+    (
+      "module",
+      ok & ok.replace("fine", "other"),
+      "--app:lib -o:my-lib.dll",
+      "the DLL name 'my-lib' (from -o) is not a VBA module name",
+      2,
+    ),
+    (
+      "folderMacro", ok, "--app:lib -o:MacroContainer.dll",
+      "the DLL name 'MacroContainer' (from -o) is a host's folder object", 2,
+    ),
+    (
+      "folderBook", ok, "--app:lib -o:ThisWorkbook.dll",
+      "the DLL name 'ThisWorkbook' (from -o) is a host's folder object", 2,
+    ),
+  ]:
     let (output, code) = nimCheck(dir, name, source, flags)
     doAssert code != 0, name & " compiled:\n" & output
     doAssert needle in output, name & ":\n" & output
     doAssert name & ".nim(" & $line & ", " in output, name & ":\n" & output
   # Saw fail first: without each folder lookup name in FolderObjects, the DLL name passed.
-  for (host, module) in [("access", "CodeProject"), ("powerpoint", "ActivePresentation"),
-      ("outlook", "Environ")]:
+  for (host, module) in [
+    ("access", "CodeProject"),
+    ("powerpoint", "ActivePresentation"),
+    ("outlook", "Environ"),
+  ]:
     let name = host & "Folder"
     let flags = "--app:lib -d:nimvbaHost=" & host & " -o:" & module & ".dll"
     let (output, code) = nimCheck(dir, name, ok, flags)
     doAssert code != 0 and "is a host's folder object" in output and
-      name & ".nim(2, " in output, module & " was accepted or failed elsewhere:\n" & output
+      name & ".nim(2, " in output,
+      module & " was accepted or failed elsewhere:\n" & output
   # Outside a library no module is written, so no name is refused.
-  let (output, code) = nimCheck(dir, "exe", "proc total(b2: int32) {.vbaExport.} = discard\n", "")
+  let (output, code) =
+    nimCheck(dir, "exe", "proc total(b2: int32) {.vbaExport.} = discard\n", "")
   doAssert code == 0, output
   removeDir(dir)
 
@@ -1600,13 +1895,23 @@ block base_names_a_proc_and_a_parameter:
   let dir = getTempDir() / "nimvba-tcodegen-base-" & $getCurrentProcessId()
   createDir(dir)
   for (name, source, declaration) in [
-      ("baseProc", "proc base(a: int32) {.vbaExport.} = discard\n",
-        "Public Sub base(ByVal a As Long)"),
-      ("baseParam", "proc total(base: int32) {.vbaExport.} = discard\n",
-        "Public Sub total(ByVal base As Long)")]:
+    (
+      "baseProc", "proc base(a: int32) {.vbaExport.} = discard\n",
+      "Public Sub base(ByVal a As Long)",
+    ),
+    (
+      "baseParam", "proc total(base: int32) {.vbaExport.} = discard\n",
+      "Public Sub total(ByVal base As Long)",
+    ),
+  ]:
     # A compile, not a check, which writes no module.
-    let (output, code) = nimCheck(dir, name, source,
-      "--app:lib -o:" & quoteShell(dir / "Kit.dll"), command = "c --compileOnly")
+    let (output, code) = nimCheck(
+      dir,
+      name,
+      source,
+      "--app:lib -o:" & quoteShell(dir / "Kit.dll"),
+      command = "c --compileOnly",
+    )
     doAssert code == 0, name & " refused:\n" & output
     let bas = readFile(dir / "Kit.bas")
     doAssert declaration in bas, name & ":\n" & bas
@@ -1621,19 +1926,21 @@ block keyword_list_is_the_proven_words:
     "abs", "addressof", "and", "any", "array", "as", "attribute", "boolean", "byref",
     "byte", "byval", "call", "case", "cbool", "cbyte", "ccur", "cdate", "cdbl", "cdec",
     "cdecl", "cint", "circle", "clng", "clnglng", "clngptr", "close", "const", "csng",
-    "cstr", "currency", "cvar", "cverr", "date", "debug", "decimal", "declare", "defbool",
-    "defbyte", "defcur", "defdate", "defdbl", "defdec", "defint", "deflng", "deflnglng",
-    "deflngptr", "defobj", "defsng", "defstr", "defvar", "dim", "do", "doevents",
-    "double", "each", "else", "elseif", "empty", "end", "endif", "enum", "eqv", "erase",
-    "event", "exit", "false", "fix", "for", "friend", "function", "get", "global",
-    "gosub", "goto", "if", "imp", "implements", "in", "input", "inputb", "int", "integer",
-    "is", "lbound", "len", "lenb", "let", "like", "lineinput", "local", "lock", "long",
-    "longlong", "longptr", "loop", "lset", "me", "mod", "new", "next", "not", "nothing",
-    "null", "on", "open", "option", "optional", "or", "paramarray", "preserve", "print",
-    "private", "pset", "public", "put", "raiseevent", "redim", "rem", "resume", "return",
-    "rset", "scale", "seek", "select", "set", "sgn", "shared", "single", "spc", "static",
-    "stop", "string", "sub", "tab", "then", "to", "true", "type", "typeof", "ubound",
-    "unlock", "until", "variant", "wend", "while", "with", "withevents", "write", "xor"]
+    "cstr", "currency", "cvar", "cverr", "date", "debug", "decimal", "declare",
+    "defbool", "defbyte", "defcur", "defdate", "defdbl", "defdec", "defint", "deflng",
+    "deflnglng", "deflngptr", "defobj", "defsng", "defstr", "defvar", "dim", "do",
+    "doevents", "double", "each", "else", "elseif", "empty", "end", "endif", "enum",
+    "eqv", "erase", "event", "exit", "false", "fix", "for", "friend", "function", "get",
+    "global", "gosub", "goto", "if", "imp", "implements", "in", "input", "inputb",
+    "int", "integer", "is", "lbound", "len", "lenb", "let", "like", "lineinput",
+    "local", "lock", "long", "longlong", "longptr", "loop", "lset", "me", "mod", "new",
+    "next", "not", "nothing", "null", "on", "open", "option", "optional", "or",
+    "paramarray", "preserve", "print", "private", "pset", "public", "put", "raiseevent",
+    "redim", "rem", "resume", "return", "rset", "scale", "seek", "select", "set", "sgn",
+    "shared", "single", "spc", "static", "stop", "string", "sub", "tab", "then", "to",
+    "true", "type", "typeof", "ubound", "unlock", "until", "variant", "wend", "while",
+    "with", "withevents", "write", "xor",
+  ]
   doAssert Keywords.len == 149, $Keywords.len
   doAssert @Keywords == @proven
   for name in proven:
@@ -1648,8 +1955,10 @@ block accepted_words_name_a_proc_and_a_parameter:
   # parameter name. Saw fail first: with `append` in `vbanames.Keywords`, the compile was
   # refused with `'append' is a VBA keyword`; with `alias` in `vbanames.WrapperNames`, with
   # `'alias' is the name of a procedure or value the generated module uses`.
-  const accepted = ["alias", "append", "atn", "base", "binary", "cos", "error", "exp", "lib",
-    "line", "log", "midb", "object", "property", "ptrsafe", "rnd", "sin", "sqr", "step", "tan"]
+  const accepted = [
+    "alias", "append", "atn", "base", "binary", "cos", "error", "exp", "lib", "line",
+    "log", "midb", "object", "property", "ptrsafe", "rnd", "sin", "sqr", "step", "tan",
+  ]
   var source = ""
   for name in accepted:
     source.add "proc `" & name & "`(a: int32) {.vbaExport.} = discard\n"
@@ -1657,8 +1966,13 @@ block accepted_words_name_a_proc_and_a_parameter:
   let dir = getTempDir() / "nimvba-tcodegen-accepted-" & $getCurrentProcessId()
   createDir(dir)
   # A compile, not a check, which writes no module.
-  let (output, code) = nimCheck(dir, "accepted", source,
-    "--app:lib -o:" & quoteShell(dir / "Kit.dll"), command = "c --compileOnly")
+  let (output, code) = nimCheck(
+    dir,
+    "accepted",
+    source,
+    "--app:lib -o:" & quoteShell(dir / "Kit.dll"),
+    command = "c --compileOnly",
+  )
   doAssert code == 0, output
   let bas = readFile(dir / "Kit.bas")
   for name in accepted:
@@ -1671,9 +1985,11 @@ block of_the_freed_words_only_mid_is_refused:
   # function or parameter named mid in a module that calls Mid$.
   # Saw fail first: with `alias`, `error`, `lib`, `ptrsafe` and `step` also in
   # `vbanames.WrapperNames`, `alias` was refused; with `mid` taken out, `mid` was accepted.
-  const freed = ["alias", "append", "atn", "base", "binary", "cos", "error", "exp", "lib",
-    "line", "log", "mid", "midb", "object", "property", "ptrsafe", "rnd", "sin", "sqr", "step",
-    "tan"]
+  const freed = [
+    "alias", "append", "atn", "base", "binary", "cos", "error", "exp", "lib", "line",
+    "log", "mid", "midb", "object", "property", "ptrsafe", "rnd", "sin", "sqr", "step",
+    "tan",
+  ]
   const why = "' is the name of a procedure or value the generated module uses; rename "
   for word in freed:
     for name in [word, word.toUpperAscii]:
@@ -1691,8 +2007,15 @@ block module_is_ascii_with_crlf_and_short_lines:
   var params: seq[ExportParam]
   for i in 1 .. 600:
     params.add param("parameterNumber" & $i, etFloat64)
-  let text = renderBas("MyLib", [anExport("f", @[], doc = long), anExport("g", @[], doc = "a _"),
-    anExport("many", params)], "caf\u00E9.nim")
+  let text = renderBas(
+    "MyLib",
+    [
+      anExport("f", @[], doc = long),
+      anExport("g", @[], doc = "a _"),
+      anExport("many", params),
+    ],
+    "caf\u00E9.nim",
+  )
   for c in text:
     doAssert c in {'\r', '\n', ' ' .. '~'}, $c.ord
   doAssert text.count('\n') == text.count("\r\n")
@@ -1702,7 +2025,11 @@ block module_is_ascii_with_crlf_and_short_lines:
   var continued = 0
   for line in text.split("\r\n"):
     doAssert line.len <= 1023, $line.len
-    continued = if line.endsWith(" _"): continued + 1 else: 0
+    continued =
+      if line.endsWith(" _"):
+        continued + 1
+      else:
+        0
     doAssert continued <= 24, line
 
 # ---------------------------------------------------------------------------
@@ -1716,8 +2043,8 @@ block build_writes_both_files_beside_the_output:
   when not defined(windows):
     if findExe("zig").len > 0:
       # This tree only: a parent config.nims names the outer tree's tools/zigcc.
-      let (flags, code) = execCmdEx(nim &
-        " --skipParentCfg:on --hints:off winFlags", workingDir = root)
+      let (flags, code) =
+        execCmdEx(nim & " --skipParentCfg:on --hints:off winFlags", workingDir = root)
       doAssert code == 0, flags
       doAssert root / "tools" / "zigcc" in flags, flags
       for flag in flags.splitLines:
@@ -1743,18 +2070,21 @@ proc addInts(a, b: int32): int32 {.vbaExport.} =
 proc greet(name: string): string {.vbaExport.} =
   "hello, " & name
 """
-    proc build(output: string; flags = "--app:lib") =
-      let (log, code) = execCmdEx(nim & " c --hints:off --warnings:off " & flags & cross &
-        " --path:" & quoteShell(root / "src") & " --path:" &
-        quoteShell(root / "deps" / "winim") & " --nimcache:" & quoteShell(dir / "cache") &
-        " -o:" & quoteShell(output) & " " & quoteShell(source))
+    proc build(output: string, flags = "--app:lib") =
+      let (log, code) = execCmdEx(
+        nim & " c --hints:off --warnings:off " & flags & cross & " --path:" &
+          quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
+          " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(output) & " " &
+          quoteShell(source)
+      )
       doAssert code == 0, log
 
     writeFile(source, two)
     let out1 = dir / "not yet here" / "deeper"
     build(out1 / "MyLib.dll")
     let bas = readFile(out1 / "MyLib.bas")
-    doAssert "' Generated by nimvba " & NimvbaVersion & " from mylib.nim for MyLib.dll" in bas
+    doAssert "' Generated by nimvba " & NimvbaVersion & " from mylib.nim for MyLib.dll" in
+      bas
     doAssert "Public Function addInts(" in bas and "Public Function greet(" in bas
     let manifest = parseJson(readFile(out1 / "MyLib.json"))
     doAssert manifest["exports"].len == 2
@@ -1783,18 +2113,31 @@ block refusals_of_what_cannot_be_written:
   var params: seq[string]
   for i in 1 .. 900:
     params.add "parameterNumber" & $i & ": float64"
-  let (long, longCode) = nimCheck(dir, "long", "proc many(" & params.join("; ") &
-    ") {.vbaExport.} = discard\n", "--app:lib -o:Kit.dll")
+  let (long, longCode) = nimCheck(
+    dir,
+    "long",
+    "proc many(" & params.join("; ") & ") {.vbaExport.} = discard\n",
+    "--app:lib -o:Kit.dll",
+  )
   doAssert longCode != 0 and "{.vbaExport.} the VBA line starting" in long, long
   doAssert "long.nim(2, " in long, long
   writeFile(dir / "file", "")
-  let (blocked, blockedCode) = nimCheck(dir, "blocked", "proc f() {.vbaExport.} = discard\n",
-    "--app:lib -o:" & quoteShell(dir / "file" / "out" / "Kit.dll"), "c --compileOnly")
+  let (blocked, blockedCode) = nimCheck(
+    dir,
+    "blocked",
+    "proc f() {.vbaExport.} = discard\n",
+    "--app:lib -o:" & quoteShell(dir / "file" / "out" / "Kit.dll"),
+    "c --compileOnly",
+  )
   doAssert blockedCode != 0 and "could not create the output folder" in blocked, blocked
   createDir(dir / "Kit.bas")
-  let (occupied, occupiedCode) = nimCheck(dir, "occupied",
+  let (occupied, occupiedCode) = nimCheck(
+    dir,
+    "occupied",
     "proc f() {.vbaExport.} = discard\n",
-    "--app:lib -o:" & quoteShell(dir / "Kit.dll"), "c --compileOnly")
+    "--app:lib -o:" & quoteShell(dir / "Kit.dll"),
+    "c --compileOnly",
+  )
   doAssert occupiedCode != 0 and "could not write" in occupied, occupied
   doAssert "Kit.bas" in occupied, occupied
   doAssert "occupied.nim(2, " in occupied, occupied
@@ -1804,13 +2147,18 @@ block refusals_of_what_cannot_be_written:
   when not defined(windows):
     let link = dir / "link.bas"
     createSymlink(dir / "missing" / "Kit.bas", link)
-    let (dangling, danglingCode) = nimCheck(dir, "dangling",
+    let (dangling, danglingCode) = nimCheck(
+      dir,
+      "dangling",
       "proc f() {.vbaExport.} = discard\n",
-      "--app:lib -o:" & quoteShell(dir / "link.dll"), "c --compileOnly")
+      "--app:lib -o:" & quoteShell(dir / "link.dll"),
+      "c --compileOnly",
+    )
     doAssert danglingCode != 0 and "could not write" in dangling, dangling
     doAssert "link.bas" in dangling, dangling
     doAssert "dangling.nim(2, " in dangling, dangling
-    doAssert "unhandled exception" notin dangling and "[IOError]" notin dangling, dangling
+    doAssert "unhandled exception" notin dangling and "[IOError]" notin dangling,
+      dangling
   removeDir(dir)
 
 block vba_signature_is_the_joined_bas_line:
@@ -1832,11 +2180,14 @@ block the_example_builds_a_module_and_a_manifest:
   let dir = getTempDir() / "nimvba-tcodegen-design-" & $getCurrentProcessId()
   createDir(dir)
   proc build(flags: string) =
-    let (log, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-      " c " & flags & " --compileOnly --app:lib --hints:off --warnings:off --path:" &
-      quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
-      " --nimcache:" & quoteShell(dir / "cache") & " -o:" & quoteShell(dir / "MyLib.dll") & " " &
-      quoteShell(root / "examples" / "mylib" / "mylib.nim"))
+    let (log, code) = execCmdEx(
+      quoteShell(getCurrentCompilerExe()) & " c " & flags &
+        " --compileOnly --app:lib --hints:off --warnings:off --path:" &
+        quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
+        " --nimcache:" & quoteShell(dir / "cache") & " -o:" &
+        quoteShell(dir / "MyLib.dll") & " " &
+        quoteShell(root / "examples" / "mylib" / "mylib.nim")
+    )
     doAssert code == 0, log
 
   build("")
@@ -1849,26 +2200,56 @@ block the_example_builds_a_module_and_a_manifest:
   let usage = readFile(root / "examples" / "mylib" / "MyLib_Usage.bas")
   for c in usage:
     doAssert c in {'\r', '\n', ' ' .. '~'}, $c.ord
-  doAssert usage.count('\n') == usage.count("\r\n"), "a line of MyLib_Usage.bas ends in LF only"
+  doAssert usage.count('\n') == usage.count("\r\n"),
+    "a line of MyLib_Usage.bas ends in LF only"
   doAssert "\r\nOption Explicit\r\n" in usage
   let m = parseJson(readFile(dir / "MyLib.json"))
   let entries = m["exports"]
   doAssert entries.len == 6
-  proc entry(name: string; form: ExportForm; params: seq[ExportParam]; res = etFloat64;
-      shape = vsScalar; hasResult = true): ExportInfo =
-    result = ExportInfo(name: name, form: form, params: params, hasResult: hasResult,
-      resultKind: res, resultShape: shape)
+  proc entry(
+      name: string,
+      form: ExportForm,
+      params: seq[ExportParam],
+      res = etFloat64,
+      shape = vsScalar,
+      hasResult = true,
+  ): ExportInfo =
+    result = ExportInfo(
+      name: name,
+      form: form,
+      params: params,
+      hasResult: hasResult,
+      resultKind: res,
+      resultShape: shape,
+    )
+
   let want = @[
     entry("addInts", efFunction, @[param("a", etInt32), param("b", etInt32)], etInt32),
-    entry("scaleBy", efFunction, @[param("values", etFloat64, vsTable),
-      param("factor", etFloat64, default = "2")], etFloat64, vsTable),
+    entry(
+      "scaleBy",
+      efFunction,
+      @[param("values", etFloat64, vsTable), param("factor", etFloat64, default = "2")],
+      etFloat64,
+      vsTable,
+    ),
     entry("summarize", efFunction, @[param("cells", etCell, vsTable)], etCell, vsTable),
     entry("greet", efFunction, @[param("name", etString, vsText)], etString, vsText),
-    entry("normalizeRows", efSub, @[param("values", etFloat64, vsTable, writeBack = true)],
-      hasResult = false),
-    entry("twice", efMap, @[param("c", etCell, vsCell)], etCell, vsCell)]
-  const nims = [@["int32", "int32"], @["seq[seq[float64]]", "float64"], @["seq[seq[Cell]]"],
-    @["string"], @["var seq[seq[float64]]"], @["Cell"]]
+    entry(
+      "normalizeRows",
+      efSub,
+      @[param("values", etFloat64, vsTable, writeBack = true)],
+      hasResult = false,
+    ),
+    entry("twice", efMap, @[param("c", etCell, vsCell)], etCell, vsCell),
+  ]
+  const nims = [
+    @["int32", "int32"],
+    @["seq[seq[float64]]", "float64"],
+    @["seq[seq[Cell]]"],
+    @["string"],
+    @["var seq[seq[float64]]"],
+    @["Cell"],
+  ]
   for i, w in want:
     let e = entries[i]
     doAssert e["name"].getStr == w.name
@@ -1879,13 +2260,20 @@ block the_example_builds_a_module_and_a_manifest:
       let got = e["params"][k]
       doAssert got["name"].getStr == p.name
       doAssert got["nim"].getStr == nims[i][k], w.name & " " & got["nim"].getStr
-      let vba = if p.shape in {vsScalar, vsText} and not p.writeBack: vbaType(p.kind)
-        else: "Variant"
+      let vba =
+        if p.shape in {vsScalar, vsText} and not p.writeBack:
+          vbaType(p.kind)
+        else:
+          "Variant"
       doAssert got["vba"].getStr == vba, w.name & " " & p.name
       doAssert got["writeBack"].getBool == p.writeBack, w.name & " " & p.name
       doAssert got["default"].getStr == p.default, w.name & " " & p.name
     if w.hasResult:
-      let vba = if w.resultShape in {vsScalar, vsText}: vbaType(w.resultKind) else: "Variant"
+      let vba =
+        if w.resultShape in {vsScalar, vsText}:
+          vbaType(w.resultKind)
+        else:
+          "Variant"
       doAssert e["result"]["vba"].getStr == vba, w.name
     else:
       doAssert e["result"].kind == JNull, w.name
@@ -1894,23 +2282,32 @@ block the_example_builds_a_module_and_a_manifest:
   doAssert readFile(dir / "MyLib.bas") == bas
   doAssert readFile(dir / "MyLib.json") == excel
   # Without parseHost support the first export of each new host fails to compile.
-  const folderNames = ["ThisWorkbook", "MacroContainer", "CodeProject", "ActivePresentation",
-    "VbaProject.otm", "nvs_folder"]
-  const folders = ["MacroContainer.Path", "CodeProject.Path", "ActivePresentation.Path",
-    "Environ$(\"APPDATA\") & \"\\Microsoft\\Outlook\"", "nvs_folder"]
-  const locationAdvice = ["save this document or template", "use the local database folder",
-    "save the active presentation", "put it beside VbaProject.otm", "call MyLib_Use"]
-  for host in vhWord..vhOther:
+  const folderNames = [
+    "ThisWorkbook", "MacroContainer", "CodeProject", "ActivePresentation",
+    "VbaProject.otm", "nvs_folder",
+  ]
+  const folders = [
+    "MacroContainer.Path", "CodeProject.Path", "ActivePresentation.Path",
+    "Environ$(\"APPDATA\") & \"\\Microsoft\\Outlook\"", "nvs_folder",
+  ]
+  const locationAdvice = [
+    "save this document or template", "use the local database folder",
+    "save the active presentation", "put it beside VbaProject.otm", "call MyLib_Use",
+  ]
+  for host in vhWord .. vhOther:
     build("-d:nimvbaHost=" & $host)
     let text = readFile(dir / "MyLib.bas")
     let index = ord(host)
-    doAssert "nvl_path = " & folders[index - 1] in text, $host & " used the wrong folder"
+    doAssert "nvl_path = " & folders[index - 1] in text,
+      $host & " used the wrong folder"
     doAssert locationAdvice[index - 1] in text, $host & " used the wrong location error"
     doAssert ("OneDriveDll" in text) == (host in {vhWord, vhPowerPoint}),
       $host & " used the wrong OneDrive rule"
-    doAssert excelOnlyName(text).len == 0, $host & " module contains " & excelOnlyName(text)
+    doAssert excelOnlyName(text).len == 0,
+      $host & " module contains " & excelOnlyName(text)
     doAssert folderNames[index] notin bas, "Excel module contains " & folderNames[index]
-    doAssert spec(host).fileNoun notin bas, "Excel module contains " & spec(host).fileNoun
+    doAssert spec(host).fileNoun notin bas,
+      "Excel module contains " & spec(host).fileNoun
     doAssert spec(host).program notin bas, "Excel module contains " & spec(host).program
     for other, folder in folderNames:
       if other != index:
@@ -1929,5 +2326,6 @@ block the_example_builds_a_module_and_a_manifest:
     checkGolden(golden & ".bas", text)
     let manifest = readFile(dir / "MyLib.json")
     checkGolden(golden & ".json", manifest)
-    doAssert manifest == excel.replace("\"host\": \"excel\"", "\"host\": \"" & $host & "\"")
+    doAssert manifest ==
+      excel.replace("\"host\": \"excel\"", "\"host\": \"" & $host & "\"")
   removeDir(dir)

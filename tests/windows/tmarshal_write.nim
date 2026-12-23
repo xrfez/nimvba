@@ -107,7 +107,7 @@ template caughtBlock(body: untyped): string =
     message = err.msg
   message
 
-template refusal(context: string; body: untyped): string =
+template refusal(context: string, body: untyped): string =
   var message = ""
   try:
     body
@@ -123,11 +123,16 @@ proc sameCell(got, want: Cell): bool =
   if got.kind != want.kind:
     return false
   case want.kind
-  of ckEmpty: true
-  of ckNumber: got.number == want.number
-  of ckBoolean: got.boolean == want.boolean
-  of ckString: got.text == want.text
-  of ckError: got.errorCode == want.errorCode
+  of ckEmpty:
+    true
+  of ckNumber:
+    got.number == want.number
+  of ckBoolean:
+    got.boolean == want.boolean
+  of ckString:
+    got.text == want.text
+  of ckError:
+    got.errorCode == want.errorCode
 
 proc roundScalar[T](value: T): T =
   var slot: VARIANT
@@ -283,7 +288,7 @@ block occupied:
     doAssert msg == "the result is not empty", msg
   doAssert slot.lVal == 9
 
-proc axis(sa: ptr SAFEARRAY; n: int): tuple[lo, hi: int] =
+proc axis(sa: ptr SAFEARRAY, n: int): tuple[lo, hi: int] =
   var lo, hi: LONG
   doAssert SafeArrayGetLBound(sa, UINT(n), addr lo) == 0, "lower bound"
   doAssert SafeArrayGetUBound(sa, UINT(n), addr hi) == 0, "upper bound"
@@ -295,7 +300,7 @@ proc elemTag(v: VARIANT): VARTYPE =
   doAssert v.parray != nil, "allocated array"
   VARTYPE(v.vt and not VT_ARRAY.uint16)
 
-proc doublesOf(sa: ptr SAFEARRAY; n: int): seq[float64] =
+proc doublesOf(sa: ptr SAFEARRAY, n: int): seq[float64] =
   if n == 0:
     return
   var data: pointer
@@ -304,7 +309,7 @@ proc doublesOf(sa: ptr SAFEARRAY; n: int): seq[float64] =
   copyMem(addr result[0], data, n * sizeof(float64))
   doAssert SafeArrayUnaccessData(sa) == 0, "unlock doubles"
 
-proc variantAt(sa: ptr SAFEARRAY; index: int): VARIANT =
+proc variantAt(sa: ptr SAFEARRAY, index: int): VARIANT =
   var data: pointer
   doAssert SafeArrayAccessData(sa, addr data) == 0, "lock variants"
   result = cast[ptr VARIANT](cast[uint](data) + uint(index) * sizeof(VARIANT).uint)[]
@@ -350,13 +355,16 @@ block vectors:
   write[seq[int64]](addr slot, @[1'i64 shl 54, low(int64)])
   doAssert elemTag(slot) == VT_R8, "int64 vector is Double"
   doAssert doublesOf(slot.parray, 2) == @[18014398509481984.0, float64(low(int64))]
-  doAssert roundOwned(@[42'i64, -7'i64, 1'i64 shl 53]) == @[42'i64, -7'i64, 1'i64 shl 53]
+  doAssert roundOwned(@[42'i64, -7'i64, 1'i64 shl 53]) == @[
+    42'i64, -7'i64, 1'i64 shl 53
+  ]
   clear(slot)
   slot = VARIANT()
   keeps(slot, "inexact int64"):
     let msg = caughtBlock:
       write[seq[int64]](addr slot, @[9007199254740993'i64])
-    doAssert msg == "row 1, column 1 holds an integer a double cannot store exactly", msg
+    doAssert msg == "row 1, column 1 holds an integer a double cannot store exactly",
+      msg
 
   slot = VARIANT()
   write[seq[float64]](addr slot, newSeq[float64]())
@@ -380,7 +388,8 @@ block vectors:
   write[seq[string]](addr slot, @["a\0b", ""])
   doAssert elemTag(slot) == VT_VARIANT, "text vector is Variant"
   doAssert variantAt(slot.parray, 0).vt == VT_BSTR
-  doAssert bstrUnits(variantAt(slot.parray, 0).bstrVal) == @[0x0061'u16, 0'u16, 0x0062'u16]
+  doAssert bstrUnits(variantAt(slot.parray, 0).bstrVal) ==
+    @[0x0061'u16, 0'u16, 0x0062'u16]
   doAssert cast[pointer](variantAt(slot.parray, 1).bstrVal) != nil
   doAssert SysStringLen(variantAt(slot.parray, 1).bstrVal) == 0
   doAssert roundOwned(@["a\0b", ""]) == @["a\0b", ""]
@@ -405,7 +414,8 @@ block tables:
   doAssert cols.lo == 1 and cols.hi == 2, "1-based columns"
   doAssert doublesOf(slot.parray, 4) == @[1.0, 3.0, 2.0, 4.0], "column-major"
   doAssert roundOwned(@[@[1.0, 2.0], @[3.0, 4.0]]) == @[@[1.0, 2.0], @[3.0, 4.0]]
-  doAssert roundOwned(@[@[1'i16, 2'i16], @[3'i16, 4'i16]]) == @[@[1'i16, 2'i16], @[3'i16, 4'i16]]
+  doAssert roundOwned(@[@[1'i16, 2'i16], @[3'i16, 4'i16]]) ==
+    @[@[1'i16, 2'i16], @[3'i16, 4'i16]]
   doAssert roundOwned(@[@[1'i32], @[2'i32]]) == @[@[1'i32], @[2'i32]]
   doAssert roundOwned(@[@[1'u8, 2'u8]]) == @[@[1'u8, 2'u8]]
   doAssert roundOwned(@[@[1.5'f32, -2.0'f32]]) == @[@[1.5'f32, -2.0'f32]]
@@ -428,7 +438,9 @@ block tables:
   clear(slot)
 
   slot = VARIANT()
-  write[seq[seq[string]]](addr slot, @[newSeq[string](), newSeq[string](), newSeq[string]()])
+  write[seq[seq[string]]](
+    addr slot, @[newSeq[string](), newSeq[string](), newSeq[string]()]
+  )
   doAssert int(SafeArrayGetDim(slot.parray)) == 2
   let emptyRows = axis(slot.parray, 1)
   let emptyCols = axis(slot.parray, 2)
@@ -439,7 +451,8 @@ block tables:
   slot = VARIANT()
   write[seq[seq[bool]]](addr slot, @[@[true], @[false]])
   doAssert elemTag(slot) == VT_VARIANT, "bool table is Variant"
-  doAssert roundOwned(@[@[true, false], @[false, true]]) == @[@[true, false], @[false, true]]
+  doAssert roundOwned(@[@[true, false], @[false, true]]) ==
+    @[@[true, false], @[false, true]]
   clear(slot)
   doAssert roundOwned(@[@["a\0", "b"], @["", "c"]]) == @[@["a\0", "b"], @["", "c"]]
 
@@ -457,8 +470,11 @@ block tables:
   slot = VARIANT()
   keeps(slot, "inexact table"):
     let msg = caughtBlock:
-      write[seq[seq[int64]]](addr slot, @[@[1'i64, 2'i64], @[3'i64, 9007199254740993'i64]])
-    doAssert msg == "row 2, column 2 holds an integer a double cannot store exactly", msg
+      write[seq[seq[int64]]](
+        addr slot, @[@[1'i64, 2'i64], @[3'i64, 9007199254740993'i64]]
+      )
+    doAssert msg == "row 2, column 2 holds an integer a double cannot store exactly",
+      msg
 
   slot = VARIANT()
   keeps(slot, "bad table text"):
@@ -482,10 +498,17 @@ block int64Edges:
       doAssert msg == "row 2, column 1 " & inexact, msg
   var slot: VARIANT
   write[seq[int64]](addr slot, @[low(int64), high(int64) - 1023])
-  doAssert doublesOf(slot.parray, 2) == @[-9.223372036854775808e18, 9.223372036854774784e18]
+  doAssert doublesOf(slot.parray, 2) ==
+    @[-9.223372036854775808e18, 9.223372036854774784e18]
   clear(slot)
 
-const mode = when defined(danger): "danger" elif defined(release): "release" else: "debug"
+const mode =
+  when defined(danger):
+    "danger"
+  elif defined(release):
+    "release"
+  else:
+    "debug"
 
 proc seconds(started: MonoTime): float64 =
   (getMonoTime() - started).inNanoseconds.float64 / 1e9
@@ -545,7 +568,8 @@ block replaceScalar:
   slot.lVal = 11
   replace[string](addr slot, "héllo\0")
   doAssert slot.vt == VT_BSTR
-  doAssert bstrUnits(slot.bstrVal) == @[0x0068'u16, 0x00E9'u16, 0x006C'u16, 0x006C'u16, 0x006F'u16, 0'u16]
+  doAssert bstrUnits(slot.bstrVal) ==
+    @[0x0068'u16, 0x00E9'u16, 0x006C'u16, 0x006C'u16, 0x006F'u16, 0'u16]
   doAssert roundOwned("héllo\0") == "héllo\0"
   clear(slot)
 
@@ -589,7 +613,8 @@ block replaceArrays:
   replace[seq[seq[int32]]](addr slot, @[@[5'i32, 6'i32], @[7'i32, 8'i32]])
   doAssert elemTag(slot) == VT_R8
   doAssert doublesOf(slot.parray, 4) == @[5.0, 7.0, 6.0, 8.0]
-  doAssert roundOwned(@[@[5'i32, 6'i32], @[7'i32, 8'i32]]) == @[@[5'i32, 6'i32], @[7'i32, 8'i32]]
+  doAssert roundOwned(@[@[5'i32, 6'i32], @[7'i32, 8'i32]]) ==
+    @[@[5'i32, 6'i32], @[7'i32, 8'i32]]
   clear(slot)
 
   slot = VARIANT()
@@ -597,7 +622,8 @@ block replaceArrays:
   replace[seq[seq[bool]]](addr slot, @[@[true, false], @[false, true]])
   doAssert elemTag(slot) == VT_VARIANT
   doAssert int(SafeArrayGetDim(slot.parray)) == 2
-  doAssert roundOwned(@[@[true, false], @[false, true]]) == @[@[true, false], @[false, true]]
+  doAssert roundOwned(@[@[true, false], @[false, true]]) ==
+    @[@[true, false], @[false, true]]
   clear(slot)
 
   var owned: VARIANT
@@ -632,14 +658,20 @@ proc boxed(inner: var VARIANT): VARIANT =
 block replacePlainVariant:
   # A plain Variant, direct or boxed by reference, takes any new value: the
   # element-type check of a typed array must not reach it.
-  let cells = @[@[Cell(kind: ckString, text: "a"), Cell(kind: ckNumber, number: 2.0)],
-    @[Cell(kind: ckEmpty), Cell(kind: ckBoolean, boolean: true)]]
+  let cells = @[
+    @[Cell(kind: ckString, text: "a"), Cell(kind: ckNumber, number: 2.0)],
+    @[Cell(kind: ckEmpty), Cell(kind: ckBoolean, boolean: true)],
+  ]
   let numbers = @[@[1.0, 2.0, 3.0], @[4.0, 5.0, 6.0]]
   for byRef in [false, true]:
     var slot: VARIANT
     write[seq[seq[Cell]]](addr slot, cells)
     var outer = boxed(slot)
-    let target = if byRef: addr outer else: addr slot
+    let target =
+      if byRef:
+        addr outer
+      else:
+        addr slot
     replace[seq[seq[float64]]](target, numbers)
     doAssert elemTag(slot) == VT_R8, "Value2 array becomes Double()"
     doAssert doublesOf(slot.parray, 6) == @[1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
@@ -661,7 +693,8 @@ block replacePlainVariant:
       doAssert read[seq[seq[Cell]]](view).len == 2
     clear(slot)
 
-const lockedMsg = "the array is locked, by VBA or by a withBorrow block still open; " &
+const lockedMsg =
+  "the array is locked, by VBA or by a withBorrow block still open; " &
   "replace runs after the withBorrow block of its argument has ended"
 const typedMsg = "a typed array cannot hold this value; declare the variable As Variant"
 
@@ -695,7 +728,8 @@ block replaceRejected:
   doAssert owned.parray.cLocks == 0
   clear(owned)
 
-const fixedMsg = "a fixed-size array cannot be replaced; declare it without bounds or As Variant"
+const fixedMsg =
+  "a fixed-size array cannot be replaced; declare it without bounds or As Variant"
 
 block replaceFixed:
   # VBA frees a fixed-size, static, embedded or automatic array itself, so
@@ -765,8 +799,10 @@ block replaceAfterBorrow:
   clear(owned)
 
   var slot: VARIANT
-  write[seq[seq[Cell]]](addr slot, @[@[Cell(kind: ckNumber, number: 1.0)],
-    @[Cell(kind: ckString, text: "b")]])
+  write[seq[seq[Cell]]](
+    addr slot,
+    @[@[Cell(kind: ckNumber, number: 1.0)], @[Cell(kind: ckString, text: "b")]],
+  )
   var table: seq[seq[Cell]] = @[]
   withBorrow(addr slot, view):
     table = read[seq[seq[Cell]]](view)
@@ -817,15 +853,20 @@ block replaceFreesOld:
     var typed: VARIANT
     typed.vt = VT_BYREF or VT_ARRAY or VT_R8
     typed.pparray = addr slot.parray
-    let target = if byRef: addr typed else: addr slot
+    let target =
+      if byRef:
+        addr typed
+      else:
+        addr slot
     for _ in 1 .. 4:
       replace[seq[seq[float64]]](target, big)
     let before = privateBytes()
     for _ in 1 .. 40:
       replace[seq[seq[float64]]](target, big)
     let grown = privateBytes() - before
-    doAssert grown < 16 * mb, (if byRef: "by reference" else: "Variant") &
-      " grew " & $(grown div mb) & " MB over 40 replaces"
+    doAssert grown < 16 * mb,
+      (if byRef: "by reference" else: "Variant") & " grew " & $(grown div mb) &
+        " MB over 40 replaces"
     clear(slot)
 
 block measureReplace:
@@ -855,7 +896,8 @@ block intElements:
   keeps(slot, "inexact int"):
     let msg = refusal("inexact int"):
       write[seq[seq[int]]](addr slot, @[@[1], @[int(9007199254740993'i64)]])
-    doAssert msg == "row 2, column 1 holds an integer a double cannot store exactly", msg
+    doAssert msg == "row 2, column 1 holds an integer a double cannot store exactly",
+      msg
 
 block prepareThenCommit:
   # Two write-back parameters: both are built and checked before either is swapped in, so

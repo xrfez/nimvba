@@ -23,20 +23,18 @@ import std/[options, sequtils, strutils]
 import ../../src/nimvba/hosts
 
 type
-  Logical* = object
-    ## One logical line: continuations joined, the comment removed.
+  Logical* = object ## One logical line: continuations joined, the comment removed.
     line*: int ## the first physical line, from 1
     code*: string
 
   TokenKind* = enum
     ## What a `Token` is; it says how to read the token's `text`.
-    tkWord   ## an identifier or keyword, with its type suffix (`Left$`)
-    tkText   ## a string literal; `text` is its content with `""` undone
+    tkWord ## an identifier or keyword, with its type suffix (`Left$`)
+    tkText ## a string literal; `text` is its content with `""` undone
     tkNumber
     tkSymbol ## one character, or `:=`
 
-  Token* = object
-    ## One token of a logical line, as `tokens` cuts it.
+  Token* = object ## One token of a logical line, as `tokens` cuts it.
     kind*: TokenKind
     text*: string ## as written; a string literal's content for `tkText`
     spaced*: bool ## white space comes before it
@@ -51,7 +49,7 @@ type
     line*: int
     name*, lib*, alias*: string ## `alias` is "" when the statement has none
     params*: seq[Formal]
-    returns*: string            ## the type after the parameter list; "" when the statement has none
+    returns*: string ## the type after the parameter list; "" when the statement has none
 
   SigParam* = object
     ## One parameter of a public procedure, for matching `name:=` arguments.
@@ -62,26 +60,26 @@ type
     ## A public `Function`, `Sub` or `Declare` and the argument counts it takes.
     line*: int
     name*, text*: string ## `text`: the declaration as one line
-    minArgs*: int        ## the parameters before the first `Optional` or `ParamArray`
-    maxArgs*: int        ## every parameter; -1 with a `ParamArray`
+    minArgs*: int ## the parameters before the first `Optional` or `ParamArray`
+    maxArgs*: int ## every parameter; -1 with a `ParamArray`
     params*: seq[SigParam]
 
-  Call* = object
-    ## A call that names one of the watched procedures.
+  Call* = object ## A call that names one of the watched procedures.
     line*: int
     name*: string
-    qualified*: bool       ## written `<Module>.<name>`
+    qualified*: bool ## written `<Module>.<name>`
     args*: int
     argNames*: seq[string] ## one per argument; "" when it is positional
 
-  Problem* = object
-    ## A broken file rule (`formatProblems`).
-    line*: int       ## the physical line, from 1: for line ends, the first one that breaks
+  Problem* = object ## A broken file rule (`formatProblems`).
+    line*: int ## the physical line, from 1: for line ends, the first one that breaks
     message*: string ## a whole sentence naming the file
 
 const maxLine = 1023 ## the longest line the VBA editor imports
-const typeSuffixes = {'$', '%', '!', '#', '@'} # in a word's token; `&` and `^` are symbols
-const typeSuffixTokens = {'$', '%', '&', '!', '#', '@', '^'} # a token between a Declare name and Lib
+const typeSuffixes = {'$', '%', '!', '#', '@'}
+  # in a word's token; `&` and `^` are symbols
+const typeSuffixTokens = {'$', '%', '&', '!', '#', '@', '^'}
+  # a token between a Declare name and Lib
 
 func isContinued(code: string): bool =
   ## Ends with a line-continuation ` _`.
@@ -120,7 +118,7 @@ iterator logicalLines*(data: string): Logical =
 
 func tokens*(code: string): seq[Token] =
   ## The tokens of one logical line.
-  const wordChars = {'A'..'Z', 'a'..'z', '0'..'9', '_'}
+  const wordChars = {'A' .. 'Z', 'a' .. 'z', '0' .. '9', '_'}
   var i = 0
   while i < code.len:
     let spaced = i > 0 and code[i - 1] in {' ', '\t'}
@@ -142,7 +140,7 @@ func tokens*(code: string): seq[Token] =
         inc i
       inc i
       result.add Token(kind: tkText, text: text, spaced: spaced)
-    elif c in {'A'..'Z', 'a'..'z'}:
+    elif c in {'A' .. 'Z', 'a' .. 'z'}:
       var j = i
       while j < code.len and code[j] in wordChars:
         inc j
@@ -151,10 +149,10 @@ func tokens*(code: string): seq[Token] =
         inc j
       result.add Token(kind: tkWord, text: code[i ..< j], spaced: spaced)
       i = j
-    elif c in {'0'..'9', '.'} and (c != '.' or (i + 1 < code.len and code[i + 1] in
-        {'0'..'9'})):
+    elif c in {'0' .. '9', '.'} and
+        (c != '.' or (i + 1 < code.len and code[i + 1] in {'0' .. '9'})):
       var j = i
-      while j < code.len and code[j] in {'0'..'9', '.', 'e', 'E'}:
+      while j < code.len and code[j] in {'0' .. '9', '.', 'e', 'E'}:
         inc j
       result.add Token(kind: tkNumber, text: code[i ..< j], spaced: spaced)
       i = j
@@ -165,7 +163,7 @@ func tokens*(code: string): seq[Token] =
       result.add Token(kind: tkSymbol, text: $c, spaced: spaced)
       inc i
 
-func isWord*(t: Token; word: string): bool =
+func isWord*(t: Token, word: string): bool =
   ## `t` is the identifier or keyword `word`; VBA ignores case.
   t.kind == tkWord and cmpIgnoreCase(t.text, word) == 0
 
@@ -195,7 +193,7 @@ func moduleName*(data: string): Option[(string, int)] =
       return some((t[3].text, l.line))
   none((string, int))
 
-func closing(s: seq[Token]; open: int): int =
+func closing(s: seq[Token], open: int): int =
   ## The index of the `)` matching the `(` at `open`, or `s.len`.
   var depth = 0
   for i in open ..< s.len:
@@ -207,7 +205,7 @@ func closing(s: seq[Token]; open: int): int =
         return i
   s.len
 
-func groups(s: seq[Token]; first, last: int): seq[(int, int)] =
+func groups(s: seq[Token], first, last: int): seq[(int, int)] =
   ## The comma-separated parts of `s[first ..< last]` at parenthesis depth 0, as index
   ## ranges; none for an empty range.
   if first >= last:
@@ -217,16 +215,19 @@ func groups(s: seq[Token]; first, last: int): seq[(int, int)] =
   for i in first ..< last:
     if s[i].kind == tkSymbol:
       case s[i].text
-      of "(": inc depth
-      of ")": dec depth
+      of "(":
+        inc depth
+      of ")":
+        dec depth
       of ",":
         if depth == 0:
           result.add (start, i)
           start = i + 1
-      else: discard
+      else:
+        discard
   result.add (start, last)
 
-func formalAt(s: seq[Token]; first, last: int): Formal =
+func formalAt(s: seq[Token], first, last: int): Formal =
   ## The parameter in `s[first ..< last]`: an optional `Optional`, `ByVal` or `ByRef`,
   ## the name, then `As Type`.
   var i = first
@@ -241,7 +242,7 @@ func formalAt(s: seq[Token]; first, last: int): Formal =
   if i < last and s[i].isWord("As") and i + 1 < last and s[i + 1].kind == tkWord:
     result.typ = s[i + 1].text
 
-func afterParen(s: seq[Token]; close: int): string =
+func afterParen(s: seq[Token], close: int): string =
   ## The type after the `)` at `close`, or "" when the statement has none.
   if close + 2 < s.len and s[close + 1].isWord("As") and s[close + 2].kind == tkWord:
     s[close + 2].text
@@ -275,28 +276,35 @@ func declares*(data: string): seq[Declare] =
             d.returns = afterParen(s, close)
           result.add d
 
-func headerMatches(data: string; host: VbaHost): bool =
+func headerMatches(data: string, host: VbaHost): bool =
   ## Whether a generated header in the first lines carries `headerLabel` for `host`.
   let mark = ".dll" & headerLabel(spec(host)) & ". Do not edit"
   for line in data.split('\n', 2):
     if line.startsWith("' Generated by nimvba ") and mark in line:
       result = true
 
-func formatProblems*(data, file: string; host: VbaHost): seq[Problem] =
+func formatProblems*(data, file: string, host: VbaHost): seq[Problem] =
   ## Where `data` breaks the module file rules: a byte that is not ASCII (the first per
   ## line), a line of 1,024 characters or more, line ends other than CRLF (counted once,
   ## with the first line), or a generated header that is missing or is not the label
   ## `headerLabel` builds for `host`.
   if not headerMatches(data, host):
-    result.add Problem(line: 2, message: file & ": module header does not match host " & $host)
+    result.add Problem(
+      line: 2, message: file & ": module header does not match host " & $host
+    )
   var line = 1
   var start = 0
   var lfOnly, loneCr, firstLf, firstCr = 0
   var nonAscii = false
-  proc ended(result: var seq[Problem]; stop: int) =
+  proc ended(result: var seq[Problem], stop: int) =
     if stop - start > maxLine:
-      result.add Problem(line: line, message: file & " line " & $line & " has " &
-        $(stop - start) & " characters; VBA imports lines of at most " & $maxLine)
+      result.add Problem(
+        line: line,
+        message:
+          file & " line " & $line & " has " & $(stop - start) &
+          " characters; VBA imports lines of at most " & $maxLine,
+      )
+
   for i, c in data:
     if c == '\n':
       let cr = i > start and data[i - 1] == '\r'
@@ -304,7 +312,12 @@ func formatProblems*(data, file: string; host: VbaHost): seq[Problem] =
         inc lfOnly
         if firstLf == 0:
           firstLf = line
-      result.ended(if cr: i - 1 else: i)
+      result.ended(
+        if cr:
+          i - 1
+        else:
+          i
+      )
       inc line
       start = i + 1
       nonAscii = false
@@ -314,19 +327,31 @@ func formatProblems*(data, file: string; host: VbaHost): seq[Problem] =
         firstCr = line
     elif ord(c) >= 0x80 and not nonAscii:
       nonAscii = true
-      result.add Problem(line: line, message: file & " line " & $line & " column " &
-        $(i - start + 1) & ": byte 0x" & toHex(ord(c), 2) & " is not ASCII; a module " &
-        "must be ASCII to import the same in every code page")
+      result.add Problem(
+        line: line,
+        message:
+          file & " line " & $line & " column " & $(i - start + 1) & ": byte 0x" &
+          toHex(ord(c), 2) & " is not ASCII; a module " &
+          "must be ASCII to import the same in every code page",
+      )
   if start < data.len:
     result.ended(data.len)
   if lfOnly > 0:
-    result.add Problem(line: firstLf, message: file & ": " & $lfOnly &
-      " line(s) end with LF only, the first is line " & $firstLf & "; expected CRLF")
+    result.add Problem(
+      line: firstLf,
+      message:
+        file & ": " & $lfOnly & " line(s) end with LF only, the first is line " &
+        $firstLf & "; expected CRLF",
+    )
   if loneCr > 0:
-    result.add Problem(line: firstCr, message: file & ": " & $loneCr &
-      " CR(s) without LF, the first on line " & $firstCr & "; expected CRLF")
+    result.add Problem(
+      line: firstCr,
+      message:
+        file & ": " & $loneCr & " CR(s) without LF, the first on line " & $firstCr &
+        "; expected CRLF",
+    )
 
-func sigParam(s: seq[Token]; first, last: int): SigParam =
+func sigParam(s: seq[Token], first, last: int): SigParam =
   ## The parameter's name, and whether a call may omit it.
   var i = first
   if i < last and s[i].isWord("Optional"):
@@ -340,7 +365,7 @@ func sigParam(s: seq[Token]; first, last: int): SigParam =
   if i < last and s[i].kind == tkWord:
     result.name = s[i].text
 
-func namedArg(s: seq[Token]; first, last: int): string =
+func namedArg(s: seq[Token], first, last: int): string =
   ## The name before `:=` at parenthesis depth 0, or "" when the argument is positional.
   var depth = 0
   for i in first ..< last:
@@ -353,7 +378,7 @@ func namedArg(s: seq[Token]; first, last: int): string =
     elif depth == 0 and s[i].text == ":=" and i > first and s[i - 1].kind == tkWord:
       return s[i - 1].text
 
-func argumentNames(s: seq[Token]; first, last: int): seq[string] =
+func argumentNames(s: seq[Token], first, last: int): seq[string] =
   ## One entry per argument in `s[first ..< last]`; "" when that argument is positional.
   for (a, b) in groups(s, first, last):
     result.add namedArg(s, a, b)
@@ -384,8 +409,9 @@ func publicProcs*(data: string): seq[Signature] =
         var open = i + 2
         while open < s.len and s[open].text != "(":
           inc open
-        var sig = Signature(line: l.line, name: s[i + 1].text,
-          text: l.code.splitWhitespace.join(" "))
+        var sig = Signature(
+          line: l.line, name: s[i + 1].text, text: l.code.splitWhitespace.join(" ")
+        )
         for (first, last) in groups(s, open + 1, closing(s, open)):
           if s[first].isWord("ParamArray"):
             sig.maxArgs = -1
@@ -398,23 +424,25 @@ func publicProcs*(data: string): seq[Signature] =
             sig.params.add p
         result.add sig
 
-func procBody*(data: string; line: int): seq[seq[Token]] =
+func procBody*(data: string, line: int): seq[seq[Token]] =
   ## The statements of the procedure whose header is on logical line `line`, up to its
   ## `End Function` or `End Sub`.
   for l in logicalLines(data):
     if l.line > line:
       for s in statements(l.code):
-        if s.len > 1 and s[0].isWord("End") and (s[1].isWord("Function") or
-            s[1].isWord("Sub")):
+        if s.len > 1 and s[0].isWord("End") and
+            (s[1].isWord("Function") or s[1].isWord("Sub")):
           return
         result.add s
 
 func isDeclaration(s: seq[Token]): bool =
   ## A statement that declares rather than calls: `Dim`, `Const`, a procedure header, a
   ## module-level variable, a `Type` field (`name As Type`).
-  const heads = ["Dim", "ReDim", "Const", "Declare", "Sub", "Function", "Property", "Type",
-    "Enum", "Event", "Implements", "Public", "Private", "Friend", "Static", "Global",
-    "Option", "Attribute"]
+  const heads = [
+    "Dim", "ReDim", "Const", "Declare", "Sub", "Function", "Property", "Type", "Enum",
+    "Event", "Implements", "Public", "Private", "Friend", "Static", "Global", "Option",
+    "Attribute",
+  ]
   for h in heads:
     if s[0].isWord(h):
       return true
@@ -423,21 +451,27 @@ func isDeclaration(s: seq[Token]): bool =
 func isHeader(s: seq[Token]): bool =
   ## A `Sub`, `Function` or `Property` header (not a `Declare`).
   var i = 0
-  while i < s.len and (s[i].isWord("Public") or s[i].isWord("Private") or
-      s[i].isWord("Friend") or s[i].isWord("Static")):
+  while i < s.len and (
+    s[i].isWord("Public") or s[i].isWord("Private") or s[i].isWord("Friend") or
+    s[i].isWord("Static")
+  )
+  :
     inc i
-  i < s.len and (s[i].isWord("Sub") or s[i].isWord("Function") or s[i].isWord("Property"))
+  i < s.len and
+    (s[i].isWord("Sub") or s[i].isWord("Function") or s[i].isWord("Property"))
 
 func declaredNames(s: seq[Token]): seq[string] =
   ## The names a declaration introduces: a procedure's parameters, or the variables and
   ## constants of `Dim`, `ReDim`, `Static`, `Const` and module-level `Private`/`Public`.
-  const skipped = ["Public", "Private", "Friend", "Global", "Static", "Dim", "ReDim",
-    "Const", "Preserve", "WithEvents", "Optional", "ByVal", "ByRef", "ParamArray"]
+  const skipped = [
+    "Public", "Private", "Friend", "Global", "Static", "Dim", "ReDim", "Const",
+    "Preserve", "WithEvents", "Optional", "ByVal", "ByRef", "ParamArray",
+  ]
   var i = 0
   while i < s.len and skipped.anyIt(s[i].isWord(it)):
     inc i
-  if i < s.len and (s[i].isWord("Sub") or s[i].isWord("Function") or
-      s[i].isWord("Property")):
+  if i < s.len and
+      (s[i].isWord("Sub") or s[i].isWord("Function") or s[i].isWord("Property")):
     var open = i
     while open < s.len and s[open].text != "(":
       inc open
@@ -447,8 +481,11 @@ func declaredNames(s: seq[Token]): seq[string] =
         inc k
       if k < last:
         result.add s[k].text.toLowerAscii
-  elif i > 0 and i < s.len and not (s[i].isWord("Type") or s[i].isWord("Enum") or
-      s[i].isWord("Declare") or s[i].isWord("Event")):
+  elif i > 0 and i < s.len and
+      not (
+        s[i].isWord("Type") or s[i].isWord("Enum") or s[i].isWord("Declare") or
+        s[i].isWord("Event")
+      ):
     for (first, last) in groups(s, i, s.len):
       var k = first
       while k < last and skipped.anyIt(s[k].isWord(it)):
@@ -508,18 +545,23 @@ func declaredNames*(data: string): seq[string] =
           result.add bare(name)
         if isHeader(s):
           var i = 0
-          while not (s[i].isWord("Sub") or s[i].isWord("Function") or s[i].isWord("Property")):
+          while not (
+            s[i].isWord("Sub") or s[i].isWord("Function") or s[i].isWord("Property")
+          )
+          :
             inc i
           if s[i].isWord("Property"):
             inc i # Get, Let or Set
           if i + 1 < s.len:
             result.add bare(s[i + 1].text)
 
-func endsOperand(s: seq[Token]; i: int): bool =
+func endsOperand(s: seq[Token], i: int): bool =
   ## Whether an expression can end with `s[i]`, so that a `Step` after it is the keyword
   ## and not a value.
-  const operators = ["To", "Mod", "And", "Or", "Xor", "Not", "Eqv", "Imp", "Like", "Is",
-    "AddressOf", "TypeOf", "New"]
+  const operators = [
+    "To", "Mod", "And", "Or", "Xor", "Not", "Eqv", "Imp", "Like", "Is", "AddressOf",
+    "TypeOf", "New",
+  ]
   let t = s[i]
   case t.kind
   of tkNumber, tkText:
@@ -528,10 +570,16 @@ func endsOperand(s: seq[Token]; i: int): bool =
     not operators.anyIt(t.isWord(it))
   of tkSymbol:
     case t.text
-    of ")", "]": true
-    of "%", "&", "^", "#", "@", "$": not t.spaced # a type suffix or the end of a date
-    of "!": i > 0 and s[i - 1].kind == tkNumber # `rs!name` is a member
-    else: false
+    of ")", "]":
+      true
+    of "%", "&", "^", "#", "@", "$":
+      not t.spaced
+    # a type suffix or the end of a date
+    of "!":
+      i > 0 and s[i - 1].kind == tkNumber
+    # `rs!name` is a member
+    else:
+      false
 
 func forStep(s: seq[Token]): int =
   ## The index of the `Step` keyword of a `For ... To ...` header in `s`, or -1.
@@ -545,15 +593,17 @@ func forStep(s: seq[Token]): int =
       return i
   -1
 
-func isSyntax(s: seq[Token]; i: int): bool =
+func isSyntax(s: seq[Token], i: int): bool =
   ## `s[i]` is `Error` of `On Error` (or `On Local Error`), or the `Step` of a `For` header.
   if s[i].isWord("Error"):
-    i > 0 and (s[i - 1].isWord("On") or
-      (i > 1 and s[i - 1].isWord("Local") and s[i - 2].isWord("On")))
+    i > 0 and (
+      s[i - 1].isWord("On") or
+      (i > 1 and s[i - 1].isWord("Local") and s[i - 2].isWord("On"))
+    )
   else:
     i == forStep(s)
 
-func calls*(data, module: string; watched: openArray[string]): seq[Call] =
+func calls*(data, module: string, watched: openArray[string]): seq[Call] =
   ## The calls in `data` to a name in `watched`, to a name that starts with `<module>_`, or
   ## written `<module>.<name>`, with the arguments each passes (`""` in `argNames` is
   ## positional, a name is `name:=`). Case does not matter, as in VBA. A statement starts a
@@ -602,8 +652,9 @@ func calls*(data, module: string; watched: openArray[string]): seq[Call] =
             take = take and name notin localNames and name notin moduleNames
           if take and not isSyntax(s, i):
             # without parentheses its arguments run to the end of the statement
-            let bare = head == 0 or s[head - 1].isWord("Then") or
-              s[head - 1].isWord("Else") or (head == 1 and s[0].kind == tkNumber)
+            let bare =
+              head == 0 or s[head - 1].isWord("Then") or s[head - 1].isWord("Else") or
+              (head == 1 and s[0].kind == tkNumber)
             var c = Call(line: l.line, name: t.text, qualified: qualified)
             if i + 1 < s.len and s[i + 1].text == "(" and not (bare and s[i + 1].spaced):
               c.argNames = argumentNames(s, i + 2, closing(s, i + 1))
@@ -613,33 +664,40 @@ func calls*(data, module: string; watched: openArray[string]): seq[Call] =
                 inc stop
               c.argNames = argumentNames(s, i + 1, stop)
             c.args = c.argNames.len
-            if not (bare and not qualified and t.isWord("Error") and c.argNames == @[""]):
+            if not (
+              bare and not qualified and t.isWord("Error") and c.argNames == @[""]
+            ):
               result.add c
         if t.kind == tkSymbol and t.text == ")":
           dec depth
 
 func sameCode(s, want: seq[Token]): bool =
   ## Whether two statements are the same tokens, case aside.
-  s.len == want.len and zip(s, want).allIt(it[0].kind == it[1].kind and
-    cmpIgnoreCase(it[0].text, it[1].text) == 0)
+  s.len == want.len and
+    zip(s, want).allIt(
+      it[0].kind == it[1].kind and cmpIgnoreCase(it[0].text, it[1].text) == 0
+    )
 
-func raisesRefusal(s: seq[Token]; name: string): bool =
+func raisesRefusal(s: seq[Token], name: string): bool =
   ## An `Err.Raise` with the text of the refusal of a call from a cell of export `name`.
   let text = name & " cannot be used in a cell: it is not marked vbaFormula"
   s.len > 3 and sameCode(s[0 .. 2], tokens("Err.Raise")) and
     s.anyIt(it.kind == tkText and it.text == text)
 
-iterator refusalProblems*(data: string; line: int; name: string; host: VbaHost;
-    vbaOnlyFunction: bool): string =
+iterator refusalProblems*(
+    data: string, line: int, name: string, host: VbaHost, vbaOnlyFunction: bool
+): string =
   ## Checks the first statements of a wrapper against the host's worksheet rules.
   let body = procBody(data, line)
   if host == vhExcel and vbaOnlyFunction:
     let test = tokens("If TypeName(Application.Caller) = \"Range\" Then")
     if body.len < 2 or not sameCode(body[0], test) or not raisesRefusal(body[1], name):
-      yield " is \"cell\": false, but its function does not first refuse a call from a " &
+      yield
+        " is \"cell\": false, but its function does not first refuse a call from a " &
         "worksheet cell"
   elif body.anyIt(raisesRefusal(it, name)):
     if host != vhExcel:
       yield " refuses a call from a worksheet cell in " & spec(host).program
     else:
-      yield " refuses a call from a worksheet cell, but is not a function with \"cell\": false"
+      yield
+        " refuses a call from a worksheet cell, but is not a function with \"cell\": false"

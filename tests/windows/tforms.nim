@@ -30,8 +30,7 @@ const
   formsModule = staticRead(outDir & "/formsfixture.bas")
   debugDll = buildFixture("formsmore.nim", "formsdebug", "--skipParentCfg --noMain")
 
-type
-  One = proc (a: ptr VARIANT; r: Out): Status {.stdcall.}
+type One = proc(a: ptr VARIANT, r: Out): Status {.stdcall.}
 
 let f = openFixture(formsDll, formsManifest)
 var r: VARIANT
@@ -50,7 +49,12 @@ block lists_and_tables:
   clear(zero)
   # A typed `Double()` array, as VBA passes `Dim a() As Double` by reference.
   let sumTable = load[One](f, "sumTable")
-  var typed = doubles(2, 3, proc (r, c: int): float64 = float64(10 * r + c))
+  var typed = doubles(
+    2,
+    3,
+    proc(r, c: int): float64 =
+      float64(10 * r + c),
+  )
   var held = typed.parray
   var arg = refToArray(held, VT_R8)
   keeps(arg, "a typed table"):
@@ -82,20 +86,36 @@ block lock_count:
 
 block bad_cells:
   let sumTable = load[One](f, "sumTable")
-  var v = grid(@[@[numberCell(1), numberCell(2), numberCell(3)],
-    @[numberCell(4), numberCell(5), stringCell("x")]])
+  var v = grid(
+    @[
+      @[numberCell(1), numberCell(2), numberCell(3)],
+      @[numberCell(4), numberCell(5), stringCell("x")],
+    ]
+  )
   keeps(v, "a rejected table"):
-    expectFail(sumTable(addr v, addr r), r, 1,
-      "sumTable: a: row 2, column 3 holds text, expected a number")
+    expectFail(
+      sumTable(addr v, addr r),
+      r,
+      1,
+      "sumTable: a: row 2, column 3 holds text, expected a number",
+    )
   var outer = refTo(v)
   keeps(v, "a rejected table by reference"):
-    expectFail(sumTable(addr outer, addr r), r, 1,
-      "sumTable: a: row 2, column 3 holds text, expected a number")
+    expectFail(
+      sumTable(addr outer, addr r),
+      r,
+      1,
+      "sumTable: a: row 2, column 3 holds text, expected a number",
+    )
   clear(v)
   var e = grid(@[@[emptyCell(), numberCell(1)]])
   keeps(e, "an Empty cell"):
-    expectFail(sumTable(addr e, addr r), r, 1,
-      "sumTable: a: row 1, column 1 holds Empty, expected a number")
+    expectFail(
+      sumTable(addr e, addr r),
+      r,
+      1,
+      "sumTable: a: row 1, column 1 holds Empty, expected a number",
+    )
   clear(e)
   let cellTable = load[One](f, "cellTable")
   var null = grid(@[@[numberCell(1), emptyCell()]])
@@ -104,32 +124,58 @@ block bad_cells:
   cast[ptr UncheckedArray[VARIANT]](data)[1].vt = VT_NULL
   doAssert SafeArrayUnaccessData(null.parray) == 0
   keeps(null, "a Null cell"):
-    expectFail(cellTable(addr null, addr r), r, 1, "cellTable: a: row 1, column 2 holds " &
-      "Null, expected a number, text, a Boolean, an error or Empty")
+    expectFail(
+      cellTable(addr null, addr r),
+      r,
+      1,
+      "cellTable: a: row 1, column 2 holds " &
+        "Null, expected a number, text, a Boolean, an error or Empty",
+    )
   clear(null)
   # Text that is not UTF-16 inside a list: status 1, the caller's data untouched.
   var broken = row(@[stringCell("ok"), emptyCell()])
   doAssert SafeArrayAccessData(broken.parray, addr data) == 0
   var lone = [0xD800'u16]
   cast[ptr UncheckedArray[VARIANT]](data)[1].vt = VT_BSTR
-  cast[ptr UncheckedArray[VARIANT]](data)[1].bstrVal = SysAllocStringLen(addr lone[0], 1)
+  cast[ptr UncheckedArray[VARIANT]](data)[1].bstrVal =
+    SysAllocStringLen(addr lone[0], 1)
   doAssert SafeArrayUnaccessData(broken.parray) == 0
-  let lists = load[proc (a, b, c, d, e, f, g, h, i: ptr VARIANT; r: Out): Status {.stdcall.}](
-    f, "lists")
+  let lists = load[
+    proc(a, b, c, d, e, f, g, h, i: ptr VARIANT, r: Out): Status {.stdcall.}
+  ](f, "lists")
   var n = row(@[numberCell(1)])
   var t = row(@[booleanCell(true)])
   keeps(broken, "invalid text"):
-    expectFail(lists(addr n, addr n, addr n, addr n, addr n, addr n, addr t, addr broken,
-      addr n, addr r), r, 1, "lists: h: row 1, column 2 holds text that is not valid Unicode")
+    expectFail(
+      lists(
+        addr n,
+        addr n,
+        addr n,
+        addr n,
+        addr n,
+        addr n,
+        addr t,
+        addr broken,
+        addr n,
+        addr r,
+      ),
+      r,
+      1,
+      "lists: h: row 1, column 2 holds text that is not valid Unicode",
+    )
   clear(broken)
   clear(n)
   clear(t)
 
 block cells:
   let cellText = load[One](f, "cellText")
-  for (c, want) in [(stringCell("Jörg"), "'Jörg'"), (emptyCell(), "empty"),
-      (errorCell(-2146826281'i32), "error -2146826281"), (booleanCell(true), "true"),
-      (numberCell(2.5), "2.5")]:
+  for (c, want) in [
+    (stringCell("Jörg"), "'Jörg'"),
+    (emptyCell(), "empty"),
+    (errorCell(-2146826281'i32), "error -2146826281"),
+    (booleanCell(true), "true"),
+    (numberCell(2.5), "2.5"),
+  ]:
     var v = scalar(c)
     keeps(v, want):
       doAssert cellText(addr v, addr r) == 0
@@ -143,11 +189,15 @@ block cells:
   clear(single)
   var two = grid(@[@[numberCell(1), numberCell(2)], @[numberCell(3), numberCell(4)]])
   keeps(two, "a table for one cell"):
-    expectFail(cellText(addr two, addr r), r, 1,
-      "cellText: a: expected one value, found 2 rows and 2 columns")
+    expectFail(
+      cellText(addr two, addr r),
+      r,
+      1,
+      "cellText: a: expected one value, found 2 rows and 2 columns",
+    )
   let cellTable = load[One](f, "cellTable")
-  var mixedCells = grid(@[@[stringCell("a"), emptyCell()], @[booleanCell(false),
-    errorCell(7)]])
+  var mixedCells =
+    grid(@[@[stringCell("a"), emptyCell()], @[booleanCell(false), errorCell(7)]])
   keeps(mixedCells, "a cell table"):
     doAssert cellTable(addr mixedCells, addr r) == 0
   doAssert textOf(r) == "'a',empty;false,error 7", textOf(r)
@@ -156,29 +206,41 @@ block cells:
   clear(mixedCells)
 
 block every_element_type:
-  let lists = load[proc (a, b, c, d, e, f, g, h, i: ptr VARIANT; r: Out): Status {.stdcall.}](
-    f, "lists")
+  let lists = load[
+    proc(a, b, c, d, e, f, g, h, i: ptr VARIANT, r: Out): Status {.stdcall.}
+  ](f, "lists")
   var n = row(@[numberCell(1), numberCell(255)])
   var b = row(@[booleanCell(true), booleanCell(false)])
   var s = row(@[stringCell("x"), stringCell("")])
   var c = row(@[stringCell("x"), numberCell(2)])
-  doAssert lists(addr n, addr n, addr n, addr n, addr n, addr n, addr b, addr s, addr c,
-    addr r) == 0
-  doAssert textOf(r) == "@[1, 255]@[1, 255]@[1, 255]@[1, 255]@[1, 255]@[1.0, 255.0]" &
+  doAssert lists(
+    addr n, addr n, addr n, addr n, addr n, addr n, addr b, addr s, addr c, addr r
+  ) == 0
+  doAssert textOf(r) ==
+    "@[1, 255]@[1, 255]@[1, 255]@[1, 255]@[1, 255]@[1.0, 255.0]" &
     "@[true, false]@[\"x\", \"\"]@['x', 2.0]", textOf(r)
   clear(r)
   # 256 fits every element type but a byte.
   var big = row(@[numberCell(256)])
-  expectFail(lists(addr n, addr n, addr n, addr n, addr big, addr n, addr b, addr s, addr c,
-    addr r), r, 1, "lists: e: row 1, column 1 holds a number that is not a byte")
-  let tables = load[proc (a, b, c, d, e, f, g, h: ptr VARIANT; r: Out): Status {.stdcall.}](
-    f, "tables")
+  expectFail(
+    lists(
+      addr n, addr n, addr n, addr n, addr big, addr n, addr b, addr s, addr c, addr r
+    ),
+    r,
+    1,
+    "lists: e: row 1, column 1 holds a number that is not a byte",
+  )
+  let tables = load[
+    proc(a, b, c, d, e, f, g, h: ptr VARIANT, r: Out): Status {.stdcall.}
+  ](f, "tables")
   var g = numberGrid(@[@[1.0], @[2.0]])
   var gb = grid(@[@[booleanCell(true)], @[booleanCell(false)]])
   var gs = grid(@[@[stringCell("p")], @[stringCell("q")]])
-  doAssert tables(addr g, addr g, addr g, addr g, addr g, addr g, addr gb, addr gs,
-    addr r) == 0
-  doAssert textOf(r) == "@[@[1], @[2]]@[@[1], @[2]]@[@[1], @[2]]@[@[1], @[2]]@[@[1], @[2]]" &
+  doAssert tables(
+    addr g, addr g, addr g, addr g, addr g, addr g, addr gb, addr gs, addr r
+  ) == 0
+  doAssert textOf(r) ==
+    "@[@[1], @[2]]@[@[1], @[2]]@[@[1], @[2]]@[@[1], @[2]]@[@[1], @[2]]" &
     "@[@[1.0], @[2.0]]@[@[true], @[false]]@[@[\"p\"], @[\"q\"]]", textOf(r)
   clear(r)
   for v in [n, b, s, c, big, g, gb, gs]:
@@ -193,8 +255,9 @@ block aliases_and_distinct:
   clear(v)
 
 block scalars_beside_a_list:
-  let mixed = load[proc (a: int32; b: ptr VARIANT; c: ptr uint16; r: Out): Status {.stdcall.}](
-    f, "mixed")
+  let mixed = load[
+    proc(a: int32, b: ptr VARIANT, c: ptr uint16, r: Out): Status {.stdcall.}
+  ](f, "mixed")
   var v = row(@[numberCell(1.5)])
   let text = bstrOf("t")
   doAssert mixed(3, addr v, cast[ptr uint16](text), addr r) == 0
@@ -206,24 +269,29 @@ block scalars_beside_a_list:
   expectFail(mixed(3, nil, nil, addr r), r, 1, "mixed: b: missing worksheet value")
 
 type
-  NoArg = proc (r: Out): Status {.stdcall.}
-  IntArg = proc (a: int32; r: Out): Status {.stdcall.}
+  NoArg = proc(r: Out): Status {.stdcall.}
+  IntArg = proc(a: int32, r: Out): Status {.stdcall.}
 
 block results:
   # D5: a result of its own shape, built without any input.
   let grow = load[IntArg](f, "grow")
   doAssert grow(3, addr r) == 0
   doAssert r.vt == (VT_ARRAY or VT_VARIANT) and dims(r) == @[3, 3], $dims(r)
-  doAssert sameCells(cellsOf(r), @[
-    @[stringCell("row"), numberCell(1), emptyCell()],
-    @[stringCell("row"), numberCell(2), emptyCell()],
-    @[stringCell("row"), numberCell(3), emptyCell()]])
+  doAssert sameCells(
+    cellsOf(r),
+    @[
+      @[stringCell("row"), numberCell(1), emptyCell()],
+      @[stringCell("row"), numberCell(2), emptyCell()],
+      @[stringCell("row"), numberCell(3), emptyCell()],
+    ],
+  )
   clear(r)
   # Numbers come back as a Double() array.
   doAssert load[NoArg](f, "numbersOut")(addr r) == 0
   doAssert r.vt == (VT_ARRAY or VT_R8) and dims(r) == @[2, 2]
-  doAssert sameCells(cellsOf(r), @[@[numberCell(1.5), numberCell(2)],
-    @[numberCell(3), numberCell(-4)]])
+  doAssert sameCells(
+    cellsOf(r), @[@[numberCell(1.5), numberCell(2)], @[numberCell(3), numberCell(-4)]]
+  )
   clear(r)
   doAssert load[NoArg](f, "noRows")(addr r) == 0
   doAssert r.vt == (VT_ARRAY or VT_R8) and dims(r) == @[0, 0], $dims(r)
@@ -234,7 +302,9 @@ block results:
   clear(r)
   doAssert load[NoArg](f, "textsOut")(addr r) == 0
   doAssert r.vt == (VT_ARRAY or VT_VARIANT) and dims(r) == @[3]
-  doAssert sameCells(cellsOf(r), @[@[stringCell("a"), stringCell("Jörg"), stringCell("")]])
+  doAssert sameCells(
+    cellsOf(r), @[@[stringCell("a"), stringCell("Jörg"), stringCell("")]]
+  )
   clear(r)
   doAssert load[NoArg](f, "flagsOut")(addr r) == 0
   doAssert sameCells(cellsOf(r), @[@[booleanCell(true)], @[booleanCell(false)]])
@@ -251,8 +321,11 @@ block results:
   clear(r)
   # A table in, the same table out: every kind of cell, exact.
   let echoTable = load[One](f, "echoTable")
-  let cells = @[@[stringCell("a\0b"), errorCell(-2146826265'i32)],
-    @[booleanCell(true), numberCell(-0.5)], @[emptyCell(), stringCell("")]]
+  let cells = @[
+    @[stringCell("a\0b"), errorCell(-2146826265'i32)],
+    @[booleanCell(true), numberCell(-0.5)],
+    @[emptyCell(), stringCell("")],
+  ]
   var v = grid(cells)
   keeps(v, "a table echoed"):
     doAssert echoTable(addr v, addr r) == 0
@@ -262,14 +335,24 @@ block results:
 
 block result_failures:
   # A failure while writing is status 2, and `result` holds only the message.
-  expectFail(load[NoArg](f, "ragged")(addr r), r, 2, "ragged: row 2 has 1 columns, expected 2")
-  expectFail(load[NoArg](f, "inexact")(addr r), r, 2,
-    "inexact: row 1, column 2 holds an integer a double cannot store exactly")
-  expectFail(load[NoArg](f, "badTexts")(addr r), r, 2,
-    "badTexts: row 1, column 2 holds text that is not valid UTF-8")
+  expectFail(
+    load[NoArg](f, "ragged")(addr r), r, 2, "ragged: row 2 has 1 columns, expected 2"
+  )
+  expectFail(
+    load[NoArg](f, "inexact")(addr r),
+    r,
+    2,
+    "inexact: row 1, column 2 holds an integer a double cannot store exactly",
+  )
+  expectFail(
+    load[NoArg](f, "badTexts")(addr r),
+    r,
+    2,
+    "badTexts: row 1, column 2 holds text that is not valid UTF-8",
+  )
   doAssert r.vt == VT_EMPTY
 
-type Two = proc (a, b: ptr VARIANT; r: Out): Status {.stdcall.}
+type Two = proc(a, b: ptr VARIANT, r: Out): Status {.stdcall.}
 
 block write_back:
   let normalizeRows = load[One](f, "normalizeRows")
@@ -277,15 +360,24 @@ block write_back:
   doAssert normalizeRows(addr v, addr r) == 0
   doAssert r.vt == VT_EMPTY
   doAssert v.vt == (VT_ARRAY or VT_R8), "a number table comes back as Double()"
-  doAssert sameCells(cellsOf(v), @[@[numberCell(0.25), numberCell(0.75)],
-    @[numberCell(0.5), numberCell(0.5)]])
+  doAssert sameCells(
+    cellsOf(v),
+    @[@[numberCell(0.25), numberCell(0.75)], @[numberCell(0.5), numberCell(0.5)]],
+  )
   # A raise leaves the caller's variable bit-identical.
   var zero = numberGrid(@[@[1.0, -1.0]])
   keeps(zero, "a raise"):
-    expectFail(normalizeRows(addr zero, addr r), r, 2, "normalizeRows: a row sums to zero")
+    expectFail(
+      normalizeRows(addr zero, addr r), r, 2, "normalizeRows: a row sums to zero"
+    )
   clear(zero)
   # A typed Double() array keeps its type; a by-reference Variant is followed.
-  var typed = doubles(1, 2, proc (r, c: int): float64 = float64(c + 1))
+  var typed = doubles(
+    1,
+    2,
+    proc(r, c: int): float64 =
+      float64(c + 1),
+  )
   var held = typed.parray
   var arg = refToArray(held, VT_R8)
   doAssert normalizeRows(addr arg, addr r) == 0
@@ -306,8 +398,8 @@ block write_back:
   doAssert sameCells(cellsOf(list), @[@[numberCell(0.25), numberCell(0.75)]])
   clear(list)
   # A typed Long() array cannot hold the Doubles: refused, untouched (D40).
-  var bounds = [SAFEARRAYBOUND(cElements: 1, lLbound: 1),
-    SAFEARRAYBOUND(cElements: 2, lLbound: 1)]
+  var bounds =
+    [SAFEARRAYBOUND(cElements: 1, lLbound: 1), SAFEARRAYBOUND(cElements: 2, lLbound: 1)]
   var longs = SafeArrayCreate(VT_I4, 2, addr bounds[0])
   var data: pointer
   doAssert SafeArrayAccessData(longs, addr data) == 0
@@ -316,20 +408,27 @@ block write_back:
   doAssert SafeArrayUnaccessData(longs) == 0
   var longArg = refToArray(longs, VT_I4)
   keeps(longArg, "a typed Long() refused"):
-    expectFail(normalizeRows(addr longArg, addr r), r, 2, "normalizeRows: values: a typed " &
-      "array cannot hold this value; declare the variable As Variant")
+    expectFail(
+      normalizeRows(addr longArg, addr r),
+      r,
+      2,
+      "normalizeRows: values: a typed " &
+        "array cannot hold this value; declare the variable As Variant",
+    )
   doAssert SafeArrayDestroy(longs) == 0
   clear(v)
 
 block write_back_cells:
-  let appendRow = load[proc (a: ptr VARIANT; b: ptr uint16; r: Out): Status {.stdcall.}](f,
-    "appendRow")
+  let appendRow = load[proc(a: ptr VARIANT, b: ptr uint16, r: Out): Status {.stdcall.}](
+    f, "appendRow"
+  )
   var v = grid(@[@[stringCell("a"), numberCell(1)]])
   let text = bstrOf("b")
   doAssert appendRow(addr v, cast[ptr uint16](text), addr r) == 0
   SysFreeString(text)
-  doAssert sameCells(cellsOf(v), @[@[stringCell("a"), numberCell(1)],
-    @[stringCell("b"), numberCell(2)]])
+  doAssert sameCells(
+    cellsOf(v), @[@[stringCell("a"), numberCell(1)], @[stringCell("b"), numberCell(2)]]
+  )
   clear(v)
   let setCell = load[One](f, "setCell")
   var c = scalar(numberCell(1))
@@ -364,19 +463,31 @@ block write_back_failures:
     doAssert textOf(r).startsWith("defectAfter: index 7 not in 0 .. 1"), textOf(r)
     clear(r)
   # A replacement the caller's variable cannot take: a Cell table into a typed Double().
-  let appendRow = load[proc (a: ptr VARIANT; b: ptr uint16; r: Out): Status {.stdcall.}](f,
-    "appendRow")
-  var typed = doubles(1, 2, proc (r, c: int): float64 = 1.0)
+  let appendRow = load[proc(a: ptr VARIANT, b: ptr uint16, r: Out): Status {.stdcall.}](
+    f, "appendRow"
+  )
+  var typed = doubles(
+    1,
+    2,
+    proc(r, c: int): float64 =
+      1.0,
+  )
   var held = typed.parray
   var arg = refToArray(held, VT_R8)
   keeps(arg, "a typed array refused"):
-    expectFail(appendRow(addr arg, nil, addr r), r, 2, "appendRow: a: a typed array " &
-      "cannot hold this value; declare the variable As Variant")
+    expectFail(
+      appendRow(addr arg, nil, addr r),
+      r,
+      2,
+      "appendRow: a: a typed array " &
+        "cannot hold this value; declare the variable As Variant",
+    )
   let raggedBack = load[One](f, "raggedBack")
   var t = numberGrid(@[@[1.0]])
   keeps(t, "a ragged replacement"):
-    expectFail(raggedBack(addr t, addr r), r, 2,
-      "raggedBack: a: row 2 has 3 columns, expected 1")
+    expectFail(
+      raggedBack(addr t, addr r), r, 2, "raggedBack: a: row 2 has 3 columns, expected 1"
+    )
   clear(t)
   clear(typed)
   clear(v)
@@ -385,13 +496,23 @@ block several_write_backs:
   # D42: the second replacement is refused, so neither variable changes.
   let growBoth = load[Two](f, "growBoth")
   var a = row(@[numberCell(1)])
-  var typed = doubles(1, 1, proc (r, c: int): float64 = 1.0)
+  var typed = doubles(
+    1,
+    1,
+    proc(r, c: int): float64 =
+      1.0,
+  )
   var held = typed.parray
   var b = refToArray(held, VT_R8)
   keeps(a, "the first of two"):
     keeps(b, "the second of two"):
-      expectFail(growBoth(addr a, addr b, addr r), r, 2, "growBoth: b: a typed array " &
-        "cannot hold this value; declare the variable As Variant")
+      expectFail(
+        growBoth(addr a, addr b, addr r),
+        r,
+        2,
+        "growBoth: b: a typed array " &
+          "cannot hold this value; declare the variable As Variant",
+      )
   var c = grid(@[@[stringCell("old")]])
   doAssert growBoth(addr a, addr c, addr r) == 0
   doAssert sameCells(cellsOf(a), @[@[numberCell(1), numberCell(1)]])
@@ -402,8 +523,8 @@ block several_write_backs:
 
 block defaults:
   # The stub always receives a value; the default is recorded for the VBA module.
-  let scaleBy = load[proc (a: ptr VARIANT; b: float64; r: Out): Status {.stdcall.}](f,
-    "scaleBy")
+  let scaleBy =
+    load[proc(a: ptr VARIANT, b: float64, r: Out): Status {.stdcall.}](f, "scaleBy")
   var v = numberGrid(@[@[1.0, -2.0]])
   keeps(v, "scaleBy reads its input"):
     doAssert scaleBy(addr v, 3.0, addr r) == 0
@@ -417,13 +538,16 @@ block defaults:
   got = @[]
   for p in f.entry("defaults")["params"]:
     got.add p["default"].getStr
-  doAssert got == @["\"say \"\"hi\"\"\"", "True", "-3", "0.1", "1E+300", "255",
-    "9007199254740992", "1.5", "False"], $got
+  doAssert got ==
+    @[
+      "\"say \"\"hi\"\"\"", "True", "-3", "0.1", "1E+300", "255", "9007199254740992",
+      "1.5", "False",
+    ], $got
 
 const
   valueError = 0x800A07DF'i32 # #VALUE!
-  numError = 0x800A07F4'i32   # #NUM!
-  naError = 0x800A07FA'i32    # #N/A
+  numError = 0x800A07F4'i32 # #NUM!
+  naError = 0x800A07FA'i32 # #N/A
 
 block per_cell:
   let twice = load[One](f, "twice")
@@ -436,14 +560,21 @@ block per_cell:
   doAssert textOf(r) == "x"
   clear(r)
   clear(t)
-  let cells = @[@[numberCell(1), stringCell("a"), emptyCell()],
-    @[errorCell(naError), booleanCell(true), numberCell(-2.5)]]
+  let cells = @[
+    @[numberCell(1), stringCell("a"), emptyCell()],
+    @[errorCell(naError), booleanCell(true), numberCell(-2.5)],
+  ]
   var g = grid(cells)
   keeps(g, "a table mapped"):
     doAssert twice(addr g, addr r) == 0
   doAssert r.vt == (VT_ARRAY or VT_VARIANT) and dims(r) == @[2, 3]
-  doAssert sameCells(cellsOf(r), @[@[numberCell(2), stringCell("a"), emptyCell()],
-    @[errorCell(naError), booleanCell(true), numberCell(-5)]])
+  doAssert sameCells(
+    cellsOf(r),
+    @[
+      @[numberCell(2), stringCell("a"), emptyCell()],
+      @[errorCell(naError), booleanCell(true), numberCell(-5)],
+    ],
+  )
   clear(r)
   clear(g)
   # One dimension, any lower bound: the same shape back, 1-based.
@@ -454,13 +585,19 @@ block per_cell:
   clear(r)
   clear(l)
   # A typed Double() array by reference.
-  var typed = doubles(2, 2, proc (r, c: int): float64 = float64(r + 2 * c))
+  var typed = doubles(
+    2,
+    2,
+    proc(r, c: int): float64 =
+      float64(r + 2 * c),
+  )
   var held = typed.parray
   var arg = refToArray(held, VT_R8)
   keeps(arg, "a typed table mapped"):
     doAssert twice(addr arg, addr r) == 0
-  doAssert sameCells(cellsOf(r), @[@[numberCell(0), numberCell(4)],
-    @[numberCell(2), numberCell(6)]])
+  doAssert sameCells(
+    cellsOf(r), @[@[numberCell(0), numberCell(4)], @[numberCell(2), numberCell(6)]]
+  )
   clear(r)
   clear(typed)
   var none = row(@[])
@@ -473,12 +610,21 @@ block worksheet_arithmetic:
   # D4, D44: a cell is used as a number the way `=A1*2` would; what is not a number is
   # #VALUE! in that cell, an error passes through, a result that is not finite is #NUM!.
   let doubled = load[One](f, "doubled")
-  var g = grid(@[@[numberCell(1.5), stringCell(" 12 "), stringCell("1,000")],
-    @[emptyCell(), booleanCell(true), errorCell(naError)]])
+  var g = grid(
+    @[
+      @[numberCell(1.5), stringCell(" 12 "), stringCell("1,000")],
+      @[emptyCell(), booleanCell(true), errorCell(naError)],
+    ]
+  )
   keeps(g, "worksheet arithmetic"):
     doAssert doubled(addr g, addr r) == 0
-  doAssert sameCells(cellsOf(r), @[@[numberCell(3), numberCell(24), errorCell(valueError)],
-    @[numberCell(0), numberCell(2), errorCell(naError)]])
+  doAssert sameCells(
+    cellsOf(r),
+    @[
+      @[numberCell(3), numberCell(24), errorCell(valueError)],
+      @[numberCell(0), numberCell(2), errorCell(naError)],
+    ],
+  )
   clear(r)
   clear(g)
   let inverse = load[One](f, "inverse")
@@ -506,13 +652,18 @@ block per_cell_failures:
   let defectAt = load[One](f, "defectAt")
   var l = row(@[numberCell(0), numberCell(5)])
   doAssert defectAt(addr l, addr r) == 3
-  doAssert textOf(r).startsWith("defectAt: row 1, column 2: index 5 not in 0 .. 0"), textOf(r)
+  doAssert textOf(r).startsWith("defectAt: row 1, column 2: index 5 not in 0 .. 0"),
+    textOf(r)
   clear(r)
   clear(l)
   let badCell = load[One](f, "badCell")
   var one = row(@[emptyCell()])
-  expectFail(badCell(addr one, addr r), r, 2,
-    "badCell: row 1, column 1 holds text that is not valid UTF-8")
+  expectFail(
+    badCell(addr one, addr r),
+    r,
+    2,
+    "badCell: row 1, column 1 holds text that is not valid UTF-8",
+  )
   clear(one)
   # A value that cannot be a cell is an argument error.
   let twice = load[One](f, "twice")
@@ -522,15 +673,20 @@ block per_cell_failures:
   cast[ptr UncheckedArray[VARIANT]](data)[1].vt = VT_NULL
   doAssert SafeArrayUnaccessData(null.parray) == 0
   keeps(null, "a Null cell mapped"):
-    expectFail(twice(addr null, addr r), r, 1, "twice: c: row 1, column 2 holds Null, " &
-      "expected a number, text, a Boolean, an error or Empty")
+    expectFail(
+      twice(addr null, addr r),
+      r,
+      1,
+      "twice: c: row 1, column 2 holds Null, " &
+        "expected a number, text, a Boolean, an error or Empty",
+    )
   clear(null)
 
 block one_text_conversion:
   # A text parameter, a text cell and a text result go through one conversion: the same
   # UTF-16 gives the same UTF-8 and comes back as the same UTF-16.
-  let texts = load[proc (a: ptr uint16; b: ptr VARIANT; r: Out): Status {.stdcall.}](f,
-    "texts")
+  let texts =
+    load[proc(a: ptr uint16, b: ptr VARIANT, r: Out): Status {.stdcall.}](f, "texts")
   for s in ["", "a\0b", "Jörg 😀", "\u{FFFF}\u{E000}\u{D7FF}", "\u{10FFFF}"]:
     let a = bstrOf(s)
     var b = row(@[stringCell(s)])
@@ -542,14 +698,22 @@ block one_text_conversion:
   var lone = [0x41'u16, 0xDC00'u16]
   let bad = SysAllocStringLen(addr lone[0], 2)
   var good = row(@[stringCell("x")])
-  expectFail(texts(cast[ptr uint16](bad), addr good, addr r), r, 1,
-    "texts: parameter 'a' is not valid UTF-16 text (unpaired surrogate at character 2)")
+  expectFail(
+    texts(cast[ptr uint16](bad), addr good, addr r),
+    r,
+    1,
+    "texts: parameter 'a' is not valid UTF-16 text (unpaired surrogate at character 2)",
+  )
   var badCell: VARIANT
   badCell.vt = VT_BSTR
   badCell.bstrVal = bad
   let ok = bstrOf("ok")
-  expectFail(texts(cast[ptr uint16](ok), addr badCell, addr r), r, 1,
-    "texts: b: the value holds text that is not valid Unicode")
+  expectFail(
+    texts(cast[ptr uint16](ok), addr badCell, addr r),
+    r,
+    1,
+    "texts: b: the value holds text that is not valid Unicode",
+  )
   SysFreeString(ok)
   clear(badCell)
   clear(good)
@@ -566,10 +730,11 @@ block built_in_exports:
   let text = textOf(r)
   clear(r)
   doAssert text.startsWith("built ") and
-    text.endsWith(", nimvba " & NimvbaVersion & ", Nim " & NimVersion & ", release"), text
+    text.endsWith(", nimvba " & NimvbaVersion & ", Nim " & NimVersion & ", release"),
+    text
   let stamp = text["built ".len ..< text.find(',')]
-  doAssert stamp.len == "2026-12-10 12:00:00".len and stamp[4] == '-' and stamp[10] == ' ' and
-    stamp[13] == ':', stamp
+  doAssert stamp.len == "2026-12-10 12:00:00".len and stamp[4] == '-' and
+    stamp[10] == ' ' and stamp[13] == ':', stamp
   # Only `<Name>_SelfCheck`'s Declare names a built-in export.
   doAssert formsModule.count("nimvba_") == 1 and
     "Alias \"nimvba_selfcheck\"" in formsModule, "a built-in export in the VBA module"
@@ -581,8 +746,10 @@ block built_in_exports:
   clear(r)
   let echo = cast[One](f.lib.symAddr("nimvba_echo"))
   doAssert echo != nil, "the DLL exports nimvba_echo"
-  let cells = @[@[stringCell("a\0b"), errorCell(naError), emptyCell()],
-    @[booleanCell(false), numberCell(-0.0), stringCell("Jörg 😀")]]
+  let cells = @[
+    @[stringCell("a\0b"), errorCell(naError), emptyCell()],
+    @[booleanCell(false), numberCell(-0.0), stringCell("Jörg 😀")],
+  ]
   var g = grid(cells, lo = 0)
   keeps(g, "echo of a table"):
     doAssert echo(addr g, addr r) == 0
@@ -591,7 +758,8 @@ block built_in_exports:
   clear(g)
   var l = row(@[numberCell(1), stringCell("x")])
   doAssert echo(addr l, addr r) == 0
-  doAssert dims(r) == @[2] and sameCells(cellsOf(r), @[@[numberCell(1), stringCell("x")]])
+  doAssert dims(r) == @[2] and
+    sameCells(cellsOf(r), @[@[numberCell(1), stringCell("x")]])
   clear(r)
   clear(l)
   var s = scalar(errorCell(naError))
@@ -604,6 +772,11 @@ block built_in_exports:
   cast[ptr UncheckedArray[VARIANT]](data)[0].vt = VT_NULL
   doAssert SafeArrayUnaccessData(e.parray) == 0
   keeps(e, "echo refused"):
-    expectFail(echo(addr e, addr r), r, 1, "nimvba_echo: value: row 1, column 1 holds " &
-      "Null, expected a number, text, a Boolean, an error or Empty")
+    expectFail(
+      echo(addr e, addr r),
+      r,
+      1,
+      "nimvba_echo: value: row 1, column 1 holds " &
+        "Null, expected a number, text, a Boolean, an error or Empty",
+    )
   clear(e)

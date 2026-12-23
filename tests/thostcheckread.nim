@@ -11,8 +11,8 @@ import std/[assertions, os, osproc, strutils, tempfiles, unicode]
 const
   nim = getCurrentCompilerExe()
   root = currentSourcePath().parentDir.parentDir
-  complete = "Row\tResult\tDetail\r\n" &
-    "SelfCheck\tPASS\tok, nimvba 1.0.1\r\n" &
+  complete =
+    "Row\tResult\tDetail\r\n" & "SelfCheck\tPASS\tok, nimvba 1.0.1\r\n" &
     "Number\tPASS\t7\r\nText\tPASS\thello, Jörg\r\nList\tPASS\t2,4\r\n" &
     "Table\tPASS\t1,2;3,4\r\nCell\tPASS\tTrue\r\nWriteBack\tPASS\t9\r\n" &
     "Sub\tPASS\tcalled\r\nDefault\tPASS\t10\r\nError\tPASS\t20003\r\n" &
@@ -36,15 +36,20 @@ proc utf16le(text: string): string =
       result.add char(low and 0xFF)
       result.add char((low shr 8) and 0xFF)
 
-proc readReport(text: string; host = "word"): tuple[output: string; exitCode: int] =
+proc readReport(text: string, host = "word"): tuple[output: string, exitCode: int] =
   # The report lies in a temporary folder outside the repository; the task runs from its root.
   let folder = createTempDir("HostCheck results ", "")
   createDir(folder / host)
   let path = folder / host / "HostCheck-results.txt"
-  defer: removeDir(folder)
+  defer:
+    removeDir(folder)
   writeFile(path, text)
-  execCmdEx(quoteShellCommand(@[nim, "--skipParentCfg:on", "--hints:off", "hostcheckRead", "--",
-    path]), workingDir = root)
+  execCmdEx(
+    quoteShellCommand(
+      @[nim, "--skipParentCfg:on", "--hints:off", "hostcheckRead", "--", path]
+    ),
+    workingDir = root,
+  )
 
 for text in [complete, utf16le(complete)]:
   for host in ["word", "access", "powerpoint", "outlook"]:
@@ -57,7 +62,8 @@ doAssert missing.exitCode != 0 and "missing row: Reload" in missing.output,
   "reader accepted missing Reload: " & missing.output
 
 for status in ["FAIL", "NOT RUN"]:
-  let bad = readReport(complete.replace(lastRow, "Reload\t" & status & "\tinterrupted\r\n"))
+  let bad =
+    readReport(complete.replace(lastRow, "Reload\t" & status & "\tinterrupted\r\n"))
   doAssert bad.exitCode != 0 and "Reload\t" & status & "\tinterrupted" in bad.output,
     "reader accepted " & status & ": " & bad.output
 
@@ -65,8 +71,11 @@ let badHeader = readReport(complete.replace("Row\tResult", "Name\tResult"))
 doAssert badHeader.exitCode != 0 and "invalid report header" in badHeader.output,
   "reader accepted invalid header: " & badHeader.output
 
-for (text, row) in [(complete.replace(lastRow, "Reload\tPASS\r\n"), "Reload"),
-    (complete & "Invalid\tPASS\t7\r\n", "Invalid"), (complete & lastRow, "Reload")]:
+for (text, row) in [
+  (complete.replace(lastRow, "Reload\tPASS\r\n"), "Reload"),
+  (complete & "Invalid\tPASS\t7\r\n", "Invalid"),
+  (complete & lastRow, "Reload"),
+]:
   let bad = readReport(text)
   doAssert bad.exitCode != 0 and "invalid result row: " & row in bad.output,
     "reader accepted invalid or duplicate row: " & bad.output

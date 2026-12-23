@@ -42,16 +42,18 @@ proc buildFixture(name, flags: string): string {.compileTime.} =
   let src = root & "/tests/windows/abifixture.nim"
   var cmd = nim & " c --hints:off --warnings:off --app:lib " & flags
   if crossBuild:
-    let (lines, code) = gorgeEx("cd " & quoteShell(root) & " && " & nim & " --hints:off winFlags")
+    let (lines, code) =
+      gorgeEx("cd " & quoteShell(root) & " && " & nim & " --hints:off winFlags")
     doAssert code == 0, lines
     for flag in lines.splitLines:
       if flag.len > 0:
         cmd.add " " & quoteShell(flag)
   when defined(release) or defined(danger):
     cmd.add " -d:release"
-  cmd.add " --path:" & quoteShell(root & "/src") & " --path:" & quoteShell(root & "/deps/winim") &
-    " --nimcache:" & quoteShell(outDir & "/" & name & "-cache") &
-    " -o:" & quoteShell(outDir & "/" & name & ".dll") & " " & quoteShell(src)
+  cmd.add " --path:" & quoteShell(root & "/src") & " --path:" &
+    quoteShell(root & "/deps/winim") & " --nimcache:" &
+    quoteShell(outDir & "/" & name & "-cache") & " -o:" &
+    quoteShell(outDir & "/" & name & ".dll") & " " & quoteShell(src)
   let (output, code) = gorgeEx(cmd)
   doAssert code == 0, "fixture build failed:\n" & cmd & "\n" & output
   name & ".dll"
@@ -69,23 +71,27 @@ type
   Status = int32
   Out = ptr VARIANT
 
-proc symbol(name: string; params: openArray[ExportType]; res: openArray[ExportType]): string =
+proc symbol(
+    name: string, params: openArray[ExportType], res: openArray[ExportType]
+): string =
   ## The symbol of `name(a, b, ...)` with the given resolved types (`res` empty: no result).
   ## Text is `vsText`; anything else is a scalar. A result makes a function, otherwise a sub.
-  var e = ExportInfo(name: name, hasResult: res.len > 0,
-    form: if res.len > 0: efFunction else: efSub)
+  var e = ExportInfo(
+    name: name, hasResult: res.len > 0, form: if res.len > 0: efFunction else: efSub
+  )
   for i, t in params:
-    e.params.add ExportParam(name: $chr(ord('a') + i), kind: t,
-      shape: if t == etString: vsText else: vsScalar)
+    e.params.add ExportParam(
+      name: $chr(ord('a') + i), kind: t, shape: if t == etString: vsText else: vsScalar
+    )
   if res.len > 0:
     e.resultKind = res[0]
     e.resultShape = if res[0] == etString: vsText else: vsScalar
   symbolFor(e)
 
-proc symbol1(name: string; t: ExportType): string =
+proc symbol1(name: string, t: ExportType): string =
   symbol(name, [t], [t])
 
-proc load[T](lib: LibHandle; name: string): T =
+proc load[T](lib: LibHandle, name: string): T =
   let p = lib.symAddr(name)
   doAssert p != nil, "the library exports " & name
   cast[T](p)
@@ -101,7 +107,13 @@ proc unitsOf(s: string): seq[uint16] =
       result.add uint16(cp)
 
 proc bstr(units: openArray[uint16]): BSTR =
-  result = SysAllocStringLen(if units.len > 0: unsafeAddr units[0] else: nil, UINT(units.len))
+  result = SysAllocStringLen(
+    if units.len > 0:
+      unsafeAddr units[0]
+    else:
+      nil,
+    UINT(units.len),
+  )
   doAssert pointer(result) != nil
 
 proc textUnits(v: VARIANT): seq[uint16] =
@@ -110,12 +122,13 @@ proc textUnits(v: VARIANT): seq[uint16] =
   for i in 0 ..< int(SysStringLen(v.bstrVal)):
     result.add data[i]
 
-proc expectText(v: var VARIANT; expected: string; context: string) =
+proc expectText(v: var VARIANT, expected: string, context: string) =
   let got = textUnits(v)
-  doAssert got == unitsOf(expected), context & ": got " & $got & ", expected " & expected
+  doAssert got == unitsOf(expected),
+    context & ": got " & $got & ", expected " & expected
   doAssert VariantClear(addr v) == 0
 
-proc expectTextEnds(v: var VARIANT; prefix, suffix, context: string) =
+proc expectTextEnds(v: var VARIANT, prefix, suffix, context: string) =
   ## The text starts with `prefix` and ends with `suffix`: between them an assert message
   ## holds a source position that differs from build to build.
   let got = textUnits(v)
@@ -126,7 +139,8 @@ proc expectTextEnds(v: var VARIANT; prefix, suffix, context: string) =
     context & ": got " & $got & ", expected " & prefix & " ... " & suffix
   doAssert VariantClear(addr v) == 0
 
-{.emit: """
+{.
+  emit: """
 typedef int (__stdcall *NimvbaFn)(void *);
 typedef int (__stdcall *NimvbaYield)(void);
 typedef void *(__stdcall *NimvbaCreate)(void *, unsigned long long,
@@ -188,35 +202,42 @@ int nimvbaRaceOnce(NimvbaFn fn, NimvbaYield yieldFn, NimvbaCreate createFn,
   *bVal = (int)b.lVal;
   return 0;
 }
-""".}
+"""
+.}
 
-proc raceOnce(fn, yieldFn, createFn, waitFn, closeFn: pointer; aStatus, aVal,
-    bStatus, bVal: ptr int32): int32 {.importc: "nimvbaRaceOnce", nodecl.}
+proc raceOnce(
+  fn, yieldFn, createFn, waitFn, closeFn: pointer,
+  aStatus, aVal, bStatus, bVal: ptr int32,
+): int32 {.importc: "nimvbaRaceOnce", nodecl.}
 
-proc checkBugs(lib: LibHandle; build: string) =
+proc checkBugs(lib: LibHandle, build: string) =
   ## A bug Nim detects is status 3 with its message, and the next call works.
   var r: VARIANT
-  let addInts = load[proc(a, b: int32; r: Out): Status {.stdcall.}](lib,
-      symbol("addInts", [etInt32, etInt32], [etInt32]))
+  let addInts = load[proc(a, b: int32, r: Out): Status {.stdcall.}](
+    lib, symbol("addInts", [etInt32, etInt32], [etInt32])
+  )
   doAssert addInts(high(int32), 1, addr r) == 3, build & ": an overflow is status 3"
   expectText(r, "addInts: over- or underflow", build & ": overflow message")
   doAssert addInts(1, 2, addr r) == 0, build & ": the call after a Defect works"
   doAssert r.vt == VT_I4 and r.lVal == 3
-  let charAt = load[proc(a: ptr uint16; b: int32; r: Out): Status {.stdcall.}](lib,
-      symbol("charAt", [etString, etInt32], [etInt32]))
+  let charAt = load[proc(a: ptr uint16, b: int32, r: Out): Status {.stdcall.}](
+    lib, symbol("charAt", [etString, etInt32], [etInt32])
+  )
   let s = bstr(unitsOf("abc"))
-  doAssert charAt(cast[ptr uint16](s), 5, addr r) == 3, build & ": an index error is status 3"
-  doAssert textUnits(r)[0 ..< 23] == unitsOf("charAt: index 5 not in "), build & ": index message"
+  doAssert charAt(cast[ptr uint16](s), 5, addr r) == 3,
+    build & ": an index error is status 3"
+  doAssert textUnits(r)[0 ..< 23] == unitsOf("charAt: index 5 not in "),
+    build & ": index message"
   doAssert VariantClear(addr r) == 0
   doAssert charAt(cast[ptr uint16](s), 1, addr r) == 0 and r.lVal == ord('b')
   SysFreeString(s)
-  let failedAssert = load[proc(r: Out): Status {.stdcall.}](lib,
-      symbol("failedAssert", [], []))
+  let failedAssert =
+    load[proc(r: Out): Status {.stdcall.}](lib, symbol("failedAssert", [], []))
   let asserted = failedAssert(addr r)
   doAssert asserted == 3, "an assert is status 3, got " & $asserted
   expectTextEnds(r, "failedAssert: ", "`false` never true", "assert message")
-  let failedDoAssert = load[proc(r: Out): Status {.stdcall.}](lib,
-      symbol("failedDoAssert", [], []))
+  let failedDoAssert =
+    load[proc(r: Out): Status {.stdcall.}](lib, symbol("failedDoAssert", [], []))
   doAssert failedDoAssert(addr r) == 3, "a doAssert is status 3"
   expectTextEnds(r, "failedDoAssert: ", "`false` never true either", "doAssert message")
 
@@ -227,58 +248,67 @@ proc main() =
 
   block startsItself:
     # No NimMain or init call anywhere: the first stub call starts the runtime, once.
-    let initCount = load[proc(r: Out): Status {.stdcall.}](lib,
-        symbol("initCount", [], [etInt32]))
+    let initCount =
+      load[proc(r: Out): Status {.stdcall.}](lib, symbol("initCount", [], [etInt32]))
     doAssert initCount(addr r) == 0
     doAssert r.vt == VT_I4 and r.lVal == 1, "runtime started once, got " & $r.lVal
 
   block numbers:
-    let echoI16 = load[proc(a: int16; r: Out): Status {.stdcall.}](lib,
-        symbol1("echoI16", etInt16))
+    let echoI16 =
+      load[proc(a: int16, r: Out): Status {.stdcall.}](lib, symbol1("echoI16", etInt16))
     for v in [low(int16), -1'i16, 0, high(int16)]:
       doAssert echoI16(v, addr r) == 0
       doAssert r.vt == VT_I2 and r.iVal == v, "int16 " & $v
-    let echoI32 = load[proc(a: int32; r: Out): Status {.stdcall.}](lib,
-        symbol1("echoI32", etInt32))
+    let echoI32 =
+      load[proc(a: int32, r: Out): Status {.stdcall.}](lib, symbol1("echoI32", etInt32))
     for v in [low(int32), 7'i32, high(int32)]:
       doAssert echoI32(v, addr r) == 0
       doAssert r.vt == VT_I4 and r.lVal == v, "int32 " & $v
     for (name, t) in [("echoI64", etInt64), ("echoInt", etInt)]:
-      let f = load[proc(a: int64; r: Out): Status {.stdcall.}](lib, symbol1(name, t))
+      let f = load[proc(a: int64, r: Out): Status {.stdcall.}](lib, symbol1(name, t))
       for v in [low(int64), -5'i64, high(int64)]:
         doAssert f(v, addr r) == 0
         doAssert r.vt == VT_I8 and r.llVal == v, name & " " & $v
-    let echoU8 = load[proc(a: uint8; r: Out): Status {.stdcall.}](lib,
-        symbol1("echoU8", etUInt8))
+    let echoU8 =
+      load[proc(a: uint8, r: Out): Status {.stdcall.}](lib, symbol1("echoU8", etUInt8))
     for v in [0'u8, 200, 255]:
       doAssert echoU8(v, addr r) == 0
       doAssert r.vt == VT_UI1 and r.bVal == v, "uint8 " & $v
-    let echoF32 = load[proc(a: float32; r: Out): Status {.stdcall.}](lib,
-        symbol1("echoF32", etFloat32))
+    let echoF32 = load[proc(a: float32, r: Out): Status {.stdcall.}](
+      lib, symbol1("echoF32", etFloat32)
+    )
     doAssert echoF32(1.5'f32, addr r) == 0
     doAssert r.vt == VT_R4 and r.fltVal == 1.5'f32
     for (name, t) in [("echoF64", etFloat64), ("echoFloat", etFloat64)]:
-      let f = load[proc(a: float64; r: Out): Status {.stdcall.}](lib, symbol1(name, t))
+      let f = load[proc(a: float64, r: Out): Status {.stdcall.}](lib, symbol1(name, t))
       for v in [-2.25e300, 0.1, 0.0]:
         doAssert f(v, addr r) == 0
         doAssert r.vt == VT_R8 and r.dblVal == v, name & " " & $v
 
   block bools:
-    let echoBool = load[proc(a: int32; r: Out): Status {.stdcall.}](lib,
-        symbol1("echoBool", etBool))
-    let notBool = load[proc(a: int32; r: Out): Status {.stdcall.}](lib,
-        symbol1("notBool", etBool))
-    for (v, expected) in [(-1'i32, VARIANT_TRUE), (0'i32, VARIANT_FALSE), (1'i32, VARIANT_TRUE),
-        (256'i32, VARIANT_TRUE)]:
+    let echoBool =
+      load[proc(a: int32, r: Out): Status {.stdcall.}](lib, symbol1("echoBool", etBool))
+    let notBool =
+      load[proc(a: int32, r: Out): Status {.stdcall.}](lib, symbol1("notBool", etBool))
+    for (v, expected) in [
+      (-1'i32, VARIANT_TRUE),
+      (0'i32, VARIANT_FALSE),
+      (1'i32, VARIANT_TRUE),
+      (256'i32, VARIANT_TRUE),
+    ]:
       doAssert echoBool(v, addr r) == 0
-      doAssert r.vt == VT_BOOL and r.boolVal == expected, "echoBool " & $v & ": " & $r.boolVal
+      doAssert r.vt == VT_BOOL and r.boolVal == expected,
+        "echoBool " & $v & ": " & $r.boolVal
       doAssert notBool(v, addr r) == 0
-      doAssert r.vt == VT_BOOL and r.boolVal != expected, "notBool " & $v & ": " & $r.boolVal
+      doAssert r.vt == VT_BOOL and r.boolVal != expected,
+        "notBool " & $v & ": " & $r.boolVal
 
-  let echoText = load[proc(a: ptr uint16; r: Out): Status {.stdcall.}](lib,
-      symbol1("echoText", etString))
-  let textBytes = load[proc(a: ptr uint16; r: Out): Status {.stdcall.}](lib,
-      symbol("textBytes", [etString], [etInt32]))
+  let echoText = load[proc(a: ptr uint16, r: Out): Status {.stdcall.}](
+    lib, symbol1("echoText", etString)
+  )
+  let textBytes = load[proc(a: ptr uint16, r: Out): Status {.stdcall.}](
+    lib, symbol("textBytes", [etString], [etInt32])
+  )
 
   block text:
     let s = bstr(unitsOf("Jörg 😀"))
@@ -307,22 +337,29 @@ proc main() =
 
   block unpairedSurrogate:
     let s = bstr([uint16 'x', 0xD800'u16, uint16 'y'])
-    doAssert echoText(cast[ptr uint16](s), addr r) == 1, "invalid UTF-16 is a bad argument"
-    expectText(r,
+    doAssert echoText(cast[ptr uint16](s), addr r) == 1,
+      "invalid UTF-16 is a bad argument"
+    expectText(
+      r,
       "echoText: parameter 'a' is not valid UTF-16 text (unpaired surrogate at character 2)",
-      "unpaired surrogate message")
+      "unpaired surrogate message",
+    )
     SysFreeString(s)
 
   block oddByteLength:
     let bytes = "abc"
     let s = SysAllocStringByteLen(cast[LPCSTR](bytes.cstring), 3)
-    doAssert echoText(cast[ptr uint16](s), addr r) == 1, "an odd byte length is a bad argument"
-    expectText(r, "echoText: parameter 'a' is not UTF-16 text (odd byte length)", "odd length")
+    doAssert echoText(cast[ptr uint16](s), addr r) == 1,
+      "an odd byte length is a bad argument"
+    expectText(
+      r, "echoText: parameter 'a' is not UTF-16 text (odd byte length)", "odd length"
+    )
     SysFreeString(s)
 
   block raised:
-    let greet = load[proc(a: ptr uint16; r: Out): Status {.stdcall.}](lib,
-        symbol1("greet", etString))
+    let greet = load[proc(a: ptr uint16, r: Out): Status {.stdcall.}](
+      lib, symbol1("greet", etString)
+    )
     let s = bstr(unitsOf("Jörg"))
     doAssert greet(cast[ptr uint16](s), addr r) == 0
     expectText(r, "héllo, Jörg", "text out")
@@ -331,34 +368,39 @@ proc main() =
     expectText(r, "greet: name is empty", "raised message")
 
   block badResultText:
-    let badText = load[proc(r: Out): Status {.stdcall.}](lib, symbol("badText", [], [etString]))
+    let badText =
+      load[proc(r: Out): Status {.stdcall.}](lib, symbol("badText", [], [etString]))
     doAssert badText(addr r) == 2
-    expectText(r, "badText: the result is not valid UTF-8 text (byte 2)", "invalid UTF-8 result")
+    expectText(
+      r, "badText: the result is not valid UTF-8 text (byte 2)", "invalid UTF-8 result"
+    )
 
   block noResult:
     let touch = load[proc(r: Out): Status {.stdcall.}](lib, symbol("touch", [], []))
-    let callCount = load[proc(r: Out): Status {.stdcall.}](lib,
-        symbol("callCount", [], [etInt32]))
+    let callCount =
+      load[proc(r: Out): Status {.stdcall.}](lib, symbol("callCount", [], [etInt32]))
     doAssert touch(addr r) == 0
     doAssert r.vt == VT_EMPTY, "no result leaves result Empty"
     doAssert touch(addr r) == 0
     doAssert callCount(addr r) == 0 and r.lVal == 2, "state kept between calls"
 
   block bugsInRelease:
-    let isRelease = load[proc(r: Out): Status {.stdcall.}](lib,
-        symbol("isRelease", [], [etBool]))
-    doAssert isRelease(addr r) == 0 and r.boolVal == VARIANT_TRUE, "the main fixture is -d:release"
+    let isRelease =
+      load[proc(r: Out): Status {.stdcall.}](lib, symbol("isRelease", [], [etBool]))
+    doAssert isRelease(addr r) == 0 and r.boolVal == VARIANT_TRUE,
+      "the main fixture is -d:release"
     checkBugs(lib, "release")
 
   block nilResult:
-    let echoI32 = load[proc(a: int32; r: Out): Status {.stdcall.}](lib,
-        symbol1("echoI32", etInt32))
+    let echoI32 =
+      load[proc(a: int32, r: Out): Status {.stdcall.}](lib, symbol1("echoI32", etInt32))
     doAssert echoI32(1, nil) == 1, "a null result pointer is a bad argument"
 
   block aliasesResolve:
-    let aliases = load[proc(a, b: int64; r: Out): Status {.stdcall.}](lib,
-        symbol("aliases", [etInt32, etInt64], [etInt32]))
-    let narrow = cast[proc(a: int32; b: int64; r: Out): Status {.stdcall.}](aliases)
+    let aliases = load[proc(a, b: int64, r: Out): Status {.stdcall.}](
+      lib, symbol("aliases", [etInt32, etInt64], [etInt32])
+    )
+    let narrow = cast[proc(a: int32, b: int64, r: Out): Status {.stdcall.}](aliases)
     doAssert narrow(2, 3, addr r) == 0
     doAssert r.vt == VT_I4 and r.lVal == 5
 
@@ -372,9 +414,10 @@ proc main() =
     doAssert retyped.symAddr(narrow) == nil, "retyped DLL has no " & narrow
     # config.nims adds --noMain to this build too: it has no DllMain, and its first stub
     # call starts it, once.
-    let initCount = load[proc(r: Out): Status {.stdcall.}](retyped,
-        symbol("initCount", [], [etInt32]))
-    for _ in 1..2:
+    let initCount = load[proc(r: Out): Status {.stdcall.}](
+      retyped, symbol("initCount", [], [etInt32])
+    )
+    for _ in 1 .. 2:
       doAssert initCount(addr r) == 0
       doAssert r.lVal == 1, "the retyped DLL is started once, got " & $r.lVal
     doAssert lib.symAddr(wide) == nil, "the int32 DLL has no " & wide
@@ -387,8 +430,9 @@ proc main() =
     # NimMain and the stub must not run it again.
     let started = loadLib(dllMainDll)
     doAssert started != nil, "load " & dllMainDll
-    let initCount = load[proc(r: Out): Status {.stdcall.}](started,
-        symbol("initCount", [], [etInt32]))
+    let initCount = load[proc(r: Out): Status {.stdcall.}](
+      started, symbol("initCount", [], [etInt32])
+    )
     for _ in 1 .. 2:
       doAssert initCount(addr r) == 0
       doAssert r.lVal == 1, "a DllMain-started DLL is not started again, got " & $r.lVal
@@ -399,8 +443,8 @@ proc main() =
     # messages as the release DLL.
     let debug = loadLib(debugDll)
     doAssert debug != nil, "load " & debugDll
-    let isRelease = load[proc(r: Out): Status {.stdcall.}](debug,
-        symbol("isRelease", [], [etBool]))
+    let isRelease =
+      load[proc(r: Out): Status {.stdcall.}](debug, symbol("isRelease", [], [etBool]))
     doAssert isRelease(addr r) == 0 and r.boolVal == VARIANT_FALSE,
       "the debug fixture is a debug build"
     checkBugs(debug, "debug")
@@ -412,16 +456,19 @@ proc main() =
     # with status 3 and a text, it does not wait for itself, and the start goes on.
     let again = loadLib(reentryDll)
     doAssert again != nil, "load " & reentryDll
-    let reentryStatus = load[proc(r: Out): Status {.stdcall.}](again,
-        symbol("reentryStatus", [], [etInt32]))
+    let reentryStatus = load[proc(r: Out): Status {.stdcall.}](
+      again, symbol("reentryStatus", [], [etInt32])
+    )
     doAssert reentryStatus(addr r) == 0, "the call that starts the DLL works"
-    doAssert r.vt == VT_I4 and r.lVal == 3, "the re-entrant call is status 3, got " & $r.lVal
-    let reentryText = load[proc(r: Out): Status {.stdcall.}](again,
-        symbol("reentryText", [], [etString]))
+    doAssert r.vt == VT_I4 and r.lVal == 3,
+      "the re-entrant call is status 3, got " & $r.lVal
+    let reentryText = load[proc(r: Out): Status {.stdcall.}](
+      again, symbol("reentryText", [], [etString])
+    )
     doAssert reentryText(addr r) == 0
     expectText(r, "initCount: called while the library is starting", "re-entry text")
-    let initCount = load[proc(r: Out): Status {.stdcall.}](again,
-        symbol("initCount", [], [etInt32]))
+    let initCount =
+      load[proc(r: Out): Status {.stdcall.}](again, symbol("initCount", [], [etInt32]))
     doAssert initCount(addr r) == 0, "the call after the start works"
     doAssert r.lVal == 1, "the runtime started once, got " & $r.lVal
     unloadLib(again)
@@ -432,13 +479,16 @@ proc main() =
     # value, not status 3.
     let during = loadLib(dllCallDll)
     doAssert during != nil, "load " & dllCallDll
-    let reentryStatus = load[proc(r: Out): Status {.stdcall.}](during,
-        symbol("reentryStatus", [], [etInt32]))
-    doAssert reentryStatus(addr r) == 0, "reading the call made while the DLL loaded works"
+    let reentryStatus = load[proc(r: Out): Status {.stdcall.}](
+      during, symbol("reentryStatus", [], [etInt32])
+    )
+    doAssert reentryStatus(addr r) == 0,
+      "reading the call made while the DLL loaded works"
     doAssert r.vt == VT_I4 and r.lVal == 0,
       "a call while a DllMain-started DLL starts is status 0, got " & $r.lVal
-    let reentryValue = load[proc(r: Out): Status {.stdcall.}](during,
-        symbol("reentryValue", [], [etInt32]))
+    let reentryValue = load[proc(r: Out): Status {.stdcall.}](
+      during, symbol("reentryValue", [], [etInt32])
+    )
     doAssert reentryValue(addr r) == 0
     doAssert r.vt == VT_I4 and r.lVal == 1,
       "that call returned the value, got " & $r.lVal
@@ -456,6 +506,7 @@ proc main() =
     proc k32sym(name: string): pointer =
       result = k32.symAddr(name)
       doAssert result != nil, "kernel32 exports " & name
+
     let pYield = k32sym("SwitchToThread")
     let pCreate = k32sym("CreateThread")
     let pWait = k32sym("WaitForSingleObject")
@@ -470,10 +521,20 @@ proc main() =
       let fn = fresh.symAddr(sym)
       doAssert fn != nil, "fresh dll exports " & sym
       var aStatus, aVal, bStatus, bVal: int32
-      let rc = raceOnce(fn, pYield, pCreate, pWait, pClose, addr aStatus, addr aVal,
-        addr bStatus, addr bVal)
-      let detail = "round " & $i & " rc " & $rc & " status " & $aStatus & "," & $bStatus &
-        " value " & $aVal & "," & $bVal
+      let rc = raceOnce(
+        fn,
+        pYield,
+        pCreate,
+        pWait,
+        pClose,
+        addr aStatus,
+        addr aVal,
+        addr bStatus,
+        addr bVal,
+      )
+      let detail =
+        "round " & $i & " rc " & $rc & " status " & $aStatus & "," & $bStatus & " value " &
+        $aVal & "," & $bVal
       doAssert rc == 0, "race did not finish: " & detail
       doAssert aStatus == 0 and bStatus == 0, "race call failed: " & detail
       doAssert aVal == 1 and bVal == 1, "NimMain did not finish once: " & detail

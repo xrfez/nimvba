@@ -12,16 +12,15 @@ import winim/inc/[windef, winbase]
 import retry, utf8
 
 const
-  outputLimit* = 2000                   ## how many bytes of the child's own output are kept
+  outputLimit* = 2000 ## how many bytes of the child's own output are kept
   jobObjectExtendedLimitInformation = 9 ## the class that carries KILL_ON_JOB_CLOSE
 
-type ChildEnd* = object
-  ## How a child ended.
-  started*: bool  ## false when the child could not be started; `error` says why
-  error*: DWORD   ## `GetLastError` when it was not started
+type ChildEnd* = object ## How a child ended.
+  started*: bool ## false when the child could not be started; `error` says why
+  error*: DWORD ## `GetLastError` when it was not started
   timedOut*: bool ## it was stopped at the time limit
-  code*: uint32   ## its exit code (an NTSTATUS is above 0x7FFFFFFF)
-  text*: string   ## what it wrote to the result file
+  code*: uint32 ## its exit code (an NTSTATUS is above 0x7FFFFFFF)
+  text*: string ## what it wrote to the result file
   output*: string ## what it printed, its first `outputLimit` bytes, made valid UTF-8
 
 proc scratchFile(): HANDLE =
@@ -31,12 +30,20 @@ proc scratchFile(): HANDLE =
   if GetTempPathW(MAX_PATH, addr dir[0]) == 0 or
       GetTempFileNameW(addr dir[0], addr prefix[0], 0, addr name[0]) == 0:
     return INVALID_HANDLE_VALUE
-  var sa = SECURITY_ATTRIBUTES(nLength: DWORD(sizeof(SECURITY_ATTRIBUTES)), bInheritHandle: TRUE)
-  CreateFileW(addr name[0], GENERIC_READ or GENERIC_WRITE,
-    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, addr sa, CREATE_ALWAYS,
-    FILE_ATTRIBUTE_TEMPORARY or FILE_FLAG_DELETE_ON_CLOSE, 0)
+  var sa = SECURITY_ATTRIBUTES(
+    nLength: DWORD(sizeof(SECURITY_ATTRIBUTES)), bInheritHandle: TRUE
+  )
+  CreateFileW(
+    addr name[0],
+    GENERIC_READ or GENERIC_WRITE,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+    addr sa,
+    CREATE_ALWAYS,
+    FILE_ATTRIBUTE_TEMPORARY or FILE_FLAG_DELETE_ON_CLOSE,
+    0,
+  )
 
-proc readAll(h: HANDLE; limit = int.high): string =
+proc readAll(h: HANDLE, limit = int.high): string =
   ## The file's content from its start, at most `limit` bytes.
   var size: LARGE_INTEGER
   if GetFileSizeEx(h, addr size) == 0 or
@@ -45,8 +52,10 @@ proc readAll(h: HANDLE; limit = int.high): string =
   result = newString(min(int(size.QuadPart), limit))
   var at = 0
   var got: DWORD = 0
-  while at < result.len and ReadFile(h, addr result[at], DWORD(min(result.len - at, 1 shl 30)),
-      addr got, nil) != 0 and got > 0:
+  while at < result.len and
+      ReadFile(h, addr result[at], DWORD(min(result.len - at, 1 shl 30)), addr got, nil) !=
+      0 and got > 0
+  :
     at += int(got)
   result.setLen(at)
 
@@ -70,25 +79,43 @@ proc runOnce(seconds: int): ChildEnd =
   let outp = scratchFile()
   var job: HANDLE = 0
   try:
-    var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)), dwFlags: STARTF_USESTDHANDLES,
-      hStdInput: GetStdHandle(STD_INPUT_HANDLE), hStdOutput: outp, hStdError: outp)
+    var si = STARTUPINFOW(
+      cb: DWORD(sizeof(STARTUPINFOW)),
+      dwFlags: STARTF_USESTDHANDLES,
+      hStdInput: GetStdHandle(STD_INPUT_HANDLE),
+      hStdOutput: outp,
+      hStdError: outp,
+    )
     var pi: PROCESS_INFORMATION
-    let cmd = newWideCString(quoteShellWindows(getAppFilename()) & " --child " & $res &
-      argumentTail())
+    let cmd = newWideCString(
+      quoteShellWindows(getAppFilename()) & " --child " & $res & argumentTail()
+    )
     if res == INVALID_HANDLE_VALUE or outp == INVALID_HANDLE_VALUE:
       return ChildEnd(error: GetLastError())
     job = CreateJobObjectW(nil, nil)
     var limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    if job == 0 or SetInformationJobObject(job, jobObjectExtendedLimitInformation, addr limits,
-        DWORD(sizeof(limits))) == 0:
+    if job == 0 or
+        SetInformationJobObject(
+          job, jobObjectExtendedLimitInformation, addr limits, DWORD(sizeof(limits))
+        ) == 0:
       let err = GetLastError()
       if job != 0:
         discard CloseHandle(job)
       return ChildEnd(error: err)
-    if CreateProcessW(nil, cast[LPWSTR](toWideCString(cmd)), nil, nil, TRUE,
-        CREATE_SUSPENDED, nil, nil, addr si, addr pi) == 0 or
-        AssignProcessToJobObject(job, pi.hProcess) == 0 or ResumeThread(pi.hThread) == -1:
+    if CreateProcessW(
+      nil,
+      cast[LPWSTR](toWideCString(cmd)),
+      nil,
+      nil,
+      TRUE,
+      CREATE_SUSPENDED,
+      nil,
+      nil,
+      addr si,
+      addr pi,
+    ) == 0 or AssignProcessToJobObject(job, pi.hProcess) == 0 or
+        ResumeThread(pi.hThread) == -1:
       let err = GetLastError()
       if pi.hProcess != 0:
         discard TerminateProcess(pi.hProcess, 1)
@@ -125,7 +152,11 @@ proc runChild*(seconds: int): ChildEnd =
   var got = ChildEnd()
   proc once(): int =
     got = runOnce(seconds)
-    if got.started: 0 else: int(got.error)
+    if got.started:
+      0
+    else:
+      int(got.error)
+
   discard startWithRetry(once)
   got
 
@@ -139,26 +170,32 @@ proc childHandle*(text: string): HANDLE =
     return INVALID_HANDLE_VALUE
   let h = HANDLE(n)
   var size: LARGE_INTEGER
-  if h in [GetStdHandle(STD_INPUT_HANDLE), GetStdHandle(STD_OUTPUT_HANDLE),
-      GetStdHandle(STD_ERROR_HANDLE)] or GetFileType(h) != FILE_TYPE_DISK or
-      GetFileSizeEx(h, addr size) == 0 or size.QuadPart != 0:
-    INVALID_HANDLE_VALUE
-  else:
-    h
+  if h in [
+    GetStdHandle(STD_INPUT_HANDLE),
+    GetStdHandle(STD_OUTPUT_HANDLE),
+    GetStdHandle(STD_ERROR_HANDLE),
+  ] or GetFileType(h) != FILE_TYPE_DISK or GetFileSizeEx(h, addr size) == 0 or
+      size.QuadPart != 0: INVALID_HANDLE_VALUE else: h
 
-proc writeResult*(h: HANDLE; text: string) =
+proc writeResult*(h: HANDLE, text: string) =
   ## Writes the child's JSON object to the parent's result file.
   var at = 0
   var wrote: DWORD = 0
-  while at < text.len and WriteFile(h, addr text[at], DWORD(min(text.len - at, 1 shl 30)),
-      addr wrote, nil) != 0 and wrote > 0:
+  while at < text.len and
+      WriteFile(h, addr text[at], DWORD(min(text.len - at, 1 shl 30)), addr wrote, nil) !=
+      0 and wrote > 0
+  :
     at += int(wrote)
 
 func exitText*(code: uint32): string =
   ## An exit code as a reader knows it: decimal, or hex for an NTSTATUS.
   let hex = "0x" & toHex(code, 8)
   case code
-  of 0xC0000005'u32: hex & " (access violation)"
-  of 0xC00000FD'u32: hex & " (stack overflow)"
-  of 0xC0000094'u32: hex & " (integer divide by zero)"
-  else: (if code < 0x10000: $code else: hex)
+  of 0xC0000005'u32:
+    hex & " (access violation)"
+  of 0xC00000FD'u32:
+    hex & " (stack overflow)"
+  of 0xC0000094'u32:
+    hex & " (integer divide by zero)"
+  else:
+    (if code < 0x10000: $code else: hex)

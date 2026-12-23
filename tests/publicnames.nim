@@ -29,7 +29,8 @@ template internalNames*(check: untyped) =
   # codegen
   check NimvbaVersion, compiles(NimvbaVersion.len)
   check vbaSignature, compiles(vbaSignature(default(ExportInfo)))
-  check renderBas, compiles(renderBas("", [])) and compiles(renderBas("", [], host = vhWord))
+  check renderBas,
+    compiles(renderBas("", [])) and compiles(renderBas("", [], host = vhWord))
   check renderManifest, compiles(renderManifest("", []))
   check writeVbaFiles, compiles(writeVbaFiles(newEmptyNode()))
   # excelnames
@@ -54,30 +55,64 @@ template internalNames*(check: untyped) =
     check Borrow, compiles(default(Borrow))
     check Replacement, compiles(default(Replacement))
     check withBorrow, compiles(withBorrow(nil, view, (discard view)))
-    check numberAt, compiles(block:
-      var b: Borrow
-      discard numberAt(b, 0, 0))
-    check textAt, compiles(block:
-      var b: Borrow
-      discard textAt(b, 0, 0))
-    check boolAt, compiles(block:
-      var b: Borrow
-      discard boolAt(b, 0, 0))
-    check cellAt, compiles(block:
-      var b: Borrow
-      discard cellAt(b, 0, 0))
-    check decodeUtf16, compiles(block:
-      var s: string
-      discard decodeUtf16(default(BSTR), s))
+    check numberAt,
+      compiles(
+        block:
+          var b: Borrow
+          discard numberAt(b, 0, 0)
+      )
+    check textAt,
+      compiles(
+        block:
+          var b: Borrow
+          discard textAt(b, 0, 0)
+      )
+    check boolAt,
+      compiles(
+        block:
+          var b: Borrow
+          discard boolAt(b, 0, 0)
+      )
+    check cellAt,
+      compiles(
+        block:
+          var b: Borrow
+          discard cellAt(b, 0, 0)
+      )
+    check decodeUtf16,
+      compiles(
+        block:
+          var s: string
+          discard decodeUtf16(default(BSTR), s)
+      )
     check toBstr, compiles(toBstr("", true))
     check read, compiles(read[int32](nil))
     check write, compiles(write[int32](nil, 1'i32))
-    check mapCells, compiles(mapCells(nil, nil, proc (c: Cell): Cell = c))
-    check mapNumbers, compiles(mapNumbers(nil, nil, proc (x: float64): float64 = x))
+    check mapCells,
+      compiles(
+        mapCells(
+          nil,
+          nil,
+          proc(c: Cell): Cell =
+            c,
+        )
+      )
+    check mapNumbers,
+      compiles(
+        mapNumbers(
+          nil,
+          nil,
+          proc(x: float64): float64 =
+            x,
+        )
+      )
     check prepare, compiles(prepare[seq[int32]](nil, @[1'i32]))
-    check commit, compiles(block:
-      var r: Replacement
-      commit(r))
+    check commit,
+      compiles(
+        block:
+          var r: Replacement
+          commit(r)
+      )
     check replace, compiles(replace[seq[int32]](nil, @[1'i32]))
     check ExcelValueError, compiles(ExcelValueError + 0)
     check ExcelNumError, compiles(ExcelNumError + 0)

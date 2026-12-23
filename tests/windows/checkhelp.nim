@@ -18,16 +18,18 @@ proc build*(src, output, flags: string): string {.compileTime.} =
   let nim = quoteShell(getCurrentCompilerExe())
   var cmd = nim & " c --hints:off --warnings:off " & flags
   if crossBuild:
-    let (lines, code) = gorgeEx("cd " & quoteShell(root) & " && " & nim & " --hints:off winFlags")
+    let (lines, code) =
+      gorgeEx("cd " & quoteShell(root) & " && " & nim & " --hints:off winFlags")
     doAssert code == 0, lines
     for flag in lines.splitLines:
       if flag.len > 0:
         cmd.add " " & quoteShell(flag)
   when defined(release) or defined(danger):
     cmd.add " -d:release"
-  cmd.add " --path:" & quoteShell(root & "/src") & " --path:" & quoteShell(root & "/deps/winim") &
-    " --nimcache:" & quoteShell(outDir & "/" & output & "-cache") &
-    " -o:" & quoteShell(outDir & "/" & output) & " " & quoteShell(root & "/" & src)
+  cmd.add " --path:" & quoteShell(root & "/src") & " --path:" &
+    quoteShell(root & "/deps/winim") & " --nimcache:" &
+    quoteShell(outDir & "/" & output & "-cache") & " -o:" &
+    quoteShell(outDir & "/" & output) & " " & quoteShell(root & "/" & src)
   let (log, code) = gorgeEx(cmd)
   doAssert code == 0, "build failed:\n" & cmd & "\n" & log
   output
@@ -37,7 +39,7 @@ type Outcome* = object
   text*: string ## the whole standard output
   json*: JsonNode
 
-proc runTool*(tool: string; args: varargs[string]): Outcome =
+proc runTool*(tool: string, args: varargs[string]): Outcome =
   ## Runs `tool`, the tool's file beside the test; its standard output must be one JSON
   ## object. Error 1359 from starting the tool is tried again: Wine returns it while the
   ## previous tool's job is torn down.
@@ -67,7 +69,7 @@ proc messages*(o: Outcome): string =
   for e in o.json{"errors"}.getElems:
     result.add e["message"].getStr & "\n"
 
-proc expectError*(o: Outcome; code: int; parts: varargs[string]) =
+proc expectError*(o: Outcome, code: int, parts: varargs[string]) =
   doAssert o.code == code, "exit " & $o.code & ", expected " & $code & ": " & $o.json
   doAssert not o.json["ok"].getBool, $o.json
   let text = o.messages

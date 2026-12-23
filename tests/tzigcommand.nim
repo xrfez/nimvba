@@ -26,21 +26,33 @@ block windows_host_flags:
 block other_host_flags:
   let flags = winX64Flags(root, windowsHost = false)
   let zigcc = root & "/tools/zigcc"
-  doAssert flags == @["--cc:clang", "--clang.exe:" & zigcc, "--clang.linkerexe:" & zigcc,
-    "--os:windows", "--cpu:amd64", "--passC:-target x86_64-windows-gnu",
-    "--passL:-target x86_64-windows-gnu"], $flags
+  doAssert flags ==
+    @[
+      "--cc:clang",
+      "--clang.exe:" & zigcc,
+      "--clang.linkerexe:" & zigcc,
+      "--os:windows",
+      "--cpu:amd64",
+      "--passC:-target x86_64-windows-gnu",
+      "--passL:-target x86_64-windows-gnu",
+    ], $flags
 
 block config_flags:
   # `nim --skipParentCfg:on winFlags` prints what this tree's `config.nims` gives this host.
-  let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-    " --skipParentCfg:on --hints:off winFlags", workingDir = root)
+  let (output, code) = execCmdEx(
+    quoteShell(getCurrentCompilerExe()) & " --skipParentCfg:on --hints:off winFlags",
+    workingDir = root,
+  )
   doAssert code == 0, output
   doAssert output.strip.splitLines == winX64Flags(root, defined(windows)), output
 
 block starts_without_a_shell:
   if findExe("zig").len > 0:
     let words = zigCc(root, windowsHost = true).splitWhitespace
-    let child = startProcess(words[0], args = words[1 .. ^1] & "--version",
-      options = {poUsePath, poStdErrToStdOut, poParentStreams})
+    let child = startProcess(
+      words[0],
+      args = words[1 .. ^1] & "--version",
+      options = {poUsePath, poStdErrToStdOut, poParentStreams},
+    )
     doAssert child.waitForExit == 0
     child.close

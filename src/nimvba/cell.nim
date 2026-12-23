@@ -7,24 +7,25 @@ import std/[bitops, strutils]
 
 type
   CellKind* = enum ## The worksheet value stored by a `Cell`.
-    ckEmpty,       ## Empty worksheet cell.
-    ckNumber,      ## Worksheet number.
-    ckBoolean,     ## Worksheet Boolean.
-    ckString,      ## Worksheet text, including the empty string.
-    ckError        ## Worksheet error.
+    ckEmpty ## Empty worksheet cell.
+    ckNumber ## Worksheet number.
+    ckBoolean ## Worksheet Boolean.
+    ckString ## Worksheet text, including the empty string.
+    ckError ## Worksheet error.
 
-  Cell* = object         ## A worksheet value with ordinary Nim value semantics. Defaults to Empty.
+  Cell* = object
+    ## A worksheet value with ordinary Nim value semantics. Defaults to Empty.
     case kind*: CellKind ## Selects the active payload.
     of ckEmpty:
       discard
     of ckNumber:
-      number*: float64   ## The numeric value.
+      number*: float64 ## The numeric value.
     of ckBoolean:
-      boolean*: bool     ## The Boolean value.
+      boolean*: bool ## The Boolean value.
     of ckString:
-      text*: string      ## Owned text, including any embedded NUL bytes.
+      text*: string ## Owned text, including any embedded NUL bytes.
     of ckError:
-      errorCode*: int32  ## The exact signed 32-bit worksheet error code.
+      errorCode*: int32 ## The exact signed 32-bit worksheet error code.
 
 func emptyCell*(): Cell {.raises: [].} =
   ## Creates an Empty worksheet cell.
@@ -46,12 +47,12 @@ func errorCell*(errorCode: int32): Cell {.raises: [].} =
   ## Creates an error cell with the supplied code.
   Cell(kind: ckError, errorCode: errorCode)
 
-func skipDigits(text: string; i: int): int =
+func skipDigits(text: string, i: int): int =
   result = i
   while result < text.len and text[result] in Digits:
     inc result
 
-func plainDecimalEnd(text: string; first: int): int =
+func plainDecimalEnd(text: string, first: int): int =
   ## Returns the end of the plain decimal number that starts at `first`:
   ## an optional sign, digits with an optional decimal point and an optional
   ## exponent. Returns -1 when no such number starts there.
@@ -79,9 +80,9 @@ const Keep = 768
 type Canon = object
   neg, sticky: bool
   digits: string # significant digits, no leading zero, at most Keep
-  e10: int       # value = digits * 10^e10, plus less than one unit when sticky
+  e10: int # value = digits * 10^e10, plus less than one unit when sticky
 
-func canon(text: string; first, last: int): Canon =
+func canon(text: string, first, last: int): Canon =
   var i = first
   if text[i] in {'+', '-'}:
     result.neg = text[i] == '-'
@@ -92,13 +93,17 @@ func canon(text: string; first, last: int): Canon =
     if ch == '.':
       afterPoint = true
     elif result.digits.len == 0 and ch == '0':
-      if afterPoint: dec result.e10
+      if afterPoint:
+        dec result.e10
     elif result.digits.len < Keep:
       result.digits.add ch
-      if afterPoint: dec result.e10
+      if afterPoint:
+        dec result.e10
     else:
-      if ch != '0': result.sticky = true
-      if not afterPoint: inc result.e10
+      if ch != '0':
+        result.sticky = true
+      if not afterPoint:
+        inc result.e10
     inc i
   if i <= last: # the exponent, saturated far beyond any text length
     inc i
@@ -108,37 +113,53 @@ func canon(text: string; first, last: int): Canon =
       inc i
     var e = 0
     while i <= last:
-      if e < 100_000_000_000_000_000: e = e * 10 + (ord(text[i]) - ord('0'))
+      if e < 100_000_000_000_000_000:
+        e = e * 10 + (ord(text[i]) - ord('0'))
       inc i
     result.e10 += (if negExp: -e else: e)
 
-type Range = enum rZero, rBig, rIn
+type Range = enum
+  rZero
+  rBig
+  rIn
 
 func rangeOf(c: Canon): Range =
-  if c.digits.len == 0: return rZero
+  if c.digits.len == 0:
+    return rZero
   let mag = c.digits.len + c.e10 # 10^(mag-1) <= value < 10^mag
-  if mag > 310: rBig
-  elif mag < -330: rZero
-  else: rIn
+  if mag > 310:
+    rBig
+  elif mag < -330:
+    rZero
+  else:
+    rIn
 
-func signed(c: Canon; v: float64): float64 =
-  if c.neg: -v else: v
+func signed(c: Canon, v: float64): float64 =
+  if c.neg:
+    -v
+  else:
+    v
 
 type Big = seq[uint32] # little-endian, no leading zero limb
 
-func mulAdd(a: var Big; m, c: uint32) =
+func mulAdd(a: var Big, m, c: uint32) =
   var carry = uint64(c)
   for i in 0 ..< a.len:
     let t = uint64(a[i]) * m + carry
     a[i] = uint32(t and 0xFFFF_FFFF'u64)
     carry = t shr 32
-  if carry != 0: a.add uint32(carry)
+  if carry != 0:
+    a.add uint32(carry)
 
 func bitLen(a: Big): int =
-  if a.len == 0: 0 else: a.len * 32 - countLeadingZeroBits(a[^1])
+  if a.len == 0:
+    0
+  else:
+    a.len * 32 - countLeadingZeroBits(a[^1])
 
-func shiftLeft(a: var Big; n: int) =
-  if a.len == 0 or n == 0: return
+func shiftLeft(a: var Big, n: int) =
+  if a.len == 0 or n == 0:
+    return
   let words = n div 32
   let bits = n mod 32
   var r = newSeq[uint32](a.len + words + 1)
@@ -146,16 +167,19 @@ func shiftLeft(a: var Big; n: int) =
     let v = uint64(a[i]) shl bits
     r[i + words] = r[i + words] or uint32(v and 0xFFFF_FFFF'u64)
     r[i + words + 1] = uint32(v shr 32)
-  if r[^1] == 0: r.setLen(r.len - 1)
+  if r[^1] == 0:
+    r.setLen(r.len - 1)
   a = r
 
 func cmpBig(a, b: Big): int =
-  if a.len != b.len: return cmp(a.len, b.len)
+  if a.len != b.len:
+    return cmp(a.len, b.len)
   for i in countdown(a.high, 0):
-    if a[i] != b[i]: return (if a[i] < b[i]: -1 else: 1)
+    if a[i] != b[i]:
+      return (if a[i] < b[i]: -1 else: 1)
   0
 
-func subBig(a: var Big; b: Big) =
+func subBig(a: var Big, b: Big) =
   # Needs a >= b.
   var borrow = 0'i64
   for i in 0 ..< a.len:
@@ -166,27 +190,39 @@ func subBig(a: var Big; b: Big) =
     else:
       borrow = 0
     a[i] = uint32(t)
-  while a.len > 0 and a[^1] == 0: a.setLen(a.len - 1)
+  while a.len > 0 and a[^1] == 0:
+    a.setLen(a.len - 1)
 
-func exactDouble(digits: string; e10: int; sticky: bool): float64 =
+func exactDouble(digits: string, e10: int, sticky: bool): float64 =
   # The double nearest to digits * 10^e10 (ties to even); Inf when beyond the range.
   var num: Big = @[]
-  for ch in digits: num.mulAdd(10, uint32(ord(ch) - ord('0')))
+  for ch in digits:
+    num.mulAdd(10, uint32(ord(ch) - ord('0')))
   var den: Big = @[1'u32]
   if e10 >= 0:
-    for _ in 0 ..< e10: num.mulAdd(10, 0)
+    for _ in 0 ..< e10:
+      num.mulAdd(10, 0)
   else:
-    for _ in 0 ..< -e10: den.mulAdd(10, 0)
+    for _ in 0 ..< -e10:
+      den.mulAdd(10, 0)
   var e2 = bitLen(num) - bitLen(den)
-  if e2 > 0: den.shiftLeft(e2)
-  elif e2 < 0: num.shiftLeft(-e2)
+  if e2 > 0:
+    den.shiftLeft(e2)
+  elif e2 < 0:
+    num.shiftLeft(-e2)
   if cmpBig(num, den) < 0:
     num.shiftLeft(1)
     dec e2
   # den <= num < 2 * den and value = (num / den) * 2^e2
-  if e2 > 1023: return Inf
-  let p = if e2 >= -1022: 53 else: e2 + 1075 # mantissa bits a double keeps at this size
-  if p < 0: return 0.0
+  if e2 > 1023:
+    return Inf
+  let p =
+    if e2 >= -1022:
+      53
+    else:
+      e2 + 1075 # mantissa bits a double keeps at this size
+  if p < 0:
+    return 0.0
   var q = 0'u64
   for _ in 0 .. p: # p mantissa bits, then the rounding bit
     q = q shl 1
@@ -195,22 +231,34 @@ func exactDouble(digits: string; e10: int; sticky: bool): float64 =
       q = q or 1
     num.shiftLeft(1)
   var m = q shr 1
-  if (q and 1) != 0 and (sticky or num.len != 0 or (m and 1) != 0): inc m
-  let bits = if e2 >= -1022: (uint64(e2 + 1022) shl 52) + m else: m
+  if (q and 1) != 0 and (sticky or num.len != 0 or (m and 1) != 0):
+    inc m
+  let bits =
+    if e2 >= -1022:
+      (uint64(e2 + 1022) shl 52) + m
+    else:
+      m
   result = cast[float64](bits) # a carry out of the mantissa lands in the exponent
 
-const Pow10 = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12,
-  1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22]
+const Pow10 = [
+  1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+  1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+]
 
 func decimalValue(c: Canon): float64 =
   case rangeOf(c)
-  of rZero: 0.0
-  of rBig: Inf
+  of rZero:
+    0.0
+  of rBig:
+    Inf
   of rIn:
     if c.digits.len <= 15 and abs(c.e10) <= 22:
       # Both operands are exact doubles, so one multiplication or division rounds once.
       let whole = float64(parseBiggestUInt(c.digits))
-      if c.e10 < 0: whole / Pow10[-c.e10] else: whole * Pow10[c.e10]
+      if c.e10 < 0:
+        whole / Pow10[-c.e10]
+      else:
+        whole * Pow10[c.e10]
     else:
       exactDouble(c.digits, c.e10, c.sticky)
 
@@ -228,7 +276,8 @@ proc toNumber*(cell: Cell): float64 =
     result = cell.number
     if result != result or result == Inf or result == NegInf:
       raise newException(ValueError, "the number is not finite")
-  of ckEmpty: result = 0.0
+  of ckEmpty:
+    result = 0.0
   of ckBoolean:
     result = if cell.boolean: 1.0 else: 0.0
   of ckString:

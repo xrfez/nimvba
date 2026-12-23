@@ -18,7 +18,7 @@ from checkhelp import build, runTool
 
 const readme = staticRead(root & "/README.md").replace("\r\n", "\n")
 
-proc blocks(lang: string; expected: int): seq[string] {.compileTime.} =
+proc blocks(lang: string, expected: int): seq[string] {.compileTime.} =
   ## The text of each `lang` code block in the README's "Quick Start" section.
   let start = readme.find("\n## Quick Start\n")
   doAssert start >= 0, "README.md has no Quick Start section"
@@ -34,21 +34,25 @@ proc blocks(lang: string; expected: int): seq[string] {.compileTime.} =
     elif line == "```" & lang:
       inside = true
       text = ""
-  doAssert result.len == expected, "README.md: Quick Start has " & $result.len & " " & lang &
-    " blocks, expected " & $expected
+  doAssert result.len == expected,
+    "README.md: Quick Start has " & $result.len & " " & lang & " blocks, expected " &
+      $expected
 
 proc words(command: string): seq[string] {.compileTime.} =
   command.replace("\\\n", " ").splitWhitespace
 
 proc isCrossOption(word: string): bool {.compileTime.} =
-  for prefix in ["--os:", "--cpu:", "--cc:", "--clang.", "--passC:", "--passL:", "x86_64-"]:
+  for prefix in [
+    "--os:", "--cpu:", "--cc:", "--clang.", "--passC:", "--passL:", "x86_64-"
+  ]:
     if word.startsWith(prefix):
       return true
   result = false
 
-proc run(dir: string; command: openArray[string]) {.compileTime.} =
+proc run(dir: string, command: openArray[string]) {.compileTime.} =
   let (output, code) = runIn(dir, command)
-  doAssert code == 0, "README build failed in " & dir & ":\n" & command.join(" ") & "\n" & output
+  doAssert code == 0,
+    "README build failed in " & dir & ":\n" & command.join(" ") & "\n" & output
 
 proc buildQuickStart(): string {.compileTime.} =
   ## Builds the README's file by the README's commands; copies the DLL, the module and the
@@ -58,8 +62,15 @@ proc buildQuickStart(): string {.compileTime.} =
     windows = blocks("bat", 1)[0]
     shell = blocks("sh", 2)
     nim = getCurrentCompilerExe()
-    isolation = ["--hints:off", "--warnings:off", "--skipParentCfg", "--skipUserCfg",
-      "--clearNimblePath", "--path:" & root & "/src", "--path:" & root & "/deps/winim"]
+    isolation = [
+      "--hints:off",
+      "--warnings:off",
+      "--skipParentCfg",
+      "--skipUserCfg",
+      "--clearNimblePath",
+      "--path:" & root & "/src",
+      "--path:" & root & "/deps/winim",
+    ]
   var options = ""
   for option in isolation:
     options.add " " & quoteShell(option)
@@ -74,9 +85,11 @@ proc buildQuickStart(): string {.compileTime.} =
   writeFile(dir & "/mytool.nim", source)
   when crossBuild:
     # `nim` is this compiler with the isolation options; the rest is the README's text.
-    writeFile(dir & "/build.sh", "set -eu\nunset TEMP TMP\n" &
-      "nim() { [ \"$1\" = c ]; shift; " & quoteShell(nim) & " c" & options &
-      " --nimcache:cache \"$@\"; }\n" & shell[0] & shell[1])
+    writeFile(
+      dir & "/build.sh",
+      "set -eu\nunset TEMP TMP\n" & "nim() { [ \"$1\" = c ]; shift; " & quoteShell(nim) &
+        " c" & options & " --nimcache:cache \"$@\"; }\n" & shell[0] & shell[1],
+    )
     run(dir, ["sh", "build.sh"])
   else:
     run(dir, @[nim, "c"] & @isolation & "--nimcache:cache" & windows.words[2 .. ^1])
@@ -97,7 +110,8 @@ var r: VARIANT
 
 block formula:
   doAssert "hypotenuse(3, 4)" in usage and lib.entry("hypotenuse")["cell"].getBool
-  let hypotenuse = load[proc (a, b: float64; r: Out): Status {.stdcall.}](lib, "hypotenuse")
+  let hypotenuse =
+    load[proc(a, b: float64, r: Out): Status {.stdcall.}](lib, "hypotenuse")
   doAssert hypotenuse(3.0, 4.0, addr r) == 0
   doAssert r.vt == VT_R8 and r.dblVal == 5.0
   clear(r)
@@ -105,7 +119,8 @@ block formula:
 block vbaOnly:
   doAssert "wordCount(\"from nim to excel\")" in usage
   doAssert not lib.entry("wordCount")["cell"].getBool
-  let wordCount = load[proc (a: ptr uint16; r: Out): Status {.stdcall.}](lib, "wordCount")
+  let wordCount =
+    load[proc(a: ptr uint16, r: Out): Status {.stdcall.}](lib, "wordCount")
   let text = bstrOf("from nim to excel")
   doAssert wordCount(cast[ptr uint16](text), addr r) == 0
   doAssert r.vt == VT_I4 and r.lVal == 4
@@ -114,6 +129,7 @@ block vbaOnly:
 
 block vbaMatchesModule:
   let here = getAppDir()
-  let outcome = runTool(tool, here / dll, "--bas", here / "MyTool.bas", "--usage",
-    here / "MyTool_Usage.bas")
+  let outcome = runTool(
+    tool, here / dll, "--bas", here / "MyTool.bas", "--usage", here / "MyTool_Usage.bas"
+  )
   doAssert outcome.code == 0, outcome.text

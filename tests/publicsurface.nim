@@ -5,7 +5,7 @@
 include "../examples/mylib/mylib"
 include publicnames
 
-template hidden(name: untyped; usable: bool) =
+template hidden(name: untyped, usable: bool) =
   # `write` is also `system.write` (to a File), so only its use tells.
   static:
     doAssert (astToStr(name) == "write" or not declared(name)) and not usable,
@@ -21,8 +21,17 @@ static:
   doAssert cell.kind == ckString and cell.text == "a"
   doAssert toNumber(numberCell(2)) == 2 and booleanCell(true).boolean
   doAssert errorCell(7).errorCode == 7 and numberCell(3).number == 3
-  doAssert {ckEmpty, ckNumber, ckBoolean, ckString, ckError}.card == CellKind.high.ord + 1
-  doAssert compiles(block:
-    proc f(a: int32) {.vbaExport.} = discard
-    proc g(c: Cell): Cell {.vbaMap.} = c
-    proc h(a: int32): int32 {.vbaFormula.} = a)
+  doAssert {ckEmpty, ckNumber, ckBoolean, ckString, ckError}.card ==
+    CellKind.high.ord + 1
+  doAssert compiles(
+    block:
+      proc f(a: int32) {.vbaExport.} =
+        discard
+
+      proc g(c: Cell): Cell {.vbaMap.} =
+        c
+
+      proc h(a: int32): int32 {.vbaFormula.} =
+        a
+
+  )

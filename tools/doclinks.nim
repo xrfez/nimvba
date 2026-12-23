@@ -11,7 +11,8 @@ proc quoted(html, opening: string): seq[string] =
   while first >= 0:
     let start = first + opening.len
     let last = html.find('"', start)
-    if last < 0: break
+    if last < 0:
+      break
     result.add html[start ..< last].replace("&amp;", "&")
     first = html.find(opening, last)
 
@@ -25,14 +26,18 @@ proc deadLinks(folder: string): seq[string] =
         # A link with a scheme or a host leaves the folder: it is not checked.
         if target.scheme.len == 0 and target.hostname.len == 0:
           let file =
-            if target.path.len == 0: page
-            else: page.parentDir / decodeUrl(target.path, decodePlus = false)
+            if target.path.len == 0:
+              page
+            else:
+              page.parentDir / decodeUrl(target.path, decodePlus = false)
           var found = fileExists(file)
           if found and target.anchor.len > 0:
             let linked = readFile(file)
             # `nim buildIndex` anchors its own links with `<a name=...>`, not with an `id`.
-            let ids = (quoted(linked, " id=\"") & quoted(linked, "<a name=\"")).toHashSet
-            found = target.anchor in ids or decodeUrl(target.anchor, decodePlus = false) in ids
+            let ids =
+              (quoted(linked, " id=\"") & quoted(linked, "<a name=\"")).toHashSet
+            found =
+              target.anchor in ids or decodeUrl(target.anchor, decodePlus = false) in ids
           if not found:
             result.add page.relativePath(folder) & ": " & link
 

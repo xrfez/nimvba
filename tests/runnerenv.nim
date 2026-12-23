@@ -10,4 +10,5 @@ proc plainEnv*(): StringTableRef =
   ## The current environment without `CI` and `GITHUB_ACTIONS`.
   result = newStringTable(modeCaseSensitive)
   for k, v in envPairs():
-    if k notin ["CI", "GITHUB_ACTIONS"]: result[k] = v
+    if k notin ["CI", "GITHUB_ACTIONS"]:
+      result[k] = v

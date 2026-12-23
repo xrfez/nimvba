@@ -33,7 +33,7 @@ import std/[assertions, os, osproc, strtabs, strutils]
 
 const expectedTests = 24
 
-proc passes(output: string; code: int; how: string) =
+proc passes(output: string, code: int, how: string) =
   doAssert code == 0, "test_zipkit.py failed" & how & ":\n" & output
   doAssert ("Ran " & $expectedTests & " tests") in output,
     "test_zipkit.py did not run " & $expectedTests & " tests" & how & ":\n" & output
@@ -70,8 +70,9 @@ proc main() =
     env["PYTHONUTF8"] = "0"
     env["PYTHONCOERCECLOCALE"] = "0"
     env["TMPDIR"] = jorg
-    let asciiCommand = quoteShellCommand([
-      python, "-B", script, "KitTest.test_readme_limits_follow_rows"])
+    let asciiCommand = quoteShellCommand(
+      [python, "-B", script, "KitTest.test_readme_limits_follow_rows"]
+    )
     let (ascii, asciiCode) = execCmdEx(asciiCommand, env = env)
     doAssert asciiCode == 0, "test_zipkit.py failed with an ASCII locale:\n" & ascii
     doAssert "Ran 1 test in " in ascii,

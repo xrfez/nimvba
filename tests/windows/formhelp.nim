@@ -14,22 +14,24 @@ const
   outDir* = querySetting(SingleValueSetting.outDir)
   crossBuild* = "--os:windows" in querySetting(SingleValueSetting.commandLine)
 
-proc buildFixture*(source, name, flags: string; dir = outDir): string {.compileTime.} =
+proc buildFixture*(source, name, flags: string, dir = outDir): string {.compileTime.} =
   ## Builds `source`, a path relative to `tests/windows/`, as `<dir>/<name>.dll` and returns the DLL's file
   ## name; the build writes `<name>.bas` and `<name>.json` beside it.
   let nim = quoteShell(getCurrentCompilerExe())
   var cmd = nim & " c --hints:off --warnings:off --app:lib " & flags
   if crossBuild:
-    let (lines, code) = gorgeEx("cd " & quoteShell(root) & " && " & nim & " --hints:off winFlags")
+    let (lines, code) =
+      gorgeEx("cd " & quoteShell(root) & " && " & nim & " --hints:off winFlags")
     doAssert code == 0, lines
     for flag in lines.splitLines:
       if flag.len > 0:
         cmd.add " " & quoteShell(flag)
   when defined(release) or defined(danger):
     cmd.add " -d:release"
-  cmd.add " --path:" & quoteShell(root & "/src") & " --path:" & quoteShell(root & "/deps/winim") &
-    " --nimcache:" & quoteShell(dir & "/" & name & "-cache") &
-    " -o:" & quoteShell(dir & "/" & name & ".dll") & " " &
+  cmd.add " --path:" & quoteShell(root & "/src") & " --path:" &
+    quoteShell(root & "/deps/winim") & " --nimcache:" &
+    quoteShell(dir & "/" & name & "-cache") & " -o:" &
+    quoteShell(dir & "/" & name & ".dll") & " " &
     quoteShell(root & "/tests/windows/" & source)
   let (output, code) = gorgeEx(cmd)
   doAssert code == 0, "fixture build failed:\n" & cmd & "\n" & output
@@ -46,14 +48,14 @@ proc openFixture*(dll, manifestText: string): Fixture =
   result = Fixture(lib: loadLib(dll), manifest: parseJson(manifestText))
   doAssert result.lib != nil, "load " & dll
 
-proc entry*(f: Fixture; name: string): JsonNode =
+proc entry*(f: Fixture, name: string): JsonNode =
   ## The manifest entry of the export `name`.
   for e in f.manifest["exports"]:
     if e["name"].getStr == name:
       return e
   doAssert false, "the manifest lists " & name
 
-proc load*[T](f: Fixture; name: string): T =
+proc load*[T](f: Fixture, name: string): T =
   ## The stub of the export `name`, found by the symbol its manifest entry names.
   let symbol = f.entry(name)["symbol"].getStr
   let p = f.lib.symAddr(symbol)
@@ -79,13 +81,20 @@ proc unitsOf*(s: string): seq[uint16] =
 
 proc bstrOf*(s: string): BSTR =
   let units = unitsOf(s)
-  result = SysAllocStringLen(if units.len > 0: addr units[0] else: nil, UINT(units.len))
+  result = SysAllocStringLen(
+    if units.len > 0:
+      addr units[0]
+    else:
+      nil,
+    UINT(units.len),
+  )
   doAssert pointer(result) != nil
 
-proc put*(slot: ptr VARIANT; c: Cell) =
+proc put*(slot: ptr VARIANT, c: Cell) =
   ## Writes `c` into an Empty Variant.
   case c.kind
-  of ckEmpty: slot[].vt = VT_EMPTY
+  of ckEmpty:
+    slot[].vt = VT_EMPTY
   of ckNumber:
     slot[].vt = VT_R8
     slot[].dblVal = c.number
@@ -102,12 +111,18 @@ proc put*(slot: ptr VARIANT; c: Cell) =
 proc scalar*(c: Cell): VARIANT =
   put(addr result, c)
 
-proc grid*(cells: seq[seq[Cell]]; lo = 1'i32): VARIANT =
+proc grid*(cells: seq[seq[Cell]], lo = 1'i32): VARIANT =
   ## A two-dimensional array of Variants, `cells[r][c]` at (lo + r, lo + c).
   let rows = cells.len
-  let cols = if rows > 0: cells[0].len else: 0
-  var bounds = [SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: lo),
-    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: lo)]
+  let cols =
+    if rows > 0:
+      cells[0].len
+    else:
+      0
+  var bounds = [
+    SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: lo),
+    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: lo),
+  ]
   result.vt = VT_ARRAY or VT_VARIANT
   result.parray = SafeArrayCreate(VT_VARIANT, 2, addr bounds[0])
   doAssert result.parray != nil
@@ -119,7 +134,7 @@ proc grid*(cells: seq[seq[Cell]]; lo = 1'i32): VARIANT =
       put(addr slots[c * rows + r], cells[r][c])
   doAssert SafeArrayUnaccessData(result.parray) == 0
 
-proc row*(cells: seq[Cell]; lo = 1'i32): VARIANT =
+proc row*(cells: seq[Cell], lo = 1'i32): VARIANT =
   ## A one-dimensional array of Variants.
   var bounds = [SAFEARRAYBOUND(cElements: ULONG(cells.len), lLbound: lo)]
   result.vt = VT_ARRAY or VT_VARIANT
@@ -132,10 +147,12 @@ proc row*(cells: seq[Cell]; lo = 1'i32): VARIANT =
     put(addr slots[i], c)
   doAssert SafeArrayUnaccessData(result.parray) == 0
 
-proc doubles*(rows, cols: int; value: proc (r, c: int): float64): VARIANT =
+proc doubles*(rows, cols: int, value: proc(r, c: int): float64): VARIANT =
   ## A two-dimensional `Double()` array, as `Dim a() As Double` holds it.
-  var bounds = [SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: 1),
-    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1)]
+  var bounds = [
+    SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: 1),
+    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1),
+  ]
   result.vt = VT_ARRAY or VT_R8
   result.parray = SafeArrayCreate(VT_R8, 2, addr bounds[0])
   doAssert result.parray != nil
@@ -161,7 +178,7 @@ proc refTo*(inner: var VARIANT): VARIANT =
   result.vt = VT_BYREF or VT_VARIANT
   result.pvarVal = addr inner
 
-proc refToArray*(arr: var ptr SAFEARRAY; elem: VARTYPE): VARIANT =
+proc refToArray*(arr: var ptr SAFEARRAY, elem: VARTYPE): VARIANT =
   ## What VBA passes for a typed array variable (`Dim a() As Double`).
   result.vt = VT_BYREF or VT_ARRAY or elem
   result.pparray = addr arr
@@ -179,27 +196,36 @@ proc textOf*(v: VARIANT): string =
   var i = 0
   while i < units.len:
     let u = int(units[i])
-    if u in 0xD800..0xDBFF and i + 1 < units.len:
+    if u in 0xD800 .. 0xDBFF and i + 1 < units.len:
       result.add Rune(0x10000 + ((u - 0xD800) shl 10) + (int(units[i + 1]) - 0xDC00))
       i += 2
     else:
       result.add Rune(u)
       inc i
 
-proc expectFail*(status: Status; r: var VARIANT; code: Status; message: string) =
+proc expectFail*(status: Status, r: var VARIANT, code: Status, message: string) =
   ## The call failed with `code` and `r` holds exactly `message`, then `r` is cleared.
-  let text = if r.vt == VT_BSTR: textOf(r) else: "<VARTYPE " & $r.vt & ">"
+  let text =
+    if r.vt == VT_BSTR:
+      textOf(r)
+    else:
+      "<VARTYPE " & $r.vt & ">"
   doAssert status == code, "status " & $status & ", expected " & $code & ": " & text
   doAssert text == message, "message '" & text & "', expected '" & message & "'"
   clear(r)
 
 proc cellOf*(v: VARIANT): Cell =
   case v.vt
-  of VT_EMPTY: emptyCell()
-  of VT_R8: numberCell(v.dblVal)
-  of VT_BOOL: booleanCell(v.boolVal != VARIANT_FALSE)
-  of VT_BSTR: stringCell(textOf(v))
-  of VT_ERROR: errorCell(v.scode)
+  of VT_EMPTY:
+    emptyCell()
+  of VT_R8:
+    numberCell(v.dblVal)
+  of VT_BOOL:
+    booleanCell(v.boolVal != VARIANT_FALSE)
+  of VT_BSTR:
+    stringCell(textOf(v))
+  of VT_ERROR:
+    errorCell(v.scode)
   else:
     doAssert false, "an unexpected VARTYPE " & $v.vt
     emptyCell()
@@ -218,8 +244,16 @@ proc dims*(v: VARIANT): seq[int] =
 proc cellsOf*(v: VARIANT): seq[seq[Cell]] =
   ## The cells of a one- (one row) or two-dimensional array of Variants or Doubles.
   let d = dims(v)
-  let rows = if d.len == 1: 1 else: d[0]
-  let cols = if d.len == 1: d[0] else: d[1]
+  let rows =
+    if d.len == 1:
+      1
+    else:
+      d[0]
+  let cols =
+    if d.len == 1:
+      d[0]
+    else:
+      d[1]
   let elem = VARTYPE(v.vt and not VT_ARRAY.uint16)
   var data: pointer
   doAssert SafeArrayAccessData(v.parray, addr data) == 0
@@ -239,11 +273,16 @@ proc sameCell*(a, b: Cell): bool =
   if a.kind != b.kind:
     return false
   case a.kind
-  of ckEmpty: true
-  of ckNumber: a.number == b.number or (a.number != a.number and b.number != b.number)
-  of ckBoolean: a.boolean == b.boolean
-  of ckString: a.text == b.text
-  of ckError: a.errorCode == b.errorCode
+  of ckEmpty:
+    true
+  of ckNumber:
+    a.number == b.number or (a.number != a.number and b.number != b.number)
+  of ckBoolean:
+    a.boolean == b.boolean
+  of ckString:
+    a.text == b.text
+  of ckError:
+    a.errorCode == b.errorCode
 
 proc sameCells*(a, b: seq[seq[Cell]]): bool =
   if a.len != b.len:
@@ -303,7 +342,7 @@ proc shot*(v: VARIANT): Shot =
             units.add cast[ptr UncheckedArray[uint16]](b)[k]
           result.texts.add units
 
-proc same*(before, after: Shot; context: string) =
+proc same*(before, after: Shot, context: string) =
   doAssert before.bytes == after.bytes, context & ": the Variant changed"
   doAssert before.sa == after.sa, context & ": the array changed"
   doAssert before.header == after.header, context & ": the array descriptor changed"
@@ -311,7 +350,7 @@ proc same*(before, after: Shot; context: string) =
   doAssert before.data == after.data, context & ": the array's elements changed"
   doAssert before.texts == after.texts, context & ": a text element changed"
 
-template keeps*(v: VARIANT; context: string; body: untyped) =
+template keeps*(v: VARIANT, context: string, body: untyped) =
   ## `body` leaves `v`, its array, the array's bytes and its texts bit-identical.
   block:
     let before = shot(v)

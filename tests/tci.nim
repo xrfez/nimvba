@@ -103,18 +103,20 @@ let
   windows = workflow[start .. ^1]
   tests = windows.find(step & "Run native tests\n")
 doAssert tests >= 0, "ci.yml: no step `Run native tests`"
-for name in ["Build the example DLL", "Check the Quick Start's files",
-    "Extract the release builds from README.md", "Build with the release command",
-    "Build with the config.nims shortcut", "Check the release builds' files",
-    "Check the DLL checker's file", "Check the Nimble task's files"]:
+for name in [
+  "Build the example DLL", "Check the Quick Start's files",
+  "Extract the release builds from README.md", "Build with the release command",
+  "Build with the config.nims shortcut", "Check the release builds' files",
+  "Check the DLL checker's file", "Check the Nimble task's files",
+]:
   let at = windows.find(step & name & "\n")
   doAssert at >= 0 and at < tests,
     "ci.yml: the step `" & name & "` does not run before `Run native tests`"
 for command in [checker, nimbleTask]:
   doAssert "`" & command & "`" in readme, "README.md: no command `" & command & "`"
   let at = windows.find("\n        run: " & command & "\n")
-  doAssert at >= 0 and at < tests, "ci.yml: the Windows job does not run `" & command &
-    "` before `Run native tests`"
+  doAssert at >= 0 and at < tests,
+    "ci.yml: the Windows job does not run `" & command & "` before `Run native tests`"
 doAssert "\n        run: nim test all --no-display --timeout:1200\n" in windows,
   "ci.yml: the Windows test step does not pass `--timeout:1200`"
 doAssert "\n    timeout-minutes: 75\n" in windows[0 .. tests],
@@ -132,7 +134,8 @@ block wine_diagnosis:
   doAssert "\n        continue-on-error: true\n" in diagStep,
     "ci.yml: the Wine diagnosis step is not `continue-on-error`"
   for part in ["wineserver -f -p", "wineboot --init", "wine cmd /c echo ok"]:
-    doAssert part in diagStep, "ci.yml: the Wine diagnosis step does not run `" & part & "`"
+    doAssert part in diagStep,
+      "ci.yml: the Wine diagnosis step does not run `" & part & "`"
   let linuxStep = workflow.find(step & "Show what Wine starts on", linuxAt)
   doAssert linuxStep >= 0 and linuxStep < containerAt,
     "ci.yml: the `linux` job has no step `Show what Wine starts on`"
@@ -141,12 +144,16 @@ block wine_diagnosis:
     "ci.yml: the `linux` job's Wine step does not run `wineserver -f -p`"
 
   for (where, text) in [("container", diagStep), ("`linux`", linuxWine)]:
-    for part in ["set +e", "timeout --kill-after=5 120 wineboot --init",
-        "timeout --kill-after=5 30 wineserver -k", "kill -9 -- \"-$server\""]:
+    for part in [
+      "set +e", "timeout --kill-after=5 120 wineboot --init",
+      "timeout --kill-after=5 30 wineserver -k", "kill -9 -- \"-$server\"",
+    ]:
       doAssert part in text, "ci.yml: the " & where & " Wine step lacks `" & part & "`"
-  for part in ["timeout --kill-after=5 600 wineserver -f -p",
-      "timeout --kill-after=5 120 wine cmd /c echo ok",
-      "timeout --kill-after=5 30 wine --version", "'wine|libc6'"]:
+  for part in [
+    "timeout --kill-after=5 600 wineserver -f -p",
+    "timeout --kill-after=5 120 wine cmd /c echo ok",
+    "timeout --kill-after=5 30 wine --version", "'wine|libc6'",
+  ]:
     doAssert part in linuxWine, "ci.yml: the `linux` Wine step lacks `" & part & "`"
 
 block zig_on_windows:
@@ -163,7 +170,8 @@ block zig_on_windows:
   doAssert onWindows >= 0 and onWindows < tests,
     "ci.yml: the Windows job does not install Zig as the `linux` job does:" & zigStep
 
-let removed = windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
+let removed =
+  windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
 doAssert removed >= 0 and removed < windows.find("\n        run: " & nimbleTask & "\n"),
   "ci.yml: the example DLL is not removed before `" & nimbleTask & "`"
 

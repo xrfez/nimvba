@@ -21,7 +21,8 @@ import ../../tools/zigcommand
 
 proc compileC(source, dll, target: string): string {.compileTime.} =
   ## Builds the C file `source` as the Windows library `<outDir>/<dll>` with Zig.
-  let cmd = zigCc(root, not crossBuild) & " -target " & target & " -shared -o " &
+  let cmd =
+    zigCc(root, not crossBuild) & " -target " & target & " -shared -o " &
     quoteShell(outDir & "/" & dll) & " " & quoteShell(root & "/" & source)
   let (output, code) = gorgeEx(cmd)
   doAssert code == 0, "build failed:\n" & cmd & "\n" & output
@@ -34,8 +35,9 @@ const
   mylibDll = buildFixture("../../examples/mylib/mylib.nim", "MyLib", "--noMain")
   mylibJson = staticRead(outDir & "/MyLib.json")
   mylibBas = staticRead(outDir & "/MyLib.bas")
-  nextDll = buildFixture("../../examples/acceptance/accept.nim", "AcceptNext",
-    "--noMain -d:acceptNext")
+  nextDll = buildFixture(
+    "../../examples/acceptance/accept.nim", "AcceptNext", "--noMain -d:acceptNext"
+  )
   nextJson = staticRead(outDir & "/AcceptNext.json")
   side = "../../examples/acceptance/side.nim"
   goneDll = buildFixture(side, "Gone", "--noMain")
@@ -51,26 +53,33 @@ const
   staleBas = staticRead(newDir & "/" & staleNew.changeFileExt("bas"))
 
 type
-  Check = proc (id: ptr uint16; got: ptr VARIANT; folder: ptr uint16;
-    rowSeconds, markSeconds: float64; r: Out): Status {.stdcall.}
-  Digest = proc (id: ptr uint16; values: ptr VARIANT; r: Out): Status {.stdcall.}
-  Pair = proc (a, b: ptr VARIANT; r: Out): Status {.stdcall.}
-  NoArg = proc (r: Out): Status {.stdcall.}
+  Check = proc(
+    id: ptr uint16,
+    got: ptr VARIANT,
+    folder: ptr uint16,
+    rowSeconds, markSeconds: float64,
+    r: Out,
+  ): Status {.stdcall.}
+  Digest = proc(id: ptr uint16, values: ptr VARIANT, r: Out): Status {.stdcall.}
+  Pair = proc(a, b: ptr VARIANT, r: Out): Status {.stdcall.}
+  NoArg = proc(r: Out): Status {.stdcall.}
 
 let
   accept = openFixture(acceptDll, acceptJson)
   check = load[Check](accept, "check")
 var r: VARIANT
 
-proc judge(id: string; got: var VARIANT; folder = "C:\\Book"): seq[string] =
+proc judge(id: string, got: var VARIANT, folder = "C:\\Book"): seq[string] =
   ## `check` called as the runner calls it: two texts back, as a list.
   let bid = bstrOf(id)
   let bfolder = bstrOf(folder)
-  doAssert check(cast[ptr uint16](bid), addr got, cast[ptr uint16](bfolder), 1.0, 0.0,
-    addr r) == 0, "check " & id & ": " & (if r.vt == VT_BSTR: textOf(r) else: "")
+  doAssert check(
+    cast[ptr uint16](bid), addr got, cast[ptr uint16](bfolder), 1.0, 0.0, addr r
+  ) == 0, "check " & id & ": " & (if r.vt == VT_BSTR: textOf(r) else: "")
   SysFreeString(bid)
   SysFreeString(bfolder)
-  doAssert r.vt == (VT_ARRAY or VT_VARIANT) and dims(r) == @[2], "two texts, VARTYPE " & $r.vt
+  doAssert r.vt == (VT_ARRAY or VT_VARIANT) and dims(r) == @[2],
+    "two texts, VARTYPE " & $r.vt
   let cells = cellsOf(r)
   clear(r)
   doAssert cells[0][0].kind == ckString and cells[0][1].kind == ckString
@@ -78,23 +87,38 @@ proc judge(id: string; got: var VARIANT; folder = "C:\\Book"): seq[string] =
 
 block shapes_of_got:
   # Check 7: every shape Excel puts into `got` crosses and is judged.
-  var typed = doubles(10, 4, proc (r, c: int): float64 = float64(3 * (10 * (r + 1) + c + 1)))
+  var typed = doubles(
+    10,
+    4,
+    proc(r, c: int): float64 =
+      float64(3 * (10 * (r + 1) + c + 1)),
+  )
   var held = typed.parray
   var typedArg = refToArray(held, VT_R8)
   keeps(typedArg, "a typed Double()"):
     doAssert judge("b-scale", typedArg) == @["ok", ""]
-  var plain = doubles(10, 4, proc (r, c: int): float64 = float64(3 * (10 * (r + 1) + c + 1)))
+  var plain = doubles(
+    10,
+    4,
+    proc(r, c: int): float64 =
+      float64(3 * (10 * (r + 1) + c + 1)),
+  )
   doAssert judge("c-scale", plain) == @["ok", ""]
   clear(plain)
-  var table = grid(@[@[stringCell("numbers"), numberCell(40)],
-    @[stringCell("rows"), numberCell(10)]])
+  var table = grid(
+    @[@[stringCell("numbers"), numberCell(40)], @[stringCell("rows"), numberCell(10)]]
+  )
   doAssert judge("b-summarize", table) == @["ok", ""]
   clear(table)
   var text = scalar(stringCell("hello, Jörg 😀"))
   doAssert judge("b-greet", text) == @["ok", ""]
   clear(text)
-  var caught = scalar(stringCell("ERROR 20001 Gone: Gone.dll was not found beside this " &
-    "workbook (C:\\Book\\Gone.dll). Copy it into that folder."))
+  var caught = scalar(
+    stringCell(
+      "ERROR 20001 Gone: Gone.dll was not found beside this " &
+        "workbook (C:\\Book\\Gone.dll). Copy it into that folder."
+    )
+  )
   doAssert judge("i-missing", caught) == @["ok", ""]
   clear(caught)
   var errorValue = scalar(errorCell(0x800A07DF'i32))
@@ -116,13 +140,20 @@ block shapes_of_got:
 block digest_in_time:
   # Check 7: 200,000 x 96 numbers in a Double(), compared without building cells.
   let digest = load[Digest](accept, "digest")
-  var values = doubles(BigRows, BigColumns, proc (r, c: int): float64 = bigValue(r + 1, c + 1))
+  var values = doubles(
+    BigRows,
+    BigColumns,
+    proc(r, c: int): float64 =
+      bigValue(r + 1, c + 1),
+  )
   let id = bstrOf("z-read")
   let started = getMonoTime()
   doAssert digest(cast[ptr uint16](id), addr values, addr r) == 0
   let seconds = (getMonoTime() - started).inNanoseconds.float64 / 1e9
-  doAssert sameCells(cellsOf(r), @[@[stringCell("digest"), stringCell("z-read"), stringCell("0"),
-    stringCell("")]])
+  doAssert sameCells(
+    cellsOf(r),
+    @[@[stringCell("digest"), stringCell("z-read"), stringCell("0"), stringCell("")]],
+  )
   clear(r)
   SysFreeString(id)
   clear(values)
@@ -137,15 +168,19 @@ block same_variant_twice:
   var v = numberGrid(@[@[11.0, 12.0], @[21.0, 22.0]])
   doAssert pair(addr v, addr v, addr r) == 0
   doAssert r.vt == VT_EMPTY
-  doAssert sameCells(cellsOf(v), @[@[numberCell(110), numberCell(120)],
-    @[numberCell(210), numberCell(220)]])
+  doAssert sameCells(
+    cellsOf(v),
+    @[@[numberCell(110), numberCell(120)], @[numberCell(210), numberCell(220)]],
+  )
   doAssert judge("d-same", v) == @["ok", ""]
   clear(v)
   var inner = numberGrid(@[@[11.0, 12.0], @[21.0, 22.0]])
   var outer = refTo(inner)
   doAssert pair(addr outer, addr outer, addr r) == 0
-  doAssert sameCells(cellsOf(inner), @[@[numberCell(110), numberCell(120)],
-    @[numberCell(210), numberCell(220)]])
+  doAssert sameCells(
+    cellsOf(inner),
+    @[@[numberCell(110), numberCell(120)], @[numberCell(210), numberCell(220)]],
+  )
   clear(inner)
 
 block same_typed_array_twice:
@@ -153,26 +188,37 @@ block same_typed_array_twice:
   # variable, through one Variant or through one each. The second replacement stays.
   let pair = load[Pair](accept, "pair")
   for oneVariant in [true, false]:
-    var typed = doubles(2, 2, proc (r, c: int): float64 = float64(2 * r + c + 1))
+    var typed = doubles(
+      2,
+      2,
+      proc(r, c: int): float64 =
+        float64(2 * r + c + 1),
+    )
     var held = typed.parray
     var a = refToArray(held, VT_R8)
     var b = refToArray(held, VT_R8)
-    let second = if oneVariant: addr a else: addr b
+    let second =
+      if oneVariant:
+        addr a
+      else:
+        addr b
     doAssert pair(addr a, second, addr r) == 0
     doAssert r.vt == VT_EMPTY
     var view: VARIANT
     view.vt = VT_ARRAY or VT_R8
     view.parray = held
     let got = cellsOf(view)
-    doAssert sameCells(got, @[@[numberCell(10), numberCell(20)],
-      @[numberCell(30), numberCell(40)]]), $got
+    doAssert sameCells(
+      got, @[@[numberCell(10), numberCell(20)], @[numberCell(30), numberCell(40)]]
+    ), $got
     # What the row's macro reads back: the type name and the four elements.
-    var read = row(@[stringCell("Double()"), got[0][0], got[0][1], got[1][0], got[1][1]])
+    var read =
+      row(@[stringCell("Double()"), got[0][0], got[0][1], got[1][0], got[1][1]])
     doAssert judge("d-same-typed", read) == @["ok", ""]
     clear(read)
     clear(view)
 
-proc textCall(f: Fixture; name: string): string =
+proc textCall(f: Fixture, name: string): string =
   doAssert load[NoArg](f, name)(addr r) == 0
   result = textOf(r)
   clear(r)
@@ -197,22 +243,28 @@ block freed_words:
   # alias, error, lib, ptrsafe and step, each called through its stub with 1: the argument
   # plus 1 to 5, as row b-words expects. Saw fail first: with `lib` returning `error + 4`
   # (accept.nim), this block failed for lib.
-  type OneLong = proc (x: int32; r: Out): Status {.stdcall.}
+  type OneLong = proc(x: int32, r: Out): Status {.stdcall.}
   for i, name in ["alias", "error", "lib", "ptrsafe", "step"]:
     doAssert load[OneLong](accept, name)(1, addr r) == 0, name & ": " & textOf(r)
     doAssert r.vt == VT_I4 and r.lVal == int32(i + 2), name & ": " & $r.lVal
     clear(r)
   var want: seq[seq[Cell]]
   for row in kitRows:
-    if row.id == "b-words": want = row.expect.cells
-  doAssert sameCells(want, @[@[numberCell(2), numberCell(3), numberCell(4), numberCell(5),
-    numberCell(6)]])
+    if row.id == "b-words":
+      want = row.expect.cells
+  doAssert sameCells(
+    want,
+    @[@[numberCell(2), numberCell(3), numberCell(4), numberCell(5), numberCell(6)]],
+  )
 
-proc LoadLibraryW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
-  importc.}
+proc LoadLibraryW(
+  name: WideCString
+): HMODULE {.stdcall, dynlib: "kernel32.dll", importc.}
+
 proc GetLastError(): DWORD {.stdcall, dynlib: "kernel32.dll", importc.}
-proc GetModuleHandleW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
-  importc.}
+proc GetModuleHandleW(
+  name: WideCString
+): HMODULE {.stdcall, dynlib: "kernel32.dll", importc.}
 
 block unload_and_replace:
   # What rows z-swap-first, z-swap-cell and z-freed do, through the stubs: a copy of
@@ -228,7 +280,8 @@ block unload_and_replace:
   while GetModuleHandleW(newWideCString("Swap.dll")) != 0 and frees < 1000:
     unloadLib(swapped.lib)
     inc frees
-  doAssert GetModuleHandleW(newWideCString("Swap.dll")) == 0, "still loaded after " & $frees
+  doAssert GetModuleHandleW(newWideCString("Swap.dll")) == 0,
+    "still loaded after " & $frees
   copyFile(getAppDir() / nextDll, path)
   swapped = openFixture(path, acceptJson)
   doAssert textCall(swapped, "version") == "next"
@@ -254,7 +307,8 @@ block stale_and_gone:
   var aliases: seq[string]
   for line in staleBas.splitLines:
     let at = line.find("Alias \"")
-    if at >= 0 and not line.continuesWith("nimvba_", at + 7): # not the library's own exports
+    if at >= 0 and not line.continuesWith("nimvba_", at + 7):
+      # not the library's own exports
       aliases.add line[at + 7 ..< line.find('"', at + 7)]
   doAssert aliases.len == 1, $aliases
   doAssert stale.lib.symAddr(aliases[0]) == nil, "Stale.dll exports " & aliases[0]
@@ -265,7 +319,7 @@ block stale_and_gone:
   doAssert "Lib \"Gone.dll\"" in goneBas
 
 type
-  Map = proc (src: ptr VARIANT; r: Out): Status {.stdcall.}
+  Map = proc(src: ptr VARIANT, r: Out): Status {.stdcall.}
   LibProc = object
     module, name: string
     sub: bool
@@ -274,14 +328,21 @@ type
 func libraryProcs(module, bas: string): seq[LibProc] =
   var seen: seq[string]
   for sig in publicProcs(bas):
-    if "Declare" in sig.text: continue
+    if "Declare" in sig.text:
+      continue
     let key = sig.name.toLowerAscii
-    if key in seen: continue
+    if key in seen:
+      continue
     seen.add key
-    result.add LibProc(module: module, name: sig.name, sub: " Sub " in (" " & sig.text),
-      minA: sig.minArgs, maxA: sig.maxArgs)
+    result.add LibProc(
+      module: module,
+      name: sig.name,
+      sub: " Sub " in (" " & sig.text),
+      minA: sig.minArgs,
+      maxA: sig.maxArgs,
+    )
 
-func findProc(procs: seq[LibProc]; module, name: string): int =
+func findProc(procs: seq[LibProc], module, name: string): int =
   result = -1
   for i, p in procs:
     if cmpIgnoreCase(p.module, module) == 0 and cmpIgnoreCase(p.name, name) == 0:
@@ -301,7 +362,8 @@ func formulaNames(text: string): seq[string] =
         if i < text.len and text[i] == '"':
           lit.add '"'
           inc i
-        else: break
+        else:
+          break
       else:
         lit.add text[i]
         inc i
@@ -309,12 +371,14 @@ func formulaNames(text: string): seq[string] =
     while j < lit.len:
       if lit[j] in IdentStartChars:
         let start = j
-        while j < lit.len and lit[j] in IdentChars: inc j
+        while j < lit.len and lit[j] in IdentChars:
+          inc j
         if j < lit.len and lit[j] == '(' and lit[start ..< j] notin result:
           result.add lit[start ..< j]
-      else: inc j
+      else:
+        inc j
 
-func owners(procs: seq[LibProc]; name: string): int =
+func owners(procs: seq[LibProc], name: string): int =
   var mods: seq[string]
   for p in procs:
     if cmpIgnoreCase(p.name, name) == 0 and p.module notin mods:
@@ -330,47 +394,54 @@ func stripQuotes(text: string): string =
       while i < text.len:
         if text[i] == '"':
           inc i
-          if i < text.len and text[i] == '"': inc i
-          else: break
-        else: inc i
+          if i < text.len and text[i] == '"':
+            inc i
+          else:
+            break
+        else:
+          inc i
     else:
       result.add text[i]
       inc i
 
-func subAsValue(text: string; procs: seq[LibProc]): seq[string] =
+func subAsValue(text: string, procs: seq[LibProc]): seq[string] =
   let low = stripQuotes(text).toLowerAscii
   for p in procs:
-    if not p.sub: continue
+    if not p.sub:
+      continue
     for form in [p.module & "." & p.name, p.module & "_" & p.name]:
       var at = 0
       let want = form.toLowerAscii
       while true:
         let i = low.find(want, at)
-        if i < 0: break
+        if i < 0:
+          break
         var j = i - 1
-        while j >= 0 and low[j] in {' ', '\t'}: dec j
+        while j >= 0 and low[j] in {' ', '\t'}:
+          dec j
         if j >= 0 and low[j] == '=':
           result.add form & " is a Sub used as a value"
           break
         at = i + want.len
 
-func nameProblems(runner: string; procs: seq[LibProc]): seq[string] =
-  var watched: seq[tuple[module: string; names: seq[string]]]
+func nameProblems(runner: string, procs: seq[LibProc]): seq[string] =
+  var watched: seq[tuple[module: string, names: seq[string]]]
   for p in procs:
     var found = false
     for m in watched.mitems:
       if cmpIgnoreCase(m.module, p.module) == 0:
         m.names.add p.name
         found = true
-    if not found: watched.add (module: p.module, names: @[p.name])
+    if not found:
+      watched.add (module: p.module, names: @[p.name])
   let lines = runner.splitLines
   for m in watched:
     for c in calls(runner, m.module, m.names):
       # `On Error` is the statement, not a call of Accept's `error`, which `calls` cannot tell.
       if cmpIgnoreCase(c.name, "error") == 0 and "On Error " in lines[c.line - 1]:
         continue
-      let qualified = c.qualified or
-        c.name.toLowerAscii.startsWith(m.module.toLowerAscii & "_")
+      let qualified =
+        c.qualified or c.name.toLowerAscii.startsWith(m.module.toLowerAscii & "_")
       if not qualified:
         result.add "unqualified call " & c.name
         continue
@@ -380,22 +451,27 @@ func nameProblems(runner: string; procs: seq[LibProc]): seq[string] =
         continue
       let p = procs[i]
       if p.maxA >= 0 and (c.args < p.minA or c.args > p.maxA):
-        result.add c.name & " has " & $c.args & " arguments, wants " & $p.minA & ".." & $p.maxA
-  for problem in subAsValue(runner, procs): result.add problem
+        result.add c.name & " has " & $c.args & " arguments, wants " & $p.minA & ".." &
+          $p.maxA
+  for problem in subAsValue(runner, procs):
+    result.add problem
   for name in formulaNames(runner):
     let n = owners(procs, name)
-    if n != 1: result.add "formula " & name & " is in " & $n & " modules"
+    if n != 1:
+      result.add "formula " & name & " is in " & $n & " modules"
 
 block doubled_texts:
   # D44, D49, D4: the DLL's per-cell doubling, including a non-finite result.
   let fn = load[Map](accept, "acceptTwice")
   var src: seq[seq[Cell]]
-  for s in kitTexts: src.add @[stringCell(s)]
+  for s in kitTexts:
+    src.add @[stringCell(s)]
   var g = grid(src)
   doAssert fn(addr g, addr r) == 0
   var want: seq[seq[Cell]]
   for row in kitRows:
-    if row.id == "f-text": want = row.expect.cells
+    if row.id == "f-text":
+      want = row.expect.cells
   doAssert sameCells(cellsOf(r), want)
   clear(r)
   clear(g)
@@ -410,7 +486,8 @@ block makers:
   doAssert load[NoArg](accept, "texts")(addr r) == 0
   doAssert dims(r) == @[14, 1]
   var texts: seq[seq[Cell]]
-  for s in kitTexts: texts.add @[stringCell(s)]
+  for s in kitTexts:
+    texts.add @[stringCell(s)]
   doAssert sameCells(cellsOf(r), texts)
   clear(r)
   doAssert load[NoArg](accept, "excelNames")(addr r) == 0
@@ -421,7 +498,9 @@ block makers:
   clear(r)
   doAssert load[NoArg](accept, "specials")(addr r) == 0
   doAssert dims(r) == @[1, 3]
-  doAssert sameCells(cellsOf(r), @[@[numberCell(NaN), numberCell(Inf), numberCell(NegInf)]])
+  doAssert sameCells(
+    cellsOf(r), @[@[numberCell(NaN), numberCell(Inf), numberCell(NegInf)]]
+  )
   clear(r)
 
 block names:
@@ -435,7 +514,8 @@ block names:
   for module in ["MyLib", "Accept", "Gone", "Bits", "Stale"]:
     var n = 0
     for p in procs:
-      if p.module == module: inc n
+      if p.module == module:
+        inc n
     doAssert n > 0, module & " has no public procedure"
   let runner = renderRunner(kitRows)
   doAssert nameProblems(runner, procs).len == 0, nameProblems(runner, procs).join("; ")

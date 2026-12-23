@@ -89,10 +89,11 @@ import winim/inc/[objbase, windef, winbase, winerror]
 import nimvbacheck/[child, manifest, pe, utf8, variantjson, vbamodule]
 
 const
-  defaultSeconds = 60       ## the `--timeout` default
-  maxSeconds = 1000000      ## the largest `--timeout`
+  defaultSeconds = 60 ## the `--timeout` default
+  maxSeconds = 1000000 ## the largest `--timeout`
   supportPrefix = "nimvba_" ## the library's own symbols: in the DLL, not in the manifest
-  usageText = "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]] " &
+  usageText =
+    "usage: nimvbacheck <dll> [--manifest FILE] [--bas FILE [--usage FILE]] " &
     "[--timeout SECONDS] [call <export> ['<JSON array>'|@<file>]]. Non-ASCII on the " &
     "command line needs a UTF-8 locale under Wine, or pass the arguments as @<file>. " &
     "Loading a DLL runs its start code: check only a DLL you trust. The tool needs Windows 8 " &
@@ -102,9 +103,9 @@ const
 
 type
   Exit = enum
-    exitOk = 0     ## all good
+    exitOk = 0 ## all good
     exitFailed = 1 ## a check failed
-    exitUsage = 2  ## a usage error or a file that cannot be read
+    exitUsage = 2 ## a usage error or a file that cannot be read
 
   UsageError = object of CatchableError
     ## A command line this tool does not take, or a file it cannot read: exit 2.
@@ -112,24 +113,23 @@ type
 
   Command = object
     dll, manifest, bas, usage: string
-    call: bool     ## `call`: the other fields below apply
+    call: bool ## `call`: the other fields below apply
     exportName: string
     args: JsonNode ## the call's arguments, a JSON array
-    timeout: int   ## seconds the child may take
+    timeout: int ## seconds the child may take
 
   Frame = object
     ## The arguments of one stub call; every Variant in it is the tool's and is cleared.
-    types: seq[VARTYPE]  ## how `DispCallFunc` passes each of `args`
-    args: seq[VARIANT]   ## the arguments, the reference to `res` last
+    types: seq[VARTYPE] ## how `DispCallFunc` passes each of `args`
+    args: seq[VARIANT] ## the arguments, the reference to `res` last
     values: seq[VARIANT] ## the Variant each `VARIANT *` parameter points at
     res: VARIANT
 
-  Run = object
-    ## What one command found: printed as one JSON object at the end.
+  Run = object ## What one command found: printed as one JSON object at the end.
     output: JsonNode
     errors: seq[JsonNode]
 
-proc fail(r: var Run; file, message: string; exportName = ""; line = 0) =
+proc fail(r: var Run, file, message: string, exportName = "", line = 0) =
   ## Records a failed check; `message` is a whole sentence that names the file.
   let f = %*{"message": message}
   if file.len > 0:
@@ -154,34 +154,54 @@ proc seconds(text: string): int =
     result = parseInt(text)
   except ValueError:
     result = 0
-  if result notin 1..maxSeconds:
-    usage("--timeout takes a whole number of seconds from 1 to " & $maxSeconds & ", not " &
-      text)
+  if result notin 1 .. maxSeconds:
+    usage(
+      "--timeout takes a whole number of seconds from 1 to " & $maxSeconds & ", not " &
+        text
+    )
 
 proc parseCommand(params: seq[string]): Command =
   result = Command(timeout: defaultSeconds)
   var i = 0
-  proc value(i: var int; option: string): string =
+  proc value(i: var int, option: string): string =
     inc i
     if i >= params.len:
-      usage(option & (if option == "--timeout": " needs a number of seconds" else:
-        " needs a file name"))
+      usage(
+        option & (
+          if option == "--timeout": " needs a number of seconds"
+          else:
+            " needs a file name"
+        )
+      )
     params[i]
+
   var positional: seq[string]
   while i < params.len:
     let p = params[i]
     if p.startsWith("-"):
       # --name FILE, --name=FILE or --name:FILE
       let cut = p.find({'=', ':'})
-      let key = if cut < 0: p else: p[0 ..< cut]
+      let key =
+        if cut < 0:
+          p
+        else:
+          p[0 ..< cut]
       if key notin ["--manifest", "--bas", "--usage", "--timeout"]:
         usage("unknown option " & p)
-      let file = if cut < 0: value(i, key) else: p[cut + 1 .. ^1]
+      let file =
+        if cut < 0:
+          value(i, key)
+        else:
+          p[cut + 1 .. ^1]
       case key
-      of "--manifest": result.manifest = file
-      of "--bas": result.bas = file
-      of "--usage": result.usage = file
-      else: result.timeout = seconds(file)
+      of "--manifest":
+        result.manifest = file
+      of "--bas":
+        result.bas = file
+      of "--usage":
+        result.usage = file
+      else:
+        result.timeout = seconds(file)
     else:
       positional.add p
     inc i
@@ -197,7 +217,12 @@ proc parseCommand(params: seq[string]): Command =
       usage("unexpected argument " & positional[4])
     result.call = true
     result.exportName = positional[2]
-    let text = argumentText(if positional.len == 4: positional[3] else: "[]")
+    let text = argumentText(
+      if positional.len == 4:
+        positional[3]
+      else:
+        "[]"
+    )
     try:
       result.args = parseJson(text)
     except JsonParsingError, ValueError:
@@ -215,8 +240,10 @@ proc readText(path, what: string): string =
   try:
     readFile(path)
   except IOError, OSError:
-    unreadable(path, path & ": cannot read the " & what & " (" &
-      getCurrentExceptionMsg().strip & ")")
+    unreadable(
+      path,
+      path & ": cannot read the " & what & " (" & getCurrentExceptionMsg().strip & ")",
+    )
 
 proc argumentText(arg: string): string =
   ## The JSON array: `arg` itself, or the file named by a leading `@`.
@@ -225,6 +252,7 @@ proc argumentText(arg: string): string =
     let at = invalidUtf8At(text)
     if at >= 0:
       usage(where & " is not valid UTF-8 at byte " & $at)
+
   if arg.len > 0 and arg[0] == '@':
     if arg.len == 1:
       usage("@ needs a file name")
@@ -241,55 +269,72 @@ proc readManifest(path: string): Manifest =
   except ManifestError as e:
     unreadable(path, e.msg)
 
-proc loadDll(r: var Run; c: Command): HMODULE =
+proc loadDll(r: var Run, c: Command): HMODULE =
   ## Checks the headers, then loads the DLL; 0 when a check failed.
   let problem = dllProblem(readText(c.dll, "DLL"))
   if problem.isSome:
     r.fail(c.dll, c.dll & " is " & problem.get)
     return 0
   let path = newWideCString(absolutePath(c.dll))
-  result = LoadLibraryExW(cast[LPCWSTR](toWideCString(path)), 0, LOAD_WITH_ALTERED_SEARCH_PATH)
+  result =
+    LoadLibraryExW(cast[LPCWSTR](toWideCString(path)), 0, LOAD_WITH_ALTERED_SEARCH_PATH)
   if result == 0:
     let code = GetLastError()
-    r.fail(c.dll, c.dll & " did not load: error " & $code & ", " &
-      osErrorMsg(OSErrorCode(code)).strip)
+    r.fail(
+      c.dll,
+      c.dll & " did not load: error " & $code & ", " &
+        osErrorMsg(OSErrorCode(code)).strip,
+    )
 
-proc hasSymbol(dll: HMODULE; symbol: string): bool =
+proc hasSymbol(dll: HMODULE, symbol: string): bool =
   GetProcAddress(dll, cast[LPCSTR](symbol.cstring)) != nil
 
-proc checkExports(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
+proc checkExports(r: var Run, dll: HMODULE, c: Command, m: Manifest) =
   ## Every manifest symbol is exported by the DLL.
   var list = newJArray()
   for e in m.exports:
     let found = hasSymbol(dll, e.symbol)
-    let entry = %*{"name": e.name, "symbol": e.symbol,
-      "status": if found: "ok" else: "missing", "cell": e.cell}
+    let entry = %*{
+      "name": e.name,
+      "symbol": e.symbol,
+      "status": if found: "ok" else: "missing",
+      "cell": e.cell,
+    }
     list.add entry
     if not found:
-      r.fail(c.dll, c.dll & " has no symbol " & e.symbol & " for export " & e.name &
-        " listed in " & m.path & ": rebuild the DLL, or the manifest is not this DLL's",
-        e.name)
+      r.fail(
+        c.dll,
+        c.dll & " has no symbol " & e.symbol & " for export " & e.name & " listed in " &
+          m.path & ": rebuild the DLL, or the manifest is not this DLL's",
+        e.name,
+      )
   r.output["exports"] = list
 
 func exportOf(symbol: string): string =
   ## The export a stub symbol `<name>_<hash8>` belongs to; `symbol` itself otherwise.
   let cut = symbol.rfind('_')
-  if cut > 0 and symbol.len - cut == 9 and allCharsInSet(symbol[cut + 1 .. ^1], HexDigits):
+  if cut > 0 and symbol.len - cut == 9 and
+      allCharsInSet(symbol[cut + 1 .. ^1], HexDigits):
     symbol[0 ..< cut]
   else:
     symbol
 
-func passed(byVal: bool; name, typ: string): string =
+func passed(byVal: bool, name, typ: string): string =
   ## `ByVal name As Type` or `ByRef name As Type`.
   (if byVal: "ByVal " else: "ByRef ") & name & " As " & typ
 
 func allowed(s: Signature): string =
   ## "2", "4 to 5", "at least 1".
-  if s.maxArgs < 0: "at least " & $s.minArgs
-  elif s.minArgs == s.maxArgs: $s.minArgs
-  else: $s.minArgs & " to " & $s.maxArgs
+  if s.maxArgs < 0:
+    "at least " & $s.minArgs
+  elif s.minArgs == s.maxArgs:
+    $s.minArgs
+  else:
+    $s.minArgs & " to " & $s.maxArgs
 
-proc checkNamed(r: var Run; c: Command; call: Call; sig: Signature; at, written: string) =
+proc checkNamed(
+    r: var Run, c: Command, call: Call, sig: Signature, at, written: string
+) =
   ## `name:=` arguments against the signature. A purely positional call is left to the count.
   var anyNamed = false
   for n in call.argNames:
@@ -303,12 +348,20 @@ proc checkNamed(r: var Run; c: Command; call: Call; sig: Signature; at, written:
   for name in call.argNames:
     if name.len == 0:
       if named:
-        r.fail(c.usage, at & written & " passes a positional argument after a named one",
-          call.name, call.line)
+        r.fail(
+          c.usage,
+          at & written & " passes a positional argument after a named one",
+          call.name,
+          call.line,
+        )
       elif positional < sig.params.len:
         if seen[positional]:
-          r.fail(c.usage, at & written & " gives parameter " & sig.params[positional].name &
-            " twice", call.name, call.line)
+          r.fail(
+            c.usage,
+            at & written & " gives parameter " & sig.params[positional].name & " twice",
+            call.name,
+            call.line,
+          )
         seen[positional] = true
         inc positional
     else:
@@ -318,17 +371,25 @@ proc checkNamed(r: var Run; c: Command; call: Call; sig: Signature; at, written:
         if cmpIgnoreCase(p.name, name) == 0:
           k = j
       if k < 0:
-        r.fail(c.usage, at & written & " has no parameter " & name, call.name, call.line)
+        r.fail(
+          c.usage, at & written & " has no parameter " & name, call.name, call.line
+        )
       elif seen[k]:
-        r.fail(c.usage, at & written & " gives parameter " & sig.params[k].name & " twice",
-          call.name, call.line)
+        r.fail(
+          c.usage,
+          at & written & " gives parameter " & sig.params[k].name & " twice",
+          call.name,
+          call.line,
+        )
       else:
         seen[k] = true
   for j, p in sig.params:
     if not seen[j] and not p.optional:
-      r.fail(c.usage, at & written & " leaves out parameter " & p.name, call.name, call.line)
+      r.fail(
+        c.usage, at & written & " leaves out parameter " & p.name, call.name, call.line
+      )
 
-proc checkUsage(r: var Run; c: Command; m: Manifest; bas, module: string) =
+proc checkUsage(r: var Run, c: Command, m: Manifest, bas, module: string) =
   ## Every call in the hand-written module to the generated one is declared there and
   ## passes an argument count its signature allows. Named arguments are matched by name.
   let text = readText(c.usage, "usage module")
@@ -352,16 +413,21 @@ proc checkUsage(r: var Run; c: Command; m: Manifest; bas, module: string) =
         message.add "; " & m.path & " lists export " & call.name &
           ": import the generated " & c.dll.splitFile.name & ".bas again"
       r.fail(c.usage, message, call.name, call.line)
-    elif call.args < procs[k].minArgs or (procs[k].maxArgs >= 0 and
-        call.args > procs[k].maxArgs):
-      r.fail(c.usage, at & written & " is called with " & $call.args & " argument" &
-        (if call.args == 1: "" else: "s") & "; " & c.bas & " line " & $procs[k].line &
-        " declares it with " & allowed(procs[k]) & ": " & procs[k].text, call.name, call.line)
+    elif call.args < procs[k].minArgs or
+        (procs[k].maxArgs >= 0 and call.args > procs[k].maxArgs):
+      r.fail(
+        c.usage,
+        at & written & " is called with " & $call.args & " argument" &
+          (if call.args == 1: "" else: "s") & "; " & c.bas & " line " & $procs[k].line &
+          " declares it with " & allowed(procs[k]) & ": " & procs[k].text,
+        call.name,
+        call.line,
+      )
     if k >= 0:
       r.checkNamed(c, call, procs[k], at, written)
   r.output["usage"] = %*{"file": c.usage, "calls": found.len}
 
-proc checkStub(r: var Run; c: Command; e: Export; d: Declare) =
+proc checkStub(r: var Run, c: Command, e: Export, d: Declare) =
   ## The stub `Declare` matches the parameters the manifest derives, plus the trailing
   ## result slot and `As Long`.
   let expected = stubParams(e)
@@ -373,25 +439,43 @@ proc checkStub(r: var Run; c: Command; e: Export; d: Declare) =
     let named = i < e.params.len # the result slot may have any name
     if got.byVal != exp.byVal or (named and cmpIgnoreCase(got.name, exp.name) != 0) or
         cmpIgnoreCase(got.typ, exp.typ) != 0:
-      r.fail(c.bas, at & " parameter " & exp.name & ": expected " &
-        passed(exp.byVal, exp.name, exp.typ) & ", got " &
-        passed(got.byVal, got.name, got.typ), e.name, d.line)
+      r.fail(
+        c.bas,
+        at & " parameter " & exp.name & ": expected " &
+          passed(exp.byVal, exp.name, exp.typ) & ", got " &
+          passed(got.byVal, got.name, got.typ),
+        e.name,
+        d.line,
+      )
   if d.params.len < expected.len:
     for i in d.params.len ..< expected.len:
       let p = expected[i]
-      r.fail(c.bas, at & " parameter " & p.name & ": expected " &
-        passed(p.byVal, p.name, p.typ) & ", the Declare has no such parameter",
-        e.name, d.line)
+      r.fail(
+        c.bas,
+        at & " parameter " & p.name & ": expected " & passed(p.byVal, p.name, p.typ) &
+          ", the Declare has no such parameter",
+        e.name,
+        d.line,
+      )
   elif d.params.len > expected.len:
     for i in expected.len ..< d.params.len:
       let p = d.params[i]
-      r.fail(c.bas, at & " parameter " & p.name & ": expected no such parameter, got " &
-        passed(p.byVal, p.name, p.typ), e.name, d.line)
+      r.fail(
+        c.bas,
+        at & " parameter " & p.name & ": expected no such parameter, got " &
+          passed(p.byVal, p.name, p.typ),
+        e.name,
+        d.line,
+      )
   if cmpIgnoreCase(d.returns, "Long") != 0:
-    let got = if d.returns.len == 0: "no return type" else: "As " & d.returns
+    let got =
+      if d.returns.len == 0:
+        "no return type"
+      else:
+        "As " & d.returns
     r.fail(c.bas, at & ": expected As Long, got " & got, e.name, d.line)
 
-proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
+proc checkWrappers(r: var Run, c: Command, m: Manifest, data: string) =
   ## Each export's `Public` wrapper matches `vbaSignature`, its result type matches
   ## `result` when that field is present, and its cell refusal follows the host and `cell`.
   let procs = publicProcs(data)
@@ -403,29 +487,46 @@ proc checkWrappers(r: var Run; c: Command; m: Manifest; data: string) =
         break
     let expected = e.vbaSignature.splitWhitespace.join(" ")
     if k < 0:
-      r.fail(c.bas, c.bas & ": export " & e.name & " has no Public " & e.form &
-        "; expected " & (if expected.len > 0: expected else: "a vbaSignature"), e.name)
+      r.fail(
+        c.bas,
+        c.bas & ": export " & e.name & " has no Public " & e.form & "; expected " &
+          (if expected.len > 0: expected else: "a vbaSignature"),
+        e.name,
+      )
       continue
     let got = procs[k].text
     let at = c.bas & " line " & $procs[k].line & ": export " & e.name
     if expected.len == 0:
-      r.fail(c.bas, at & " has no vbaSignature in " & m.path & " to compare with \"" &
-        got & "\"", e.name, procs[k].line)
+      r.fail(
+        c.bas,
+        at & " has no vbaSignature in " & m.path & " to compare with \"" & got & "\"",
+        e.name,
+        procs[k].line,
+      )
     elif got != expected:
-      r.fail(c.bas, at & " wrapper is \"" & got & "\"; expected \"" & expected &
-        "\" (vbaSignature)", e.name, procs[k].line)
-    for problem in refusalProblems(data, procs[k].line, e.name, m.host,
-      e.form == "function" and not e.cell):
+      r.fail(
+        c.bas,
+        at & " wrapper is \"" & got & "\"; expected \"" & expected & "\" (vbaSignature)",
+        e.name,
+        procs[k].line,
+      )
+    for problem in refusalProblems(
+      data, procs[k].line, e.name, m.host, e.form == "function" and not e.cell
+    ):
       r.fail(c.bas, at & problem, e.name, procs[k].line)
     if e.resultSeen:
       let gotType = signatureResult(got)
       let expType = if e.hasResult: e.resultVba else: ""
       if cmpIgnoreCase(gotType, expType) != 0:
-        r.fail(c.bas, at & " result type is " & (if gotType.len == 0: "nothing" else:
-          gotType) & "; expected " & (if expType.len == 0: "nothing" else: expType),
-          e.name, procs[k].line)
+        r.fail(
+          c.bas,
+          at & " result type is " & (if gotType.len == 0: "nothing" else: gotType) &
+            "; expected " & (if expType.len == 0: "nothing" else: expType),
+          e.name,
+          procs[k].line,
+        )
 
-proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
+proc checkModule(r: var Run, dll: HMODULE, c: Command, m: Manifest) =
   ## The generated module's file rules, name, `Declare` aliases, stub shape and wrappers.
   let data = readText(c.bas, "VBA module")
   for p in formatProblems(data, c.bas, m.host):
@@ -434,11 +535,18 @@ proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
   let dllName = c.dll.extractFilename
   let name = moduleName(data)
   if name.isNone:
-    r.fail(c.bas, c.bas & " has no Attribute VB_Name line; expected Attribute VB_Name = \"" &
-      base & "\"")
+    r.fail(
+      c.bas,
+      c.bas & " has no Attribute VB_Name line; expected Attribute VB_Name = \"" & base &
+        "\"",
+    )
   elif name.get[0] != base:
-    r.fail(c.bas, c.bas & " is module \"" & name.get[0] & "\" (Attribute VB_Name, line " &
-      $name.get[1] & "); expected \"" & base & "\", the DLL's base name", line = name.get[1])
+    r.fail(
+      c.bas,
+      c.bas & " is module \"" & name.get[0] & "\" (Attribute VB_Name, line " &
+        $name.get[1] & "); expected \"" & base & "\", the DLL's base name",
+      line = name.get[1],
+    )
   var declared: seq[string]
   for d in declares(data):
     if cmpIgnoreCase(d.lib, dllName) == 0 or cmpIgnoreCase(d.lib, base) == 0:
@@ -446,20 +554,29 @@ proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
       declared.add symbol
       let inDll = hasSymbol(dll, symbol)
       let support = symbol.startsWith(supportPrefix)
-      let symbolIndex = if support: -1 else: m.findSymbol(symbol)
+      let symbolIndex =
+        if support:
+          -1
+        else:
+          m.findSymbol(symbol)
       let inManifest = symbolIndex >= 0
       if support:
         if not inDll:
-          r.fail(c.bas, c.bas & " line " & $d.line & ": Alias \"" & symbol &
-            "\" is a support symbol of the nimvba library and is not in " & dllName,
-            line = d.line)
+          r.fail(
+            c.bas,
+            c.bas & " line " & $d.line & ": Alias \"" & symbol &
+              "\" is a support symbol of the nimvba library and is not in " & dllName,
+            line = d.line,
+          )
       elif not (inDll and inManifest):
         let exportName = exportOf(symbol)
-        var message = c.bas & " line " & $d.line & ": Alias \"" & symbol & "\" (export " &
-          exportName & ") is " & (
+        var message =
+          c.bas & " line " & $d.line & ": Alias \"" & symbol & "\" (export " & exportName &
+          ") is " & (
             if not (inDll or inManifest): "in neither " & dllName & " nor " & m.path
-          elif inDll: "in " & dllName & " but not in " & m.path
-          else: "in " & m.path & " but not in " & dllName)
+            elif inDll: "in " & dllName & " but not in " & m.path
+            else: "in " & m.path & " but not in " & dllName
+          )
         let k = m.find(exportName)
         if k >= 0 and m.exports[k].symbol != symbol:
           message.add "; it lists " & exportName & " as " & m.exports[k].symbol &
@@ -469,37 +586,60 @@ proc checkModule(r: var Run; dll: HMODULE; c: Command; m: Manifest) =
         checkStub(r, c, m.exports[symbolIndex], d)
   for e in m.exports:
     if e.symbol notin declared:
-      r.fail(c.bas, c.bas & " declares no stub for export " & e.name & " (" & e.symbol &
-        " in " & m.path & "): import the generated " & base & ".bas again", e.name)
+      r.fail(
+        c.bas,
+        c.bas & " declares no stub for export " & e.name & " (" & e.symbol & " in " &
+          m.path & "): import the generated " & base & ".bas again",
+        e.name,
+      )
   checkWrappers(r, c, m, data)
-  r.output["bas"] = %*{"file": c.bas, "module": (if name.isSome: name.get[0] else: ""),
-    "aliases": declared.len}
+  r.output["bas"] = %*{
+    "file": c.bas,
+    "module": (if name.isSome: name.get[0] else: ""),
+    "aliases": declared.len,
+  }
   if c.usage.len > 0:
-    checkUsage(r, c, m, data, if name.isSome: name.get[0] else: base)
+    checkUsage(
+      r,
+      c,
+      m,
+      data,
+      if name.isSome:
+        name.get[0]
+      else:
+        base,
+    )
 
 func countText(e: Export): string =
   ## "takes 2 arguments (a, b)", "takes 4 to 5 arguments (...)", "takes no arguments".
   let required = e.requiredParams
   if e.params.len == 0:
     return "takes no arguments"
-  result = "takes " & (if required < e.params.len: $required & " to " else: "") &
-    $e.params.len & (if e.params.len == 1: " argument (" else: " arguments (")
+  result =
+    "takes " & (if required < e.params.len: $required & " to "
+    else: "") & $e.params.len &
+    (if e.params.len == 1: " argument (" else: " arguments (")
   for i, p in e.params:
     result.add (if i > 0: ", " else: "") & p.name
   result.add ")"
 
-proc prepare(f: var Frame; e: Export; args: JsonNode) =
+proc prepare(f: var Frame, e: Export, args: JsonNode) =
   ## Converts the arguments; raises `ArgumentError` for a wrong count or kind. What it made
   ## before a refusal stays in `f` to be cleared.
   if args.len < e.requiredParams or args.len > e.params.len:
-    raise newException(ArgumentError, e.name & " " & countText(e) & ", got " & $args.len)
+    raise
+      newException(ArgumentError, e.name & " " & countText(e) & ", got " & $args.len)
   let n = e.params.len
   f.types = newSeq[VARTYPE](n + 1)
   f.args = newSeq[VARIANT](n + 1)
   f.values = newSeq[VARIANT](n)
   for i, p in e.params:
     let where = e.name & " argument " & $(i + 1) & " (" & p.name & ")"
-    let j = if i < args.len: args[i] else: vbaLiteral(p.default, where)
+    let j =
+      if i < args.len:
+        args[i]
+      else:
+        vbaLiteral(p.default, where)
     if p.kind == akVariant:
       toVariant(j, f.values[i], where)
       f.types[i] = VT_BYREF or VT_VARIANT
@@ -519,12 +659,20 @@ proc clear(f: var Frame) =
     discard VariantClear(addr v)
   discard VariantClear(addr f.res)
 
-func resultProblem(e: Export; vt: VARTYPE): string =
+func resultProblem(e: Export, vt: VARTYPE): string =
   ## "" when a status-0 result of Variant type `vt` is what the manifest's `result` declares:
   ## Empty for `null`, the Variant type of a scalar it names, anything for a Variant. The
   ## manifest without `result` is not checked.
-  const kinds = [("Integer", VT_I2), ("Long", VT_I4), ("LongLong", VT_I8), ("Byte", VT_UI1),
-    ("Single", VT_R4), ("Double", VT_R8), ("Boolean", VT_BOOL), ("String", VT_BSTR)]
+  const kinds = [
+    ("Integer", VT_I2),
+    ("Long", VT_I4),
+    ("LongLong", VT_I8),
+    ("Byte", VT_UI1),
+    ("Single", VT_R4),
+    ("Double", VT_R8),
+    ("Boolean", VT_BOOL),
+    ("String", VT_BSTR),
+  ]
   if e.resultSeen and not e.hasResult and vt != VT_EMPTY:
     return "Variant type " & $vt & "; expected Empty (0), as \"result\" is null"
   if e.hasResult:
@@ -533,16 +681,28 @@ func resultProblem(e: Export; vt: VARTYPE): string =
         return "Variant type " & $vt & "; expected " & name & " (" & $kind & ")"
   ""
 
-proc callStub(r: var Run; f: var Frame; fn: pointer; e: Export; c: Command) =
+proc callStub(r: var Run, f: var Frame, fn: pointer, e: Export, c: Command) =
   var refs = newSeq[ptr VARIANT](f.args.len)
   for i in 0 ..< f.args.len:
     refs[i] = addr f.args[i]
   var ret: VARIANT
-  let hr = DispCallFunc(nil, cast[ULONG_PTR](fn), CC_STDCALL, VT_I4, UINT(f.args.len),
-    addr f.types[0], addr refs[0], addr ret)
+  let hr = DispCallFunc(
+    nil,
+    cast[ULONG_PTR](fn),
+    CC_STDCALL,
+    VT_I4,
+    UINT(f.args.len),
+    addr f.types[0],
+    addr refs[0],
+    addr ret,
+  )
   if hr != S_OK:
-    r.fail(c.dll, "DispCallFunc could not call " & e.symbol & " in " & c.dll & ": HRESULT 0x" &
-      toHex(uint32(hr), 8), e.name)
+    r.fail(
+      c.dll,
+      "DispCallFunc could not call " & e.symbol & " in " & c.dll & ": HRESULT 0x" &
+        toHex(uint32(hr), 8),
+      e.name,
+    )
     return
   let status = ret.lVal
   r.output["status"] = %status
@@ -550,8 +710,12 @@ proc callStub(r: var Run; f: var Frame; fn: pointer; e: Export; c: Command) =
     r.output["result"] = toJson(addr f.res)
     let problem = resultProblem(e, f.res.vt)
     if problem.len > 0:
-      r.fail(c.dll, e.name & " returned status 0 with a result of " & problem & " (per " &
-        c.manifest & ")", e.name)
+      r.fail(
+        c.dll,
+        e.name & " returned status 0 with a result of " & problem & " (per " & c.manifest &
+          ")",
+        e.name,
+      )
     var back = newJObject()
     for i, p in e.params:
       if p.writeBack:
@@ -561,15 +725,17 @@ proc callStub(r: var Run; f: var Frame; fn: pointer; e: Export; c: Command) =
   else:
     r.output["error"] = %text(addr f.res)
 
-proc runCall(r: var Run; c: Command) =
+proc runCall(r: var Run, c: Command) =
   let m = readManifest(c.manifest)
   let index = m.find(c.exportName)
   if index < 0:
     var names: seq[string]
     for e in m.exports:
       names.add e.name
-    r.fail(c.manifest, c.manifest & " has no export " & c.exportName & "; it lists " &
-      names.join(", "))
+    r.fail(
+      c.manifest,
+      c.manifest & " has no export " & c.exportName & "; it lists " & names.join(", "),
+    )
     return
   let e = m.exports[index]
   var f = Frame()
@@ -580,8 +746,12 @@ proc runCall(r: var Run; c: Command) =
     if dll != 0:
       let fn = GetProcAddress(dll, cast[LPCSTR](e.symbol.cstring))
       if fn == nil:
-        r.fail(c.dll, c.dll & " has no symbol " & e.symbol & " for export " & e.name &
-          " listed in " & m.path, e.name)
+        r.fail(
+          c.dll,
+          c.dll & " has no symbol " & e.symbol & " for export " & e.name & " listed in " &
+            m.path,
+          e.name,
+        )
       else:
         callStub(r, f, fn, e, c)
   except ArgumentError as x:
@@ -591,7 +761,7 @@ proc runCall(r: var Run; c: Command) =
     if dll != 0:
       discard FreeLibrary(dll)
 
-proc runCheck(r: var Run; c: Command) =
+proc runCheck(r: var Run, c: Command) =
   r.output["dll"] = %c.dll
   r.output["manifest"] = %c.manifest
   let dll = loadDll(r, c)
@@ -604,7 +774,7 @@ proc runCheck(r: var Run; c: Command) =
     finally:
       discard FreeLibrary(dll)
 
-proc finish(r: var Run; code: Exit): string =
+proc finish(r: var Run, code: Exit): string =
   ## The command's one JSON object.
   if not r.output.hasKey("status"):
     r.output["ok"] = %(code == exitOk)
@@ -623,18 +793,24 @@ proc work(params: seq[string]): (string, Exit) =
   var r = Run(output: newJObject())
   try:
     let c = parseCommand(params)
-    if c.call: runCall(r, c) else: runCheck(r, c)
+    if c.call:
+      runCall(r, c)
+    else:
+      runCheck(r, c)
   except UsageError as e:
     return (refusal(e.file, e.msg), exitUsage)
   except Exception as e:
     return (refusal("", $e.name & ": " & e.msg), exitUsage)
   let status = r.output.getOrDefault("status")
   let code =
-    if r.errors.len > 0 or (status != nil and status.getInt != 0): exitFailed
-    else: exitOk
+    if r.errors.len > 0 or (status != nil and status.getInt != 0):
+      exitFailed
+    else:
+      exitOk
   (finish(r, code), code)
 
-proc crash(error: string): JsonNode = %*{"status": "crash", "error": error}
+proc crash(error: string): JsonNode =
+  %*{"status": "crash", "error": error}
 
 proc supervise(): int =
   ## Checks the command line, runs the command in a child and prints its one object, or one
@@ -654,8 +830,13 @@ proc supervise(): int =
   var o: JsonNode = nil
   result = ord(exitFailed)
   if not child.started:
-    o = parseJson(refusal("", "nimvbacheck could not start its child process: error " &
-      $child.error & ", " & osErrorMsg(OSErrorCode(child.error)).strip))
+    o = parseJson(
+      refusal(
+        "",
+        "nimvbacheck could not start its child process: error " & $child.error & ", " &
+          osErrorMsg(OSErrorCode(child.error)).strip,
+      )
+    )
     result = ord(exitUsage)
   elif child.timedOut:
     o = crash("no result within " & $seconds & " s: the command was stopped")
@@ -663,11 +844,15 @@ proc supervise(): int =
     o = parsed
     result = int(child.code)
   elif parsed != nil and parsed.kind == JObject:
-    o = crash("the process ended with exit code " & exitText(child.code) &
-      " after the command finished")
+    o = crash(
+      "the process ended with exit code " & exitText(child.code) &
+        " after the command finished"
+    )
     o["finished"] = parsed
   else:
-    o = crash("the DLL ended the process before a result: exit code " & exitText(child.code))
+    o = crash(
+      "the DLL ended the process before a result: exit code " & exitText(child.code)
+    )
   if child.output.len > 0:
     o["output"] = %child.output
   stdout.writeLine($o)
@@ -675,12 +860,21 @@ proc supervise(): int =
 when isMainModule:
   let params = commandLineParams()
   if params.len > 0 and params[0] == "--child":
-    let h = if params.len > 1: childHandle(params[1]) else: INVALID_HANDLE_VALUE
+    let h =
+      if params.len > 1:
+        childHandle(params[1])
+      else:
+        INVALID_HANDLE_VALUE
     if h == INVALID_HANDLE_VALUE:
-      stdout.writeLine(refusal("", "--child is the tool's own option for its child process " &
-        "and needs the handle its parent passes; " & usageText))
+      stdout.writeLine(
+        refusal(
+          "",
+          "--child is the tool's own option for its child process " &
+            "and needs the handle its parent passes; " & usageText,
+        )
+      )
       quit(ord(exitUsage))
-    onUnhandledException = proc (msg: string) {.gcsafe.} =
+    onUnhandledException = proc(msg: string) {.gcsafe.} =
       {.cast(gcsafe).}:
         writeResult(h, refusal("", msg))
       quit(ord(exitUsage))
@@ -688,7 +882,7 @@ when isMainModule:
     writeResult(h, text)
     quit(ord(code))
   else:
-    onUnhandledException = proc (msg: string) {.gcsafe.} =
+    onUnhandledException = proc(msg: string) {.gcsafe.} =
       {.cast(gcsafe).}:
         stdout.writeLine(refusal("", msg))
       quit(ord(exitUsage))

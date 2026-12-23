@@ -18,14 +18,18 @@ import std/[assertions, dynlib, json, os, strutils]
 import winim/inc/[objbase, windef]
 import formhelp, hostrun
 
-proc acceptanceKit(env: string; args: openArray[string]): tuple[output: string;
-    exitCode: int] {.compileTime.} =
+proc acceptanceKit(
+    env: string, args: openArray[string]
+): tuple[output: string, exitCode: int] {.compileTime.} =
   ## `nim acceptanceKit args`, run in the project folder with NIMVBA_KIT_OUT set to `env`.
   ## `--skipParentCfg:on` matters only in a git worktree nested inside the main checkout:
   ## no test in a flat clone fails without it.
-  runIn(root, @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off",
-    "acceptanceKit"] & @args,
-    ["NIMVBA_KIT_OUT=" & env])
+  runIn(
+    root,
+    @[getCurrentCompilerExe(), "--skipParentCfg:on", "--hints:off", "acceptanceKit"] &
+      @args,
+    ["NIMVBA_KIT_OUT=" & env],
+  )
 
 proc buildKit(dir: string): string {.compileTime.} =
   ## The output of a kit build into `dir`.
@@ -41,12 +45,15 @@ proc checkOutside(dir, log: string): bool {.compileTime.} =
   doAssert fileExists(dir & "/NimAccept-Excel.zip"), dir
   true
 
-proc kitRefused(env: string; args: openArray[string]; text: string): bool {.compileTime.} =
+proc kitRefused(
+    env: string, args: openArray[string], text: string
+): bool {.compileTime.} =
   ## True when `nim acceptanceKit args` with NIMVBA_KIT_OUT set to `env` exits with 2 and
   ## prints `text`.
   let (output, code) = acceptanceKit(env, args)
-  doAssert code == 2 and text in output, "nim acceptanceKit " & args.join(" ") &
-    " was not refused with '" & text & "':\n" & output
+  doAssert code == 2 and text in output,
+    "nim acceptanceKit " & args.join(" ") & " was not refused with '" & text & "':\n" &
+      output
   true
 
 const
@@ -59,21 +66,25 @@ const
   staleJson = staticRead(kitDir & "/build/Stale.json")
   staleBas = staticRead(kitDir & "/NimAccept/modules/Stale.bas")
   kitText = staticRead(kitDir & "/NimAccept/KIT.txt")
-  argumentRefused = kitRefused("dist", ["README.md"], "give no argument; set NIMVBA_KIT_OUT")
+  argumentRefused =
+    kitRefused("dist", ["README.md"], "give no argument; set NIMVBA_KIT_OUT")
   emptyVariableRefused = kitRefused("", [], "NIMVBA_KIT_OUT is empty")
 
-static: removeFolder(outsideDir)
+static:
+  removeFolder(outsideDir)
 
-proc LoadLibraryW(name: WideCString): HMODULE {.stdcall, dynlib: "kernel32.dll",
-  importc.}
+proc LoadLibraryW(
+  name: WideCString
+): HMODULE {.stdcall, dynlib: "kernel32.dll", importc.}
+
 proc GetLastError(): DWORD {.stdcall, dynlib: "kernel32.dll", importc.}
 
-type NoArg = proc (r: Out): Status {.stdcall.}
+type NoArg = proc(r: Out): Status {.stdcall.}
 
 let staged = getAppDir() / "kit" / "NimAccept"
 var r: VARIANT
 
-proc textCall(f: Fixture; name: string): string =
+proc textCall(f: Fixture, name: string): string =
   doAssert load[NoArg](f, name)(addr r) == 0
   result = textOf(r)
   clear(r)
@@ -119,7 +130,8 @@ block stale_module:
   var aliases: seq[string]
   for line in staleBas.splitLines:
     let at = line.find("Alias \"")
-    if at >= 0 and not line.continuesWith("nimvba_", at + 7): # not the library's own exports
+    if at >= 0 and not line.continuesWith("nimvba_", at + 7):
+      # not the library's own exports
       aliases.add line[at + 7 ..< line.find('"', at + 7)]
   doAssert aliases.len == 1, $aliases
   doAssert stale.lib.symAddr(aliases[0]) == nil, "Stale.dll exports " & aliases[0]

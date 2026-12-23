@@ -44,55 +44,83 @@ keep(nil)
 """
 
 const escapes = [
-  ("copy", """
+  (
+    "copy",
+    """
 var kept: Borrow
 proc keep(src: ptr VARIANT) =
   withBorrow(src, view):
     kept = view
 keep(nil)
-""", "'=copy' is not available for type <Borrow>"),
-  ("return", """
+""",
+    "'=copy' is not available for type <Borrow>",
+  ),
+  (
+    "return",
+    """
 proc leak(src: ptr VARIANT): Borrow =
   withBorrow(src, view):
     return view
 discard leak(nil)
-""", "'=copy' is not available for type <Borrow>"),
-  ("add", """
+""",
+    "'=copy' is not available for type <Borrow>",
+  ),
+  (
+    "add",
+    """
 var kept: seq[Borrow]
 proc keep(src: ptr VARIANT) =
   withBorrow(src, view):
     kept.add view
 keep(nil)
-""", "'=dup' is not available for type <Borrow>"),
-  ("move", """
+""",
+    "'=dup' is not available for type <Borrow>",
+  ),
+  (
+    "move",
+    """
 var kept: Borrow
 proc keep(src: ptr VARIANT) =
   withBorrow(src, view):
     kept = move view
 keep(nil)
-""", "'=sink' is not available for type <Borrow>"),
-  ("ensureMove", """
+""",
+    "'=sink' is not available for type <Borrow>",
+  ),
+  (
+    "ensureMove",
+    """
 proc leak(src: ptr VARIANT): Borrow =
   withBorrow(src, view):
     result = ensureMove(view)
 discard leak(nil)
-""", "cannot move"),
-  ("after", """
+""",
+    "cannot move",
+  ),
+  (
+    "after",
+    """
 proc after(src: ptr VARIANT) =
   withBorrow(src, view):
     discard numberAt(view, 0, 0)
   discard numberAt(view, 0, 0)
 after(nil)
-""", "undeclared identifier: 'view'")]
+""",
+    "undeclared identifier: 'view'",
+  ),
+]
 
 proc compileFixture(dir, name, body: string): tuple[output: string, exitCode: int] =
   let root = currentSourcePath().parentDir.parentDir
   let src = dir / name & ".nim"
   writeFile(src, header & body)
-  result = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-    " c --compileOnly --hints:off --warnings:off --os:windows --cpu:amd64 --mm:orc" &
-    " --path:" & quoteShell(root / "src") & " --path:" & quoteShell(root / "deps" / "winim") &
-    " --nimcache:" & quoteShell(dir / name & "-cache") & " " & quoteShell(src))
+  result = execCmdEx(
+    quoteShell(getCurrentCompilerExe()) &
+      " c --compileOnly --hints:off --warnings:off --os:windows --cpu:amd64 --mm:orc" &
+      " --path:" & quoteShell(root / "src") & " --path:" &
+      quoteShell(root / "deps" / "winim") & " --nimcache:" &
+      quoteShell(dir / name & "-cache") & " " & quoteShell(src)
+  )
 
 proc main() =
   let dir = getTempDir() / "nimvba tborrow-" & $getCurrentProcessId()
@@ -104,7 +132,8 @@ proc main() =
     let named = compileFixture(dir, "twoViews", twoViews)
     doAssert named.exitCode == 0, named.output
     let cursor = compileFixture(dir, "cursorCopy", cursorCopy)
-    doAssert cursor.exitCode == 0, "a {.cursor.} copy of the view is an error: " & cursor.output
+    doAssert cursor.exitCode == 0,
+      "a {.cursor.} copy of the view is an error: " & cursor.output
     for (name, body, expected) in escapes:
       let bad = compileFixture(dir, name, body)
       doAssert bad.exitCode != 0, name & " compiled: a view left its block"

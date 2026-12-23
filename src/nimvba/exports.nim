@@ -22,13 +22,14 @@ when defined(windows):
 type
   Param = object
     name: string
-    written: string   ## the type as written, `var` included
-    typeNode: NimNode ## the type the proc takes, `var` removed, as the compiler resolved it
-    kind: ExportType  ## the resolved type; for a list or table, of its elements
+    written: string ## the type as written, `var` included
+    typeNode: NimNode
+      ## the type the proc takes, `var` removed, as the compiler resolved it
+    kind: ExportType ## the resolved type; for a list or table, of its elements
     shape: ValueShape
-    retype: bool      ## a `distinct` type was followed to `kind`: the stub converts
+    retype: bool ## a `distinct` type was followed to `kind`: the stub converts
     writeBack: bool
-    default: string   ## the default as a VBA literal, "" when there is none
+    default: string ## the default as a VBA literal, "" when there is none
 
   Signature = object
     name: string
@@ -47,15 +48,17 @@ type
 
 const supportedForms = ", and seq[T] and seq[seq[T]] of those"
 
-proc elementKind(t: NimNode; retype: var bool): Option[ExportType] =
+proc elementKind(t: NimNode, retype: var bool): Option[ExportType] =
   ## The export type `t` stands for: an alias is already resolved by the compiler, and a
   ## `distinct` type is followed to its base. `Cell` is recognised by its type.
   var n = t
   while n.typeKind == ntyDistinct:
     n = n.getTypeImpl[0]
     retype = true
-  if sameType(n, bindSym"Cell"): some(etCell)
-  else: exportTypeOf(n.typeKind)
+  if sameType(n, bindSym"Cell"):
+    some(etCell)
+  else:
+    exportTypeOf(n.typeKind)
 
 proc crossing(t: NimNode): Option[Crossing] =
   ## The kind and shape of `t`, none when it does not cross: a scalar, text or `Cell`, a
@@ -73,15 +76,19 @@ proc crossing(t: NimNode): Option[Crossing] =
   if kind.isNone:
     return none(Crossing)
   if shape == vsScalar:
-    if kind.get == etString: shape = vsText
-    elif kind.get == etCell: shape = vsCell
+    if kind.get == etString:
+      shape = vsText
+    elif kind.get == etCell:
+      shape = vsCell
   some(Crossing(kind: kind.get, shape: shape, retype: retype))
 
 proc isTypedescOrStatic(t: NimNode): bool =
   ## A parameter the compiler makes generic only because its type is `typedesc` or `static`.
   let head =
-    if t.kind == nnkBracketExpr and t.len > 0: t[0]
-    else: t
+    if t.kind == nnkBracketExpr and t.len > 0:
+      t[0]
+    else:
+      t
   head.kind == nnkSym and (head.strVal == "typedesc" or head.strVal == "static")
 
 proc realGeneric(procDef: NimNode): bool =
@@ -95,23 +102,31 @@ proc realGeneric(procDef: NimNode): bool =
       inc openCount
   procDef[2].len != openCount
 
-proc refuse(procDef: NimNode; pragma, what, typ, reason: string) =
-  error(pragma & " " & $procDef.name & ": " & what & " has type " & typ & reason &
-    "; supported: " & supportedTypes() & supportedForms, procDef)
+proc refuse(procDef: NimNode, pragma, what, typ, reason: string) =
+  error(
+    pragma & " " & $procDef.name & ": " & what & " has type " & typ & reason &
+      "; supported: " & supportedTypes() & supportedForms,
+    procDef,
+  )
 
-proc refuseUncaughtDefects(procDef: NimNode; pragma: string) =
+proc refuseUncaughtDefects(procDef: NimNode, pragma: string) =
   ## In a DLL the stub turns a Defect into status 3. These three switches are global and
   ## make a Defect end the process before it reaches the stub. `--panics:on` defines
   ## `nimPanics`, so one test covers both.
   if appType == "lib" and (defined(nimPanics) or compileOption("exceptions", "quirky")):
-    error(pragma & " " & $procDef.name & ": --panics:on, -d:nimPanics or " &
-      "--exceptions:quirky makes a Defect end the process (Excel) instead of reaching the " &
-      "stub, which reports it as status 3; build the DLL without it", procDef)
+    error(
+      pragma & " " & $procDef.name & ": --panics:on, -d:nimPanics or " &
+        "--exceptions:quirky makes a Defect end the process (Excel) instead of reaching the " &
+        "stub, which reports it as status 3; build the DLL without it",
+      procDef,
+    )
 
-const guardedChecks = ["overflowChecks", "boundChecks", "rangeChecks", "objChecks",
-  "fieldChecks", "assertions"] # the checks `-d:danger` removes
+const guardedChecks = [
+  "overflowChecks", "boundChecks", "rangeChecks", "objChecks", "fieldChecks",
+  "assertions",
+] # the checks `-d:danger` removes
 
-proc checksGuard(procDef: NimNode; pragma: string): NimNode =
+proc checksGuard(procDef: NimNode, pragma: string): NimNode =
   ## In a DLL, a `when` emitted beside the stub: the first of `guardedChecks` that is off at
   ## the exported proc is a compile error at its line. The compiler evaluates
   ## `compileOption` there, so it sees the switches, the config files and every `{.push.}`
@@ -121,28 +136,36 @@ proc checksGuard(procDef: NimNode; pragma: string): NimNode =
     return newEmptyNode()
   result = nnkWhenStmt.newTree()
   for check in guardedChecks:
-    let message = pragma & " " & $procDef.name & ": " & check & " is off at this proc, " &
+    let message =
+      pragma & " " & $procDef.name & ": " & check & " is off at this proc, " &
       "so a bug it would catch gives a wrong result or ends Excel instead of status 3; an " &
       "exported proc of a DLL needs overflowChecks, boundChecks, rangeChecks, objChecks, " &
       "fieldChecks and assertions on (-d:release keeps them; -d:danger, --checks:off or a " &
       "{.push.} above the proc turns them off)"
     result.add nnkElifBranch.newTree(
       newCall(bindSym"not", newCall(bindSym"compileOption", newLit(check))),
-      nnkPragma.newTree(newColonExpr(ident"error", newLit(message))))
+      nnkPragma.newTree(newColonExpr(ident"error", newLit(message))),
+    )
 
 const exactWhole = 9007199254740992'i64 # 2^53: beyond it a VBA number literal is rounded
 
-proc vbaLiteral(procDef: NimNode; pragma, what: string; kind: ExportType; value: NimNode): string =
+proc vbaLiteral(
+    procDef: NimNode, pragma, what: string, kind: ExportType, value: NimNode
+): string =
   ## The VBA literal of the literal default `value` of a `kind` parameter; anything else is
   ## a compile error at the proc's line.
   proc refuseDefault(why: string) =
-    error(pragma & " " & $procDef.name & ": " & what & " has the default " & value.repr &
-      ": " & why, procDef)
+    error(
+      pragma & " " & $procDef.name & ": " & what & " has the default " & value.repr &
+        ": " & why,
+      procDef,
+    )
+
   var n = value
   while n.kind in {nnkHiddenStdConv, nnkHiddenSubConv, nnkConv} and n.len == 2:
     n = n[1]
   case n.kind
-  of nnkIntLit..nnkUInt64Lit:
+  of nnkIntLit .. nnkUInt64Lit:
     if kind in {etFloat32, etFloat64}:
       result = $n.intVal
     elif kind in {etInt64, etInt} and (n.intVal > exactWhole or n.intVal < -exactWhole):
@@ -151,15 +174,19 @@ proc vbaLiteral(procDef: NimNode; pragma, what: string; kind: ExportType; value:
       refuseDefault("a default must be a literal of the parameter's type")
     else:
       result = $n.intVal
-  of nnkFloatLit..nnkFloat64Lit:
+  of nnkFloatLit .. nnkFloat64Lit:
     let x = n.floatVal
     if x != x or x == Inf or x == NegInf:
       refuseDefault("VBA has no literal for a number that is not finite")
-    result = if kind == etFloat32: $float32(x) else: $x
+    result =
+      if kind == etFloat32:
+        $float32(x)
+      else:
+        $x
     if result.endsWith(".0"):
       result.setLen(result.len - 2)
     result = result.replace("e", "E")
-  of nnkStrLit..nnkTripleStrLit:
+  of nnkStrLit .. nnkTripleStrLit:
     result = "\""
     for ch in n.strVal:
       if ch notin {' ' .. '~'}:
@@ -177,11 +204,15 @@ proc vbaLiteral(procDef: NimNode; pragma, what: string; kind: ExportType; value:
   else:
     refuseDefault("a default must be a literal: a number, true, false or a string")
 
-proc parseParam(procDef: NimNode; pragma: string; sym, defs: NimNode): Param =
+proc parseParam(procDef: NimNode, pragma: string, sym, defs: NimNode): Param =
   ## One parameter, checked; a refusal stops the compile.
   let what = "parameter '" & $sym & "'"
   var t = sym.getTypeInst
-  let written = if defs[^2].kind != nnkEmpty: defs[^2].repr else: t.repr
+  let written =
+    if defs[^2].kind != nnkEmpty:
+      defs[^2].repr
+    else:
+      t.repr
   let writeBack = t.kind == nnkVarTy
   if writeBack:
     t = t[0]
@@ -189,19 +220,33 @@ proc parseParam(procDef: NimNode; pragma: string; sym, defs: NimNode): Param =
   if c.isNone:
     refuse(procDef, pragma, what, written, "")
   if writeBack and c.get.shape notin {vsList, vsTable, vsCell}:
-    error(pragma & " " & $procDef.name & ": " & what & " has type " & written &
-      ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
-      "replaces the caller's Variant", procDef)
+    error(
+      pragma & " " & $procDef.name & ": " & what & " has type " & written &
+        ": var is supported on a seq[T], seq[seq[T]] or Cell parameter, whose new value " &
+        "replaces the caller's Variant",
+      procDef,
+    )
   var default = ""
   if defs[^1].kind != nnkEmpty:
     if writeBack or c.get.shape notin {vsScalar, vsText}:
-      error(pragma & " " & $procDef.name & ": " & what & " has a default value: a " &
-        "default is supported only on a number, bool or string parameter", procDef)
+      error(
+        pragma & " " & $procDef.name & ": " & what & " has a default value: a " &
+          "default is supported only on a number, bool or string parameter",
+        procDef,
+      )
     default = vbaLiteral(procDef, pragma, what, c.get.kind, defs[^1])
-  Param(name: $sym, written: written, typeNode: t, kind: c.get.kind, shape: c.get.shape,
-    retype: c.get.retype, writeBack: writeBack, default: default)
+  Param(
+    name: $sym,
+    written: written,
+    typeNode: t,
+    kind: c.get.kind,
+    shape: c.get.shape,
+    retype: c.get.retype,
+    writeBack: writeBack,
+    default: default,
+  )
 
-proc parseSignature(procDef: NimNode; pragma: string): Signature =
+proc parseSignature(procDef: NimNode, pragma: string): Signature =
   ## Reads and checks the exported proc's signature; a refusal stops the compile.
   if procDef.kind notin {nnkProcDef, nnkFuncDef}:
     error(pragma & " applies to a proc or a func", procDef)
@@ -218,9 +263,12 @@ proc parseSignature(procDef: NimNode; pragma: string): Signature =
       if p.default.len > 0:
         optional = p.name
       elif optional.len > 0:
-        error(pragma & " " & result.name & ": parameter '" & p.name & "' has no default " &
-          "value but follows '" & optional & "', which has one; VBA's Optional parameters " &
-          "come last", procDef)
+        error(
+          pragma & " " & result.name & ": parameter '" & p.name & "' has no default " &
+            "value but follows '" & optional &
+            "', which has one; VBA's Optional parameters " & "come last",
+          procDef,
+        )
       result.params.add p
   let ret = formals[0]
   if ret.kind != nnkEmpty and ret.typeKind != ntyVoid:
@@ -236,27 +284,41 @@ proc parseSignature(procDef: NimNode; pragma: string): Signature =
 when defined(windows):
   proc elementNode(t: ExportType): NimNode =
     case t
-    of etInt16: bindSym"int16"
-    of etInt32: bindSym"int32"
-    of etInt64: bindSym"int64"
-    of etInt: bindSym"int"
-    of etUInt8: bindSym"uint8"
-    of etFloat32: bindSym"float32"
-    of etFloat64: bindSym"float64"
-    of etBool: bindSym"bool"
-    of etString: bindSym"string"
-    of etCell: bindSym"Cell"
+    of etInt16:
+      bindSym"int16"
+    of etInt32:
+      bindSym"int32"
+    of etInt64:
+      bindSym"int64"
+    of etInt:
+      bindSym"int"
+    of etUInt8:
+      bindSym"uint8"
+    of etFloat32:
+      bindSym"float32"
+    of etFloat64:
+      bindSym"float64"
+    of etBool:
+      bindSym"bool"
+    of etString:
+      bindSym"string"
+    of etCell:
+      bindSym"Cell"
 
-  proc baseNode(kind: ExportType; shape: ValueShape): NimNode =
+  proc baseNode(kind: ExportType, shape: ValueShape): NimNode =
     ## The type marshal.nim reads and writes for `kind` and `shape`: aliases and `distinct`
     ## types resolved.
     case shape
-    of vsList: nnkBracketExpr.newTree(bindSym"seq", elementNode(kind))
+    of vsList:
+      nnkBracketExpr.newTree(bindSym"seq", elementNode(kind))
     of vsTable:
-      nnkBracketExpr.newTree(bindSym"seq", nnkBracketExpr.newTree(bindSym"seq", elementNode(kind)))
-    else: elementNode(kind)
+      nnkBracketExpr.newTree(
+        bindSym"seq", nnkBracketExpr.newTree(bindSym"seq", elementNode(kind))
+      )
+    else:
+      elementNode(kind)
 
-  proc elementOf(t: NimNode; shape: ValueShape): NimNode =
+  proc elementOf(t: NimNode, shape: ValueShape): NimNode =
     ## The element type of the list or table type `t`, as the proc writes it.
     result = t.getTypeImpl[1]
     if shape == vsTable:
@@ -273,41 +335,59 @@ when defined(windows):
     for row in s:
       result.add retypeList[D, S](row)
 
-  proc fromProc(value, t: NimNode; kind: ExportType; shape: ValueShape;
-      retype: bool): NimNode =
+  proc fromProc(
+      value, t: NimNode, kind: ExportType, shape: ValueShape, retype: bool
+  ): NimNode =
     ## `value`, of the proc's type `t`, converted to the base type marshal.nim writes.
     if not retype:
       return value
     let base = elementNode(kind)
     case shape
     of vsList:
-      newCall(nnkBracketExpr.newTree(bindSym"retypeList", base, elementOf(t, vsList)), value)
+      newCall(
+        nnkBracketExpr.newTree(bindSym"retypeList", base, elementOf(t, vsList)), value
+      )
     of vsTable:
-      newCall(nnkBracketExpr.newTree(bindSym"retypeTable", base, elementOf(t, vsTable)), value)
-    else: newCall(base, value)
+      newCall(
+        nnkBracketExpr.newTree(bindSym"retypeTable", base, elementOf(t, vsTable)), value
+      )
+    else:
+      newCall(base, value)
 
-  proc toProc(value: NimNode; p: Param): NimNode =
+  proc toProc(value: NimNode, p: Param): NimNode =
     ## `value`, of the base type, converted to the type the proc takes.
     if not p.retype:
       return value
     let base = elementNode(p.kind)
     case p.shape
     of vsList:
-      newCall(nnkBracketExpr.newTree(bindSym"retypeList", elementOf(p.typeNode, vsList), base),
-        value)
+      newCall(
+        nnkBracketExpr.newTree(bindSym"retypeList", elementOf(p.typeNode, vsList), base),
+        value,
+      )
     of vsTable:
-      newCall(nnkBracketExpr.newTree(bindSym"retypeTable", elementOf(p.typeNode, vsTable),
-        base), value)
-    else: newCall(p.typeNode, value)
+      newCall(
+        nnkBracketExpr.newTree(
+          bindSym"retypeTable", elementOf(p.typeNode, vsTable), base
+        ),
+        value,
+      )
+    else:
+      newCall(p.typeNode, value)
 
   proc abiType(p: Param): NimNode =
     ## The stub's C argument type: `bool` as `int32`, text as a pointer to UTF-16 units, a
     ## list, table or `Cell` as a pointer to the caller's Variant.
     case p.shape
-    of vsList, vsTable, vsCell: nnkPtrTy.newTree(bindSym"VARIANT")
-    of vsText: nnkPtrTy.newTree(bindSym"uint16")
+    of vsList, vsTable, vsCell:
+      nnkPtrTy.newTree(bindSym"VARIANT")
+    of vsText:
+      nnkPtrTy.newTree(bindSym"uint16")
     else:
-      if p.kind == etBool: bindSym"int32" else: elementNode(p.kind)
+      if p.kind == etBool:
+        bindSym"int32"
+      else:
+        elementNode(p.kind)
 
 proc docComment(procDef: NimNode): string =
   ## The proc's doc comment: the comment that opens its body, "" when there is none.
@@ -325,29 +405,42 @@ proc docComment(procDef: NimNode): string =
     else:
       return ""
 
-proc exportInfo(procDef: NimNode; sig: Signature): ExportInfo =
-  result = ExportInfo(name: sig.name, doc: docComment(procDef), hasResult: sig.hasResult,
-    form: if sig.hasResult: efFunction else: efSub)
+proc exportInfo(procDef: NimNode, sig: Signature): ExportInfo =
+  result = ExportInfo(
+    name: sig.name,
+    doc: docComment(procDef),
+    hasResult: sig.hasResult,
+    form: if sig.hasResult: efFunction else: efSub,
+  )
   for p in sig.params:
-    result.params.add ExportParam(name: p.name, nimType: p.written, kind: p.kind,
-      shape: p.shape, writeBack: p.writeBack, default: p.default)
+    result.params.add ExportParam(
+      name: p.name,
+      nimType: p.written,
+      kind: p.kind,
+      shape: p.shape,
+      writeBack: p.writeBack,
+      default: p.default,
+    )
   if sig.hasResult:
     result.resultNimType = sig.resultType.repr
     result.resultKind = sig.resultKind
     result.resultShape = sig.resultShape
   result.symbol = symbolFor(result)
 
-proc register(procDef: NimNode; info: ExportInfo; pragma: string) =
+proc register(procDef: NimNode, info: ExportInfo, pragma: string) =
   ## Adds the export to the list after refusing a name VBA could not tell apart, and
   ## rewrites the generated files.
   let same = findVbaExport(info.name)
   if same >= 0:
-    error(pragma & " " & info.name & ": another export is already named " &
-      vbaExports()[same].name & " (VBA names ignore case)", procDef)
+    error(
+      pragma & " " & info.name & ": another export is already named " &
+        vbaExports()[same].name & " (VBA names ignore case)",
+      procDef,
+    )
   addVbaExport(info)
   writeVbaFiles(procDef, pragma)
 
-proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
+proc stub(procDef: NimNode, sig: Signature, info: ExportInfo): NimNode =
   ## `proc <symbol>(args..., result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`:
   ## starts the runtime (status 3 with `--noMain` when the call comes from the thread that
   ## is starting it; without `--noMain` that call runs normally),
@@ -371,21 +464,32 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
       of vsList, vsTable, vsCell:
         let value = genSym(if p.writeBack: nskVar else: nskLet, p.name)
         let base = baseNode(p.kind, p.shape)
-        let readCall = toProc(newCall(nnkBracketExpr.newTree(bindSym"read", base), raw), p)
+        let readCall =
+          toProc(newCall(nnkBracketExpr.newTree(bindSym"read", base), raw), p)
         let declare = if p.writeBack: nnkVarSection else: nnkLetSection
-        reads.add declare.newTree(newIdentDefs(value, newEmptyNode(), quote do:
-          try: `readCall`
-          except CatchableError as e:
-            return fail(`output`, StatusBadArgument, `name`, `paramName` & ": " & e.msg)))
+        reads.add declare.newTree(
+          newIdentDefs(
+            value,
+            newEmptyNode(),
+            quote do:
+              try:
+                `readCall`
+              except CatchableError as e:
+                return
+                  fail(`output`, StatusBadArgument, `name`, `paramName` & ": " & e.msg),
+          )
+        )
         call.add value
         if p.writeBack:
           # Every replacement is built and checked before the first is swapped in (D42).
           let replacement = genSym(nskVar, p.name & "New")
           let built = fromProc(value, p.typeNode, p.kind, p.shape, p.retype)
-          let prepare = newCall(nnkBracketExpr.newTree(bindSym"prepare", base), raw, built)
+          let prepare =
+            newCall(nnkBracketExpr.newTree(bindSym"prepare", base), raw, built)
           writeBacks.add quote do:
             var `replacement` =
-              try: `prepare`
+              try:
+                `prepare`
               except CatchableError as e:
                 return fail(`output`, StatusRaised, `name`, `paramName` & ": " & e.msg)
           commits.add newCall(bindSym"commit", replacement)
@@ -408,8 +512,13 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
     var run = call
     if sig.hasResult and sig.resultShape in {vsList, vsTable, vsCell}:
       let base = baseNode(sig.resultKind, sig.resultShape)
-      run = newCall(nnkBracketExpr.newTree(bindSym"write", base), output,
-        fromProc(call, sig.resultType, sig.resultKind, sig.resultShape, sig.resultRetype))
+      run = newCall(
+        nnkBracketExpr.newTree(bindSym"write", base),
+        output,
+        fromProc(
+          call, sig.resultType, sig.resultKind, sig.resultShape, sig.resultRetype
+        ),
+      )
     elif sig.hasResult:
       var value = call
       if sig.resultRetype:
@@ -417,12 +526,13 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
       elif sig.resultKind == etInt:
         value = newCall(bindSym"int64", call)
       run = newCall(bindSym"putResult", output, value)
-    let body = quote do:
+    let body = quote:
       let started = startNim()
       if `output` == nil:
         return StatusBadArgument
       if not started:
-        return fail(`output`, StatusDefect, `name`, "called while the library is starting")
+        return
+          fail(`output`, StatusDefect, `name`, "called while the library is starting")
       try:
         `reads`
         `run`
@@ -442,21 +552,29 @@ proc stub(procDef: NimNode; sig: Signature; info: ExportInfo): NimNode =
   else:
     result = newEmptyNode()
 
-proc refuseCellName(procDef: NimNode; name, pragma: string) =
+proc refuseCellName(procDef: NimNode, name, pragma: string) =
   ## A function a cell may use cannot take the name of one of Excel's own, nor `r`, `c` or
   ## `rc`, which Excel reads in a cell as a reference, nor an Excel 4.0 macro function name
   ## that Excel refuses in a cell formula (`step`, `run`, `error`, ...;
   ## `excelnames.isRefusedMacroName`).
   if name.toLowerAscii in ["r", "c", "rc"]:
-    error(pragma & " '" & name & "' is a cell reference in Excel; rename the proc", procDef)
+    error(
+      pragma & " '" & name & "' is a cell reference in Excel; rename the proc", procDef
+    )
   if isRefusedMacroName(name):
-    error(pragma & " '" & name & "': Excel refuses this name in a cell formula; rename " &
-      "the proc", procDef)
+    error(
+      pragma & " '" & name & "': Excel refuses this name in a cell formula; rename " &
+        "the proc",
+      procDef,
+    )
   if isExcelFunction(name):
-    error(pragma & " " & name & ": in a cell Excel would use its own function of that " &
-      "name; rename the proc", procDef)
+    error(
+      pragma & " " & name & ": in a cell Excel would use its own function of that " &
+        "name; rename the proc",
+      procDef,
+    )
 
-proc exportProc(procDef: NimNode; pragma: string; cell: bool): NimNode =
+proc exportProc(procDef: NimNode, pragma: string, cell: bool): NimNode =
   ## What `{.vbaExport.}` and `{.vbaFormula.}` do, each under its own name in messages;
   ## `cell` says whether a worksheet cell may use the function.
   let sig = parseSignature(procDef, pragma)
@@ -464,11 +582,17 @@ proc exportProc(procDef: NimNode; pragma: string; cell: bool): NimNode =
     refuseCellName(procDef, sig.name, pragma)
     for p in sig.params:
       if p.writeBack:
-        error(pragma & " " & sig.name & ": parameter '" & p.name & "' is var, but a formula " &
-          "cannot change its arguments; use vbaExport", procDef)
+        error(
+          pragma & " " & sig.name & ": parameter '" & p.name & "' is var, but a formula " &
+            "cannot change its arguments; use vbaExport",
+          procDef,
+        )
     if not sig.hasResult:
-      error(pragma & " " & sig.name & ": the proc has no result, but a formula must return " &
-        "a value; use vbaExport", procDef)
+      error(
+        pragma & " " & sig.name & ": the proc has no result, but a formula must return " &
+          "a value; use vbaExport",
+        procDef,
+      )
   var info = exportInfo(procDef, sig)
   info.cell = cell
   register(procDef, info, pragma)
@@ -535,7 +659,8 @@ macro vbaFormula*(procDef: typed): untyped =
 proc mapSignature(procDef: NimNode): ExportInfo =
   ## The list entry of a `{.vbaMap.}` proc; any signature but the two accepted ones is a
   ## compile error at the proc's line that shows them.
-  const accepted = "a per-cell proc takes and returns one Cell or one float64: " &
+  const accepted =
+    "a per-cell proc takes and returns one Cell or one float64: " &
     "proc f(c: Cell): Cell or proc f(x: float64): float64"
   if procDef.kind notin {nnkProcDef, nnkFuncDef}:
     error("{.vbaMap.} applies to a proc or a func", procDef)
@@ -550,31 +675,55 @@ proc mapSignature(procDef: NimNode): ExportInfo =
     for j in 0 ..< formals[i].len - 2:
       params.add formals[i][j]
       if formals[i][^1].kind != nnkEmpty:
-        error("{.vbaMap.} " & name & ": parameter '" & $formals[i][j] & "' has a default " &
-          "value; " & accepted, procDef)
+        error(
+          "{.vbaMap.} " & name & ": parameter '" & $formals[i][j] & "' has a default " &
+            "value; " & accepted,
+          procDef,
+        )
   if params.len != 1:
-    error("{.vbaMap.} " & name & ": takes " & $params.len & " parameters; " & accepted,
-      procDef)
+    error(
+      "{.vbaMap.} " & name & ": takes " & $params.len & " parameters; " & accepted,
+      procDef,
+    )
   let t = params[0].getTypeInst
   if t.kind == nnkVarTy:
-    error("{.vbaMap.} " & name & ": parameter '" & $params[0] & "' is var, but a per-cell " &
-      "proc returns its new cell; " & accepted, procDef)
+    error(
+      "{.vbaMap.} " & name & ": parameter '" & $params[0] & "' is var, but a per-cell " &
+        "proc returns its new cell; " & accepted,
+      procDef,
+    )
   let ret = formals[0]
   let arg = crossing(t)
-  let res = if ret.kind == nnkEmpty: none(Crossing) else: crossing(ret)
+  let res =
+    if ret.kind == nnkEmpty:
+      none(Crossing)
+    else:
+      crossing(ret)
   if arg.isNone or res.isNone or arg.get.retype or res.get.retype or
       arg.get.kind != res.get.kind or arg.get.kind notin {etCell, etFloat64} or
       arg.get.shape notin {vsScalar, vsCell}:
-    let shown = "(" & $params[0] & ": " & t.repr & ")" &
+    let shown =
+      "(" & $params[0] & ": " & t.repr & ")" &
       (if ret.kind == nnkEmpty: "" else: ": " & ret.repr)
-    error("{.vbaMap.} " & name & shown & " cannot be a per-cell proc; " & accepted, procDef)
-  result = ExportInfo(name: name, doc: docComment(procDef), form: efMap, hasResult: true,
-    resultNimType: ret.repr, resultKind: arg.get.kind, resultShape: vsCell, cell: true)
-  result.params.add ExportParam(name: $params[0], nimType: t.repr, kind: arg.get.kind,
-    shape: vsCell)
+    error(
+      "{.vbaMap.} " & name & shown & " cannot be a per-cell proc; " & accepted, procDef
+    )
+  result = ExportInfo(
+    name: name,
+    doc: docComment(procDef),
+    form: efMap,
+    hasResult: true,
+    resultNimType: ret.repr,
+    resultKind: arg.get.kind,
+    resultShape: vsCell,
+    cell: true,
+  )
+  result.params.add ExportParam(
+    name: $params[0], nimType: t.repr, kind: arg.get.kind, shape: vsCell
+  )
   result.symbol = symbolFor(result)
 
-proc mapStub(procDef: NimNode; info: ExportInfo): NimNode =
+proc mapStub(procDef: NimNode, info: ExportInfo): NimNode =
   ## `proc <symbol>(cells, result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`: the
   ## stub shape of `stub`, calling the proc once per cell through marshal.nim's
   ## `mapCells` or `mapNumbers`.
@@ -584,14 +733,22 @@ proc mapStub(procDef: NimNode; info: ExportInfo): NimNode =
     let name = newLit(info.name)
     let paramName = newLit(info.params[0].name)
     let fn = procDef.name
-    let map = newCall(if info.resultKind == etCell: bindSym"mapCells" else: bindSym"mapNumbers",
-      raw, output, fn)
-    let body = quote do:
+    let map = newCall(
+      if info.resultKind == etCell:
+        bindSym"mapCells"
+      else:
+        bindSym"mapNumbers",
+      raw,
+      output,
+      fn,
+    )
+    let body = quote:
       let started = startNim()
       if `output` == nil:
         return StatusBadArgument
       if not started:
-        return fail(`output`, StatusDefect, `name`, "called while the library is starting")
+        return
+          fail(`output`, StatusDefect, `name`, "called while the library is starting")
       try:
         try:
           `map`
@@ -603,9 +760,11 @@ proc mapStub(procDef: NimNode; info: ExportInfo): NimNode =
       except Exception as e:
         result = fail(`output`, StatusDefect, `name`, e.msg)
     result = newProc(genSym(nskProc, info.name), body = body)
-    result.params = nnkFormalParams.newTree(bindSym"int32",
+    result.params = nnkFormalParams.newTree(
+      bindSym"int32",
       newIdentDefs(raw, nnkPtrTy.newTree(bindSym"VARIANT")),
-      newIdentDefs(output, nnkPtrTy.newTree(bindSym"VARIANT")))
+      newIdentDefs(output, nnkPtrTy.newTree(bindSym"VARIANT")),
+    )
     result.addPragma newColonExpr(ident"exportc", newLit(info.symbol))
     result.addPragma ident"dynlib"
     result.addPragma ident"stdcall"
@@ -632,4 +791,5 @@ macro vbaMap*(procDef: typed): untyped =
   ## shows the two accepted ones.
   let info = mapSignature(procDef)
   register(procDef, info, "{.vbaMap.}")
-  result = newStmtList(procDef, checksGuard(procDef, "{.vbaMap.}"), mapStub(procDef, info))
+  result =
+    newStmtList(procDef, checksGuard(procDef, "{.vbaMap.}"), mapStub(procDef, info))

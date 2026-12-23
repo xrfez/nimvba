@@ -62,11 +62,12 @@
 ## Error 20003: greet: name is empty
 ## ```
 
-from nimvba/cell import Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell,
-  stringCell, toNumber
+from nimvba/cell import
+  Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell, stringCell, toNumber
 from nimvba/exports import vbaExport, vbaFormula, vbaMap
 
 # The rest of `nimvba/` is what the generated code and the generators use; a stub names it
 # through the macro, so an author's module does not see it.
-export Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell, stringCell, toNumber
+export
+  Cell, CellKind, booleanCell, emptyCell, errorCell, numberCell, stringCell, toNumber
 export vbaExport, vbaFormula, vbaMap

@@ -90,7 +90,8 @@
 ## without it. A directory the runner cannot remove at the end (on Windows such a process
 ## keeps its files) is named and left.
 
-import std/[algorithm, os, osproc, parseopt, parseutils, strtabs, strutils, tempfiles, times]
+import
+  std/[algorithm, os, osproc, parseopt, parseutils, strtabs, strutils, tempfiles, times]
 when defined(windows):
   import std/streams
 else:
@@ -172,42 +173,61 @@ proc waitTick(ms: int) =
     checkOwner()
 
 template stopped(): bool =
-  when defined(windows): false
-  else: stopSig != 0
+  when defined(windows):
+    false
+  else:
+    stopSig != 0
 
 template signalStatus(): int =
-  when defined(windows): 0
-  else: 128 + int(stopSig)
+  when defined(windows):
+    0
+  else:
+    128 + int(stopSig)
 
 type
   Test = object
     name, file, log: string
     skip: string ## why the file is neither compiled nor run; empty when it is
     display, alone, notWindows: bool
-    wine: bool   ## marked `## Under Wine` on a host other than Windows
+    wine: bool ## marked `## Under Wine` on a host other than Windows
+
   Running = object
     idx: int
     p: Process
     started: float
+
   Outcome = object
     code: int
     timedOut: bool
     unstopped: bool ## still running after the kill and the bounded waits
 
 const cCompiler =
-  when defined(clang): "clang"
-  elif defined(vcc): "vcc"
-  elif defined(clang_cl): "clang_cl"
-  elif defined(switch_gcc): "switch_gcc"
-  elif defined(llvm_gcc): "llvm_gcc"
-  elif defined(bcc): "bcc"
-  elif defined(tcc): "tcc"
-  elif defined(env): "env"
-  elif defined(icl): "icl"
-  elif defined(icc): "icc"
-  elif defined(hipcc): "hipcc"
-  elif defined(nvcc): "nvcc"
-  else: "gcc"
+  when defined(clang):
+    "clang"
+  elif defined(vcc):
+    "vcc"
+  elif defined(clang_cl):
+    "clang_cl"
+  elif defined(switch_gcc):
+    "switch_gcc"
+  elif defined(llvm_gcc):
+    "llvm_gcc"
+  elif defined(bcc):
+    "bcc"
+  elif defined(tcc):
+    "tcc"
+  elif defined(env):
+    "env"
+  elif defined(icl):
+    "icl"
+  elif defined(icc):
+    "icc"
+  elif defined(hipcc):
+    "hipcc"
+  elif defined(nvcc):
+    "nvcc"
+  else:
+    "gcc"
 
 const testerRequiredFlags {.strdefine.} = ""
 
@@ -222,7 +242,7 @@ const testerCleanupNoPipes {.booldefine.} = false
 
 const killWait = 5 # seconds a process may take to end after each kill attempt
 
-proc exitsWithin(p: Process; seconds: int): bool =
+proc exitsWithin(p: Process, seconds: int): bool =
   let deadline = epochTime() + seconds.float
   while p.running and epochTime() < deadline:
     waitTick(50)
@@ -238,21 +258,28 @@ when defined(linux):
     var message: char
     while true:
       let count = posix.read(fd, addr message, 1)
-      if count == 1: return ord(message)
-      if count == 0: return -1
-      if osLastError().cint != EINTR: raiseOSError(osLastError())
+      if count == 1:
+        return ord(message)
+      if count == 0:
+        return -1
+      if osLastError().cint != EINTR:
+        raiseOSError(osLastError())
 
   proc drainPipe(fd: cint): string =
     var buf: array[512, char]
     while true:
       var pfd = TPollfd(fd: fd, events: POLLIN)
       let ready = poll(addr pfd, 1, 50)
-      if ready < 0 and osLastError().cint != EINTR: break
-      elif ready == 0: break
+      if ready < 0 and osLastError().cint != EINTR:
+        break
+      elif ready == 0:
+        break
       elif ready > 0:
         let count = posix.read(fd, addr buf[0], buf.len)
-        if count <= 0: break
-        for i in 0 ..< count.int: result.add buf[i]
+        if count <= 0:
+          break
+        for i in 0 ..< count.int:
+          result.add buf[i]
 
   proc wineCleanupMode() =
     let cache = paramStr(2)
@@ -260,11 +287,14 @@ when defined(linux):
     let temp = cache / "tmp" / "wine"
     var log: File = nil
     defer:
-      if log != nil: log.close()
+      if log != nil:
+        log.close()
     try:
       log = open(cache / "winecleanup.log", fmAppend)
-      if setsid() == -1: raiseOSError(osLastError(), "detaching Wine cleanup helper")
-      if dup2(log.getFileHandle, STDERR_FILENO) < 0: raiseOSError(osLastError())
+      if setsid() == -1:
+        raiseOSError(osLastError(), "detaching Wine cleanup helper")
+      if dup2(log.getFileHandle, STDERR_FILENO) < 0:
+        raiseOSError(osLastError())
       putEnv("WINEPREFIX", prefix)
       when testerCleanupHold:
         # Readiness is 5 s. A test build stays here so the helper never becomes ready.
@@ -272,27 +302,34 @@ when defined(linux):
         log.flushFile()
         sleep(60_000)
       var ready = wineCleanupReady
-      if posix.write(STDOUT_FILENO, addr ready, 1) != 1: raiseOSError(osLastError())
+      if posix.write(STDOUT_FILENO, addr ready, 1) != 1:
+        raiseOSError(osLastError())
       let released = readPipe(STDIN_FILENO) == ord(wineCleanupRelease)
       # Release starts normal teardown. Wait for the writer to close so a death during
       # that teardown still leaves the helper responsible for any remaining Wine state.
-      if released: discard readPipe(STDIN_FILENO)
+      if released:
+        discard readPipe(STDIN_FILENO)
       when testerCleanupFail:
         # A test build fails the helper after its release, as a removal failure would.
         raise newException(IOError, "cleanup failure injected by the test build")
       if not released or dirExists(prefix) or dirExists(temp):
-        if dup2(log.getFileHandle, STDOUT_FILENO) < 0: raiseOSError(osLastError())
+        if dup2(log.getFileHandle, STDOUT_FILENO) < 0:
+          raiseOSError(osLastError())
         if dirExists(prefix):
           try:
-            let k = startProcess(findExe("wineserver"), args = ["-k"],
-              options = {poParentStreams})
-            defer: k.close()
+            let k = startProcess(
+              findExe("wineserver"), args = ["-k"], options = {poParentStreams}
+            )
+            defer:
+              k.close()
             if not k.exitsWithin(killWait):
               k.kill()
               discard k.exitsWithin(killWait)
               log.writeLine("wineserver -k timed out for " & prefix)
             elif k.peekExitCode() != 0:
-              log.writeLine("wineserver -k exited " & $k.peekExitCode() & " for " & prefix)
+              log.writeLine(
+                "wineserver -k exited " & $k.peekExitCode() & " for " & prefix
+              )
           except CatchableError as e:
             log.writeLine("wineserver -k failed for " & prefix & ": " & e.msg)
         let deadline = getMonoTime() + initDuration(seconds = killWait)
@@ -314,20 +351,25 @@ when defined(linux):
         stdout.flushFile()
       quit 1
 
-  proc startWineCleanup(cache: string; env: StringTableRef): Process =
+  proc startWineCleanup(cache: string, env: StringTableRef): Process =
     # The helper sets this in its own environment after exec, so the runner's sweep of
     # /proc/PID/environ cannot mistake it for a Wine process during normal teardown.
     env.del("WINEPREFIX")
     when testerCleanupNoPipes:
       # A test build fails as a process out of descriptors does when it makes the pipes.
       raiseOSError(OSErrorCode(EMFILE), "creating the Wine cleanup helper's pipes")
-    let p = startProcess(getAppFilename(), args = [wineCleanupArg, cache], env = env,
-      options = {poStdErrToStdOut})
+    let p = startProcess(
+      getAppFilename(),
+      args = [wineCleanupArg, cache],
+      env = env,
+      options = {poStdErrToStdOut},
+    )
     try:
       # Only the runner may hold the writer. In particular, the server and Wine step
       # wrappers must not inherit it when they exec.
       for fd in [p.inputHandle.cint, p.outputHandle.cint]:
-        if fcntl(fd, F_SETFD, FD_CLOEXEC) == -1: raiseOSError(osLastError())
+        if fcntl(fd, F_SETFD, FD_CLOEXEC) == -1:
+          raiseOSError(osLastError())
       var fd = TPollfd(fd: p.outputHandle.cint, events: POLLIN)
       let deadline = getMonoTime() + initDuration(seconds = killWait)
       var early = ""
@@ -339,7 +381,8 @@ when defined(linux):
             result = p
             return
           failed = true
-          if n >= 0: early.add char(n)
+          if n >= 0:
+            early.add char(n)
           break
         checkOwner()
       if not stopped() and (failed or not p.running):
@@ -347,11 +390,14 @@ when defined(linux):
         early.add drainPipe(fd.fd)
         raise newException(IOError, "Wine cleanup helper exited early: " & early.strip)
       if not stopped():
-        raise newException(IOError, "Wine cleanup helper did not become ready. See " &
-          cache / "winecleanup.log")
+        raise newException(
+          IOError,
+          "Wine cleanup helper did not become ready. See " & cache / "winecleanup.log",
+        )
     finally:
       if result == nil:
-        if p.running: p.kill()
+        if p.running:
+          p.kill()
         discard p.exitsWithin(killWait)
         p.close()
 
@@ -365,16 +411,24 @@ proc header(f: string): tuple[display, alone, notWindows, underWine: bool] =
     if not line.startsWith("##"):
       break
     let l = line.toLowerAscii
-    if l.startsWith("## needs display"): result.display = true
-    if l.startsWith("## runs alone"): result.alone = true
-    if l.startsWith("## not on windows"): result.notWindows = true
-    if l.startsWith("## under wine"): result.underWine = true
+    if l.startsWith("## needs display"):
+      result.display = true
+    if l.startsWith("## runs alone"):
+      result.alone = true
+    if l.startsWith("## not on windows"):
+      result.notWindows = true
+    if l.startsWith("## under wine"):
+      result.underWine = true
 
 proc optionError(message: string) {.noreturn.} =
   quit "tester: " & message.multiReplace(("\r", "\\r"), ("\n", "\\n")), 2
 
-proc wholeNumber(kind: CmdLineKind; key, value: string; minimum: int): int =
-  let name = if kind == cmdShortOption: "-" & key else: "--" & key
+proc wholeNumber(kind: CmdLineKind, key, value: string, minimum: int): int =
+  let name =
+    if kind == cmdShortOption:
+      "-" & key
+    else:
+      "--" & key
   try:
     result = parseInt(value)
   except ValueError:
@@ -389,12 +443,16 @@ proc splitFlags(s: string): seq[string] =
   var quote = '\0'
   for ch in s:
     if quote != '\0':
-      if ch == quote: quote = '\0' else: word.add ch
+      if ch == quote:
+        quote = '\0'
+      else:
+        word.add ch
     elif ch in {'\'', '"'}:
       quote = ch
       inWord = true
     elif ch in Whitespace:
-      if inWord: result.add word
+      if inWord:
+        result.add word
       word = ""
       inWord = false
     else:
@@ -402,17 +460,21 @@ proc splitFlags(s: string): seq[string] =
       inWord = true
   if quote != '\0':
     optionError("--flags has an unterminated quote: " & s)
-  if inWord: result.add word
+  if inWord:
+    result.add word
 
 proc compilerFlags(value: string): seq[string] =
   result = value.splitFlags
   for flag in result:
     var switchName = ""
     discard parseUntil(flag, switchName, {':', '='})
-    let bundledRun = switchName.len >= 2 and switchName[0] == '-' and
-      switchName[1] != '-' and ('r' in switchName or 'R' in switchName)
+    let bundledRun =
+      switchName.len >= 2 and switchName[0] == '-' and switchName[1] != '-' and
+      ('r' in switchName or 'R' in switchName)
     if bundledRun or switchName.normalize() in ["-r", "--r", "--run"]:
-      optionError("--flags must not contain " & flag & ": the tester runs the tests itself")
+      optionError(
+        "--flags must not contain " & flag & ": the tester runs the tests itself"
+      )
 
 when defined(linux):
   proc prctl(option: cint): cint {.importc, cdecl, header: "<sys/prctl.h>", varargs.}
@@ -421,14 +483,16 @@ when defined(linux):
   const testerFailPrctl {.booldefine.} = false
   const testerFailChildPrctl {.booldefine.} = false
 
-  proc dieWithParent(parent: string; sig: cint) =
+  proc dieWithParent(parent: string, sig: cint) =
     ## Linux watches the launching thread, so keep launches on the runner's main thread.
     ## The parent can die before prctl, even before startup. Check its supplied PID after
     ## arming the signal. A test cannot deterministically hit that race.
     if prctl(PR_SET_PDEATHSIG, sig.culong) != 0:
-      raise newException(OSError, "setting the parent-death signal: " &
-        osErrorMsg(osLastError()))
-    if $getppid() != parent: quit 1
+      raise newException(
+        OSError, "setting the parent-death signal: " & osErrorMsg(osLastError())
+      )
+    if $getppid() != parent:
+      quit 1
 
   proc killOwnGroup(sig: cint) {.noconv, gcsafe, raises: [], stackTrace: off.} =
     # The wrapper's parent-death signal. The wrapper leads its group (setsid), which holds
@@ -445,8 +509,9 @@ when defined(linux):
     except OSError as e:
       stderr.writeLine "tester --exec-child: ", e.msg
       quit 1
-    let args = allocCStringArray(commandLineParams()[2..^1])
-    defer: deallocCStringArray(args)
+    let args = allocCStringArray(commandLineParams()[2 ..^ 1])
+    defer:
+      deallocCStringArray(args)
     discard execv(args[0], args)
     raiseOSError(osLastError(), paramStr(3))
 
@@ -473,7 +538,9 @@ proc execMode() =
     discard sigemptyset(action.sa_mask)
     discard sigaction(SIGTERM, action)
     try:
-      dieWithParent(getEnv("NIMVBA_TEST_PARENT"), when testerFailPrctl: 1000 else: SIGTERM)
+      dieWithParent(
+        getEnv("NIMVBA_TEST_PARENT"), when testerFailPrctl: 1000 else: SIGTERM
+      )
     except OSError as e:
       f.writeLine "tester --exec: ", e.msg
       f.close
@@ -484,7 +551,8 @@ proc execMode() =
   else:
     let exe = paramStr(3)
     var args: seq[string] = @[]
-  for i in 4 .. paramCount(): args.add paramStr(i)
+  for i in 4 .. paramCount():
+    args.add paramStr(i)
   when not defined(windows):
     if paramStr(1) == "--exec-direct":
       discard dup2(f.getFileHandle, STDOUT_FILENO)
@@ -501,7 +569,8 @@ proc execMode() =
       let exited = not p.running
       if p.hasData:
         let n = p.outputStream.readData(buf[0].addr, buf.len)
-        if n <= 0: break
+        if n <= 0:
+          break
         f.write buf[0 ..< n]
         f.flushFile
       elif exited:
@@ -511,7 +580,8 @@ proc execMode() =
   else:
     while true:
       let n = posix.read(p.outputHandle.cint, buf[0].addr, buf.len)
-      if n <= 0: break
+      if n <= 0:
+        break
       f.write buf[0 ..< n]
       f.flushFile
   let code = p.waitForExit
@@ -532,7 +602,8 @@ proc main() =
     installStopHandlers()
   when defined(linux):
     checkOwner()
-    if stopped(): exitNow(signalStatus())
+    if stopped():
+      exitNow(signalStatus())
   var
     jobs = max(1, countProcessors() div 2)
     flags: seq[string] = @[]
@@ -543,15 +614,24 @@ proc main() =
     case kind
     of cmdLongOption, cmdShortOption:
       case key
-      of "jobs", "j": jobs = wholeNumber(kind, key, val, 1)
-      of "flags": flags = compilerFlags(val)
-      of "timeout": timeout = wholeNumber(kind, key, val, 0)
-      of "no-display": noDisplay = true
-      of "no-timing": noTiming = true
-      of "only-timing": onlyTiming = true
-      of "once": once = true
-      of "compile-only": compileOnly = true
-      else: quit "tester: unknown option --" & key, 2
+      of "jobs", "j":
+        jobs = wholeNumber(kind, key, val, 1)
+      of "flags":
+        flags = compilerFlags(val)
+      of "timeout":
+        timeout = wholeNumber(kind, key, val, 0)
+      of "no-display":
+        noDisplay = true
+      of "no-timing":
+        noTiming = true
+      of "only-timing":
+        onlyTiming = true
+      of "once":
+        once = true
+      of "compile-only":
+        compileOnly = true
+      else:
+        quit "tester: unknown option --" & key, 2
     of cmdArgument:
       names.add key.extractFilename.changeFileExt("")
     of cmdEnd:
@@ -559,17 +639,28 @@ proc main() =
 
   let
     dir = currentSourcePath().parentDir
-    cacheRoot = absolutePath(getEnv("XDG_CACHE_HOME", getTempDir())) / "nim" / "nimvba-tests"
-    nim = if testerNim.len > 0: testerNim else: getCurrentCompilerExe()
-    xvfb = when defined(windows): "" else: findExe("xvfb-run")
+    cacheRoot =
+      absolutePath(getEnv("XDG_CACHE_HOME", getTempDir())) / "nim" / "nimvba-tests"
+    nim =
+      if testerNim.len > 0:
+        testerNim
+      else:
+        getCurrentCompilerExe()
+    xvfb =
+      when defined(windows):
+        ""
+      else:
+        findExe("xvfb-run")
     ci = existsEnv("CI") or existsEnv("GITHUB_ACTIONS")
   createDir(cacheRoot)
   var tests: seq[Test]
   var knownNames: seq[string]
   var files: seq[string]
-  for f in walkFiles(dir / "t*.nim"): files.add f
+  for f in walkFiles(dir / "t*.nim"):
+    files.add f
   # Windows-only tests; they carry `## Under Wine` to run on other hosts.
-  for f in walkFiles(dir / "windows" / "t*.nim"): files.add f
+  for f in walkFiles(dir / "windows" / "t*.nim"):
+    files.add f
   for f in files:
     let n = f.extractFilename.changeFileExt("")
     if n == "tester":
@@ -583,9 +674,18 @@ proc main() =
     if (defined(windows) and h.notWindows) or (noDisplay and h.display) or
         (noTiming and h.alone) or (onlyTiming and not h.alone):
       continue
-    tests.add Test(name: n, file: f, display: h.display, alone: h.alone,
-      notWindows: h.notWindows, wine: not defined(windows) and h.underWine)
-  tests.sort(proc(a, b: Test): int = cmp(a.name, b.name))
+    tests.add Test(
+      name: n,
+      file: f,
+      display: h.display,
+      alone: h.alone,
+      notWindows: h.notWindows,
+      wine: not defined(windows) and h.underWine,
+    )
+  tests.sort(
+    proc(a, b: Test): int =
+      cmp(a.name, b.name)
+  )
   for n in names:
     if n notin knownNames:
       quit "tester: no test named " & n, 2
@@ -602,20 +702,28 @@ proc main() =
         t.skip = "the required flags of this run do not apply to a Windows cross-build"
       else:
         var missing: seq[string]
-        if findExe("zig").len == 0: missing.add "zig"
+        if findExe("zig").len == 0:
+          missing.add "zig"
         if not compileOnly:
-          if wineExe.len == 0: missing.add "wine"
-          if wineserverExe.len == 0: missing.add "wineserver"
+          if wineExe.len == 0:
+            missing.add "wine"
+          if wineserverExe.len == 0:
+            missing.add "wineserver"
         if missing.len > 0:
           t.skip = missing.join(", ") & " not found on PATH"
       if t.skip.len == 0 and crossFlags.len == 0:
         # The one definition of the cross flags is in config.nims, beside this folder.
-        let flagsCmd = startProcess(nim, workingDir = dir.parentDir,
-          args = ["--hints:off", "winFlags"], options = {poStdErrToStdOut})
+        let flagsCmd = startProcess(
+          nim,
+          workingDir = dir.parentDir,
+          args = ["--hints:off", "winFlags"],
+          options = {poStdErrToStdOut},
+        )
         let (lines, code) = flagsCmd.readLines
         flagsCmd.close
         if code != 0:
-          quit "tester: `nim winFlags` failed with exit " & $code & ":\n" & lines.join("\n"), 1
+          quit "tester: `nim winFlags` failed with exit " & $code & ":\n" &
+            lines.join("\n"), 1
         crossFlags = lines
 
   createDir(cacheRoot)
@@ -634,15 +742,16 @@ proc main() =
     result = newStringTable(modeCaseSensitive)
     for k, v in envPairs():
       # Wine without DISPLAY is headless, so no window reaches a desktop.
-      if k != "WAYLAND_DISPLAY" and not (wine and k == "DISPLAY"): result[k] = v
+      if k != "WAYLAND_DISPLAY" and not (wine and k == "DISPLAY"):
+        result[k] = v
     if wine:
       result["WINEPREFIX"] = winePrefix
       result["WINEDEBUG"] = "-all"
       # Wine's crash debugger off: Wine 9 starts winedbg on an unhandled exception and the
       # crashed program then looks like a normal exit. Keep what the variable already holds.
       let overrides = getEnv("WINEDLLOVERRIDES")
-      result["WINEDLLOVERRIDES"] = (if overrides.len > 0: overrides & ";" else: "") &
-        "winedbg.exe=d"
+      result["WINEDLLOVERRIDES"] =
+        (if overrides.len > 0: overrides & ";" else: "") & "winedbg.exe=d"
       # Wine finds the prefix's server in a directory it names under TMPDIR, so every Wine
       # process of this run shares one TMPDIR.
       result["TMPDIR"] = wineTemp
@@ -658,8 +767,13 @@ proc main() =
       result.add "-d:release"
     result.add extraFlags
 
-  proc wrapped(name: string; flags: seq[string]; log, exe: string; args: seq[string];
-      wine = false): Process =
+  proc wrapped(
+      name: string,
+      flags: seq[string],
+      log, exe: string,
+      args: seq[string],
+      wine = false,
+  ): Process =
     # This program again, in --exec mode: it runs exe and saves its output to log, so this
     # loop holds no pipes and never blocks on a test's output.
     let env = environment(wine)
@@ -669,17 +783,27 @@ proc main() =
     # VBA declaration generation also uses a temporary file during compilation.
     let temp = createTempDir(name & "-", "", tempRoot)
     for key in ["TMPDIR", "TEMP", "TMP"]:
-      if not (wine and key == "TMPDIR"): env[key] = temp
+      if not (wine and key == "TMPDIR"):
+        env[key] = temp
     let mode = if wine: "--exec-direct" else: "--exec"
-    startProcess(getAppFilename(), args = @[mode, log, exe] & args, env = env,
-      options = {poParentStreams})
+    startProcess(
+      getAppFilename(),
+      args = @[mode, log, exe] & args,
+      env = env,
+      options = {poParentStreams},
+    )
 
   proc binary(t: Test): string =
     build / t.name / t.name.addFileExt(if t.wine: "exe" else: ExeExt)
 
   proc compile(t: Test): Process =
-    var args = @["c", "--hints:off", "--warnings:off", "--nimcache:" & build / t.name,
-      "-o:" & t.binary]
+    var args = @[
+      "c",
+      "--hints:off",
+      "--warnings:off",
+      "--nimcache:" & build / t.name,
+      "-o:" & t.binary,
+    ]
     let flags = effectiveFlags(t.wine)
     args.add flags
     args.add t.file
@@ -691,7 +815,9 @@ proc main() =
       wrapped(t.name, flags, t.log, wineExe, @[t.binary], wine = true)
     elif t.display and xvfb.len > 0:
       # Its own virtual display; no WAYLAND_DISPLAY, so no window reaches a desktop.
-      wrapped(t.name, flags, t.log, xvfb, @["-a", "-s", "-screen 0 1920x1080x24", t.binary])
+      wrapped(
+        t.name, flags, t.log, xvfb, @["-a", "-s", "-screen 0 1920x1080x24", t.binary]
+      )
     else:
       wrapped(t.name, flags, t.log, t.binary, @[])
 
@@ -701,10 +827,21 @@ proc main() =
     if testerSkipKills < 1:
       when defined(windows):
         # An argument list: no shell reads it. Its output goes to a log in the cache.
-        let k = startProcess(getAppFilename(), args = ["--exec", cache / "kill-" &
-          $p.processID & ".log", "taskkill", "/T", "/F", "/PID", $p.processID],
-          options = {poParentStreams})
-        if not k.exitsWithin(killWait): k.kill
+        let k = startProcess(
+          getAppFilename(),
+          args = [
+            "--exec",
+            cache / "kill-" & $p.processID & ".log",
+            "taskkill",
+            "/T",
+            "/F",
+            "/PID",
+            $p.processID,
+          ],
+          options = {poParentStreams},
+        )
+        if not k.exitsWithin(killWait):
+          k.kill
         k.close
       else:
         if posix.kill(-p.processID.Pid, SIGKILL) != 0: # --exec mode leads its own group
@@ -712,13 +849,19 @@ proc main() =
     result = p.exitsWithin(killWait)
     if not result:
       # TerminateProcess on Windows, SIGKILL elsewhere. On Linux the direct child dies too.
-      if testerSkipKills < 2: p.kill
+      if testerSkipKills < 2:
+        p.kill
       result = p.exitsWithin(killWait)
 
   # Runs `step` for each index, `parallel` at a time; `limit` seconds each (0: none).
   # `label` names the step in the lines it prints.
-  proc runAll(idxs: seq[int]; parallel: int; step: proc(t: Test): Process; label: string;
-      limit: int): seq[Outcome] =
+  proc runAll(
+      idxs: seq[int],
+      parallel: int,
+      step: proc(t: Test): Process,
+      label: string,
+      limit: int,
+  ): seq[Outcome] =
     result = newSeq[Outcome](tests.len)
     var queue = idxs
     var running: seq[Running]
@@ -733,7 +876,8 @@ proc main() =
       while queue.len > 0 and running.len < parallel:
         let i = queue[0]
         queue.delete(0)
-        if ci: say "START  " & label & " " & tests[i].name
+        if ci:
+          say "START  " & label & " " & tests[i].name
         running.add Running(idx: i, p: step(tests[i]), started: epochTime())
       var k = 0
       while k < running.len:
@@ -753,7 +897,8 @@ proc main() =
           f.write "\n(timed out after " & $limit & "s" &
             (if ended: "" else: "; could not be stopped") & ")\n"
           f.close
-          if not ended: say "LIMIT  " & what & " could not be stopped; going on without it"
+          if not ended:
+            say "LIMIT  " & what & " could not be stopped; going on without it"
           running.delete(k)
           continue
         inc k
@@ -774,7 +919,8 @@ proc main() =
       let cwd = "/proc/" & $server.processID & "/cwd"
       var st: Stat
       try:
-        result = expandSymlink(cwd).extractFilename.startsWith("server-") and
+        result =
+          expandSymlink(cwd).extractFilename.startsWith("server-") and
           stat(cstring(cwd / "socket"), st) == 0 and S_ISSOCK(st.st_mode)
       except OSError:
         result = false
@@ -791,29 +937,46 @@ proc main() =
       except OSError as e:
         wineError = e.msg
         return
-      if stopped(): return
+      if stopped():
+        return
     createDir(winePrefix)
     createDir(wineTemp)
-    wineServer = startProcess(wineserverExe, args = ["-f", "-p"], env = environment(true),
-      options = {poParentStreams})
+    wineServer = startProcess(
+      wineserverExe,
+      args = ["-f", "-p"],
+      env = environment(true),
+      options = {poParentStreams},
+    )
     # A Wine client started before the server listens would start a second, detached one.
     let started = epochTime()
-    proc inTime(): bool = timeout <= 0 or epochTime() - started < timeout.float
+    proc inTime(): bool =
+      timeout <= 0 or epochTime() - started < timeout.float
+
     while wineServer.running and not wineServer.listening and inTime():
-      if stopped(): return
+      if stopped():
+        return
       waitTick(20)
-    if stopped(): return
+    if stopped():
+      return
     if not wineServer.listening:
       wineError = "wineserver did not start for " & winePrefix
       return
     # Create the prefix once; the timeout bounds the server start and this together.
-    let boot = wrapped("wineboot", effectiveFlags(true), wineLog, wineExe,
-      @["wineboot", "--init"], wine = true)
+    let boot = wrapped(
+      "wineboot",
+      effectiveFlags(true),
+      wineLog,
+      wineExe,
+      @["wineboot", "--init"],
+      wine = true,
+    )
     while boot.running and inTime():
-      if stopped(): break
+      if stopped():
+        break
       waitTick(50)
     if stopped():
-      if boot.running: discard boot.killTree
+      if boot.running:
+        discard boot.killTree
       boot.close
       return
     if boot.running:
@@ -829,12 +992,17 @@ proc main() =
       # `wineserver -k` makes this prefix's server end every process it hosts, then exit.
       # Ending the server by its PID alone leaves those processes running. What remains
       # is stopped by PID or process group, never by name.
-      let k = startProcess(wineserverExe, args = ["-k"], env = environment(true),
-        options = {poParentStreams})
+      let k = startProcess(
+        wineserverExe,
+        args = ["-k"],
+        env = environment(true),
+        options = {poParentStreams},
+      )
       let kDeadline = epochTime() + 10
       while k.running and epochTime() < kDeadline:
         waitTick(50)
-      if k.running: k.kill
+      if k.running:
+        k.kill
       discard k.waitForExit
       k.close
       let sDeadline = epochTime() + 10
@@ -852,30 +1020,41 @@ proc main() =
 
   # Compile everything first (the timeout is for running, not compiling); a file that does
   # not compile fails with the compiler's output as its log.
-  proc test(idxs: seq[int]; parallel: int): seq[Outcome] =
+  proc test(idxs: seq[int], parallel: int): seq[Outcome] =
     result = runAll(idxs, parallel, compile, "compile", 0)
-    if stopped(): return
+    if stopped():
+      return
     var ok: seq[int]
     for i in idxs:
-      if result[i].code == 0: ok.add i
-      else: copyFile(cache / tests[i].name & ".compile.log", tests[i].log)
+      if result[i].code == 0:
+        ok.add i
+      else:
+        copyFile(cache / tests[i].name & ".compile.log", tests[i].log)
     if compileOnly:
       return
     var runnable: seq[int]
     for i in ok:
-      if stopped(): return
+      if stopped():
+        return
       if tests[i].wine and wineServer == nil and wineError.len == 0:
         startWine()
-      if stopped(): return
+      if stopped():
+        return
       if tests[i].wine and wineError.len > 0:
         result[i] = Outcome(code: 1)
-        let setup = if fileExists(wineLog): readFile(wineLog) else: ""
+        let setup =
+          if fileExists(wineLog):
+            readFile(wineLog)
+          else:
+            ""
         writeFile(tests[i].log, setup & "\n" & wineError & "\n")
       else:
         runnable.add i
     let ran = runAll(runnable, parallel, run, "run", timeout)
-    if stopped(): return
-    for i in runnable: result[i] = ran[i]
+    if stopped():
+      return
+    for i in runnable:
+      result[i] = ran[i]
 
   var released = false
   proc release() =
@@ -901,7 +1080,8 @@ proc main() =
     release()
     # A stop can arrive during the final Wine waits.
     when not defined(windows):
-      if stopped(): exitNow(signalStatus())
+      if stopped():
+        exitNow(signalStatus())
     quit(code)
 
   # Display tests share one desktop when there is no Xvfb: they run one at a time.
@@ -916,31 +1096,46 @@ proc main() =
         normal.add i
     let t0 = epochTime()
     var outcomes = test(normal, jobs)
-    if stopped(): finish()
+    if stopped():
+      finish()
     let serialOutcomes = test(serial, 1)
-    if stopped(): finish()
-    for i in serial: outcomes[i] = serialOutcomes[i]
+    if stopped():
+      finish()
+    for i in serial:
+      outcomes[i] = serialOutcomes[i]
 
     var failed, flaky: seq[int]
     for i, outcome in outcomes:
-      if outcome.code != 0: failed.add i
+      if outcome.code != 0:
+        failed.add i
     let firstOutcomes = outcomes
-    proc failLog(t: Test): string = cache / t.name & ".fail.log"
+    proc failLog(t: Test): string =
+      cache / t.name & ".fail.log"
+
     if failed.len > 0 and not once and not compileOnly:
-      if stopped(): finish()
-      for i in failed: moveFile(tests[i].log, tests[i].failLog)
+      if stopped():
+        finish()
+      for i in failed:
+        moveFile(tests[i].log, tests[i].failLog)
       let again = test(failed, 1)
-      if stopped(): finish()
+      if stopped():
+        finish()
       var still: seq[int]
       for i in failed:
         outcomes[i] = again[i]
-        if again[i].code == 0: flaky.add i else: still.add i
+        if again[i].code == 0:
+          flaky.add i
+        else:
+          still.add i
       failed = still
 
     proc why(outcome: Outcome): string =
-      if outcome.unstopped: "timed out after " & $timeout & "s and could not be stopped"
-      elif outcome.timedOut: "timed out after " & $timeout & "s"
-      else: "exit " & $outcome.code
+      if outcome.unstopped:
+        "timed out after " & $timeout & "s and could not be stopped"
+      elif outcome.timedOut:
+        "timed out after " & $timeout & "s"
+      else:
+        "exit " & $outcome.code
 
     proc tail(log: string) =
       let lines = readFile(log).strip.splitLines
@@ -959,20 +1154,50 @@ proc main() =
           echo "       first run: ", why(firstOutcomes[i]), ", log ", t.failLog
           tail t.failLog
       elif i in flaky:
-        echo "FLAKY  ", t.name, " (first run ", why(firstOutcomes[i]), ", log ", t.failLog,
-          "; passed on retry, log ", t.log, ")"
+        echo "FLAKY  ",
+          t.name,
+          " (first run ",
+          why(firstOutcomes[i]),
+          ", log ",
+          t.failLog,
+          "; passed on retry, log ",
+          t.log,
+          ")"
         tail t.failLog
       else:
         echo (if compileOnly: "BUILT  " else: "PASS   "), t.name
-    if stopped(): finish()
+    if stopped():
+      finish()
     let total = tests.len - skipped
-    let skipNote = if skipped > 0: ", " & $skipped & " skipped" else: ""
+    let skipNote =
+      if skipped > 0:
+        ", " & $skipped & " skipped"
+      else:
+        ""
     if compileOnly:
-      echo total - failed.len, " of ", total, " compiled, ", failed.len, " FAILED", skipNote,
-        " (", formatFloat(epochTime() - t0, ffDecimal, 1), "s; nothing was run)"
+      echo total - failed.len,
+        " of ",
+        total,
+        " compiled, ",
+        failed.len,
+        " FAILED",
+        skipNote,
+        " (",
+        formatFloat(epochTime() - t0, ffDecimal, 1),
+        "s; nothing was run)"
       finish(if failed.len > 0: 1 else: 0)
-    echo total - failed.len - flaky.len, " of ", total, " passed, ", failed.len, " FAILED, ",
-      flaky.len, " flaky", skipNote, " (", formatFloat(epochTime() - t0, ffDecimal, 1), "s)"
+    echo total - failed.len - flaky.len,
+      " of ",
+      total,
+      " passed, ",
+      failed.len,
+      " FAILED, ",
+      flaky.len,
+      " flaky",
+      skipNote,
+      " (",
+      formatFloat(epochTime() - t0, ffDecimal, 1),
+      "s)"
     finish(if failed.len + flaky.len > 0: 1 else: 0)
   finally:
     release()

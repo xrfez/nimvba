@@ -23,18 +23,22 @@
 
 when defined(windows):
   import winim/inc/[objbase, windef], nimvba/marshal
-  when defined(nimvbaFaults): include nimvba/faultcalls
+  when defined(nimvbaFaults):
+    include nimvba/faultcalls
 
   const
-    StatusOk* = 0'i32          ## `result` holds the value (Empty for a proc with no result)
-    StatusBadArgument* = 1'i32 ## an argument could not be used (invalid UTF-16; a cell of
-                               ## the wrong kind; a shape the parameter cannot take);
-                               ## `result` holds the message
-    StatusRaised* = 2'i32      ## the proc raised an ordinary error, or a result or write-back
-                               ## could not be delivered; `result` holds the message
-    StatusDefect* = 3'i32      ## a bug Nim detected, or, built with `--noMain`, the starting
-                               ## thread called while the library starts; `result` holds the
-                               ## message
+    StatusOk* = 0'i32 ## `result` holds the value (Empty for a proc with no result)
+    StatusBadArgument* = 1'i32
+      ## an argument could not be used (invalid UTF-16; a cell of
+      ## the wrong kind; a shape the parameter cannot take);
+      ## `result` holds the message
+    StatusRaised* = 2'i32
+      ## the proc raised an ordinary error, or a result or write-back
+      ## could not be delivered; `result` holds the message
+    StatusDefect* = 3'i32
+      ## a bug Nim detected, or, built with `--noMain`, the starting
+      ## thread called while the library starts; `result` holds the
+      ## message
 
   proc NimMain() {.importc, cdecl, codegenDecl: "N_LIB_EXPORT N_CDECL($1, $2)$3".}
     # Declared exactly as the compiler defines it in a DLL's main module, so the C compiler
@@ -46,10 +50,18 @@ when defined(windows):
     orderRelease = 3
     orderAcqRel = 4
 
-  proc atomicCas(p: ptr int32; expected: ptr int32; desired, weak, okOrd, failOrd: int32): int32 {.
-    importc: "__atomic_compare_exchange_n", nodecl.}
-  proc atomicStore(p: ptr int32; value, memorder: int32) {.importc: "__atomic_store_n", nodecl.}
-  proc atomicLoad(p: ptr int32; memorder: int32): int32 {.importc: "__atomic_load_n", nodecl.}
+  proc atomicCas(
+    p: ptr int32, expected: ptr int32, desired, weak, okOrd, failOrd: int32
+  ): int32 {.importc: "__atomic_compare_exchange_n", nodecl.}
+
+  proc atomicStore(
+    p: ptr int32, value, memorder: int32
+  ) {.importc: "__atomic_store_n", nodecl.}
+
+  proc atomicLoad(
+    p: ptr int32, memorder: int32
+  ): int32 {.importc: "__atomic_load_n", nodecl.}
+
   proc pauseSpin() {.importc: "__builtin_ia32_pause", nodecl.}
 
   var startState {.noinit.}: int32
@@ -93,65 +105,69 @@ when defined(windows):
 
   markStartedIfIdle()
 
-  proc readText*(text: ptr uint16; parameter: string): string {.raises: [ValueError].} =
+  proc readText*(text: ptr uint16, parameter: string): string {.raises: [ValueError].} =
     ## Converts the UTF-16 text of a BSTR, whose length prefix gives its size (embedded NULs
     ## are kept), strictly to UTF-8 with marshal.nim's `decodeUtf16`, the library's one
     ## conversion. A null pointer is "". Odd byte lengths and unpaired surrogates raise
     ## `ValueError`.
     let fault = decodeUtf16(BSTR(text), result)
     if fault == -1:
-      raise newException(ValueError,
-        "parameter '" & parameter & "' is not UTF-16 text (odd byte length)")
+      raise newException(
+        ValueError, "parameter '" & parameter & "' is not UTF-16 text (odd byte length)"
+      )
     if fault > 0:
-      raise newException(ValueError, "parameter '" & parameter &
-        "' is not valid UTF-16 text (unpaired surrogate at character " & $fault & ")")
+      raise newException(
+        ValueError,
+        "parameter '" & parameter &
+          "' is not valid UTF-16 text (unpaired surrogate at character " & $fault & ")",
+      )
 
   proc reset(output: ptr VARIANT) {.inline.} =
     discard VariantClear(output)
 
-  proc putResult*(output: ptr VARIANT; value: int16) {.raises: [].} =
+  proc putResult*(output: ptr VARIANT, value: int16) {.raises: [].} =
     ## Writes `value` as `VT_I2`.
     reset(output)
     output[].vt = VT_I2
     output[].iVal = value
 
-  proc putResult*(output: ptr VARIANT; value: int32) {.raises: [].} =
+  proc putResult*(output: ptr VARIANT, value: int32) {.raises: [].} =
     ## Writes `value` as `VT_I4`.
     reset(output)
     output[].vt = VT_I4
     output[].lVal = value
 
-  proc putResult*(output: ptr VARIANT; value: int64) {.raises: [].} =
+  proc putResult*(output: ptr VARIANT, value: int64) {.raises: [].} =
     ## Writes `value` as `VT_I8`.
     reset(output)
     output[].vt = VT_I8
     output[].llVal = value
 
-  proc putResult*(output: ptr VARIANT; value: uint8) {.raises: [].} =
+  proc putResult*(output: ptr VARIANT, value: uint8) {.raises: [].} =
     ## Writes `value` as `VT_UI1`.
     reset(output)
     output[].vt = VT_UI1
     output[].bVal = value
 
-  proc putResult*(output: ptr VARIANT; value: float32) {.raises: [].} =
+  proc putResult*(output: ptr VARIANT, value: float32) {.raises: [].} =
     ## Writes `value` as `VT_R4`.
     reset(output)
     output[].vt = VT_R4
     output[].fltVal = value
 
-  proc putResult*(output: ptr VARIANT; value: float64) {.raises: [].} =
+  proc putResult*(output: ptr VARIANT, value: float64) {.raises: [].} =
     ## Writes `value` as `VT_R8`.
     reset(output)
     output[].vt = VT_R8
     output[].dblVal = value
 
-  proc putResult*(output: ptr VARIANT; value: bool) {.raises: [].} =
+  proc putResult*(output: ptr VARIANT, value: bool) {.raises: [].} =
     ## Writes `value` as `VT_BOOL` (True is -1).
     reset(output)
     output[].vt = VT_BOOL
     output[].boolVal = if value: VARIANT_TRUE else: VARIANT_FALSE
 
-  proc putResult*(output: ptr VARIANT; value: string) {.raises: [ValueError].} =
+  proc putResult*(output: ptr VARIANT, value: string) {.raises: [ValueError].} =
     ## Writes `value` as a fresh `VT_BSTR`. Text that is not valid UTF-8 raises
     ## `ValueError` and leaves `output` as it was.
     let text = toBstr(value, strict = true)
@@ -161,15 +177,18 @@ when defined(windows):
     output[].vt = VT_BSTR
     output[].bstrVal = text
 
-  proc fail*(output: ptr VARIANT; status: int32; procName, message: string): int32 {.
-      raises: [].} =
+  proc fail*(
+      output: ptr VARIANT, status: int32, procName, message: string
+  ): int32 {.raises: [].} =
     ## Writes the text `<procName>: <message>` to `output` and returns `status`. Invalid
     ## UTF-8 in the message becomes U+FFFD; when the text cannot be allocated `output` is
     ## left Empty.
     reset(output)
     let text =
-      try: toBstr(procName & ": " & message, strict = false)
-      except ValueError: BSTR(nil)
+      try:
+        toBstr(procName & ": " & message, strict = false)
+      except ValueError:
+        BSTR(nil)
     if pointer(text) != nil:
       output[].vt = VT_BSTR
       output[].bstrVal = text

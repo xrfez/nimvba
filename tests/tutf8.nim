@@ -13,26 +13,39 @@ proc replaced(s: string): string =
 
 block validTextIsUnchanged:
   # The first and last code point of every row of the RFC's table.
-  for s in ["", "plain\0text\x7F", "\xC2\x80\xDF\xBF", "\xE0\xA0\x80\xE0\xBF\xBF",
-      "\xE1\x80\x80\xEC\xBF\xBF", "\xED\x80\x80\xED\x9F\xBF", "\xEE\x80\x80\xEF\xBF\xBF",
-      "\xF0\x90\x80\x80\xF0\xBF\xBF\xBF", "\xF1\x80\x80\x80\xF3\xBF\xBF\xBF",
-      "\xF4\x80\x80\x80\xF4\x8F\xBF\xBF"]:
+  for s in [
+    "", "plain\0text\x7F", "\xC2\x80\xDF\xBF", "\xE0\xA0\x80\xE0\xBF\xBF",
+    "\xE1\x80\x80\xEC\xBF\xBF", "\xED\x80\x80\xED\x9F\xBF", "\xEE\x80\x80\xEF\xBF\xBF",
+    "\xF0\x90\x80\x80\xF0\xBF\xBF\xBF", "\xF1\x80\x80\x80\xF3\xBF\xBF\xBF",
+    "\xF4\x80\x80\x80\xF4\x8F\xBF\xBF",
+  ]:
     doAssert replaced(s) == s, escape(s) & " became " & escape(replaced(s))
 
 const invalid = {
   # stray continuation and lead bytes
-  "a\x80b\xBFc": "a?b?c", "a\xC2b": "a?b", "\xFF\xFE": "??", "\xF5\x80\x80\x80": "????",
+  "a\x80b\xBFc": "a?b?c",
+  "a\xC2b": "a?b",
+  "\xFF\xFE": "??",
+  "\xF5\x80\x80\x80": "????",
   "\xC2\x80\x80": "\xC2\x80?",
   # overlong forms
-  "\xC0\x80": "??", "\xC1\xBF": "??", "\xE0\x80\x80": "???", "\xE0\x9F\xBF": "???",
-  "\xF0\x80\x80\x80": "????", "\xF0\x8F\xBF\xBF": "????",
+  "\xC0\x80": "??",
+  "\xC1\xBF": "??",
+  "\xE0\x80\x80": "???",
+  "\xE0\x9F\xBF": "???",
+  "\xF0\x80\x80\x80": "????",
+  "\xF0\x8F\xBF\xBF": "????",
   # encoded surrogates
-  "\xED\xA0\x80": "???", "\xED\xBF\xBF": "???",
+  "\xED\xA0\x80": "???",
+  "\xED\xBF\xBF": "???",
   # above U+10FFFF
   "\xF4\x90\x80\x80": "????",
   # truncated at the end, or by what follows
-  "a\xC3": "a?", "a\xE2\x82": "a??", "a\xF0\x9F\x98": "a???",
-  "\xE2\x82x": "??x", "\xE2\xC3\xA9": "?\xC3\xA9",
+  "a\xC3": "a?",
+  "a\xE2\x82": "a??",
+  "a\xF0\x9F\x98": "a???",
+  "\xE2\x82x": "??x",
+  "\xE2\xC3\xA9": "?\xC3\xA9",
 }
 
 block invalidBytesBecomeQuestionMarks:
@@ -45,8 +58,10 @@ block cutInsideASequence:
   doAssert replaced(cut) == repeat('a', 1999) & "?"
 
 block invalidUtf8AtNamesTheFirstBadByte:
-  for s in ["", "plain\0text\x7F", "\xC2\x80\xDF\xBF", "\xE0\xA0\x80", "\xED\x9F\xBF",
-      "\xF4\x8F\xBF\xBF"]:
+  for s in [
+    "", "plain\0text\x7F", "\xC2\x80\xDF\xBF", "\xE0\xA0\x80", "\xED\x9F\xBF",
+    "\xF4\x8F\xBF\xBF",
+  ]:
     doAssert invalidUtf8At(s) == -1, escape(s) & " at " & $invalidUtf8At(s)
   # Three strings: overlong, encoded surrogate, above U+10FFFF.
   doAssert invalidUtf8At("\xE0\x81\x81") == 0

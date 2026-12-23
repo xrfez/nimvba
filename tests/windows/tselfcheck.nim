@@ -15,7 +15,7 @@ const
   ok = "ok, nimvba " & NimvbaVersion
   na = 0x800A07FA'i32 # CVErr(xlErrNA)
 
-type SelfCheck = proc (probe: ptr VARIANT; r: Out): Status {.stdcall.}
+type SelfCheck = proc(probe: ptr VARIANT, r: Out): Status {.stdcall.}
 
 let lib = openFixture(dll, manifest)
 let symbol = lib.lib.symAddr("nimvba_selfcheck")
@@ -48,7 +48,7 @@ proc empty(): VARIANT =
 proc nullValue(): VARIANT =
   result.vt = VT_NULL
 
-proc newArray(elem: VARTYPE; lens: openArray[int]; lo: int32): VARIANT =
+proc newArray(elem: VARTYPE, lens: openArray[int], lo: int32): VARIANT =
   var bounds: array[2, SAFEARRAYBOUND]
   for i, n in lens:
     bounds[i] = SAFEARRAYBOUND(cElements: ULONG(n), lLbound: lo)
@@ -72,22 +72,34 @@ proc table(lo = 1'i32): VARIANT =
   s[2] = text("a") # (1, 2)
   s[3] = long(7) # (2, 2)
 
-proc array1(values: openArray[VARIANT]; lo = 0'i32): VARIANT =
+proc array1(values: openArray[VARIANT], lo = 0'i32): VARIANT =
   ## Takes over `values`, as `Array(...)` gives them: one dimension, from 0.
   result = newArray(VT_VARIANT, [values.len], lo)
   let s = slots(result)
   for i, v in values:
     s[i] = v
 
-proc probe(lo = 0'i32; tableLo = 1'i32): VARIANT =
-  array1([long(123456), longLong(5_000_000_000), double(2.5), boolean(true),
-    text("Jörg \"quoted\""), text(""), empty(), error(na), table(tableLo)], lo)
+proc probe(lo = 0'i32, tableLo = 1'i32): VARIANT =
+  array1(
+    [
+      long(123456),
+      longLong(5_000_000_000),
+      double(2.5),
+      boolean(true),
+      text("Jörg \"quoted\""),
+      text(""),
+      empty(),
+      error(na),
+      table(tableLo),
+    ],
+    lo,
+  )
 
-proc replace(slot: var VARIANT; value: VARIANT) =
+proc replace(slot: var VARIANT, value: VARIANT) =
   clear(slot)
   slot = value
 
-proc answer(v: var VARIANT; context: string): string =
+proc answer(v: var VARIANT, context: string): string =
   var r: VARIANT
   keeps(v, context):
     let status = selfCheck(addr v, addr r)
@@ -95,7 +107,7 @@ proc answer(v: var VARIANT; context: string): string =
   result = textOf(r)
   clear(r)
 
-proc differs(element: int; value: VARIANT; line: string) =
+proc differs(element: int, value: VARIANT, line: string) =
   ## The probe with `element` (from 1) replaced by `value` is answered with `line`.
   var v = probe()
   replace(slots(v)[element - 1], value)
@@ -103,7 +115,7 @@ proc differs(element: int; value: VARIANT; line: string) =
   doAssert got == line, "got '" & got & "', expected '" & line & "'"
   clear(v)
 
-proc cellDiffers(row, col: int; value: VARIANT; line: string) =
+proc cellDiffers(row, col: int, value: VARIANT, line: string) =
   var v = probe()
   replace(slots(slots(v)[8])[(col - 1) * 2 + row - 1], value)
   let got = answer(v, line)
@@ -119,30 +131,55 @@ block the_probe_arrives:
 
 block kind_only:
   differs(1, double(123456), "element 1: expected Long 123456, arrived Double 123456.0")
-  differs(2, double(5e9), "element 2: expected LongLong 5000000000, arrived Double 5000000000.0")
+  differs(
+    2,
+    double(5e9),
+    "element 2: expected LongLong 5000000000, arrived Double 5000000000.0",
+  )
   differs(3, long(2), "element 3: expected Double 2.5, arrived Long 2")
   differs(4, long(-1), "element 4: expected Boolean True, arrived Long -1")
-  differs(5, empty(), "element 5: expected String \"Jörg \"\"quoted\"\"\", arrived Empty")
+  differs(
+    5, empty(), "element 5: expected String \"Jörg \"\"quoted\"\"\", arrived Empty"
+  )
   differs(6, empty(), "element 6: expected String \"\", arrived Empty")
   differs(7, text(""), "element 7: expected Empty, arrived String \"\"")
   differs(8, long(2042), "element 8: expected Error 2042, arrived Long 2042")
 
 block values:
   differs(1, long(123457), "element 1: expected Long 123456, arrived Long 123457")
-  differs(2, longLong(5_000_000_001),
-    "element 2: expected LongLong 5000000000, arrived LongLong 5000000001")
+  differs(
+    2,
+    longLong(5_000_000_001),
+    "element 2: expected LongLong 5000000000, arrived LongLong 5000000001",
+  )
   differs(3, double(2.25), "element 3: expected Double 2.5, arrived Double 2.25")
   differs(4, boolean(false), "element 4: expected Boolean True, arrived Boolean False")
-  differs(5, text("Jorg \"quoted\""), "element 5: expected String \"Jörg \"\"quoted\"\"\", " &
-    "arrived String \"Jorg \"\"quoted\"\"\"")
-  differs(6, text("a\r\nb"), "element 6: expected String \"\", arrived String \"a\\x0D\\x0Ab\"")
-  differs(8, error(0x800A07DF'i32), "element 8: expected Error 2042, arrived Error 2015")
+  differs(
+    5,
+    text("Jorg \"quoted\""),
+    "element 5: expected String \"Jörg \"\"quoted\"\"\", " &
+      "arrived String \"Jorg \"\"quoted\"\"\"",
+  )
+  differs(
+    6,
+    text("a\r\nb"),
+    "element 6: expected String \"\", arrived String \"a\\x0D\\x0Ab\"",
+  )
+  differs(
+    8, error(0x800A07DF'i32), "element 8: expected Error 2042, arrived Error 2015"
+  )
 
 block a_large_long_long_is_shown_exactly:
-  differs(2, longLong(9007199254740993),
-    "element 2: expected LongLong 5000000000, arrived LongLong 9007199254740993")
-  differs(2, longLong(high(int64)),
-    "element 2: expected LongLong 5000000000, arrived LongLong 9223372036854775807")
+  differs(
+    2,
+    longLong(9007199254740993),
+    "element 2: expected LongLong 5000000000, arrived LongLong 9007199254740993",
+  )
+  differs(
+    2,
+    longLong(high(int64)),
+    "element 2: expected LongLong 5000000000, arrived LongLong 9223372036854775807",
+  )
 
 block no_value_to_show:
   differs(7, nullValue(), "element 7: expected Empty, arrived Null")
@@ -150,21 +187,47 @@ block no_value_to_show:
 
 block table_element:
   differs(9, double(1), "element 9: expected a 2 x 2 Variant table, arrived Double")
-  differs(9, newArray(VT_R8, [2, 2], 1), "element 9: expected a 2 x 2 Variant table, arrived array")
-  differs(9, array1([double(1.5), text("a"), boolean(false), long(7)]),
-    "element 9: expected a 2 x 2 Variant table, arrived an array of 1 dimension(s)")
-  differs(9, newArray(VT_VARIANT, [3, 2], 1),
-    "element 9: expected a 2 x 2 Variant table, arrived a 3 x 2 table")
-  differs(9, newArray(VT_VARIANT, [2, 3], 1),
-    "element 9: expected a 2 x 2 Variant table, arrived a 2 x 3 table")
-  cellDiffers(1, 1, double(1.25),
-    "element 9, row 1, column 1: expected Double 1.5, arrived Double 1.25")
-  cellDiffers(1, 2, text("b"),
-    "element 9, row 1, column 2: expected String \"a\", arrived String \"b\"")
-  cellDiffers(2, 1, boolean(true),
-    "element 9, row 2, column 1: expected Boolean False, arrived Boolean True")
-  cellDiffers(2, 2, double(7),
-    "element 9, row 2, column 2: expected Long 7, arrived Double 7.0")
+  differs(
+    9,
+    newArray(VT_R8, [2, 2], 1),
+    "element 9: expected a 2 x 2 Variant table, arrived array",
+  )
+  differs(
+    9,
+    array1([double(1.5), text("a"), boolean(false), long(7)]),
+    "element 9: expected a 2 x 2 Variant table, arrived an array of 1 dimension(s)",
+  )
+  differs(
+    9,
+    newArray(VT_VARIANT, [3, 2], 1),
+    "element 9: expected a 2 x 2 Variant table, arrived a 3 x 2 table",
+  )
+  differs(
+    9,
+    newArray(VT_VARIANT, [2, 3], 1),
+    "element 9: expected a 2 x 2 Variant table, arrived a 2 x 3 table",
+  )
+  cellDiffers(
+    1,
+    1,
+    double(1.25),
+    "element 9, row 1, column 1: expected Double 1.5, arrived Double 1.25",
+  )
+  cellDiffers(
+    1,
+    2,
+    text("b"),
+    "element 9, row 1, column 2: expected String \"a\", arrived String \"b\"",
+  )
+  cellDiffers(
+    2,
+    1,
+    boolean(true),
+    "element 9, row 2, column 1: expected Boolean False, arrived Boolean True",
+  )
+  cellDiffers(
+    2, 2, double(7), "element 9, row 2, column 2: expected Long 7, arrived Double 7.0"
+  )
 
 block the_first_difference_is_named:
   var v = probe()
@@ -174,7 +237,7 @@ block the_first_difference_is_named:
   doAssert got == "element 3: expected Double 2.5, arrived Double 0.5", got
   clear(v)
 
-proc refused(v: var VARIANT; message: string) =
+proc refused(v: var VARIANT, message: string) =
   var r: VARIANT
   keeps(v, message):
     expectFail(selfCheck(addr v, addr r), r, 1, "nimvba_selfcheck: probe: " & message)
@@ -188,8 +251,18 @@ block wrong_shapes:
   refused(typed, wanted)
   var twoDims = newArray(VT_VARIANT, [9, 1], 0)
   refused(twoDims, wanted)
-  var short = array1([long(123456), longLong(5_000_000_000), double(2.5), boolean(true),
-    text("Jörg \"quoted\""), text(""), empty(), error(na)])
+  var short = array1(
+    [
+      long(123456),
+      longLong(5_000_000_000),
+      double(2.5),
+      boolean(true),
+      text("Jörg \"quoted\""),
+      text(""),
+      empty(),
+      error(na),
+    ]
+  )
   refused(short, wanted & ", got 8")
   var long10 = newArray(VT_VARIANT, [10], 0)
   refused(long10, wanted & ", got 10")

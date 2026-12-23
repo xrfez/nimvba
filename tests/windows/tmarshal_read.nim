@@ -109,7 +109,8 @@ proc clear(v: var VARIANT) =
 proc rectangle(rows, cols, rowLo, colLo: LONG): VARIANT =
   var bounds = [
     SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: rowLo),
-    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: colLo)]
+    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: colLo),
+  ]
   result.vt = VT_ARRAY or VT_VARIANT
   result.parray = SafeArrayCreate(VT_VARIANT, 2, addr bounds[0])
   doAssert result.parray != nil, "rectangle setup"
@@ -123,13 +124,15 @@ proc vector(n, lo: LONG, kind: VARTYPE = VT_VARIANT): VARIANT =
 proc at(v: VARIANT, row, col: LONG): ptr VARIANT =
   var indices = [row, col]
   var data: pointer
-  doAssert SafeArrayPtrOfIndex(v.parray, addr indices[0], addr data) == 0, "indexed cell"
+  doAssert SafeArrayPtrOfIndex(v.parray, addr indices[0], addr data) == 0,
+    "indexed cell"
   result = cast[ptr VARIANT](data)
 
 proc at1(v: VARIANT, index: LONG): ptr VARIANT =
   var indices = [index]
   var data: pointer
-  doAssert SafeArrayPtrOfIndex(v.parray, addr indices[0], addr data) == 0, "indexed cell"
+  doAssert SafeArrayPtrOfIndex(v.parray, addr indices[0], addr data) == 0,
+    "indexed cell"
   result = cast[ptr VARIANT](data)
 
 proc putNumber(v: VARIANT, row, col: LONG, number: float64) =
@@ -180,8 +183,10 @@ block missingAndRejected:
   keeps(input, "missing byref"):
     doAssert borrowFails(addr input) == "missing worksheet value"
   var bounds = [
-    SAFEARRAYBOUND(cElements: 1), SAFEARRAYBOUND(cElements: 1),
-    SAFEARRAYBOUND(cElements: 1)]
+    SAFEARRAYBOUND(cElements: 1),
+    SAFEARRAYBOUND(cElements: 1),
+    SAFEARRAYBOUND(cElements: 1),
+  ]
   input.vt = VT_ARRAY or VT_VARIANT
   input.parray = SafeArrayCreate(VT_VARIANT, 3, addr bounds[0])
   doAssert input.parray != nil, "3-D setup"
@@ -238,7 +243,8 @@ block typedArrayByRef:
   keeps(input, "array byref"):
     withBorrow(addr input, view):
       doAssert owned.parray.cLocks == 1, "locked while borrowed"
-      doAssert read[seq[float64]](view) == @[1.5, 2.5, 4.5], "typed Double() by reference"
+      doAssert read[seq[float64]](view) == @[1.5, 2.5, 4.5],
+        "typed Double() by reference"
       doAssert read[seq[seq[float64]]](view) == @[@[1.5, 2.5, 4.5]]
   doAssert owned.parray.cLocks == 0
   doAssert indexedDouble(owned.parray, 6) == 4.5
@@ -275,8 +281,8 @@ block locksAndBounds:
 block shapes:
   var grid: VARIANT
   var bounds = [
-    SAFEARRAYBOUND(cElements: 2, lLbound: -4),
-    SAFEARRAYBOUND(cElements: 3, lLbound: 10)]
+    SAFEARRAYBOUND(cElements: 2, lLbound: -4), SAFEARRAYBOUND(cElements: 3, lLbound: 10)
+  ]
   grid.vt = VT_ARRAY or VT_R8
   grid.parray = SafeArrayCreate(VT_R8, 2, addr bounds[0])
   doAssert grid.parray != nil, "typed rectangle"
@@ -446,6 +452,7 @@ block integers:
         let msg = caught(read[int16](view))
         let expected = "the value holds a number that is not a " & kind
         doAssert msg == expected, msg
+
   reject(32768, "16-bit integer")
   reject(-32769, "16-bit integer")
   input.llVal = 256
@@ -534,7 +541,8 @@ block innerRejection:
     withBorrow(addr input, view):
       doAssert input.parray.cLocks == 1
       let msg = caught(cellAt(view, 0, 0))
-      doAssert msg == "row 1, column 1 holds an object, expected a number, text, a Boolean, " &
+      doAssert msg ==
+        "row 1, column 1 holds an object, expected a number, text, a Boolean, " &
         "an error or Empty", msg
       let number = caught(numberAt(view, 0, 0))
       doAssert number == "row 1, column 1 holds an object, expected a number"
@@ -625,7 +633,8 @@ block typedElements:
   var text = [0x0041'u16, 0'u16, 0x0042'u16]
   input = vector(1, 0, VT_BSTR)
   doAssert SafeArrayAccessData(input.parray, addr data) == 0
-  cast[ptr UncheckedArray[BSTR]](data)[0] = SysAllocStringLen(addr text[0], UINT(text.len))
+  cast[ptr UncheckedArray[BSTR]](data)[0] =
+    SysAllocStringLen(addr text[0], UINT(text.len))
   doAssert SafeArrayUnaccessData(input.parray) == 0
   keeps(input, "bstr array"):
     withBorrow(addr input, view):
@@ -717,7 +726,8 @@ block namedKinds:
         let text = caught(textAt(view, 0, 0))
         doAssert text == "the value holds " & kind & ", expected text", text
         let cell = caught(read[Cell](view))
-        doAssert cell == "the value holds " & kind & ", expected a number, text, a Boolean, " &
+        doAssert cell ==
+          "the value holds " & kind & ", expected a number, text, a Boolean, " &
           "an error or Empty", cell
   input.vt = VT_ERROR
   input.scode = DISP_E_PARAMNOTFOUND
@@ -740,14 +750,17 @@ block namedKinds:
       let null = caught(read[seq[seq[float64]]](view))
       doAssert null == "row 1, column 2 holds Null, expected a number", null
       let missing = caught(numberAt(view, 1, 0))
-      doAssert missing == "row 2, column 1 holds a missing argument, expected a number", missing
+      doAssert missing == "row 2, column 1 holds a missing argument, expected a number",
+        missing
       let missingCell = caught(cellAt(view, 1, 0))
-      doAssert missingCell == "row 2, column 1 holds a missing argument, expected a number, " &
+      doAssert missingCell ==
+        "row 2, column 1 holds a missing argument, expected a number, " &
         "text, a Boolean, an error or Empty", missingCell
       let decimal = caught(numberAt(view, 1, 1))
       doAssert decimal == "row 2, column 2 holds a Decimal, expected a number", decimal
       let cell = caught(cellAt(view, 1, 1))
-      doAssert cell == "row 2, column 2 holds a Decimal, expected a number, text, a Boolean, " &
+      doAssert cell ==
+        "row 2, column 2 holds a Decimal, expected a number, text, a Boolean, " &
         "an error or Empty", cell
       let flag = caught(boolAt(view, 0, 1))
       doAssert flag == "row 1, column 2 holds Null, expected a Boolean", flag
@@ -808,7 +821,8 @@ block unallocated:
         doAssert read[seq[Cell]](view).len == 0
         doAssert read[seq[seq[string]]](view).len == 0
         doAssert caught(read[float64](view)) == "expected one value, found none"
-        doAssert caught(numberAt(view, 0, 0)) == "row 1, column 1 is outside the worksheet value"
+        doAssert caught(numberAt(view, 0, 0)) ==
+          "row 1, column 1 is outside the worksheet value"
     input.vt = VT_ARRAY or tag
     input.parray = nil
     keeps(input, "unallocated in a Variant"):
@@ -836,6 +850,7 @@ block leavesUnlocked:
   proc first(v: var VARIANT): float64 =
     withBorrow(addr v, view):
       return numberAt(view, 0, 0)
+
   keeps(input, "return inside"):
     doAssert first(input) == 3
     doAssert input.parray.cLocks == 0
@@ -893,14 +908,15 @@ proc borrowRefusal(msg: string): bool =
   const fixed = [
     "the worksheet array type does not match its contents",
     "the worksheet array element size is wrong",
-    "the worksheet array bounds could not be read",
-    "the worksheet array is too large",
-    "the worksheet array could not be locked"]
+    "the worksheet array bounds could not be read", "the worksheet array is too large",
+    "the worksheet array could not be locked",
+  ]
   const head = "the worksheet array has "
   const tail = " dimensions"
-  msg in fixed or (msg.len > head.len + tail.len and msg.startsWith(head) and
-    msg.endsWith(tail) and
-    msg[head.len ..< msg.len - tail.len].allCharsInSet(Digits))
+  msg in fixed or (
+    msg.len > head.len + tail.len and msg.startsWith(head) and msg.endsWith(tail) and
+    msg[head.len ..< msg.len - tail.len].allCharsInSet(Digits)
+  )
 
 block noData:
   # A descriptor with no data is refused and left unlocked and unchanged. Which
@@ -925,7 +941,8 @@ block wideGrid:
   const cols = 96
   var bounds = [
     SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: 1),
-    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1)]
+    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1),
+  ]
   var input: VARIANT
   input.vt = VT_ARRAY or VT_VARIANT
   input.parray = SafeArrayCreate(VT_VARIANT, 2, addr bounds[0])
@@ -946,11 +963,18 @@ block wideGrid:
     let cell = cast[ptr VARIANT](slot)
     doAssert cell[].vt == VT_R8
     cell[].dblVal
+
   doAssert sample(1, 1) == 0
   doAssert sample(2, 3) == 102
   doAssert sample(LONG(rows), LONG(cols)) == float64((rows - 1) * 100 + (cols - 1))
   let locks = input.parray.cLocks
-  const mode = when defined(danger): "danger" elif defined(release): "release" else: "debug"
+  const mode =
+    when defined(danger):
+      "danger"
+    elif defined(release):
+      "release"
+    else:
+      "debug"
   let started = getMonoTime()
   block:
     withBorrow(addr input, view):

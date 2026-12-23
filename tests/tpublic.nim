@@ -15,10 +15,15 @@ let
 
 createDir(scratch)
 for file in ["publicsurface", "publiccontrol"]:
-  for (label, flags) in [("native", ""), ("windows", "--os:windows --cpu:amd64 --app:lib")]:
-    let (output, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-      " check --hints:off --warnings:off " & flags & " --path:" & quoteShell(root / "src") &
-      " --path:" & quoteShell(root / "deps" / "winim") & " --nimcache:" &
-      quoteShell(scratch / file & "-" & label) & " " & quoteShell(tests / file & ".nim"))
+  for (label, flags) in [
+    ("native", ""), ("windows", "--os:windows --cpu:amd64 --app:lib")
+  ]:
+    let (output, code) = execCmdEx(
+      quoteShell(getCurrentCompilerExe()) & " check --hints:off --warnings:off " & flags &
+        " --path:" & quoteShell(root / "src") & " --path:" &
+        quoteShell(root / "deps" / "winim") & " --nimcache:" &
+        quoteShell(scratch / file & "-" & label) & " " &
+        quoteShell(tests / file & ".nim")
+    )
     doAssert code == 0, file & " (" & label & "):\n" & output
 removeDir(scratch)

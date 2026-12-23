@@ -12,47 +12,59 @@ const
   dll = buildFixture("../../examples/mylib/mylib.nim", "MyLib", "--noMain")
   manifest = staticRead(outDir & "/MyLib.json")
 
-type One = proc (a: ptr VARIANT; r: Out): Status {.stdcall.}
+type One = proc(a: ptr VARIANT, r: Out): Status {.stdcall.}
 
 let lib = openFixture(dll, manifest)
 var r: VARIANT
 
 block adds:
-  let addInts = load[proc (a, b: int32; r: Out): Status {.stdcall.}](lib, "addInts")
+  let addInts = load[proc(a, b: int32, r: Out): Status {.stdcall.}](lib, "addInts")
   doAssert addInts(2, 3, addr r) == 0
   doAssert r.vt == VT_I4 and r.lVal == 5
   clear(r) # `result` arrives Empty, as the generated VBA's fresh local does
 
 block scales:
-  let scaleBy = load[proc (a: ptr VARIANT; b: float64; r: Out): Status {.stdcall.}](lib,
-    "scaleBy")
+  let scaleBy =
+    load[proc(a: ptr VARIANT, b: float64, r: Out): Status {.stdcall.}](lib, "scaleBy")
   var v = numberGrid(@[@[1.0, 2.0], @[3.0, 4.0]])
   keeps(v, "scaleBy"):
     doAssert scaleBy(addr v, 2.0, addr r) == 0
   doAssert r.vt == (VT_ARRAY or VT_R8)
-  doAssert sameCells(cellsOf(r), @[@[numberCell(2), numberCell(4)],
-    @[numberCell(6), numberCell(8)]])
+  doAssert sameCells(
+    cellsOf(r), @[@[numberCell(2), numberCell(4)], @[numberCell(6), numberCell(8)]]
+  )
   clear(r)
   var bad = grid(@[@[numberCell(1), stringCell("x")]])
   keeps(bad, "scaleBy refused"):
-    expectFail(scaleBy(addr bad, 2.0, addr r), r, 1,
-      "scaleBy: values: row 1, column 2 holds text, expected a number")
+    expectFail(
+      scaleBy(addr bad, 2.0, addr r),
+      r,
+      1,
+      "scaleBy: values: row 1, column 2 holds text, expected a number",
+    )
   clear(bad)
   clear(v)
 
 block summarizes:
   let summarize = load[One](lib, "summarize")
-  var v = grid(@[@[numberCell(1), stringCell("a")], @[emptyCell(), numberCell(2)],
-    @[booleanCell(true), errorCell(7)]])
+  var v = grid(
+    @[
+      @[numberCell(1), stringCell("a")],
+      @[emptyCell(), numberCell(2)],
+      @[booleanCell(true), errorCell(7)],
+    ]
+  )
   keeps(v, "summarize"):
     doAssert summarize(addr v, addr r) == 0
-  doAssert sameCells(cellsOf(r), @[@[stringCell("numbers"), numberCell(2)],
-    @[stringCell("rows"), numberCell(3)]])
+  doAssert sameCells(
+    cellsOf(r),
+    @[@[stringCell("numbers"), numberCell(2)], @[stringCell("rows"), numberCell(3)]],
+  )
   clear(r)
   clear(v)
 
 block greets:
-  let greet = load[proc (a: ptr uint16; r: Out): Status {.stdcall.}](lib, "greet")
+  let greet = load[proc(a: ptr uint16, r: Out): Status {.stdcall.}](lib, "greet")
   let name = bstrOf("Jörg 😀")
   doAssert greet(cast[ptr uint16](name), addr r) == 0
   doAssert textOf(r) == "hello, Jörg 😀", textOf(r)
@@ -69,7 +81,9 @@ block normalizes:
   clear(v)
   var zero = numberGrid(@[@[1.0, 2.0], @[0.0, 0.0]])
   keeps(zero, "normalizeRows refused"):
-    expectFail(normalizeRows(addr zero, addr r), r, 2, "normalizeRows: a row sums to zero")
+    expectFail(
+      normalizeRows(addr zero, addr r), r, 2, "normalizeRows: a row sums to zero"
+    )
   clear(zero)
 
 block doubles:
@@ -88,8 +102,10 @@ block owners_scale:
   # 200,000 x 96 numbers, as a Range's Value2 holds them: a 2-D array of Variants.
   const rows = 200_000
   const cols = 96
-  var bounds = [SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: 1),
-    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1)]
+  var bounds = [
+    SAFEARRAYBOUND(cElements: ULONG(rows), lLbound: 1),
+    SAFEARRAYBOUND(cElements: ULONG(cols), lLbound: 1),
+  ]
   var big: VARIANT
   big.vt = VT_ARRAY or VT_VARIANT
   big.parray = SafeArrayCreate(VT_VARIANT, 2, addr bounds[0])
@@ -103,8 +119,8 @@ block owners_scale:
   doAssert SafeArrayUnaccessData(big.parray) == 0
   let mode = when defined(release): "release" else: "debug"
 
-  let scaleBy = load[proc (a: ptr VARIANT; b: float64; r: Out): Status {.stdcall.}](lib,
-    "scaleBy")
+  let scaleBy =
+    load[proc(a: ptr VARIANT, b: float64, r: Out): Status {.stdcall.}](lib, "scaleBy")
   var started = getMonoTime()
   doAssert scaleBy(addr big, 2.0, addr r) == 0
   let scaleTime = seconds(started)
@@ -127,5 +143,10 @@ block owners_scale:
   clear(r)
   doAssert big.parray.cLocks == 0
   clear(big)
-  echo "200000 x 96, test ", mode, ", DLL release: scaleBy ", scaleTime.formatFloat(ffDecimal, 2),
-    " s, twice ", twiceTime.formatFloat(ffDecimal, 2), " s"
+  echo "200000 x 96, test ",
+    mode,
+    ", DLL release: scaleBy ",
+    scaleTime.formatFloat(ffDecimal, 2),
+    " s, twice ",
+    twiceTime.formatFloat(ffDecimal, 2),
+    " s"

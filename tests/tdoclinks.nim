@@ -10,9 +10,11 @@ let
   tool = scratch / "doclinks".addFileExt(ExeExt)
 
 createDir(scratch)
-let (log, code) = execCmdEx(quoteShell(getCurrentCompilerExe()) &
-  " c --hints:off --warnings:off --nimcache:" & quoteShell(scratch / "cache") & " -o:" &
-  quoteShell(tool) & " " & quoteShell(root / "tools" / "doclinks.nim"))
+let (log, code) = execCmdEx(
+  quoteShell(getCurrentCompilerExe()) & " c --hints:off --warnings:off --nimcache:" &
+    quoteShell(scratch / "cache") & " -o:" & quoteShell(tool) & " " &
+    quoteShell(root / "tools" / "doclinks.nim")
+)
 doAssert code == 0, log
 
 proc check(name, body: string): tuple[output: string, exitCode: int] =
@@ -24,16 +26,22 @@ proc check(name, body: string): tuple[output: string, exitCode: int] =
   execCmdEx(quoteShell(tool) & " " & quoteShell(folder))
 
 block resolving:
-  let (output, code) = check("good", """<h1 id="top">a</h1>
+  let (output, code) = check(
+    "good",
+    """<h1 id="top">a</h1>
     <a href="#top">1</a> <a href="../b.html">2</a> <a href="../b.html?v=1">3</a>
     <a href="../b.html#x%2Cy">4</a> <a href="../b.html#z">5</a> <script src="a.html"></script>
     <a href="https://example.invalid/none.html">6</a> <a href="//example.invalid/n">7</a>
-    <a href="mailto:nobody@example.invalid">8</a> <a href="javascript:void(0)">9</a>""")
+    <a href="mailto:nobody@example.invalid">8</a> <a href="javascript:void(0)">9</a>""",
+  )
   doAssert code == 0, output
 
 block dead:
-  for i, link in ["""<a href="none.html">""", """<a href="b.html">""",
-      """<a href="../b.html#none">""", """<a href="#none">""", """<script src="none.js">"""]:
+  for i, link in [
+    """<a href="none.html">""", """<a href="b.html">""",
+    """<a href="../b.html#none">""", """<a href="#none">""",
+    """<script src="none.js">""",
+  ]:
     let (output, code) = check("dead" & $i, link)
     let target = link.split('"')[1]
     doAssert code == 1, link & ": " & output

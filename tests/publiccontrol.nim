@@ -9,9 +9,9 @@ when defined(windows):
 
 include publicnames
 
-template shown(name: untyped; usable: bool) =
+template shown(name: untyped, usable: bool) =
   static:
-    doAssert declared(name) and usable, "the use of " & astToStr(name) &
-      " does not compile with its module imported"
+    doAssert declared(name) and usable,
+      "the use of " & astToStr(name) & " does not compile with its module imported"
 
 internalNames(shown)

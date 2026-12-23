@@ -33,33 +33,42 @@ type
     ocSafeArrayGetLBound = "SafeArrayGetLBound"
     ocSafeArrayGetUBound = "SafeArrayGetUBound"
 
-  OleCalls* = object
-    ## Where each call goes when it does not fail.
-    sysAllocStringLen*: proc (text: ptr OLECHAR; n: UINT): BSTR {.stdcall, raises: [].}
-    safeArrayCreate*: proc (vt: VARTYPE; dims: UINT; bounds: ptr SAFEARRAYBOUND):
-      ptr SAFEARRAY {.stdcall, raises: [].}
-    safeArrayAccessData*: proc (sa: ptr SAFEARRAY; data: ptr pointer): HRESULT {.stdcall,
-      raises: [].}
-    safeArrayUnaccessData*: proc (sa: ptr SAFEARRAY): HRESULT {.stdcall, raises: [].}
-    safeArrayDestroy*: proc (sa: ptr SAFEARRAY): HRESULT {.stdcall, raises: [].}
-    variantClear*: proc (v: ptr VARIANT): HRESULT {.stdcall, raises: [].}
-    safeArrayGetVartype*: proc (sa: ptr SAFEARRAY; vt: ptr VARTYPE): HRESULT {.stdcall,
-      raises: [].}
-    safeArrayGetDim*: proc (sa: ptr SAFEARRAY): UINT {.stdcall, raises: [].}
-    safeArrayGetElemsize*: proc (sa: ptr SAFEARRAY): UINT {.stdcall, raises: [].}
-    safeArrayGetLBound*: proc (sa: ptr SAFEARRAY; axis: UINT; bound: ptr LONG): HRESULT {.
-      stdcall, raises: [].}
-    safeArrayGetUBound*: proc (sa: ptr SAFEARRAY; axis: UINT; bound: ptr LONG): HRESULT {.
-      stdcall, raises: [].}
+  OleCalls* = object ## Where each call goes when it does not fail.
+    sysAllocStringLen*: proc(text: ptr OLECHAR, n: UINT): BSTR {.stdcall, raises: [].}
+    safeArrayCreate*: proc(
+      vt: VARTYPE, dims: UINT, bounds: ptr SAFEARRAYBOUND
+    ): ptr SAFEARRAY {.stdcall, raises: [].}
+    safeArrayAccessData*:
+      proc(sa: ptr SAFEARRAY, data: ptr pointer): HRESULT {.stdcall, raises: [].}
+    safeArrayUnaccessData*: proc(sa: ptr SAFEARRAY): HRESULT {.stdcall, raises: [].}
+    safeArrayDestroy*: proc(sa: ptr SAFEARRAY): HRESULT {.stdcall, raises: [].}
+    variantClear*: proc(v: ptr VARIANT): HRESULT {.stdcall, raises: [].}
+    safeArrayGetVartype*:
+      proc(sa: ptr SAFEARRAY, vt: ptr VARTYPE): HRESULT {.stdcall, raises: [].}
+    safeArrayGetDim*: proc(sa: ptr SAFEARRAY): UINT {.stdcall, raises: [].}
+    safeArrayGetElemsize*: proc(sa: ptr SAFEARRAY): UINT {.stdcall, raises: [].}
+    safeArrayGetLBound*: proc(sa: ptr SAFEARRAY, axis: UINT, bound: ptr LONG): HRESULT {.
+      stdcall, raises: []
+    .}
+    safeArrayGetUBound*: proc(sa: ptr SAFEARRAY, axis: UINT, bound: ptr LONG): HRESULT {.
+      stdcall, raises: []
+    .}
 
 proc realCalls*(): OleCalls =
   ## Every slot set to the real OleAut call.
-  OleCalls(sysAllocStringLen: SysAllocStringLen, safeArrayCreate: SafeArrayCreate,
-    safeArrayAccessData: SafeArrayAccessData, safeArrayUnaccessData: SafeArrayUnaccessData,
-    safeArrayDestroy: SafeArrayDestroy, variantClear: VariantClear,
-    safeArrayGetVartype: SafeArrayGetVartype, safeArrayGetDim: SafeArrayGetDim,
-    safeArrayGetElemsize: SafeArrayGetElemsize, safeArrayGetLBound: SafeArrayGetLBound,
-    safeArrayGetUBound: SafeArrayGetUBound)
+  OleCalls(
+    sysAllocStringLen: SysAllocStringLen,
+    safeArrayCreate: SafeArrayCreate,
+    safeArrayAccessData: SafeArrayAccessData,
+    safeArrayUnaccessData: SafeArrayUnaccessData,
+    safeArrayDestroy: SafeArrayDestroy,
+    variantClear: VariantClear,
+    safeArrayGetVartype: SafeArrayGetVartype,
+    safeArrayGetDim: SafeArrayGetDim,
+    safeArrayGetElemsize: SafeArrayGetElemsize,
+    safeArrayGetLBound: SafeArrayGetLBound,
+    safeArrayGetUBound: SafeArrayGetUBound,
+  )
 
 var
   calls* = realCalls() ## Where each call goes when it does not fail.
@@ -71,7 +80,7 @@ proc resetFaults*() {.raises: [].} =
   used = default(array[OleCall, int])
   chosen = default(array[OleCall, int])
 
-proc failOn*(call: OleCall; nth: int) {.raises: [].} =
+proc failOn*(call: OleCall, nth: int) {.raises: [].} =
   ## Makes the `nth` use of `call` fail, counted from 1 since `resetFaults`; 0 makes none
   ## fail. Each call has one chosen use, so two calls can each fail once in the same run.
   chosen[call] = nth

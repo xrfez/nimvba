@@ -4,8 +4,8 @@ import std/os
 
 const
   errorInternalError* = 1359 ## `ERROR_INTERNAL_ERROR`, the only start error tried again
-  startAttempts* = 3         ## how many times the start is tried
-  startRetryPauseMs* = 400   ## between tries; two pauses are 800 ms, under a second
+  startAttempts* = 3 ## how many times the start is tried
+  startRetryPauseMs* = 400 ## between tries; two pauses are 800 ms, under a second
 
 proc startWithRetry*(start: proc(): int): int =
   ## Calls `start` up to `startAttempts` times and returns the last error code (0 is
