@@ -809,7 +809,7 @@ The tests cover:
 Testing the DLL from Excel requires Windows.
 
 ```sh
-nim fmt   # Format the library, tests, and tools with nimpretty on Linux
+nim fmt   # Format the library, tests, and tools with nph 0.7.0 on Linux
 nim docs  # Empty htmldocs/ beside config.nims, then build the API reference there
 ```
 

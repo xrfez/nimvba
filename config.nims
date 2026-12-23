@@ -281,8 +281,8 @@ task asan, "Run the tests under AddressSanitizer (clang; names narrow it, or all
   hint("QuitCalled", false)
   quit runTests("asan", " " & quoteShell("-d:testerRequiredFlags=" & flags))
 
-task fmt, "Format every Nim file with nimpretty":
-  exec "find src tests tools -name '*.nim' -exec nimpretty --indent:2 --maxLineLen:100 {} +"
+task fmt, "Format every Nim file with nph":
+  exec "nph src tests tools"
 
 proc docsOutKind(path: string): string =
   ## "absent", "dir", "symlink" or "other", without following a symlink.

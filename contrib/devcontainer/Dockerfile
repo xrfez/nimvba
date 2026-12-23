@@ -7,6 +7,8 @@ ARG NIM_VERSION=2.4.2
 ARG NIM_SHA256=0ee5b16e81852a956d4fddb4aa44b5958c645c992132fa43be45f489573ee325
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+ARG NPH_VERSION=0.7.0
+ARG NPH_SHA256=1a01337e704e18471cf5d584547ff82ce92cb54df1e44b25c5027c73cc67479f
 
 # gcc and libc6-dev are the C compiler of Nim's native builds. Wine is in Ubuntu's universe.
 # pip, curl and xz-utils only fetch and unpack, so they are removed again. The Python packages
@@ -25,12 +27,16 @@ RUN apt-get update \
  && curl -fsSL -o /tmp/zig.tar.xz \
       "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
  && echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - \
+ && curl -fsSL -o /tmp/nph.tar.gz \
+      "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz" \
+ && echo "${NPH_SHA256}  /tmp/nph.tar.gz" | sha256sum -c - \
  && mkdir /opt/nim /opt/zig \
  && tar -xJf /tmp/nim.tar.xz -C /opt/nim --strip-components=1 --no-same-owner \
  && tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1 --no-same-owner \
- && ln -s /opt/nim/bin/nim /opt/nim/bin/nimble /opt/nim/bin/nimpretty /opt/nim/bin/nimsuggest \
+ && tar -xzf /tmp/nph.tar.gz -C /usr/local/bin --no-same-owner nph \
+ && ln -s /opt/nim/bin/nim /opt/nim/bin/nimble /opt/nim/bin/nimsuggest \
       /opt/zig/zig /usr/local/bin/ \
- && rm /tmp/nim.tar.xz /tmp/zig.tar.xz \
+ && rm /tmp/nim.tar.xz /tmp/zig.tar.xz /tmp/nph.tar.gz \
  && DEBIAN_FRONTEND=noninteractive apt-get purge -y --auto-remove curl python3-pip xz-utils \
  && rm -r /var/lib/apt/lists/*
 

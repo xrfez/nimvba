@@ -55,7 +55,7 @@ proc installedPrograms(text: string): seq[string] =
   if "nim-${NIM_VERSION}-linux_x64.tar.xz" in text: result.add "nim"
   if "zig-x86_64-linux-${ZIG_VERSION}.tar.xz" in text: result.add "zig"
   if "/opt/nim/bin/nimble" in text: result.add "nimble"
-  if "/opt/nim/bin/nimpretty" in text: result.add "nimpretty"
+  if "/tmp/nph.tar.gz -C /usr/local/bin" in text: result.add "nph"
 
 let
   root = currentSourcePath().parentDir.parentDir
@@ -84,7 +84,9 @@ for (arg, ci, address) in [
     ("NIM_VERSION", linux.between("nim-version: '", "'"),
       "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz"),
     ("ZIG_VERSION", linux.between("mlugg/setup-zig@v2\n        with:\n          version: '", "'"),
-      "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz")]:
+      "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"),
+    ("NPH_VERSION", linux.between("NPH_VERSION: '", "'"),
+      "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz")]:
   let image = dockerfile.between("\nARG " & arg & "=", "\n")
   doAssert image == ci, arg & ": the Dockerfile has " & image & ", ci.yml's Linux job " & ci
   doAssert address in dockerfile, "the Dockerfile does not download " & address
@@ -116,7 +118,7 @@ doAssert not listed.anyIt(it.startsWith("- ") and "clang" in it.toLowerAscii),
   "the README lists Clang among the image's contents"
 
 # The programs the suite starts by name, and `wine64`, without which Wine runs no 64-bit program.
-const needed = ["gcc", "git", "nim", "nimble", "nimpretty", "python3", "wine", "wine64", "zig"]
+const needed = ["gcc", "git", "nim", "nimble", "nph", "python3", "wine", "wine64", "zig"]
 var missing: seq[string]
 let have = installedPrograms(dockerfile)
 doAssert "clang" notin have, "the Dockerfile installs clang"
