@@ -1,20 +1,21 @@
 ## Guard test for `contrib/devcontainer/`, read as text, without Docker: the folder holds its
-## three files; the Dockerfile downloads the Nim and Zig versions that the Linux job of
+## three files; the Dockerfile downloads the Zig and nph versions that the Linux job of
 ## `.github/workflows/ci.yml` uses and installs every program the suite starts by name that
 ## the image must provide, and 64-bit Wine, and no Clang; the workflow's `container` job builds
 ## the image from the folder and runs `nim test all` and `nim winRelease` in it;
 ## `devcontainer.json` is JSON and names the Dockerfile; and the folder's README gives a
 ## `docker build` command for the folder, lists no Clang and says that `nim asan` needs Clang,
 ## which the image leaves out. The Dockerfile creates Wine's private runtime directory for
-## the image user before switching to that user. `/run/user` is mode 1777 and root-owned.
+## the image user. `/run/user` is mode 1777 and root-owned. The image configures Git to trust
+## root-owned Windows mounts before switching to its user.
 ## The top-level `postStartCommand` creates `/run/user/$(id -u)` mode 0700 when it is missing.
 ## The README says the image makes `/run/user/1000` for `ubuntu` at build time, and the
 ## devcontainer's start makes `/run/user/<uid>` for the current uid if it is missing; a plain
 ## `docker run --user <other uid>` does not. The text checks pin the exact text; the hook is
 ## read from the parsed JSON.
 ## Saw fail first: without the folder, "contrib/devcontainer holds @[]". Then, one at a time:
-## a fourth file in the folder; the Dockerfile's `NIM_VERSION`, its `ZIG_VERSION` and each of
-## the two versions in ci.yml changed alone; a version written into a download address;
+## a fourth file in the folder; the Dockerfile's `ZIG_VERSION` and the version in ci.yml
+## changed alone; a version written into a download address;
 ## `"dockerfile"` naming another file; a comma too many in the JSON; the build command
 ## without the folder's name; `clang` added back to the apt line ("the Dockerfile installs
 ## clang"); the README's sentence on `nim asan` removed ("the README does not say ...");
@@ -31,6 +32,8 @@
 ## postStartCommand creating /run/user/$(id -u) mode 0700 when absent". With the README
 ## sentence back to a private directory for any uid, "the README does not say the image
 ## makes /run/user/1000 for ubuntu at build time".
+## The Git check fails when safe.directory is missing or moved after USER. Changing the
+## Dockerfile's nph checksum alone gives "ci.yml and the Dockerfile use different nph checksums".
 
 import std/[assertions, json, os, sequtils, strutils]
 
@@ -52,7 +55,7 @@ proc installedPrograms(text: string): seq[string] =
     let name = word.strip(chars = {'\\'})
     if name.len > 0:
       result.add name
-  if "nim-${NIM_VERSION}-linux_x64.tar.xz" in text:
+  if "/opt/nim/bin/nim /opt/nim/bin/nimble" in text:
     result.add "nim"
   if "zig-x86_64-linux-${ZIG_VERSION}.tar.xz" in text:
     result.add "zig"
@@ -79,18 +82,16 @@ let imageUser = dockerfile.between("\nUSER ", "\n")
 let runtimeDir =
   "RUN install -d -m 0700 -o " & imageUser & " -g \"$(id -g " & imageUser &
   ")\" \"/run/user/$(id -u " & imageUser & ")\""
-doAssert "\n" & runtimeDir & "\n\nUSER " & imageUser & "\n" in dockerfile,
+let beforeUser = dockerfile.split("\nUSER ", maxsplit = 1)[0] & "\n"
+doAssert "\n" & runtimeDir & "\n" in beforeUser,
   "the Dockerfile does not create /run/user/<uid> owned by the image user with mode 0700"
+doAssert "\nRUN git config --system --add safe.directory '*'\n" in beforeUser,
+  "the Dockerfile does not configure Git to trust Windows mounts before USER"
 const runtimeParent = "RUN install -d -m 1777 -o root -g root /run/user"
 doAssert "\n" & runtimeParent & "\n" in dockerfile,
   "the Dockerfile does not make /run/user mode 1777 and root-owned"
 
 for (arg, ci, address) in [
-  (
-    "NIM_VERSION",
-    linux.between("nim-version: '", "'"),
-    "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz",
-  ),
   (
     "ZIG_VERSION",
     linux.between("mlugg/setup-zig@v2\n        with:\n          version: '", "'"),
@@ -106,6 +107,10 @@ for (arg, ci, address) in [
   doAssert image == ci,
     arg & ": the Dockerfile has " & image & ", ci.yml's Linux job " & ci
   doAssert address in dockerfile, "the Dockerfile does not download " & address
+
+let nphSum = dockerfile.between("\nARG NPH_SHA256=", "\n")
+doAssert nphSum == linux.between("NPH_SHA256: '", "'"),
+  "ci.yml and the Dockerfile use different nph checksums"
 
 let devcontainer = readFile(dir / "devcontainer.json")
 let config = parseJson(devcontainer)

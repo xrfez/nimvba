@@ -43,6 +43,7 @@
 ## A newer push waits for the running CI run instead of cancelling it: `cancel-in-progress`
 ## is false. Saw fail first: on the file with `cancel-in-progress: true`, "ci.yml:
 ## cancel-in-progress is not false".
+## Saw fail with a fixed compiler version in each Linux and Windows cache key or restore key.
 
 import std/[assertions, os, osproc, sequtils, strutils]
 
@@ -169,6 +170,17 @@ block zig_on_windows:
     onWindows = windows.find(zigStep & "\n")
   doAssert onWindows >= 0 and onWindows < tests,
     "ci.yml: the Windows job does not install Zig as the `linux` job does:" & zigStep
+
+block nim_cache:
+  let
+    linuxAt = workflow.find("\n  linux:\n")
+    linuxEnd = workflow.find("\n  container:\n", linuxAt)
+    linux = workflow[linuxAt ..< linuxEnd]
+  const prefix = "nimcache-${{ runner.os }}-${{ env.NIM_VERSION }}-"
+  for (name, job) in [("linux", linux), ("windows", windows)]:
+    doAssert "          key: " & prefix & "${{ github.sha }}\n" in job and
+      "          restore-keys: " & prefix & "\n" in job,
+      "ci.yml: the " & name & " cache keys do not use NIM_VERSION"
 
 let removed =
   windows.find("\n        run: rm bin/MyLib.dll bin/MyLib.bas bin/MyLib.json\n")
