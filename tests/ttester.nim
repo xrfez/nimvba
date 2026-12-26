@@ -310,48 +310,94 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
 
   when defined(linux):
     block shortMemory:
-      # Each probe records "in", waits for the other's "in", then records "out": once
-      # in its compile and once in its run. Two "in" lines in a row are an overlap.
-      let script = fx / "meet.sh"
+      # Record entry before compiler work so a compile-only overlap cannot hide
+      # behind different compiler startup times. The built scripts do the same on run.
+      let
+        script = fx / "meet.sh"
+        compiler = fx / "fake-nim"
+        memoryRunner = fx / "memory-tester"
       writeFile(
         script,
         """
-echo in >> "$1"
-i=0
-while [ "$(grep -c in "$1")" -lt 2 ] && [ "$i" -lt "$FX_TRIES" ]; do
+#!/bin/sh
+set -eu
+printf 'in\n' >> "$1"
+tries=$FX_TRIES
+while [ "$(grep -c '^in$' "$1")" -lt 2 ] && [ "$tries" -gt 0 ]; do
   sleep 0.1
-  i=$((i + 1))
+  tries=$((tries - 1))
 done
-echo out >> "$1"
+printf 'out\n' >> "$1"
 """,
       )
+      writeFile(
+        compiler,
+        """
+#!/bin/sh
+set -eu
+"$FX_MEET" "$FX_STATE/compiles"
+for arg do
+  case "$arg" in
+    -o:*) out=${arg#-o:}; break ;;
+  esac
+done
+mkdir -p "${out%/*}"
+cat > "$out" <<'RUN'
+#!/bin/sh
+exec "$FX_MEET" "$FX_STATE/runs"
+RUN
+chmod +x "$out"
+""",
+      )
+      for file in [script, compiler]:
+        setFilePermissions(file, {fpUserRead, fpUserWrite, fpUserExec})
+      let (built, buildStatus) = invoke(
+        getCurrentCompilerExe(),
+        @[
+          "c",
+          "--skipParentCfg:on",
+          "--skipUserCfg:on",
+          "--hints:off",
+          "--warnings:off",
+          "--nimcache:" & fx / "runner-cache",
+          "-d:testerNim=" & compiler,
+          "-o:" & memoryRunner,
+          tests / "tester.nim",
+        ],
+      )
+      doAssert buildStatus == 0, built
+
       let probes = [tests / "tmeeta.nim", tests / "tmeetb.nim"]
       defer:
         for probe in probes:
           removeFile(probe)
       for probe in probes:
-        writeFile(
-          probe,
-          """
-import std/[os, osproc]
-const script = getEnv("FX_MEET")
-static:
-  discard staticExec("sh '" & script & "' '" & getEnv("FX_STATE") & "/compiles'")
-doAssert execCmd("sh '" & script & "' '" & getEnv("FX_STATE") & "/runs'") == 0
-""",
-        )
-      # A serialized probe waits out its tries; an overlapping one leaves at once.
-      for (least, tries, expected) in [
-        ($high(int64), "20", "in\nout\nin\nout\n"), ("0", "600", "in\nin\nout\nout\n")
-      ]:
+        writeFile(probe, "discard\n")
+
+      var hasMemAvailable = false
+      try:
+        for line in lines("/proc/meminfo"):
+          if line.startsWith("MemAvailable:"):
+            let fields = line.splitWhitespace
+            if fields.len > 1:
+              discard parseInt(fields[1])
+              hasMemAvailable = true
+            break
+      except IOError, ValueError:
+        discard
+
+      for least in [$high(int), "0"]:
+        let serial = hasMemAvailable and least != "0"
+        let expected = if serial: "in\nout\nin\nout\n" else: "in\nin\nout\nout\n"
         var env = plainEnv()
         env["NIM_DEV_MIN_GB"] = least
-        env["FX_TRIES"] = tries
+        # Only the first process in a serialized pair has to wait out the meeting.
+        env["FX_TRIES"] = if serial: "20" else: "600"
         env["FX_MEET"] = script
         for step in ["compiles", "runs"]:
           removeFile(state / step)
         let child = startProcess(
-          runner,
+          memoryRunner,
           workingDir = fx,
           args = ["tmeeta", "tmeetb", "--jobs:2", "--once"],
           env = env,
