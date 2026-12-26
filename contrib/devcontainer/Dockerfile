@@ -3,8 +3,21 @@
 # checkout, so one image serves any project. x86-64 (amd64) only. It does not run Excel.
 FROM ubuntu:noble-20261120.1
 
-ARG NIM_VERSION=2.4.2
-ARG NIM_SHA256=0ee5b16e81852a956d4fddb4aa44b5958c645c992132fa43be45f489573ee325
+# The compiler, from nim-lang.org, and when that does not answer, or answers with another file, from
+# the Nim project's build archive on GitHub. .github/workflows/ci.yml holds the same values, also
+# those only one of the two uses: tests/tcontainer.nim compares them all.
+# For the next version:
+#   NIM_NIGHTLY: of github.com/nim-lang/nightlies/releases the one <date>-version-<x>-<y>-<commit>,
+#     where <commit> is the one the Nim tag v<version> names. nim-lang.org serves the very files of
+#     that release, so one checksum holds for both places. Use the release tagged for the
+#     version so its checksums match the official downloads.
+#   NIM_SHA256_*: the SHA-256 GitHub states beside nim-<version>-linux_x64.tar.xz,
+#     -linux_arm64.tar.xz and -windows_x64.zip of that release.
+ARG NIM_VERSION=2.4.4
+ARG NIM_NIGHTLY=2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9
+ARG NIM_SHA256_LINUX_X64=8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2
+ARG NIM_SHA256_LINUX_ARM64=b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b
+ARG NIM_SHA256_WINDOWS_X64=72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
 ARG NPH_VERSION=0.7.0
@@ -21,9 +34,21 @@ RUN apt-get update \
  && pip3 install --break-system-packages --no-cache-dir --no-deps \
       colorclass==2.2.2 et_xmlfile==2.0.0 olefile==0.47 oletools==0.60.2 openpyxl==3.1.5 \
       pyparsing==3.3.3 \
- && curl -fsSL -o /tmp/nim.tar.xz \
-      "https://nim-lang.org/download/nim-${NIM_VERSION}-linux_x64.tar.xz" \
- && echo "${NIM_SHA256}  /tmp/nim.tar.xz" | sha256sum -c - \
+ && a=linux_x64 \
+ && f=/tmp/nim.tar.xz \
+ && get() { \
+      for try in 1 2 3; do \
+        if curl -fsSL --connect-timeout 20 --speed-limit 100000 --speed-time 30 --max-time 300 -o "$f" "$1"; then \
+          echo "$NIM_SHA256_LINUX_X64  $f" | sha256sum --check --strict - && return 0; \
+          echo "warning: wrong checksum: $1" >&2; \
+          return 1; \
+        fi; \
+        sleep 5; \
+      done; \
+      return 1; \
+    } \
+ && { get "https://nim-lang.org/download/nim-${NIM_VERSION}-${a}.tar.xz" \
+      || get "https://github.com/nim-lang/nightlies/releases/download/${NIM_NIGHTLY}/nim-${NIM_VERSION}-${a}.tar.xz"; } \
  && curl -fsSL -o /tmp/zig.tar.xz \
       "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" \
  && echo "${ZIG_SHA256}  /tmp/zig.tar.xz" | sha256sum -c - \
@@ -47,4 +72,6 @@ RUN install -d -m 1777 -o root -g root /run/user
 # Give the base image's non-root user the private runtime directory Wine expects.
 RUN install -d -m 0700 -o ubuntu -g "$(id -g ubuntu)" "/run/user/$(id -u ubuntu)"
 
+# Git trusts Windows-mounted checkouts, which appear to be owned by root.
+RUN git config --system --add safe.directory '*'
 USER ubuntu

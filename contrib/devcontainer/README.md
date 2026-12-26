@@ -7,7 +7,7 @@ extension is optional.
 ## What the image contains
 
 - Ubuntu 24.04
-- Nim 2.4.2, with Nimble, and GCC for native builds
+- Nim 2.4.4, with Nimble, and GCC for native builds
 - Zig 0.17.1, which cross-builds the 64-bit Windows DLL
 - nph 0.7.0, the formatter `nim fmt` and the format test use
 - Git
