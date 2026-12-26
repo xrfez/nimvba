@@ -33,7 +33,7 @@ proc hcSub() {.vbaExport, raises: [].} =
   ## Exercises a call without a return value.
   discard
 
-proc hcDefault(value: int32; factor = 2'i32): int32 {.vbaExport, raises: [].} =
+proc hcDefault(value: int32, factor = 2'i32): int32 {.vbaExport, raises: [].} =
   ## Multiplies by two when the caller leaves out the factor.
   value * factor
 

@@ -7,6 +7,7 @@ when defined(sideNew):
   proc ping*(x: int32): int32 {.vbaExport.} =
     ## Returns `x`.
     x
+
 else:
   proc ping*(): int32 {.vbaExport.} =
     ## Returns 1.

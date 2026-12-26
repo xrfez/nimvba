@@ -11,8 +11,9 @@ import rows
 
 const acceptCommit {.strdefine.} = "unknown"
 
-proc check*(id: string; got: seq[seq[Cell]]; folder: string;
-    rowSeconds, markSeconds: float64): seq[string] {.vbaExport.} =
+proc check*(
+    id: string, got: seq[seq[Cell]], folder: string, rowSeconds, markSeconds: float64
+): seq[string] {.vbaExport.} =
   ## Judges what row `id` put into `got`: `ok`, `FAIL` or `fact`, then a detail line.
   ## `folder` is the workbook's folder; the seconds are the row's and the ones it marked.
   var oneDrive: seq[string]
@@ -23,7 +24,7 @@ proc check*(id: string; got: seq[seq[Cell]]; folder: string;
   let v = verdict(id, got, folder, rowSeconds, markSeconds, oneDrive)
   @[v.status, v.detail]
 
-proc digest*(id: string; values: seq[seq[float64]]): seq[string] {.vbaExport.} =
+proc digest*(id: string, values: seq[seq[float64]]): seq[string] {.vbaExport.} =
   ## Compares a 200,000 x 96 table with row `id` without building a table of cells:
   ## `digest`, `id`, the count of wrong cells and the first difference.
   digestOf(id, values)
@@ -31,8 +32,9 @@ proc digest*(id: string; values: seq[seq[float64]]): seq[string] {.vbaExport.} =
 proc sample*(): seq[seq[float64]] {.vbaExport.} =
   ## 10 rows of 4 numbers, 10 r + c at row r and column c.
   for r in 1 .. 10:
-    result.add @[float64(10 * r + 1), float64(10 * r + 2), float64(10 * r + 3),
-      float64(10 * r + 4)]
+    result.add @[
+      float64(10 * r + 1), float64(10 * r + 2), float64(10 * r + 3), float64(10 * r + 4)
+    ]
 
 proc zeroRows*(): seq[seq[float64]] {.vbaExport.} =
   ## A table of no rows.
@@ -55,9 +57,11 @@ proc pair*(a, b: var seq[seq[float64]]) {.vbaExport.} =
   ## Adds 1 to every number of `a` and multiplies every number of `b` by 10. Passed the same
   ## variable twice, the variable ends as `b`'s replacement.
   for line in a.mitems:
-    for x in line.mitems: x += 1
+    for x in line.mitems:
+      x += 1
   for line in b.mitems:
-    for x in line.mitems: x *= 10
+    for x in line.mitems:
+      x *= 10
 
 proc addLongs*(a, b: int32): int32 {.vbaExport.} =
   ## Adds two whole numbers: `MyLib`'s `addInts` as a VBA-only function, which the kit
@@ -88,23 +92,29 @@ proc step*(ptrsafe: int32): int32 {.vbaExport.} =
   ptrsafe + 5
 
 const
-  fromAddress = 0x4'u32       # GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+  fromAddress = 0x4'u32 # GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
   unchangedRefCount = 0x2'u32 # GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
 
-proc getModuleHandleExW(flags: uint32; address: pointer; module: var pointer): int32 {.
-    stdcall, dynlib: "kernel32.dll", importc: "GetModuleHandleExW".}
-proc getModuleFileNameW(module: pointer; buffer: WideCString; size: uint32): uint32 {.
-    stdcall, dynlib: "kernel32.dll", importc: "GetModuleFileNameW".}
+proc getModuleHandleExW(
+  flags: uint32, address: pointer, module: var pointer
+): int32 {.stdcall, dynlib: "kernel32.dll", importc: "GetModuleHandleExW".}
 
-proc anchor() {.nimcall.} = discard
+proc getModuleFileNameW(
+  module: pointer, buffer: WideCString, size: uint32
+): uint32 {.stdcall, dynlib: "kernel32.dll", importc: "GetModuleFileNameW".}
+
+proc anchor() {.nimcall.} =
+  discard
 
 proc where*(): string {.vbaExport.} =
   ## The full path of the DLL this code runs in.
   var module: pointer = nil
-  if getModuleHandleExW(fromAddress or unchangedRefCount, cast[pointer](anchor), module) == 0:
+  if getModuleHandleExW(fromAddress or unchangedRefCount, cast[pointer](anchor), module) ==
+      0:
     raise newException(OSError, "GetModuleHandleExW failed")
   var buffer = newSeq[Utf16Char](32_768)
-  let n = getModuleFileNameW(module, cast[WideCString](addr buffer[0]), uint32(buffer.len))
+  let n =
+    getModuleFileNameW(module, cast[WideCString](addr buffer[0]), uint32(buffer.len))
   if n == 0 or n >= uint32(buffer.len):
     raise newException(OSError, "GetModuleFileNameW failed")
   $cast[WideCString](addr buffer[0])
