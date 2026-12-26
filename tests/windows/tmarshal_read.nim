@@ -6,6 +6,8 @@
 ## OLE implementation reaches first (`noData`). Saw fail first: `cbElements = 0`
 ## made the old exact lock-message check fail with "returned: the worksheet array
 ## element size is wrong".
+## Saw fail first when the location formatter always used array coordinates.
+## The Boolean read of a by-reference scalar failed its "the value" assertion.
 import std/[assertions, monotimes, strutils, times]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, marshal]
@@ -218,6 +220,10 @@ block scalarByRef:
   keeps(input, "variant byref"):
     withBorrow(addr input, view):
       doAssert read[int32](view) == 41, "Variant by reference"
+      let wrongKind = caught(read[bool](view))
+      doAssert wrongKind == "the value holds a number, expected a Boolean", wrongKind
+      let outside = caught(numberAt(view, 0, 1))
+      doAssert outside == "the value is outside the worksheet value", outside
   var mid: VARIANT
   mid.vt = VT_BYREF or VT_R8
   mid.byref = addr number
@@ -502,11 +508,12 @@ block integers:
       withBorrow(addr input, view):
         let msg = caught(read[int64](view))
         doAssert msg == "the value holds a number that is not a 64-bit integer", msg
-  input.dblVal = 1e39
-  keeps(input, "float32 overflow"):
-    withBorrow(addr input, view):
-      let msg = caught(read[float32](view))
-      doAssert msg == "the value holds a number that is not a 32-bit number"
+  for invalid in [NaN, Inf, NegInf, 1e39]:
+    input.dblVal = invalid
+    keeps(input, "invalid float32"):
+      withBorrow(addr input, view):
+        let msg = caught(read[float32](view))
+        doAssert msg == "the value holds a number that is not a 32-bit number", msg
   input.dblVal = 1.25
   keeps(input, "float32"):
     withBorrow(addr input, view):
@@ -521,6 +528,7 @@ block textFailures:
     withBorrow(addr input, view):
       let msg = caught(textAt(view, 0, 0))
       doAssert msg == "the value holds text that is not valid Unicode"
+      doAssert caught(cellAt(view, 0, 0)) == msg
   clear(input)
   var odd = [byte('A'), 0'u8, byte('B')]
   input.vt = VT_BSTR
@@ -530,6 +538,7 @@ block textFailures:
     withBorrow(addr input, view):
       let msg = caught(textAt(view, 0, 0))
       doAssert msg == "the value holds text with a broken length"
+      doAssert caught(cellAt(view, 0, 0)) == msg
   clear(input)
 
 block innerRejection:
@@ -561,6 +570,50 @@ block innerRejection:
     withBorrow(addr input, view):
       let msg = caught(cellAt(view, 2, 0))
       doAssert msg == "row 3, column 1 is outside the worksheet value"
+  clear(input)
+
+block innerByRef:
+  var input = vector(2, -4)
+  let slot = at1(input, -3)
+  var flag: VARIANT
+  flag.vt = VT_BOOL
+  flag.boolVal = VARIANT_TRUE
+  slot[].vt = VT_BYREF or VT_VARIANT
+  slot[].pvarVal = addr flag
+  put1(input, -4, 1.0)
+  keeps(input, "list with a Variant by reference"):
+    withBorrow(addr input, view):
+      let msg = caught(read[seq[int32]](view))
+      doAssert msg == "row 1, column 2 holds a Boolean, expected a number", msg
+  slot[].pvarVal = nil
+  keeps(input, "missing Variant reference"):
+    withBorrow(addr input, view):
+      let msg = caught(textAt(view, 0, 1))
+      doAssert msg == "row 1, column 2 is missing", msg
+  slot[].vt = VT_BYREF or VT_R8
+  keeps(input, "missing number reference"):
+    withBorrow(addr input, view):
+      let msg = caught(numberAt(view, 0, 1))
+      doAssert msg == "row 1, column 2 is missing", msg
+  slot[].vt = VT_BYREF or VT_ARRAY or VT_VARIANT
+  keeps(input, "missing array reference inside a cell"):
+    withBorrow(addr input, view):
+      let msg = caught(cellAt(view, 0, 1))
+      doAssert msg == "row 1, column 2 holds an array, expected a cell", msg
+  var chain: array[8, VARIANT]
+  for i in 0 ..< chain.len:
+    chain[i].vt = VT_BYREF or VT_VARIANT
+    chain[i].pvarVal =
+      if i == 0:
+        addr flag
+      else:
+        addr chain[i - 1]
+  slot[].vt = VT_BYREF or VT_VARIANT
+  slot[].pvarVal = addr chain[^1]
+  keeps(input, "nine Variant references"):
+    withBorrow(addr input, view):
+      let msg = caught(boolAt(view, 0, 1))
+      doAssert msg == "row 1, column 2 is missing", msg
   clear(input)
 
 block typedElements:
