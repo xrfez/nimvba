@@ -4,19 +4,19 @@
 FROM ubuntu:noble-20261120.1
 
 # The compiler, from nim-lang.org, and when that does not answer, or answers with another file, from
-# the Nim project's build archive on GitHub. .github/workflows/ci.yml holds the same values, also
-# those only one of the two uses: tests/tcontainer.nim compares them all.
+# the Nim project's build archive on GitHub. .github/workflows/ci.yml holds the same values:
+# tests/tcontainer.nim compares them all. The Windows checksum is used by ci.yml alone; the image
+# records it too, so that both files list the same pins.
 # For the next version:
 #   NIM_NIGHTLY: of github.com/nim-lang/nightlies/releases the one <date>-version-<x>-<y>-<commit>,
 #     where <commit> is the one the Nim tag v<version> names. nim-lang.org serves the very files of
 #     that release, so one checksum holds for both places. Use the release tagged for the
 #     version so its checksums match the official downloads.
-#   NIM_SHA256_*: the SHA-256 GitHub states beside nim-<version>-linux_x64.tar.xz,
-#     -linux_arm64.tar.xz and -windows_x64.zip of that release.
+#   NIM_SHA256_*: the SHA-256 GitHub states beside nim-<version>-linux_x64.tar.xz and
+#     -windows_x64.zip of that release.
 ARG NIM_VERSION=2.4.4
 ARG NIM_NIGHTLY=2026-12-14-version-2-4-fb70e19b9ad56e973408e95ddbf90eced9c41ce9
 ARG NIM_SHA256_LINUX_X64=8b6b8f7c633d2dd90051dbf22ab3b7cbac24a59d33dcf9a6426dceac2ac4ecd2
-ARG NIM_SHA256_LINUX_ARM64=b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b
 ARG NIM_SHA256_WINDOWS_X64=72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea
 ARG ZIG_VERSION=0.17.1
 ARG ZIG_SHA256=3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a

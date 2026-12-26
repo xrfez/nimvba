@@ -39,8 +39,7 @@ let
 
 block pins:
   for name in [
-    "NIM_VERSION", "NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_LINUX_ARM64",
-    "NIM_SHA256_WINDOWS_X64",
+    "NIM_VERSION", "NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_WINDOWS_X64"
   ]:
     let
       image = dockerfile.setting("ARG " & name & "=")
