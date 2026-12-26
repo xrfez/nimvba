@@ -61,6 +61,10 @@
 ## line, README or docs/architecture.md, fails these probes.
 ## Leaving NIM_TEST_FLAGS inherited or moving required flags before caller flags fails tflags.
 ## Hard-coding GCC breaks tflags under Clang. Omitting cleanup leaks the probe's flags.
+## Removing the memory check from the start loop (or reading no NIM_DEV_MIN_GB) lets the
+## two memory probes overlap with a number no machine has; removing `running.len == 0`
+## from it starts nothing there, and the run is ended as hung. Removing the whole-number
+## check of NIM_DEV_MIN_GB lets `many`, an empty value or -1 reach test selection.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
@@ -290,6 +294,126 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
       let (output, code) = invoke(runner, @["tmissing", "--compile-only", arg])
       doAssert code == 2 and output == "tester: no test named tmissing",
         arg & " was refused or did not reach selection: " & output
+
+  block memoryValue:
+    var env = plainEnv()
+    for (value, message) in [
+      ("many", "needs a whole number, not 'many'"),
+      ("", "needs a whole number, not ''"),
+      ("1.5", "needs a whole number, not '1.5'"),
+      ("-1", "needs 0 or more, not -1"),
+    ]:
+      env["NIM_DEV_MIN_GB"] = value
+      let (output, code) = invoke(runner, @["tmissing", "--compile-only"], env)
+      doAssert code == 2 and output == "tester: NIM_DEV_MIN_GB " & message,
+        "'" & value & "' was not refused (exit " & $code & "): " & output
+
+  when defined(linux):
+    block shortMemory:
+      # Record entry before compiler work so a compile-only overlap cannot hide
+      # behind different compiler startup times. The built scripts do the same on run.
+      let
+        script = fx / "meet.sh"
+        compiler = fx / "fake-nim"
+        memoryRunner = fx / "memory-tester"
+      writeFile(
+        script,
+        """
+#!/bin/sh
+set -eu
+printf 'in\n' >> "$1"
+tries=$FX_TRIES
+while [ "$(grep -c '^in$' "$1")" -lt 2 ] && [ "$tries" -gt 0 ]; do
+  sleep 0.1
+  tries=$((tries - 1))
+done
+printf 'out\n' >> "$1"
+""",
+      )
+      writeFile(
+        compiler,
+        """
+#!/bin/sh
+set -eu
+"$FX_MEET" "$FX_STATE/compiles"
+for arg do
+  case "$arg" in
+    -o:*) out=${arg#-o:}; break ;;
+  esac
+done
+mkdir -p "${out%/*}"
+cat > "$out" <<'RUN'
+#!/bin/sh
+exec "$FX_MEET" "$FX_STATE/runs"
+RUN
+chmod +x "$out"
+""",
+      )
+      for file in [script, compiler]:
+        setFilePermissions(file, {fpUserRead, fpUserWrite, fpUserExec})
+      let (built, buildStatus) = invoke(
+        getCurrentCompilerExe(),
+        @[
+          "c",
+          "--skipParentCfg:on",
+          "--skipUserCfg:on",
+          "--hints:off",
+          "--warnings:off",
+          "--nimcache:" & fx / "runner-cache",
+          "-d:testerNim=" & compiler,
+          "-o:" & memoryRunner,
+          tests / "tester.nim",
+        ],
+      )
+      doAssert buildStatus == 0, built
+
+      let probes = [tests / "tmeeta.nim", tests / "tmeetb.nim"]
+      defer:
+        for probe in probes:
+          removeFile(probe)
+      for probe in probes:
+        writeFile(probe, "discard\n")
+
+      var hasMemAvailable = false
+      try:
+        for line in lines("/proc/meminfo"):
+          if line.startsWith("MemAvailable:"):
+            let fields = line.splitWhitespace
+            if fields.len > 1:
+              discard parseInt(fields[1])
+              hasMemAvailable = true
+            break
+      except IOError, ValueError:
+        discard
+
+      for least in [$high(int), "0"]:
+        let serial = hasMemAvailable and least != "0"
+        let expected = if serial: "in\nout\nin\nout\n" else: "in\nin\nout\nout\n"
+        var env = plainEnv()
+        env["NIM_DEV_MIN_GB"] = least
+        # Only the first process in a serialized pair has to wait out the meeting.
+        env["FX_TRIES"] = if serial: "20" else: "600"
+        env["FX_MEET"] = script
+        for step in ["compiles", "runs"]:
+          removeFile(state / step)
+        let child = startProcess(
+          memoryRunner,
+          workingDir = fx,
+          args = ["tmeeta", "tmeetb", "--jobs:2", "--once"],
+          env = env,
+          options = {poStdErrToStdOut},
+        )
+        defer:
+          child.close()
+        let code = child.waitForExit(180_000)
+        # waitForExit kills a runner that is still running when its time is up.
+        doAssert code != 128 + SIGKILL, "runner hung with NIM_DEV_MIN_GB=" & least
+        let output = child.outputStream.readAll
+        doAssert code == 0 and "2 of 2 passed" in output, output
+        for step in ["compiles", "runs"]:
+          let got = readFile(state / step)
+          doAssert got == expected,
+            step & " with NIM_DEV_MIN_GB=" & least & " recorded:\n" & got
 
   block timeoutZeroOff:
     let root = testDir.parentDir

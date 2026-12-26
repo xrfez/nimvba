@@ -9,6 +9,7 @@
 ##
 ## Options:
 ##   --jobs:N          parallel files, N >= 1 (default: half the cores)
+##                     one at a time while less than NIM_DEV_MIN_GB (6) GB is available (Linux)
 ##   --timeout:S       seconds before a file counts as hung, S >= 0 (default 300).
 ##                     --timeout:0 turns the limit off
 ##   --flags:'...'     extra compiler flags for every file, excluding -r, --r,
@@ -423,18 +424,30 @@ proc header(f: string): tuple[display, alone, notWindows, underWine: bool] =
 proc optionError(message: string) {.noreturn.} =
   quit "tester: " & message.multiReplace(("\r", "\\r"), ("\n", "\\n")), 2
 
-proc wholeNumber(kind: CmdLineKind, key, value: string, minimum: int): int =
-  let name =
-    if kind == cmdShortOption:
-      "-" & key
-    else:
-      "--" & key
+proc wholeNumber(name, value: string, minimum: int): int =
   try:
     result = parseInt(value)
   except ValueError:
     optionError(name & " needs a whole number, not '" & value & "'")
   if result < minimum:
     optionError(name & " needs " & $minimum & " or more, not " & value)
+
+proc optionName(kind: CmdLineKind, key: string): string =
+  if kind == cmdShortOption:
+    "-" & key
+  else:
+    "--" & key
+
+proc shortOfMemory(leastGb: int): bool =
+  ## Whether less than `leastGb` GB is available on the machine. False where
+  ## /proc/meminfo is not there.
+  try:
+    for line in lines("/proc/meminfo"):
+      if line.startsWith("MemAvailable:"):
+        # In GB, rounded down: a huge `leastGb` cannot overflow.
+        return parseInt(line.splitWhitespace[1]) div (1024 * 1024) < leastGb
+  except IOError, ValueError:
+    discard
 
 proc splitFlags(s: string): seq[string] =
   # Quotes may start anywhere in a word. Keep backslashes as written for Windows paths.
@@ -615,11 +628,11 @@ proc main() =
     of cmdLongOption, cmdShortOption:
       case key
       of "jobs", "j":
-        jobs = wholeNumber(kind, key, val, 1)
+        jobs = wholeNumber(optionName(kind, key), val, 1)
       of "flags":
         flags = compilerFlags(val)
       of "timeout":
-        timeout = wholeNumber(kind, key, val, 0)
+        timeout = wholeNumber(optionName(kind, key), val, 0)
       of "no-display":
         noDisplay = true
       of "no-timing":
@@ -636,6 +649,7 @@ proc main() =
       names.add key.extractFilename.changeFileExt("")
     of cmdEnd:
       discard
+  let leastGb = wholeNumber("NIM_DEV_MIN_GB", getEnv("NIM_DEV_MIN_GB", "6"), 0)
 
   let
     dir = currentSourcePath().parentDir
@@ -873,7 +887,9 @@ proc main() =
           discard r.p.killTree
           r.p.close
         return result
-      while queue.len > 0 and running.len < parallel:
+      # Short of memory: one at a time, so several runners at once cannot fill the machine.
+      while queue.len > 0 and running.len < parallel and
+          (running.len == 0 or not shortOfMemory(leastGb)):
         let i = queue[0]
         queue.delete(0)
         if ci:
