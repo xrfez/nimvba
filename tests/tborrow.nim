@@ -3,14 +3,17 @@
 ## leave a dangling view.
 ## The array is unlocked in every case. The view is undeclared after its
 ## statement. Each fixture is compiled for 64-bit Windows to C only, so no C
-## compiler or Wine is needed. Fails when `=copy`, `=dup` or `=sink` of Borrow
-## is not an error, when `view` after its block compiles, or when `withBorrow`
-## binds the view as a plain local (then `return view` compiles).
+## compiler or Wine is needed. Fails when one of these ways out compiles or is
+## refused with another message, when `view` after its block compiles, or when
+## `withBorrow` binds the view as a plain local (then `return view` compiles).
+## It checks the ways out, not each hook apart: with only `=copy` allowed, Nim
+## 2.4.4 still refuses every fixture.
 ## Nim 2.4.2 words the refusal of a copy as `=copy`, Nim 2.4.4 as `=dup`: a
 ## fixture with two words in its list accepts either one, and no other text.
-## Breakage checked: a working `=copy` and `=dup` on Borrow (the `copy`
-## fixture then compiles); accepting only the first word of a list (the
-## `copy` fixture then fails with the 2.4.4 `=dup` message).
+## Breakage checked: a working `=copy` and `=dup` on Borrow (the `return`
+## fixture then compiles, and `copy` is refused for `=sink` instead); accepting
+## only the first word of a list (the `copy` fixture then fails with the 2.4.4
+## `=dup` message).
 
 import std/[assertions, os, osproc, strutils]
 
