@@ -14,8 +14,11 @@ import random
 import struct
 import sys
 import tempfile
+import traceback
 import unittest
 import zipfile
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from xml.etree import ElementTree
@@ -75,6 +78,51 @@ def reported_padding(stderr, name):
         if line.startswith(prefix) and line.endswith(" bytes"):
             counts.append(int(line[len(prefix):-len(" bytes")]))
     return counts
+
+
+# The fuzz test's parts: one fixed seed each, FUZZ_PER_PART sources per part.
+FUZZ_SEEDS = (20261210, 20261211, 20261212, 20261213)
+FUZZ_PER_PART = 5000
+_check = unittest.TestCase()  # its assert methods, for a worker, which is no test case
+
+
+def fuzz_part(seed):
+    """Round-trip FUZZ_PER_PART random sources drawn from ``seed``.
+
+    Runs in a worker process, so it is a module-level function and needs nothing
+    from the parent. Returns ``(padded, index, failure)``: how many sources were
+    padded, and for a source that failed its index and traceback, else None.
+    """
+    rng = random.Random(seed)
+    padded = 0
+    index = 0
+    try:
+        for index in range(FUZZ_PER_PART):
+            length = rng.randrange(0, 9001)
+            if length == 1:
+                length = 0
+            source = printable_crlf(length, rng)
+            err = io.StringIO()
+            with redirect_stderr(err):
+                data = vbaproject.build_project([("Mod", source)])
+            counts = reported_padding(err.getvalue(), "Mod")
+            code = next(m.code for m in vbaproject.read_project(data)[0] if m.name == "Mod")
+            _check.assertTrue(code.startswith(source), index)
+            pad = code[len(source):]
+            _check.assertEqual(len(pad), counts[0] if counts else 0, index)
+            _check.assertEqual(code, source + pad)
+            _check.assertTrue(code.isascii() and b"\0" not in code, index)
+            if code:
+                _check.assertTrue(code.endswith(b"\r\n") or pad == b" ", index)
+            _check.assertIn(pad.replace(b"\r\n", b""), (b"", b" "))
+            if counts:
+                header = len(b'Attribute VB_Name = "Mod"\r\n')
+                _check.assertEqual(len(pad), (4096 - (header + length) % 4096) % 4096)
+                _check.assertEqual((header + length + len(pad)) % 4096, 0)
+                padded += 1
+    except Exception:
+        return padded, index, traceback.format_exc()
+    return padded, None, None
 
 
 # ---------------------------------------------------------------------------
@@ -540,35 +588,28 @@ class Project(unittest.TestCase):
 
     def test_ascii_crlf_sources_round_trip_with_reported_padding(self):
         """Fails when an ASCII/CRLF source of 0 to 9000 bytes is refused or comes
-        back as other than the source plus the reported padding. Fixed seed
-        20261210, 20000 sources. Saw fail first: ValueError 'do not compress'."""
-        rng = random.Random(20261210)
+        back as other than the source plus the reported padding. 20000 sources in
+        four parts of 5000, each part from its own fixed seed (FUZZ_SEEDS: 20261210
+        to 20261213), built in four worker processes. A failing source names its
+        part, seed and index and carries its traceback; a worker that dies fails
+        the test too. Saw fail first: ValueError 'do not compress'."""
+        results = []
+        with ProcessPoolExecutor(max_workers=len(FUZZ_SEEDS)) as pool:
+            futures = [pool.submit(fuzz_part, seed) for seed in FUZZ_SEEDS]
+            for seed, future in zip(FUZZ_SEEDS, futures):
+                try:
+                    results.append((seed, future.result()))
+                except BrokenProcessPool as exc:
+                    lost = "the process pool broke, a worker process died first"
+                    results.append((seed, (0, None, f"{lost}: {exc}")))
         padded = 0
-        for index in range(20000):
-            length = rng.randrange(0, 9001)
-            if length == 1:
-                length = 0
-            source = printable_crlf(length, rng)
-            err = io.StringIO()
-            with redirect_stderr(err):
-                data = vbaproject.build_project([("Mod", source)])
-            counts = reported_padding(err.getvalue(), "Mod")
-            code = next(m.code for m in vbaproject.read_project(data)[0] if m.name == "Mod")
-            self.assertTrue(code.startswith(source), index)
-            pad = code[len(source):]
-            self.assertEqual(len(pad), counts[0] if counts else 0, index)
-            self.assertEqual(code, source + pad)
-            self.assertTrue(code.isascii() and b"\0" not in code, index)
-            if code:
-                self.assertTrue(code.endswith(b"\r\n") or pad == b" ", index)
-            self.assertIn(pad.replace(b"\r\n", b""), (b"", b" "))
-            if counts:
-                header = len(b'Attribute VB_Name = "Mod"\r\n')
-                self.assertEqual(len(pad), (4096 - (header + length) % 4096) % 4096)
-                self.assertEqual((header + length + len(pad)) % 4096, 0)
-                padded += 1
+        for part, (seed, (count, index, failure)) in enumerate(results):
+            if failure is not None:
+                where = "no source" if index is None else f"source index {index}"
+                self.fail(f"part {part} of {len(FUZZ_SEEDS)}, seed {seed}, {where}:\n{failure}")
+            padded += count
         self.assertGreater(padded, 0)
-        print(f"fuzz: 20000 built, {padded} padded")
+        print(f"fuzz: {len(FUZZ_SEEDS) * FUZZ_PER_PART} built, {padded} padded")
 
 
 # ---------------------------------------------------------------------------
