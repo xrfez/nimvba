@@ -11,10 +11,8 @@
 ## signing makes fixture setup fail under a signing policy with no available signer.
 ## The path regressions fail if a bare tilde ends a target, `~=` stays attached to a target,
 ## or backslashes stop delimiting names.
-## Under AddressSanitizer, returning a slice of the stripped target leaked the original
-## string in the locked transitive requirement case.
-## Without `run`'s leak assertion, a leak on a path where the tool is expected to fail
-## passed, its exit code taken for the refusal.
+## `run` fails on any LeakSanitizer report, because a leak's exit code can equal an expected
+## refusal's. No leak of `targetOf` was seen under AddressSanitizer with Nim 2.4.4.
 
 import std/[json, monotimes, os, osproc, strutils, times]
 
@@ -219,8 +217,8 @@ proc main*() =
       "add did not report package foo:\n" & o
     doAssert "requires https://github.com/b/foo  NOT IN THE LOCK" in o,
       "add counted b/foo as the package itself:\n" & o
+    doAssert " -> deps/foo," in o, "add did not place foo in deps/:\n" & o
 
-    doAssert " -> deps/foo," in o, "add cut the path at RUNNER~1:\n" & o
     let addRoot =
       project("", @[("foo", "https://github.com/a/foo", ""), ("foo~", "", "")])
     createDir(addRoot / "deps" / "occupied")
