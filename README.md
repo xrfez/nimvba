@@ -759,6 +759,10 @@ is outside its whole-number range (at least 1 and 0, respectively), or if
 `--flags` contains an unterminated quote or a compiler run switch (`-r`, `--r`,
 `--run`, or a single-dash word whose letters before `:` or `=` include `r`;
 case is ignored). `--timeout:0` turns the limit off.
+On Linux, while less than 6 GB of memory is available, the runner starts a compile
+or a test only when none of its own is running, whatever `--jobs` says.
+`NIM_DEV_MIN_GB` sets that number of GB; a value that is not a whole number of 0
+or more is refused with status 2.
 When the runner retries a failed test, it saves the first failure as
 `<name>.fail.log` and writes the retry to `<name>.log`. It exits with status 1 for
 failures, including tests that pass on retry. A test stopped by the runner's

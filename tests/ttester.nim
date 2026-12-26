@@ -61,6 +61,10 @@
 ## line, README or docs/architecture.md, fails these probes.
 ## Leaving NIM_TEST_FLAGS inherited or moving required flags before caller flags fails tflags.
 ## Hard-coding GCC breaks tflags under Clang. Omitting cleanup leaks the probe's flags.
+## Removing the memory check from the start loop (or reading no NIM_DEV_MIN_GB) lets the
+## two memory probes overlap with a number no machine has; removing `running.len == 0`
+## from it starts nothing there, and the run is ended as hung. Removing the whole-number
+## check of NIM_DEV_MIN_GB lets `many`, an empty value or -1 reach test selection.
 ## Runs alone: the exit-124 probe must start and finish before the test timeout.
 
 import std/[assertions, os, osproc, sequtils, strtabs, strutils, tempfiles]
@@ -290,6 +294,80 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
       let (output, code) = invoke(runner, @["tmissing", "--compile-only", arg])
       doAssert code == 2 and output == "tester: no test named tmissing",
         arg & " was refused or did not reach selection: " & output
+
+  block memoryValue:
+    var env = plainEnv()
+    for (value, message) in [
+      ("many", "needs a whole number, not 'many'"),
+      ("", "needs a whole number, not ''"),
+      ("1.5", "needs a whole number, not '1.5'"),
+      ("-1", "needs 0 or more, not -1"),
+    ]:
+      env["NIM_DEV_MIN_GB"] = value
+      let (output, code) = invoke(runner, @["tmissing", "--compile-only"], env)
+      doAssert code == 2 and output == "tester: NIM_DEV_MIN_GB " & message,
+        "'" & value & "' was not refused (exit " & $code & "): " & output
+
+  when defined(linux):
+    block shortMemory:
+      # Each probe records "in", waits for the other's "in", then records "out": once
+      # in its compile and once in its run. Two "in" lines in a row are an overlap.
+      let script = fx / "meet.sh"
+      writeFile(
+        script,
+        """
+echo in >> "$1"
+i=0
+while [ "$(grep -c in "$1")" -lt 2 ] && [ "$i" -lt "$FX_TRIES" ]; do
+  sleep 0.1
+  i=$((i + 1))
+done
+echo out >> "$1"
+""",
+      )
+      let probes = [tests / "tmeeta.nim", tests / "tmeetb.nim"]
+      defer:
+        for probe in probes:
+          removeFile(probe)
+      for probe in probes:
+        writeFile(
+          probe,
+          """
+import std/[os, osproc]
+const script = getEnv("FX_MEET")
+static:
+  discard staticExec("sh '" & script & "' '" & getEnv("FX_STATE") & "/compiles'")
+doAssert execCmd("sh '" & script & "' '" & getEnv("FX_STATE") & "/runs'") == 0
+""",
+        )
+      # A serialized probe waits out its tries; an overlapping one leaves at once.
+      for (least, tries, expected) in [
+        ($high(int64), "20", "in\nout\nin\nout\n"), ("0", "600", "in\nin\nout\nout\n")
+      ]:
+        var env = plainEnv()
+        env["NIM_DEV_MIN_GB"] = least
+        env["FX_TRIES"] = tries
+        env["FX_MEET"] = script
+        for step in ["compiles", "runs"]:
+          removeFile(state / step)
+        let child = startProcess(
+          runner,
+          workingDir = fx,
+          args = ["tmeeta", "tmeetb", "--jobs:2", "--once"],
+          env = env,
+          options = {poStdErrToStdOut},
+        )
+        defer:
+          child.close()
+        let code = child.waitForExit(180_000)
+        # waitForExit kills a runner that is still running when its time is up.
+        doAssert code != 128 + SIGKILL, "runner hung with NIM_DEV_MIN_GB=" & least
+        let output = child.outputStream.readAll
+        doAssert code == 0 and "2 of 2 passed" in output, output
+        for step in ["compiles", "runs"]:
+          let got = readFile(state / step)
+          doAssert got == expected,
+            step & " with NIM_DEV_MIN_GB=" & least & " recorded:\n" & got
 
   block timeoutZeroOff:
     let root = testDir.parentDir
