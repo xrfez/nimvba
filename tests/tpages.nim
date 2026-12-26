@@ -3,19 +3,22 @@
 ## leads to a file or folder that exists, and its `#anchor` to a heading of that page; every page
 ## under docs/ is reached from docs/index.md; README.md links to docs/index.md. The READMEs under
 ## contrib/devcontainer/ and examples/ have their links into README.md and docs/ checked the same
-## way. No page may leave a fenced block open. An http(s) link is not followed.
+## way. A link label must open in the same block where it closes. No page may leave a fenced block
+## open. An http(s) link is not followed.
 ## Saw fail first, each with its check removed from `faults`:
 ## - dead file: a link to a file that is not there passed.
 ## - dead anchor: a link to a heading that is not there passed.
 ## - orphan page: a page under docs/ that no link reaches passed.
 ## - unclosed fence: a block that hid the rest of its page passed.
 ## - README without the link: a README.md that does not lead to docs/index.md passed.
+## - broken label: with `](` accepted without `[`, missing labels passed both reachability checks.
 
 import std/[algorithm, assertions, os, parseutils, sets, strutils, tables]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, toLower
 
 type Page = object
   links: seq[tuple[line: int, target: string]]
+  brokenLabels: seq[int]
   anchors: HashSet[string]
   unclosed: int ## the line of a fence that nothing closes, else 0
 
@@ -40,18 +43,42 @@ func withoutCode(text: string): string =
     else:
       inc i
 
+iterator linkBounds(text: string): tuple[at, stop: int] =
+  ## Yields the positions of `]` and `)` in each inline link. A stop of -1 marks a missing `[`.
+  var at, depth = 0
+  while at < text.len:
+    case text[at]
+    of '\\':
+      inc at
+    of '[':
+      inc depth
+    of ']':
+      let hasLabel = depth > 0
+      if hasLabel:
+        dec depth
+      if text.continuesWith("](", at):
+        if hasLabel:
+          let stop = text.find(')', at + 2)
+          if stop >= 0:
+            yield (at, stop)
+            at = stop
+        else:
+          yield (at, -1)
+    else:
+      discard
+    inc at
+
 proc addLinks(page: var Page, block0: string, first: int) =
-  ## Adds where the links of a paragraph lead; `first` is the number of its first line.
+  ## Adds the links and broken labels of a paragraph starting on line `first`.
   let text = block0.withoutCode
-  var at = text.find("](")
-  while at >= 0:
-    let stop = text.find(')', at)
-    if stop >= 0:
+  for (at, stop) in text.linkBounds:
+    let line = first + text.substr(0, at).count('\n')
+    if stop < 0:
+      page.brokenLabels.add line
+    else:
       let words = text.substr(at + 2, stop - 1).splitWhitespace
       if words.len > 0:
-        let line = first + text.substr(0, at).count('\n')
         page.links.add (line, words[0].strip(chars = {'<', '>'}))
-    at = text.find("](", at + 2)
   var line = first
   for row in text.splitLines:
     # A reference definition: "[name]: target".
@@ -66,14 +93,13 @@ proc addLinks(page: var Page, block0: string, first: int) =
 proc addAnchor(page: var Page, seen: var CountTable[string], title: string) =
   ## Adds the anchor GitHub gives a heading: small letters, "-" for a space, other marks and
   ## the targets of links left out; a repeated one ends in "-1", "-2".
-  var words = title
-  var at = words.find("](")
-  while at >= 0:
-    let stop = words.find(')', at)
-    if stop < 0:
-      break
-    words.delete(at + 1 .. stop)
-    at = words.find("](", at + 1)
+  var words = ""
+  var start = 0
+  for (at, stop) in title.withoutCode.linkBounds:
+    if stop >= 0:
+      words.add title.substr(start, at)
+      start = stop + 1
+  words.add title.substr(start)
   var name = ""
   for letter in words.strip.runes:
     if letter == Rune(' '):
@@ -184,6 +210,8 @@ proc faults(root: string): seq[string] =
     let name = source.relativePath(root, '/')
     if source.page.unclosed > 0:
       result.add name & ":" & $source.page.unclosed & ": the fence is not closed"
+    for line in source.page.brokenLabels:
+      result.add name & ":" & $line & ": ](: link label has no opening '['"
     for (line, link) in source.page.links:
       if not link.external:
         let target = leadsTo(source, link)
@@ -232,6 +260,30 @@ const
   Readme = ("README.md", "# Top\n\n[pages](docs/index.md)\n")
   Index = ("docs/index.md", "# Index\n")
 
+block brokenLabels:
+  let found = faultsOf {
+    Readme[0]: "# Top\n\npages](docs/index.md)\n",
+    Index[0]:
+      Index[1] & "[link](#index \"[\") extra](#index) [after](recovered.md)\n" &
+      "[left open\n\nArchitecture](architecture.md)\n## Note](text)\n[heading](#notetext)\n",
+    "docs/architecture.md": "# Architecture\n",
+    "docs/recovered.md": "# Recovered\n",
+    "contrib/devcontainer/README.md": "[plain] README](../../README.md)\n",
+    "examples/one/README.md": "\\[escaped](../../docs/index.md)\n`[` stray](\n",
+  }
+  doAssert found ==
+    @[
+      "README.md:3: ](: link label has no opening '['",
+      "docs/index.md:2: ](: link label has no opening '['",
+      "docs/index.md:5: ](: link label has no opening '['",
+      "docs/index.md:6: ](: link label has no opening '['",
+      "contrib/devcontainer/README.md:1: ](: link label has no opening '['",
+      "examples/one/README.md:1: ](: link label has no opening '['",
+      "examples/one/README.md:2: ](: link label has no opening '['",
+      "docs/architecture.md: not reached from docs/index.md",
+      "README.md: no link to docs/index.md",
+    ], found.join("\n")
+
 block soundPages:
   let found = faultsOf {
     "README.md":
@@ -243,8 +295,15 @@ block soundPages:
       "# Index\n## ⚠ Gotchas\n## 1 · Jörg's `var_x`: a [link](other.md) ##\n## Twice\n" &
       "## Twice\n## Twice\nUnder\nlined\n---\n\n[1](#-gotchas)\n" &
       "[2](#1--jörgs-var_x-a-link) [3](#twice) [4](#twice-1) [5](#twice-2)\n" &
-      "[6](#under-lined) [top](../README.md#top \"title\")\n\n[ref]: <other.md#other>\n",
+      "[6](#under-lined) [top](../README.md#top \"title\")\n\n[ref]: <other.md#other>\n\n" &
+      "## Literal `a](text)`\n[heading](#literal-atext)\n" &
+      "[label [with brackets] and\n" &
+      "an escaped \\](none.md) close](nested.md) [![preview](preview.md)](gallery.md)\n" &
+      "[unfinished](\n",
     "docs/other.md": "Other\n=====\n",
+    "docs/nested.md": "# Nested\n",
+    "docs/preview.md": "# Preview\n",
+    "docs/gallery.md": "# Gallery\n",
   }
   doAssert found.len == 0, found.join("\n")
 

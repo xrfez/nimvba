@@ -14,11 +14,12 @@ Find what you want to do, and read that page or section.
 | change a VBA variable from Nim | [Write-back](../README.md#write-back-var-parameters) |
 | call a proc once for each cell | [Per-cell functions](../README.md#per-cell-functions-vbamap) |
 | avoid the common mistakes | [Gotchas](../README.md#-gotchas) |
+| look up an error number from VBA | [The generated files](../README.md#the-generated-files) |
 | build the DLL you hand out | [Building for release](../README.md#building-for-release) |
 | use an Office program other than Excel | [Other Office programs](../README.md#other-office-programs) |
 | check a DLL without Excel | [Checking a DLL](../README.md#checking-a-dll-without-excel) |
 | know what is not supported | [Limitations](../README.md#limitations) |
 | understand how the library works inside | [Architecture](architecture.md) |
 | work on nimvba and build the host check kits | [Development](../README.md#development) |
-| run the Excel acceptance kit | [Acceptance run](../examples/acceptance/README.md) |
+| build and run the Excel acceptance kit | [Build the kit](../README.md#development), then [run it in Excel](../examples/acceptance/README.md) |
 | use a ready-made environment with Nim, Zig and Wine | [Dev container](../contrib/devcontainer/README.md) |
