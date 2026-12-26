@@ -9,6 +9,8 @@
 ## add argument truncates the reported name when the fixture path contains spaces. Matching
 ## only the package name marks the other owner's requirement as locked. Restoring commit
 ## signing makes fixture setup fail under a signing policy with no available signer.
+## The path regressions fail if a bare tilde ends a target, `~=` stays attached to a target,
+## or backslashes stop delimiting names.
 
 import std/[json, monotimes, os, osproc, strutils, times]
 
@@ -192,7 +194,7 @@ proc main*() =
     doAssert c == 0, "a commit pin of the locked commit:\n" & o
 
     # add: a package a/foo that requires b/foo is not "in the lock" because of its own name.
-    let repo = fx / "a" / "foo"
+    let repo = fx / "RUNNER~1" / "foo"
     createDir(repo)
     writeFile(repo / "foo.nimble", "requires \"https://github.com/b/foo\"\n")
     let git = "git -c user.name=t -c user.email=t@t -c init.defaultBranch=main"
@@ -201,12 +203,37 @@ proc main*() =
       doAssert gcode == 0, gout
     let root = project("", @[])
     (o, c) = execCmdEx(
-      quoteShell(tool) & " add a/foo --dry --root:" & quoteShell(root), workingDir = fx
+      quoteShell(tool) & " add RUNNER~1/foo --dry --root:" & quoteShell(root),
+      workingDir = fx,
     )
     doAssert c == 0 and o.startsWith("add   foo @ "),
       "add did not report package foo:\n" & o
     doAssert "requires https://github.com/b/foo  NOT IN THE LOCK" in o,
       "add counted b/foo as the package itself:\n" & o
+
+    doAssert " -> deps/foo," in o, "add cut the path at RUNNER~1:\n" & o
+    let addRoot =
+      project("", @[("foo", "https://github.com/a/foo", ""), ("foo~", "", "")])
+    createDir(addRoot / "deps" / "occupied")
+    writeFile(addRoot / "deps" / "occupied" / "keep", "")
+    for target in [
+      "https://github.com/a/foo", "gh:a/foo", "/home/a/foo", r"C:\Users\a\foo",
+      r"C:\Users\RUNNER~1\foo", "C:\\Users\\a\\foo\\",
+    ]:
+      for suffix in ["", "~= 1.2", " ~= 1.2", ">= 1.0", " >= 1.0", "#head", " #head"]:
+        let req = target & suffix
+        (o, c) = execCmdEx(
+          quoteShell(tool) & " add " & quoteShell(req) & " --dry --dir:occupied --root:" &
+            quoteShell(addRoot)
+        )
+        doAssert c != 0 and "foo is already in the lock" in o,
+          "add did not find the locked package for " & req & ":\n" & o
+    (o, c) = execCmdEx(
+      quoteShell(tool) & " add " & quoteShell(r"C:\Users\a\foo~") &
+        " --dry --dir:occupied --root:" & quoteShell(addRoot)
+    )
+    doAssert c != 0 and "foo~ is already in the lock" in o,
+      "add did not keep the trailing tilde:\n" & o
   finally:
     removeDir(fx)
 
