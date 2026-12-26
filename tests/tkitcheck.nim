@@ -6,7 +6,7 @@
 ## that is not the one built, a wrong digest or commit in KIT.txt, other sheet names, a README
 ## with LF line ends, a time table copied by hand instead of generated from the risky rows, a
 ## README that names AlsoMissing.bas, a handled file the README does not name, a padded
-## module checked without its padding, a risky row wrapped off its budget line, and a README
+## module checked without its padding, a risky row missing its budget, and a README
 ## with a line added after the build. A changed Acceptance.xlsm is refused and left as it was;
 ## an untouched build, a folder without KIT.txt, and a KIT.txt that does not list the workbook
 ## are replaced. `nim acceptanceKit` refuses that changed workbook before it writes.

@@ -1,6 +1,7 @@
 ## Guard test: every Nim file is formatted as `nim fmt` leaves it (nph). It only checks and never
 ## writes: fix a failure with `nim fmt`. nph 0.7 cannot read syntax new in Nim 2.4: name such a
 ## file under `extend-exclude` in `.nph.toml`.
+## Saw fail first: with `examples` checked before running `nim fmt`, nph flagged all six files.
 
 import std/[os, osproc, strutils]
 
@@ -13,7 +14,7 @@ proc main*() =
     return
   let root = currentSourcePath().parentDir.parentDir
   var dirs: seq[string]
-  for dir in ["src", "tests", "tools"]:
+  for dir in ["src", "tests", "tools", "examples"]:
     if dirExists(root / dir):
       dirs.add dir
   let (output, code) = execCmdEx("nph --check " & dirs.join(" "), workingDir = root)

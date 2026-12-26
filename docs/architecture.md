@@ -415,7 +415,8 @@ export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and
 what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
 `src/` and `tools/` (`tdocs`), the link check of `nim docs` (`tdoclinks`), the docs task's output
 folder (`tdocsoutdir`), the dependency checker (`tdeps`), Nim file
-formatting (`tformat`), the CI workflow's public-repository condition on each job (`tci`),
+formatting in `src/`, `tests/`, `tools/` and `examples/` (`tformat`),
+the CI workflow's public-repository condition on each job (`tci`),
 the container files' versions and commands (`tcontrib`),
 the test runner (`ttester`, and `ttesterwine` for Wine tests and the runner built for
 Windows), the

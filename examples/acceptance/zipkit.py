@@ -47,6 +47,8 @@ ROWS = Path(__file__).resolve().parent / "rows.nim"
 LIMITS = "@risky-limits@"
 PADDED = re.compile(r"module (\w+): padded (\d+) bytes")
 RISKY_KIND = re.compile(r"kind:\s*rkRisky\b")
+RISKY_LIMIT = re.compile(r'\bRow\(\s*id:\s*"([^"\n]+)",\s*kind:\s*rkRisky,\s*'
+                         r'budget:\s*([+-]?\d[\d_]*),')
 DIGEST_LINE = re.compile(r"([0-9a-f]{64})  (\S+)")
 NAMED = re.compile(r"[\w.-]+\.(?:xlsm|dll|bas|txt|zip)\b")
 # The owner opens the workbook and, on the fallback, imports the modules.
@@ -112,18 +114,11 @@ def limit_words(seconds):
 
 
 def risky_limits(text):
-    """``[(id, budget)]`` of every risky row in a rows.nim text, in table order.
+    """Read ``[(id, budget)]`` from risky rows in table order, across line breaks.
 
-    ``ValueError`` when the text has more risky rows than were read, so a row wrapped
-    over lines drops out of the time table loudly, not silently.
+    Raise ``ValueError`` if any risky row could not be read.
     """
-    found = []
-    for line in text.splitlines():
-        if "rkRisky" not in line or 'id: "' not in line or "budget:" not in line:
-            continue
-        row_id = line.split('id: "', 1)[1].split('"', 1)[0]
-        budget = int(line.split("budget:", 1)[1].split(",", 1)[0].strip())
-        found.append((row_id, budget))
+    found = [(row_id, int(budget)) for row_id, budget in RISKY_LIMIT.findall(text)]
     rows = len(RISKY_KIND.findall(text))
     # guard: limits-count. Every rkRisky row of the table must give a time line.
     if len(found) != rows:
