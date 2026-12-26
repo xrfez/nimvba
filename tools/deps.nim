@@ -271,20 +271,23 @@ func isUrl(target: string): bool =
 proc targetOf(req: string): string =
   ## What a requirement names, without its version, pin or features: "https://github.com/a/foo
   ## >= 1.0" → the URL; "bar#head" → "bar"; "git@github.com:a/foo" and "gh:a/foo" stay whole.
+  ## A tilde in a path such as "RUNNER~1" stays in the target.
   result = req.strip
-  var stops = {' ', '\t', '>', '<', '=', '#', '^', '~', '['}
+  let tildeVersion = result.find("~=")
+  var stops = {' ', '\t', '>', '<', '=', '#', '^', '['}
   if not result.isUrl:
     stops.incl '@'
   for i, ch in result:
-    if ch in stops:
-      return result[0 ..< i]
+    if ch in stops or i == tildeVersion:
+      result.setLen(i)
+      break
 
 proc packageOf(req: string): string =
-  ## "https://github.com/a/foo >= 1.0" → "foo"; "bar#head" → "bar".
-  var name = targetOf(req).strip(chars = {'/'})
+  ## The final component of a path or URL, or the package name in "bar#head".
+  var name = targetOf(req).strip(chars = {'/', '\\'})
   if name.endsWith(".git"):
     name.setLen(name.len - 4)
-  name.rsplit({'/', ':'}, maxsplit = 1)[^1]
+  name.rsplit({'/', '\\', ':'}, maxsplit = 1)[^1]
 
 proc pinOf(req: string): string =
   ## A full commit a requirement pins ("winim#<40 hex digits>"), lowercase; "" for none (a tag,
