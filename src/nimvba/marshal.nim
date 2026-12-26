@@ -536,50 +536,70 @@ proc integerAt(view: var Borrow, row, col: int, lo, hi: int64, what: string): in
 
 type Units = ptr UncheckedArray[uint16]
 
-proc addUtf8(s: var string, cp: uint32) =
+proc putUtf8(chars: var openArray[char], at: var int, cp: uint32) {.inline.} =
   if cp < 0x80:
-    s.add char(cp)
+    chars[at] = char(cp)
+    inc at
   elif cp < 0x800:
-    s.add char(0xC0 or (cp shr 6))
-    s.add char(0x80 or (cp and 0x3F))
+    chars[at] = char(0xC0 or (cp shr 6))
+    chars[at + 1] = char(0x80 or (cp and 0x3F))
+    at += 2
   elif cp < 0x10000:
-    s.add char(0xE0 or (cp shr 12))
-    s.add char(0x80 or ((cp shr 6) and 0x3F))
-    s.add char(0x80 or (cp and 0x3F))
+    chars[at] = char(0xE0 or (cp shr 12))
+    chars[at + 1] = char(0x80 or ((cp shr 6) and 0x3F))
+    chars[at + 2] = char(0x80 or (cp and 0x3F))
+    at += 3
   else:
-    s.add char(0xF0 or (cp shr 18))
-    s.add char(0x80 or ((cp shr 12) and 0x3F))
-    s.add char(0x80 or ((cp shr 6) and 0x3F))
-    s.add char(0x80 or (cp and 0x3F))
+    chars[at] = char(0xF0 or (cp shr 18))
+    chars[at + 1] = char(0x80 or ((cp shr 12) and 0x3F))
+    chars[at + 2] = char(0x80 or ((cp shr 6) and 0x3F))
+    chars[at + 3] = char(0x80 or (cp and 0x3F))
+    at += 4
 
 proc decodeUtf16*(text: BSTR, dest: var string): int =
   ## The library's one UTF-16 to UTF-8 conversion: the text of `text`, whose length prefix
   ## gives its size (embedded NULs are kept), strictly into `dest`. Returns 0, -1 when the
   ## byte length is odd, or the 1-based position of the first unpaired surrogate; `dest`
-  ## is then incomplete. A null BSTR is "".
+  ## then contains the decoded prefix. A null BSTR is "".
   dest = ""
-  if pointer(text) == nil:
+  let bytes = cast[uint32](SysStringByteLen(text))
+  if bytes == 0:
     return 0
-  if SysStringByteLen(text) mod 2 != 0:
+  if bytes mod 2 != 0:
     return -1
-  let n = int(SysStringLen(text))
+  let n = int(bytes div 2)
   let units = cast[Units](text)
-  dest = newStringOfCap(n)
+  # Each pair takes four bytes but contributes six to this upper bound. A BSTR near
+  # the 32-bit byte-length limit can need more than 2^32 UTF-8 bytes.
+  var size = uint64(n)
+  for i in 0 ..< n:
+    let u = units[i]
+    size += uint64(ord(u >= 0x80)) + uint64(ord(u >= 0x800))
+  dest = newStringUninit(int(size))
+  if size == uint64(n):
+    let chars = cast[ptr UncheckedArray[char]](addr dest[0])
+    for i in 0 ..< n:
+      chars[i] = cast[char](units[i])
+    return 0
+
   var i = 0
+  var written = 0
+  result = 0
   while i < n:
     let u = uint32(units[i])
     if u in 0xD800'u32 .. 0xDBFF'u32 and i + 1 < n and
         uint32(units[i + 1]) in 0xDC00'u32 .. 0xDFFF'u32:
-      dest.addUtf8(
-        0x10000'u32 + ((u - 0xD800) shl 10) + (uint32(units[i + 1]) - 0xDC00)
+      dest.putUtf8(
+        written, 0x10000'u32 + ((u - 0xD800) shl 10) + (uint32(units[i + 1]) - 0xDC00)
       )
       i += 2
     elif u in 0xD800'u32 .. 0xDFFF'u32:
-      return i + 1
+      result = i + 1
+      break
     else:
-      dest.addUtf8(u)
+      dest.putUtf8(written, u)
       inc i
-  0
+  dest.setLen(written)
 
 proc nextCodePoint(s: string, i: var int): int32 =
   ## Decodes the UTF-8 sequence at `i` and moves past it. An invalid sequence (truncated,
@@ -694,7 +714,7 @@ proc cellAt*(view: var Borrow, row, col: int): Cell =
       refuse(where, "a missing argument", cellExpected)
     result = errorCell(scodeOf(e))
   of VT_BSTR:
-    result = stringCell(readText(bstrOf(e), where))
+    result = Cell(kind: ckString, text: readText(bstrOf(e), where))
   of VT_DISPATCH, VT_UNKNOWN:
     refuse(where, "an object", cellExpected)
   of VT_I1, VT_UI1, VT_I2, VT_UI2, VT_I4, VT_UI4, VT_I8, VT_INT, VT_UINT, VT_R4, VT_R8,

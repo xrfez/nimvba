@@ -1,5 +1,6 @@
 ## Under Wine: counts Nim allocations when reading oleaut32 worksheet arrays.
 ## Saw fail first: formatting the location on every float32 read exceeded the budget.
+## Passing decoded text through stringCell also exceeded the Cell text budget.
 
 import std/[assertions, importutils, sequtils]
 import winim/inc/[objbase, windef, winerror]
@@ -30,4 +31,4 @@ block worksheetReads:
   checkAllocs(42'i32, TableAllocs, "int32")
   checkAllocs(numberCell(1.25), TableAllocs, "Cell number")
   checkAllocs("abc", TableAllocs + StringAllocs, "string")
-  checkAllocs(stringCell("abc"), TableAllocs + 2 * StringAllocs, "Cell text")
+  checkAllocs(stringCell("abc"), TableAllocs + StringAllocs, "Cell text")
