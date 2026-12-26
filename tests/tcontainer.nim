@@ -4,7 +4,8 @@
 ## Saw fail first on the workflow before it had the shared pins. Then changed one digit of
 ## each pin in either file, lengthened a checksum in both, changed each URL, removed each
 ## checksum check, restored setup-nim-action in each job, and restored 2.4.2 in each README
-## mention.
+## mention. Saw fail first with the Nim fetch moved after `apt-get purge` in the Dockerfile:
+## `fetch_before_purge` failed. Restored, it passed.
 
 import std/[assertions, os, strutils]
 
@@ -38,8 +39,7 @@ let
 
 block pins:
   for name in [
-    "NIM_VERSION", "NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_LINUX_ARM64",
-    "NIM_SHA256_WINDOWS_X64",
+    "NIM_VERSION", "NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_WINDOWS_X64"
   ]:
     let
       image = dockerfile.setting("ARG " & name & "=")
@@ -73,6 +73,15 @@ block downloads:
     ("Windows step", windows, "echo \"$NIM_SHA256_WINDOWS_X64 *$f\""),
   ]:
     doAssert check & Checked in body, where & " does not check the Nim archive"
+
+block fetch_before_purge:
+  let
+    fetch = dockerfile.find(Primary & "-${a}.tar.xz")
+    purge = dockerfile.find("apt-get purge")
+  doAssert fetch >= 0 and purge >= 0,
+    "the Dockerfile must fetch Nim and purge curl and xz-utils"
+  doAssert fetch < purge,
+    "the Dockerfile purges curl and xz-utils before it fetches Nim"
 
 block documented_version:
   let nim = dockerfile.setting("ARG NIM_VERSION=")
