@@ -217,6 +217,7 @@ proc main*() =
       "add did not report package foo:\n" & o
     doAssert "requires https://github.com/b/foo  NOT IN THE LOCK" in o,
       "add counted b/foo as the package itself:\n" & o
+    doAssert " -> deps/foo," in o, "add did not place foo in deps/:\n" & o
 
     let addRoot =
       project("", @[("foo", "https://github.com/a/foo", ""), ("foo~", "", "")])
