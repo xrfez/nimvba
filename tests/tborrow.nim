@@ -6,6 +6,11 @@
 ## compiler or Wine is needed. Fails when `=copy`, `=dup` or `=sink` of Borrow
 ## is not an error, when `view` after its block compiles, or when `withBorrow`
 ## binds the view as a plain local (then `return view` compiles).
+## Nim 2.4.2 words the refusal of a copy as `=copy`, Nim 2.4.4 as `=dup`: a
+## fixture with two words in its list accepts either one, and no other text.
+## Breakage checked: a working `=copy` and `=dup` on Borrow (the `copy`
+## fixture then compiles); accepting only the first word of a list (the
+## `copy` fixture then fails with the 2.4.4 `=dup` message).
 
 import std/[assertions, os, osproc, strutils]
 
@@ -53,7 +58,10 @@ proc keep(src: ptr VARIANT) =
     kept = view
 keep(nil)
 """,
-    "'=copy' is not available for type <Borrow>",
+    @[
+      "'=copy' is not available for type <Borrow>",
+      "'=dup' is not available for type <Borrow>",
+    ],
   ),
   (
     "return",
@@ -63,7 +71,10 @@ proc leak(src: ptr VARIANT): Borrow =
     return view
 discard leak(nil)
 """,
-    "'=copy' is not available for type <Borrow>",
+    @[
+      "'=copy' is not available for type <Borrow>",
+      "'=dup' is not available for type <Borrow>",
+    ],
   ),
   (
     "add",
@@ -74,7 +85,7 @@ proc keep(src: ptr VARIANT) =
     kept.add view
 keep(nil)
 """,
-    "'=dup' is not available for type <Borrow>",
+    @["'=dup' is not available for type <Borrow>"],
   ),
   (
     "move",
@@ -85,7 +96,7 @@ proc keep(src: ptr VARIANT) =
     kept = move view
 keep(nil)
 """,
-    "'=sink' is not available for type <Borrow>",
+    @["'=sink' is not available for type <Borrow>"],
   ),
   (
     "ensureMove",
@@ -95,7 +106,7 @@ proc leak(src: ptr VARIANT): Borrow =
     result = ensureMove(view)
 discard leak(nil)
 """,
-    "cannot move",
+    @["cannot move"],
   ),
   (
     "after",
@@ -106,7 +117,7 @@ proc after(src: ptr VARIANT) =
   discard numberAt(view, 0, 0)
 after(nil)
 """,
-    "undeclared identifier: 'view'",
+    @["undeclared identifier: 'view'"],
   ),
 ]
 
@@ -137,7 +148,11 @@ proc main() =
     for (name, body, expected) in escapes:
       let bad = compileFixture(dir, name, body)
       doAssert bad.exitCode != 0, name & " compiled: a view left its block"
-      doAssert expected in bad.output, name & ": " & bad.output
+      var worded = false
+      for want in expected:
+        if want in bad.output:
+          worded = true
+      doAssert worded, name & ": " & bad.output
   finally:
     removeDir(dir)
 
