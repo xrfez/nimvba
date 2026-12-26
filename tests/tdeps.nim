@@ -11,6 +11,10 @@
 ## signing makes fixture setup fail under a signing policy with no available signer.
 ## The path regressions fail if a bare tilde ends a target, `~=` stays attached to a target,
 ## or backslashes stop delimiting names.
+## Under AddressSanitizer, returning a slice of the stripped target leaked the original
+## string in the locked transitive requirement case.
+## Without `run`'s leak assertion, a leak on a path where the tool is expected to fail
+## passed, its exit code taken for the refusal.
 
 import std/[json, monotimes, os, osproc, strutils, times]
 
@@ -32,6 +36,11 @@ proc main*() =
   )
   doAssert ccode == 0, cout
   var n = 0
+
+  proc run(args: string): (string, int) =
+    result = execCmdEx(quoteShell(tool) & " " & args)
+    # LeakSanitizer can exit with the same code as an expected command failure.
+    doAssert "LeakSanitizer: detected memory leaks" notin result[0], result[0]
 
   # The config, paths and Nimble copy agree with the lock, isolating requirement validation.
   proc project(
@@ -73,7 +82,7 @@ proc main*() =
       commit = "0".repeat(40),
   ): (string, int) =
     let root = project(nimble, deps, keepNimble, nimbleName, commit)
-    execCmdEx(quoteShell(tool) & " check --root:" & quoteShell(root))
+    run("check --root:" & quoteShell(root))
 
   const winim = "https://github.com/khchen/winim"
   let child: Dep = ("child", "https://github.com/a/child", "")
@@ -222,15 +231,15 @@ proc main*() =
     ]:
       for suffix in ["", "~= 1.2", " ~= 1.2", ">= 1.0", " >= 1.0", "#head", " #head"]:
         let req = target & suffix
-        (o, c) = execCmdEx(
-          quoteShell(tool) & " add " & quoteShell(req) & " --dry --dir:occupied --root:" &
+        (o, c) = run(
+          "add " & quoteShell(req) & " --dry --dir:occupied --root:" &
             quoteShell(addRoot)
         )
         doAssert c != 0 and "foo is already in the lock" in o,
           "add did not find the locked package for " & req & ":\n" & o
-    (o, c) = execCmdEx(
-      quoteShell(tool) & " add " & quoteShell(r"C:\Users\a\foo~") &
-        " --dry --dir:occupied --root:" & quoteShell(addRoot)
+    (o, c) = run(
+      "add " & quoteShell(r"C:\Users\a\foo~") & " --dry --dir:occupied --root:" &
+        quoteShell(addRoot)
     )
     doAssert c != 0 and "foo~ is already in the lock" in o,
       "add did not keep the trailing tilde:\n" & o
