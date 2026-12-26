@@ -33,7 +33,8 @@ const declarations = [
   "Private xlmCode As Long",
   "Private dllName As String",
   "Private handle As LongPtr",
-  "Private frees As Long"]
+  "Private frees As Long",
+]
 
 const showing = [
   "",
@@ -114,17 +115,22 @@ const showing = [
   "    On Error Resume Next",
   "    upper = UBound(value, 2)",
   "    IsTable = Err.Number = 0",
-  "End Function"]
+  "End Function",
+]
   ## What `got` held, for a row whose `check` raised: `Judge` adds it to the error.
   ## An Excel error value is `<Error N>`, or `<Error>` when `CLng` raises.
 
-func pad(line: string; n: int): string =
-  if line.len == 0: "" else: " ".repeat(n) & line
+func pad(line: string, n: int): string =
+  if line.len == 0:
+    ""
+  else:
+    " ".repeat(n) & line
 
 func crlf(lines: seq[string]): string =
   var s = ""
   for line in lines:
-    if s.len > 0: s.add "\r\n"
+    if s.len > 0:
+      s.add "\r\n"
     s.add line
   s.add "\r\n"
   s
@@ -141,9 +147,7 @@ func renderRunner*(rows: seq[Row]): string =
     arms.add pad("Case " & $(i + 1), 8)
     for line in row.vba:
       arms.add pad(line, 12)
-  var lines = @[
-    "Attribute VB_Name = \"Acceptance\"",
-    "Option Explicit"]
+  var lines = @["Attribute VB_Name = \"Acceptance\"", "Option Explicit"]
   lines.add declarations
   lines.add "Private Const RowIds As String = \"" & ids.join("|") & "\""
   lines.add "Private Const RowCount As Long = " & $rows.len
@@ -191,30 +195,31 @@ func renderRunner*(rows: seq[Row]): string =
     "",
     "Private Sub RunRow(i As Long, ByRef got As Variant)",
     "    On Error GoTo Failed",
-    "    Select Case i"]
+    "    Select Case i",
+  ]
   lines.add arms
   lines.add @[
-    "    End Select",
-    "    Exit Sub",
-    "Failed:",
+    "    End Select", "    Exit Sub", "Failed:",
     "    got = \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & Err.Description",
-    "End Sub",
-    "",
+    "End Sub", "",
     "Private Function Judge(id As String, got As Variant, rowSeconds As Double, _",
-    "        markSeconds As Double) As Variant",
-    "    Dim failure As String",
+    "        markSeconds As Double) As Variant", "    Dim failure As String",
     "    On Error GoTo Failed",
     "    Judge = Accept.check(id, got, ThisWorkbook.Path, rowSeconds, markSeconds)",
-    "    Exit Function",
-    "Failed:",
+    "    Exit Function", "Failed:",
     "    ' Err first: Shown handles errors of its own, which clears it.",
     "    failure = \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & Err.Description",
     "    Judge = Array(\"NO VERDICT\", failure & \"; got \" & Shown(got))",
-    "End Function"]
+    "End Function",
+  ]
   lines.add showing
   crlf(lines)
 
 when isMainModule:
   import std/os
-  let path = if paramCount() >= 1: paramStr(1) else: "Acceptance.bas"
+  let path =
+    if paramCount() >= 1:
+      paramStr(1)
+    else:
+      "Acceptance.bas"
   writeFile(path, renderRunner(kitRows))

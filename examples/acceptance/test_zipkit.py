@@ -195,21 +195,16 @@ class KitTest(unittest.TestCase):
         self.assertProblem("README.txt has a line not ending in CRLF")
 
     def test_readme_limits_follow_rows(self):
-        """The staged README's time table comes from the risky rows' budgets: each risky
-        row's id and limit stand on one line. Seen to fail when README.txt was a copy of
-        the hand-written table: z-special was absent; and with the table's last entry
-        left out, z-swap's line was missing, though the README's text names z-swap."""
+        """The staged README uses the budgets from the formatted row table.
+
+        Saw fail first: the line-based reader found 0 of 14 risky rows after nph.
+        A hand-written table omitted z-special, and dropping the last entry omitted z-swap.
+        """
         self.make()
         staged = (self.folder / "README.txt").read_text(encoding="ascii")
         self.assertNotIn("@risky-limits@", staged)
         source = (zipkit.README.parent / "rows.nim").read_text(encoding="utf-8")
-        risky = []
-        for line in source.splitlines():
-            if "rkRisky" not in line or 'id: "' not in line or "budget:" not in line:
-                continue
-            row_id = line.split('id: "', 1)[1].split('"', 1)[0]
-            budget = int(line.split("budget:", 1)[1].split(",", 1)[0].strip())
-            risky.append((row_id, budget))
+        risky = zipkit.risky_limits(source)
         ids = [row_id for row_id, _ in risky]
         for row_id in ["z-special", "z-swap-first", "z-swap-cell", "z-freed", "z-swap"]:
             self.assertIn(row_id, ids)
@@ -219,10 +214,10 @@ class KitTest(unittest.TestCase):
             self.assertTrue(any(entry.search(line) for line in staged.splitlines()),
                             row_id + " has no line with its limit:\n" + staged)
         scratch = self.tmp / "rows.nim"
-        old = 'id: "z-put", kind: rkRisky, budget: 300'
-        self.assertIn(old, source)
-        scratch.write_text(source.replace(old, 'id: "z-put", kind: rkRisky, budget: 600', 1),
-                           encoding="utf-8")
+        updated, count = re.subn(r'(id: "z-put",\s*kind: rkRisky,\s*budget: )300,',
+                                 r'\g<1>600,', source)
+        self.assertEqual(count, 1)
+        scratch.write_text(updated, encoding="utf-8")
         out2 = self.tmp / "out2"
         zipkit.stage(self.build, out2, "c0ffee", scratch)
         changed = (out2 / zipkit.KIT / "README.txt").read_text(encoding="ascii")
@@ -231,18 +226,14 @@ class KitTest(unittest.TestCase):
         self.assertTrue(put and "10 minutes" in put[0], changed)
         self.assertNotIn("10 minutes", staged)
 
-    def test_wrapped_risky_row_fails(self):
-        """A risky row whose kind is wrapped off its budget line is not read silently: the
-        reader fails and says how many rows it read. Seen to fail with the limits-count guard
-        removed: the table then had one row fewer and no error."""
-        source = (zipkit.README.parent / "rows.nim").read_text(encoding="utf-8")
-        total = len(zipkit.risky_limits(source))
-        old = 'id: "z-put", kind: rkRisky, budget: 300'
-        self.assertIn(old, source)
-        wrapped = source.replace(old, 'id: "z-put",\n      kind: rkRisky,\n      budget: 300', 1)
+    def test_risky_row_without_budget_fails(self):
+        """Saw fail first: removing the limits-count guard let a missing budget pass."""
+        row = 'Row(id: "z-put", kind: rkRisky, budget: 300, vba: @[])'
+        self.assertEqual(zipkit.risky_limits(row), [("z-put", 300)])
+        missing_budget = 'Row(id: "z-read", kind: rkRisky, vba: @[])'
         with self.assertRaises(ValueError) as caught:
-            zipkit.risky_limits(wrapped)
-        self.assertIn(f"read {total - 1} risky rows of {total}", str(caught.exception))
+            zipkit.risky_limits(row + ',\n' + missing_budget)
+        self.assertIn("read 1 risky rows of 2", str(caught.exception))
 
     def test_readme_edited_after_build(self):
         """The staged README must be what readme_text() renders now: an added line that keeps
