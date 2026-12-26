@@ -53,6 +53,9 @@ type
     vt: VARTYPE
     p: pointer
 
+  CellLocation = object
+    rank, row, col: int
+
   Num = object
     exact: bool
     i: int64
@@ -118,12 +121,15 @@ proc baseType(vt: VARTYPE): VARTYPE {.inline.} =
 proc place(row, col: int): string =
   "row " & $(row + 1) & ", column " & $(col + 1)
 
-proc located(view: Borrow, row, col: int): string =
-  # A scalar is not a cell: naming it row 1, column 1 is false.
-  if view.rank == 0:
+func location(view: Borrow, row, col: int): CellLocation {.inline.} =
+  CellLocation(rank: view.rank, row: row, col: col)
+
+proc located(where: CellLocation): string =
+  # Format the coordinates only when building an error message.
+  if where.rank == 0:
     "the value"
   else:
-    place(row, col)
+    place(where.row, where.col)
 
 proc kindName(vt: VARTYPE): string =
   case vt
@@ -147,11 +153,14 @@ proc kindName(vt: VARTYPE): string =
   else:
     "an unsupported value"
 
-proc refuse(where, kind, expected: string) =
-  raise newException(MarshalError, where & " holds " & kind & ", expected " & expected)
+proc refuse(where: CellLocation, kind, expected: string) =
+  raise newException(
+    MarshalError, located(where) & " holds " & kind & ", expected " & expected
+  )
 
-proc refuseInteger(where, what: string) =
-  raise newException(MarshalError, where & " holds a number that is not " & what)
+proc refuseInteger(where: CellLocation, what: string) =
+  raise
+    newException(MarshalError, located(where) & " holds a number that is not " & what)
 
 proc scalarSupported(vt: VARTYPE): bool =
   case vt
@@ -371,9 +380,9 @@ template withBorrow*(src: ptr VARIANT, name, body: untyped) =
   finally:
     release(locked, finished)
 
-proc openVariant(start: ptr VARIANT, where: string): Elem =
+proc openVariant(start: ptr VARIANT, where: CellLocation): Elem =
   if start == nil:
-    raise newException(MarshalError, where & " is missing")
+    raise newException(MarshalError, located(where) & " is missing")
   var cur = start
   var hops = 0
   while cur != nil and hasByRef(cur[].vt) and not isArrayTag(cur[].vt) and
@@ -381,22 +390,23 @@ proc openVariant(start: ptr VARIANT, where: string): Elem =
     cur = cur[].pvarVal
     inc hops
     if hops > 8:
-      raise newException(MarshalError, where & " is missing")
+      raise newException(MarshalError, located(where) & " is missing")
   if cur == nil:
-    raise newException(MarshalError, where & " is missing")
+    raise newException(MarshalError, located(where) & " is missing")
   let vt = cur[].vt
   if isArrayTag(vt):
-    raise newException(MarshalError, where & " holds an array, expected a cell")
+    raise
+      newException(MarshalError, located(where) & " holds an array, expected a cell")
   if hasByRef(vt):
     if cur[].byref == nil:
-      raise newException(MarshalError, where & " is missing")
+      raise newException(MarshalError, located(where) & " is missing")
     return Elem(raw: true, vt: baseType(vt), p: cur[].byref)
   result = Elem(raw: false, vt: vt, p: cast[pointer](cur))
 
 proc openElem(view: Borrow, row, col: int): Elem =
-  let where = located(view, row, col)
+  let where = location(view, row, col)
   if row < 0 or col < 0 or row >= view.rows or col >= view.cols:
-    raise newException(MarshalError, where & " is outside the worksheet value")
+    raise newException(MarshalError, located(where) & " is outside the worksheet value")
   if view.rank == 0:
     if view.variantElems:
       return openVariant(cast[ptr VARIANT](view.data), where)
@@ -458,7 +468,7 @@ proc kindName(e: Elem): string =
   else:
     kindName(e.vt)
 
-proc asNumber(e: Elem, where: string): Num =
+proc asNumber(e: Elem, where: CellLocation): Num =
   case e.vt
   of VT_I1:
     let i = i8Of(e).int64
@@ -502,10 +512,10 @@ proc numberAt*(view: var Borrow, row, col: int): float64 =
   ## coordinates. An integer wider than the exact float64 range is rounded.
   ## A Double that is NaN or infinite is returned as it is.
   let e = openElem(view, row, col)
-  result = asNumber(e, located(view, row, col)).f
+  result = asNumber(e, location(view, row, col)).f
 
 proc integerAt(view: var Borrow, row, col: int, lo, hi: int64, what: string): int64 =
-  let where = located(view, row, col)
+  let where = location(view, row, col)
   let e = openElem(view, row, col)
   let n = asNumber(e, where)
   if n.exact:
@@ -516,7 +526,7 @@ proc integerAt(view: var Borrow, row, col: int, lo, hi: int64, what: string): in
     # Beyond 2^53 a Double may already be rounded from the value it stood for.
     if n.f >= lo.float64 and n.f < hi.float64:
       raise newException(
-        MarshalError, where & " holds a number too large to convert exactly"
+        MarshalError, located(where) & " holds a number too large to convert exactly"
       )
     refuseInteger(where, what)
   let i = int64(n.f)
@@ -638,17 +648,20 @@ proc toBstr*(s: string, strict: bool): BSTR {.raises: [ValueError].} =
       units[j] = uint16(cp)
       inc j
 
-proc readText(text: BSTR, where: string): string =
+proc readText(text: BSTR, where: CellLocation): string =
   let fault = decodeUtf16(text, result)
   if fault == -1:
-    raise newException(MarshalError, where & " holds text with a broken length")
+    raise
+      newException(MarshalError, located(where) & " holds text with a broken length")
   if fault > 0:
-    raise newException(MarshalError, where & " holds text that is not valid Unicode")
+    raise newException(
+      MarshalError, located(where) & " holds text that is not valid Unicode"
+    )
 
 proc textAt*(view: var Borrow, row, col: int): string =
   ## Returns the cell's text as UTF-8. Only a string cell is accepted.
   ## Embedded NUL bytes are kept. Invalid UTF-16 is an error. A null string is empty.
-  let where = located(view, row, col)
+  let where = location(view, row, col)
   let e = openElem(view, row, col)
   if e.vt != VT_BSTR:
     refuse(where, kindName(e), "text")
@@ -659,7 +672,7 @@ proc boolAt*(view: var Borrow, row, col: int): bool =
   ## Any non-zero Boolean is true.
   let e = openElem(view, row, col)
   if e.vt != VT_BOOL:
-    refuse(located(view, row, col), kindName(e), "a Boolean")
+    refuse(location(view, row, col), kindName(e), "a Boolean")
   result = boolOf(e) != VARIANT_FALSE
 
 const cellExpected = "a number, text, a Boolean, an error or Empty"
@@ -669,7 +682,7 @@ proc cellAt*(view: var Borrow, row, col: int): Cell =
   ## Dates and currency are numbers. Text keeps embedded NUL bytes.
   ## Null, a Decimal, an object and a missing argument fail, and the message
   ## says what a cell may hold. A scalar says "the value".
-  let where = located(view, row, col)
+  let where = location(view, row, col)
   let e = openElem(view, row, col)
   case e.vt
   of VT_EMPTY:
@@ -701,15 +714,15 @@ proc load[E](view: var Borrow, row, col: int): E =
     result = numberAt(view, row, col)
   elif E is float32:
     let n = numberAt(view, row, col)
-    let where = located(view, row, col)
+    let where = location(view, row, col)
     if n != n or n == Inf or n == NegInf:
       raise newException(
-        MarshalError, where & " holds a number that is not a 32-bit number"
+        MarshalError, located(where) & " holds a number that is not a 32-bit number"
       )
     result = float32(n)
     if result != result or result == Inf or result == -Inf:
       raise newException(
-        MarshalError, where & " holds a number that is not a 32-bit number"
+        MarshalError, located(where) & " holds a number that is not a 32-bit number"
       )
   elif E is int16:
     result = int16(
