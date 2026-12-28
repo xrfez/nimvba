@@ -8,7 +8,7 @@ license       = "MIT"
 srcDir        = "src"
 
 # Dependencies
-requires "nim >= 2.0.0"
+requires "nim >= 2.2.0"
 requires "winim >= 3.9.0"
 
 # Tasks
