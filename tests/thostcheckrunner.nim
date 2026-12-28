@@ -61,7 +61,8 @@ block kitReadme:
   ## Saw fail first: Outlook step 1 said to enable macros and reopen if asked, which
   ## its default setting never does. Also saw fail first: step 1 set "Notifications
   ## for all macros" and restarted Outlook but did not say to choose "Enable Macros"
-  ## in the security notice shown when the VBA project loads.
+  ## in the security notice. Also saw fail first: step 1 said the notice appears as
+  ## the VBA project loads, not when the VBA editor is opened (Alt+F11).
   for (file, hostSetup, runFrom) in [
     ("README.txt", ".docm", "Macros dialog"),
     ("README.access.txt", ".accdb", "Immediate window"),
@@ -81,7 +82,7 @@ block kitReadme:
         hostSetup, "File > Options > Trust Center",
         "Trust Center Settings > Macro Settings", "Notifications for all macros",
         "disables unsigned macros without asking", "restart Outlook", "security notice",
-        "VBA project loads", "Enable Macros",
+        "Alt+F11", "Enable Macros",
       ]:
         doAssert words in step1, file & " step 1 lacks " & words
     else:

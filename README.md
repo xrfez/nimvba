@@ -498,9 +498,11 @@ When Excel, Word or PowerPoint opens a file from a web address, the generated mo
 for the DLL under the local OneDrive folders.
 
 Enable macros in classic Outlook. Outlook's default disables unsigned macros without
-asking, so set File > Options > Trust Center > Trust Center Settings > Macro Settings >
-"Notifications for all macros", then restart Outlook and choose Enable Macros when
-asked. Outlook uses a fixed location for `VbaProject.otm`, which you cannot move or
+asking: Run in the VBA editor says "The macros in this project are disabled." Set File >
+Options > Trust Center > Trust Center Settings > Macro Settings > "Notifications for all
+macros", then restart Outlook. When you open the VBA editor (Alt+F11), "Microsoft
+Outlook Security Notice" appears; choose Enable Macros (the default is Disable Macros).
+Outlook uses a fixed location for `VbaProject.otm`, which you cannot move or
 open separately. If the DLL path is 260 characters or more, the error says a shorter
 module name may help and a redirected or roaming `APPDATA` folder may be too long by
 itself. A second error 453 is raised as error 20001, whose text says "Restart Outlook."
