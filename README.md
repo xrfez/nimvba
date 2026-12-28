@@ -47,7 +47,8 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 nimvba is not on the Nim package list: install it from its repository address. The machine
 needs:
 
-- Nim 2.2 or newer (`nimvba.nimble` records the requirement). The contributor image uses Nim 2.4.4, the version nimvba is tested with.
+- Nim 2.2 or newer (`nimvba.nimble` records the requirement). The contributor image uses
+  Nim 2.4.4, the version nimvba is tested with.
 - A C compiler that targets 64-bit Windows. On Windows this is the compiler of your Nim
   installation, such as MinGW-w64 GCC. On Linux nimvba cross-builds with
   [Zig](https://ziglang.org/): `zig` must be on `PATH`. macOS is untested.
@@ -511,9 +512,9 @@ With `other`, call `<Name>_Use "<folder>"` with a local or UNC folder before cal
 any exports. One trailing backslash is optional, so `C:\libs` and `C:\libs\` select
 the same folder. To switch folders after the DLL loads, call `<Name>_Unload` first.
 
-Give the Access database a different name from the VBA module, because Access names a new
-database's VBA project after its file. If the names match, the VBA editor adds `1` to the
-imported module's name.
+A VBA module cannot have the same name as its project. Access names a new database's VBA
+project after its file, so give the database a different name from the module. If the names
+match, the VBA editor adds `1` to the imported module's name.
 
 ---
 
