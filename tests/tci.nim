@@ -44,6 +44,9 @@
 ## is false. Saw fail first: on the file with `cancel-in-progress: true`, "ci.yml:
 ## cancel-in-progress is not false".
 ## Saw fail with a fixed compiler version in each Linux and Windows cache key or restore key.
+## The oldest job cross-builds the DLL with Nim 2.2.0.
+## Saw fail first without the job: "ci.yml: no job `oldest`".
+## With `nim winRelease` removed, the job failed the check for that command.
 
 import std/[assertions, os, osproc, sequtils, strutils]
 
@@ -170,6 +173,21 @@ block zig_on_windows:
     onWindows = windows.find(zigStep & "\n")
   doAssert onWindows >= 0 and onWindows < tests,
     "ci.yml: the Windows job does not install Zig as the `linux` job does:" & zigStep
+
+block oldest_nim:
+  let at = workflow.find("\n  oldest:\n")
+  doAssert at >= 0, "ci.yml: no job `oldest`"
+  let oldest = workflow[at ..< workflow.find("\n  linux:\n")]
+  for line in [
+    "https://nim-lang.org/download/nim-2.2.0-linux_x64.tar.xz",
+    "942e047879fd81193b2ff3c105436a0c5016800c4e97864f90039ae204f89ded  $f\" | " &
+      "sha256sum --check --strict -",
+    "\n        run: nim depsSync\n",
+    "\n        run: nim winRelease\n",
+    "\n        run: nim test ttypes tcell tborrow texports tcodegen tpublic tutf8 trefuse " &
+      "--no-display\n",
+  ]:
+    doAssert line in oldest, "ci.yml: the `oldest` job lacks " & line.strip
 
 block nim_cache:
   let

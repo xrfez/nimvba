@@ -11,10 +11,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-# The compiler. It comes from nim-lang.org, and when that does not answer, or answers with another
-# file, from the Nim project's build archive on GitHub. contrib/devcontainer/Dockerfile holds the
-# same values: tests/tcontainer.nim compares them all. The Windows checksum is used by this file
-# alone; the image records it too, so that both files list the same pins.
+# Download the primary compiler from nim-lang.org, with the Nim project's build archive on GitHub
+# as a fallback. contrib/devcontainer/Dockerfile holds the same values, which tests/tcontainer.nim
+# compares. This workflow uses the Windows checksum, and the image records it so both files list
+# the same pins.
 # For the next version:
 #   NIM_NIGHTLY: of github.com/nim-lang/nightlies/releases the one <date>-version-<x>-<y>-<commit>,
 #     where <commit> is the one the Nim tag v<version> names. nim-lang.org serves the very files of
@@ -29,6 +29,32 @@ env:
   NIM_SHA256_WINDOWS_X64: 72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea
 
 jobs:
+  oldest:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      XDG_CACHE_HOME: ${{ github.workspace }}/.nimcache
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nim 2.2.0
+        shell: bash
+        run: |
+          f="$RUNNER_TEMP/nim.tar.xz"
+          curl -fsSL --retry 2 --retry-delay 5 --connect-timeout 20 --speed-limit 100000 --speed-time 30 --max-time 300 -o "$f" "https://nim-lang.org/download/nim-2.2.0-linux_x64.tar.xz"
+          echo "942e047879fd81193b2ff3c105436a0c5016800c4e97864f90039ae204f89ded  $f" | sha256sum --check --strict -
+          mkdir -p "$RUNNER_TEMP/nim" && tar -xJf "$f" -C "$RUNNER_TEMP/nim" --no-same-owner --strip-components=1
+          echo "$RUNNER_TEMP/nim/bin" >> "$GITHUB_PATH"
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: '0.17.1'
+      - name: Fetch locked dependencies
+        run: nim depsSync
+      - name: Cross-compile the example DLL
+        run: nim winRelease
+      - name: Run native tests
+        run: nim test ttypes tcell tborrow texports tcodegen tpublic tutf8 trefuse --no-display
+
   linux:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     # A fixed release: the Wine package names differ between Ubuntu releases.
