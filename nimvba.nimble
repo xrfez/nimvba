@@ -1,7 +1,7 @@
 import std/strutils
 
 # Package
-version       = "1.0.1"
+version       = "2.0.0"
 author        = "nimvba contributors"
 description   = "Bridge VBA/Excel to Nim via a compiled DLL. Write idiomatic Nim, call it from Excel."
 license       = "MIT"

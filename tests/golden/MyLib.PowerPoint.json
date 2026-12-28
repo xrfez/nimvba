@@ -2,7 +2,7 @@
   "dll": "MyLib.dll",
   "module": "MyLib",
   "host": "powerpoint",
-  "nimvba": "1.0.1",
+  "nimvba": "2.0.0",
   "exports": [
     {
       "name": "addInts",
