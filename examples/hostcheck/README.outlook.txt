@@ -3,8 +3,8 @@
    so set File > Options > Trust Center >
    Trust Center Settings > Macro Settings >
    "Notifications for all macros", then restart Outlook.
-   When Outlook's security notice appears as the VBA project loads,
-   choose "Enable Macros".
+   When Outlook's security notice appears as you open the
+   VBA editor (Alt+F11), choose "Enable Macros".
    Copy HostCheck.dll into %APPDATA%\Microsoft\Outlook, beside
    VbaProject.otm.
 2. In the VBA editor (Alt+F11), select the Outlook VBA project and import
