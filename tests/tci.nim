@@ -11,6 +11,10 @@
 ## command in README.md, "README.md: no command ...", with that step's `run:` line removed,
 ## "the Windows job does not run ...", and without the step that removes the example DLL,
 ## "the example DLL is not removed before `nimble example_mylib`".
+## The job `oldest` pins Nim 2.2.0, so it must hold the Zig step of `linux` (same version) and
+## the PATH line, and nimvba.nimble must require `nim >= 2.2.0`. Saw fail first: with the Zig
+## step deleted from `oldest`, or its version changed, "does not install Zig"; with its PATH line
+## deleted, "lacks echo"; with `requires "nim >= 2.4.0"`, "does not require".
 ## The Windows job gives its test run 1200 s per file and its job 75 minutes: the runner's
 ## default of 300 s stopped `trefuse` on GitHub's Windows machine. Saw fail first: with the
 ## step back at `nim test all --no-display`, "the Windows test step does not pass
@@ -177,17 +181,28 @@ block zig_on_windows:
 block oldest_nim:
   let at = workflow.find("\n  oldest:\n")
   doAssert at >= 0, "ci.yml: no job `oldest`"
-  let oldest = workflow[at ..< workflow.find("\n  linux:\n")]
+  let
+    linuxAt = workflow.find("\n  linux:\n")
+    oldest = workflow[at ..< linuxAt]
+    zigAt = workflow.find("\n      - uses: mlugg/setup-zig@", linuxAt)
+  doAssert zigAt >= 0, "ci.yml: the `linux` job does not install Zig"
+  let zigStep = workflow[zigAt ..< workflow.find("\n      - ", zigAt + 1)]
   for line in [
     "https://nim-lang.org/download/nim-2.2.0-linux_x64.tar.xz",
     "942e047879fd81193b2ff3c105436a0c5016800c4e97864f90039ae204f89ded  $f\" | " &
       "sha256sum --check --strict -",
+    "echo \"$RUNNER_TEMP/nim/bin\" >> \"$GITHUB_PATH\"",
     "\n        run: nim depsSync\n",
     "\n        run: nim winRelease\n",
     "\n        run: nim test ttypes tcell tborrow texports tcodegen tpublic tutf8 trefuse " &
       "--no-display\n",
   ]:
     doAssert line in oldest, "ci.yml: the `oldest` job lacks " & line.strip
+  doAssert (zigStep & "\n") in oldest,
+    "ci.yml: the `oldest` job does not install Zig as the `linux` job does:" & zigStep
+  let nimble = readFile(root / "nimvba.nimble")
+  doAssert "\nrequires \"nim >= 2.2.0\"\n" in nimble,
+    "nimvba.nimble does not require `nim >= 2.2.0`"
 
 block nim_cache:
   let
