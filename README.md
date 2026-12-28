@@ -47,7 +47,7 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 nimvba is not on the Nim package list: install it from its repository address. The machine
 needs:
 
-- Nim 2.4.4, the version nimvba is tested with (the package file accepts 2.0 or newer).
+- Nim 2.4.4, the version nimvba is tested with (`nimvba.nimble` names the oldest Nim version accepted).
 - A C compiler that targets 64-bit Windows. On Windows this is the compiler of your Nim
   installation, such as MinGW-w64 GCC. On Linux nimvba cross-builds with
   [Zig](https://ziglang.org/): `zig` must be on `PATH`. macOS is untested.
