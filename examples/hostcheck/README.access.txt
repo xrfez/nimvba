@@ -1,7 +1,6 @@
-1. Put the kit in a local folder and create a database (.accdb) not named
-   HostCheck in 64-bit Access for Windows. Save the database in that folder.
-   Enable macros for the check, then close and reopen the database if
-   Access asks.
+1. Put the kit in a local folder. Create a database (.accdb), not named
+   HostCheck, in that folder from 64-bit Access for Windows. Enable macros
+   for the check, then close and reopen the database if Access asks.
 2. In the VBA editor (Alt+F11), select the database project and import
    HostCheck.bas with File > Import File. Use Debug > Compile.
 3. Open the Immediate window (Ctrl+G), type HostCheck_Run and press
