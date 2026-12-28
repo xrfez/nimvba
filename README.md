@@ -489,9 +489,9 @@ and build the library twice to use it in two programs.
 | --- | --- | --- | --- | --- |
 | Excel | `excel` | Folder of the workbook | Callable from Excel cells and VBA | Checked in Excel |
 | Word | `word` | Folder of the Word document or template | Ordinary VBA functions | Checked in Word |
-| Access | `access` | Folder of the Access database that holds the code | Ordinary VBA functions | not yet checked |
-| PowerPoint | `powerpoint` | Folder of the active presentation | Ordinary VBA functions | not yet checked |
-| Classic Outlook | `outlook` | Folder of Outlook's `VbaProject.otm` | Ordinary VBA functions | not yet checked |
+| Access | `access` | Folder of the Access database that holds the code | Ordinary VBA functions | Checked in Access |
+| PowerPoint | `powerpoint` | Folder of the active presentation | Ordinary VBA functions | Checked in PowerPoint |
+| Classic Outlook | `outlook` | Folder of Outlook's `VbaProject.otm` | Ordinary VBA functions | Checked in Outlook |
 | Other VBA program | `other` | Folder given to `<Name>_Use` | Ordinary VBA functions | unproven outside Word |
 
 When Excel, Word or PowerPoint opens a file from a web address, the generated module looks
@@ -508,6 +508,10 @@ itself. A second error 453 is raised as error 20001, whose text says "Restart Ou
 With `other`, call `<Name>_Use "<folder>"` with a local or UNC folder before calling
 any exports. One trailing backslash is optional, so `C:\libs` and `C:\libs\` select
 the same folder. To switch folders after the DLL loads, call `<Name>_Unload` first.
+
+Give the Access database a different name from the VBA module, because Access names a new
+database's VBA project after its file. If the names match, the VBA editor adds `1` to the
+imported module's name.
 
 ---
 
