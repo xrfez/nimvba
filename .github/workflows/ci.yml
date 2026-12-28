@@ -11,10 +11,11 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
-# Download the primary compiler from nim-lang.org, with the Nim project's build archive on GitHub
-# as a fallback. contrib/devcontainer/Dockerfile holds the same values, which tests/tcontainer.nim
-# compares. This workflow uses the Windows checksum, and the image records it so both files list
-# the same pins.
+# The compiler. It comes from nim-lang.org, and when that does not answer, or answers with another
+# file, from the Nim project's build archive on GitHub. contrib/devcontainer/Dockerfile holds the
+# same values: tests/tcontainer.nim compares them all. The Windows checksum is used by this file
+# alone; the image records it too, so that both files list the same pins. The job `oldest` has a
+# pin of its own: Nim 2.2.0 with its Linux checksum, so that the minimum version is proven.
 # For the next version:
 #   NIM_NIGHTLY: of github.com/nim-lang/nightlies/releases the one <date>-version-<x>-<y>-<commit>,
 #     where <commit> is the one the Nim tag v<version> names. nim-lang.org serves the very files of
