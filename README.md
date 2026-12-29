@@ -672,8 +672,8 @@ nim depsSync
 nim depsCheck
 ```
 
-`nim depsCheck` compares the Atlas section and recorded Nimble manifest with the
-lock and checks that the configured compiler paths exist. Direct and transitive
+`nim depsCheck` compares the whole `nim.cfg` and recorded Nimble manifest with the
+lock and checks that the Atlas dependency paths exist. Direct and transitive
 requirements, including those of selected dependency features, must account for
 the lock entries. Explicit 40-digit hexadecimal commit pins must match the lock.
 URL requirements, including `gh:` and `gl:` aliases, must match the locked
@@ -915,7 +915,7 @@ nimvba/
 │   └── nimvbacheck/          # its PE, manifest and conversion modules
 ├── deps/                     # local dependency checkouts
 ├── atlas.lock                # locked development dependencies
-├── nim.cfg                   # dependency paths
+├── nim.cfg                   # project and dependency paths
 ├── nimvba.nimble
 ├── config.nims
 └── README.md

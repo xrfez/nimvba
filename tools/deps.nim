@@ -12,11 +12,14 @@
 ##
 ##   nim r tools/deps.nim status   # each lock entry: locked vs checked-out commit, mounts, dirt
 ##   nim r tools/deps.nim sync     # clone or check out each unmounted entry at its locked commit
-##   nim r tools/deps.nim check    # nim.cfg matches the lock, paths exist, nimble copy current,
+##   nim r tools/deps.nim check    # nim.cfg matches the lock, Atlas paths exist, nimble copy current,
 ##                                 # the recorded manifest exists, explicit pins match,
 ##                                 # every active requirement is locked and every entry is used
-##   nim r tools/deps.nim regen    # rewrite nim.cfg's Atlas section and the lock's nimble copy
+##   nim r tools/deps.nim regen    # rewrite nim.cfg's Atlas section and the lock's two copies
 ##   nim r tools/deps.nim add <git-url> [--ref:TAG|COMMIT] [--dir:NAME] [--path:SUBDIR] [--dry]
+##
+## `regen` and a real `add` use the lock's copy when `nim.cfg` is missing and refuse a config
+## with an unclosed Atlas section before writing anything.
 ##
 ## `add` clones the package into `deps/`, pins its commit in the lock, adds its
 ## module path to the lock and `nim.cfg`, and lists the package's own `requires`
@@ -30,13 +33,14 @@
 ## Paths written to `nim.cfg` and the lock always use `/`, on every OS: Nim
 ## reads `\` in a quoted `nim.cfg` string as an escape and stops parsing.
 
-import std/[algorithm, json, os, osproc, parseopt, sequtils, strutils]
+import std/[algorithm, json, os, osproc, parseopt, sequtils, streams, strutils]
 
 const
   lockName = "atlas.lock"
   cfgName = "nim.cfg"
   beginMark = "############# begin Atlas config section ##########"
   endMark = "############# end Atlas config section   ##########"
+  emptySection = [beginMark, "--noNimblePath", endMark, ""]
 
 type Ctx = object
   root: string ## absolute project root
@@ -86,14 +90,29 @@ proc loadLock(root: string): JsonNode =
   if not result.hasKey("items"):
     result["items"] = newJObject()
   if not result.hasKey("nimcfg"):
-    result["nimcfg"] = %*[beginMark, "--noNimblePath", endMark, ""]
+    result["nimcfg"] = %emptySection
 
 proc saveLock(c: Ctx) =
   writeFile(c.root / lockName, c.lock.pretty(2))
 
-proc cfgLines(c: Ctx): seq[string] =
-  ## The lock's copy of the Atlas section of nim.cfg.
+proc lockedCfg(c: Ctx): seq[string] =
   c.lock["nimcfg"].getElems.mapIt(it.getStr)
+
+proc cfgSection(all: openArray[string]): seq[string] =
+  ## Extracts the Atlas section, including its markers, if present.
+  let first = all.find(beginMark)
+  if first >= 0:
+    for i in first .. all.high:
+      result.add all[i]
+      if all[i] == endMark:
+        break
+    result.add ""
+
+proc cfgLines(c: Ctx): seq[string] =
+  ## The locked Atlas section, or an empty section when the copy has no section.
+  result = c.lockedCfg.cfgSection
+  if result.len == 0:
+    result = @emptySection
 
 proc pathLines(c: Ctx): seq[string] =
   c.cfgLines.filterIt(it.startsWith("--path:"))
@@ -105,47 +124,48 @@ proc setPathLines(c: var Ctx, paths: seq[string]) =
   lines.add [endMark, ""]
   c.lock["nimcfg"] = %lines
 
-proc cfgSection(c: Ctx): seq[string] =
-  ## The Atlas section currently in nim.cfg, markers included.
-  let path = c.root / cfgName
-  if not fileExists(path):
-    return
-  var inside = false
-  for line in lines(path):
-    if line == beginMark:
-      inside = true
-    if inside:
-      result.add line
-    if line == endMark:
-      break
-  result.add ""
-
-proc writeCfg(c: Ctx) =
-  ## Replaces nim.cfg's Atlas section with the lock's; keeps everything else.
-  let path = c.root / cfgName
+proc writeCfg(c: Ctx, cfg: string) =
+  ## Writes the lock's Atlas section between the project's own lines.
   let section = c.cfgLines.join("\n")
   var before, after: seq[string]
   var state = 0 # 0 before the section, 1 inside, 2 after
-  if fileExists(path):
-    for line in lines(path):
-      case state
-      of 0:
-        if line == beginMark:
-          state = 1
-        else:
-          before.add line
-      of 1:
-        if line == endMark:
-          state = 2
+  for line in newStringStream(cfg).lines:
+    case state
+    of 0:
+      if line == beginMark:
+        state = 1
       else:
-        after.add line
+        before.add line
+    of 1:
+      if line == endMark:
+        state = 2
+    else:
+      after.add line
   var text = ""
   if before.len > 0:
     text.add before.join("\n") & "\n"
   text.add section
   if after.len > 0:
     text.add after.join("\n") & "\n"
-  writeFile(path, text)
+  writeFile(c.root / cfgName, text)
+
+proc wholeCfg(c: Ctx): seq[string] =
+  ## Every line of nim.cfg, as Atlas pins them.
+  if fileExists(c.root / cfgName):
+    result = readFile(c.root / cfgName).splitLines
+
+proc readyCfg(c: Ctx): string =
+  ## Reads the source for a rewrite. Validate it before the command can write any files.
+  let path = c.root / cfgName
+  result =
+    if fileExists(path):
+      readFile(path)
+    else:
+      c.lockedCfg.join("\n")
+  let section = result.splitLines.cfgSection
+  if section.len > 0 and endMark notin section:
+    fail "nim.cfg's Atlas section has no end mark; restore the line before retrying:\n" &
+      endMark
 
 proc nimbleFile(root: string): string =
   for kind, f in walkDir(root):
@@ -491,11 +511,44 @@ proc nimbleCopyCurrent(c: Ctx): bool =
   let copy = c.lock["nimbleFile"]["content"].getElems.mapIt(it.getStr)
   readFile(f).split('\n') == copy
 
+proc showCfgDiff(whole, locked: seq[string]) =
+  var i, j = 0
+  while i < whole.len and j < locked.len:
+    if whole[i] == locked[j]:
+      inc i
+      inc j
+    else:
+      # Match the nearer line again after an insertion or deletion.
+      let skipLocal = whole.toOpenArray(i + 1, whole.high).find(locked[j])
+      let skipLocked = locked.toOpenArray(j + 1, locked.high).find(whole[i])
+      if skipLocal >= 0 and (skipLocked < 0 or skipLocal <= skipLocked):
+        echo "  nim.cfg:", i + 1, ": ", whole[i]
+        inc i
+      elif skipLocked >= 0:
+        echo "  atlas.lock nimcfg:", j + 1, ": ", locked[j]
+        inc j
+      else:
+        echo "  nim.cfg:", i + 1, ": ", whole[i]
+        echo "  atlas.lock nimcfg:", j + 1, ": ", locked[j]
+        inc i
+        inc j
+  for line in i ..< whole.len:
+    echo "  nim.cfg:", line + 1, ": ", whole[line]
+  for line in j ..< locked.len:
+    echo "  atlas.lock nimcfg:", line + 1, ": ", locked[line]
+
 proc check(c: Ctx): bool =
   ## True when the lock, nim.cfg and deps/ agree; prints every problem.
   result = true
-  if c.cfgSection != c.cfgLines:
-    echo "nim.cfg's Atlas section differs from the lock's nimcfg (fix: deps regen)"
+  let whole = c.wholeCfg
+  let locked = c.lockedCfg
+  if whole != locked:
+    if whole.cfgSection != locked.cfgSection:
+      echo "nim.cfg's Atlas section differs from the lock's nimcfg (fix: deps regen)"
+    else:
+      echo "nim.cfg differs from the lock's nimcfg outside the Atlas section. ",
+        "The lock replaces nim.cfg during Atlas replay (fix: deps regen)"
+    showCfgDiff(whole, locked)
     result = false
   for p in c.pathLines:
     let dir = p["--path:".len .. ^1].strip(chars = {'"'})
@@ -521,7 +574,8 @@ proc check(c: Ctx): bool =
     echo "deps: lock, nim.cfg, the nimble requires and deps/ agree"
 
 proc regen(c: var Ctx) =
-  c.writeCfg
+  c.writeCfg(c.readyCfg)
+  c.lock["nimcfg"] = %c.wholeCfg
   # The recorded nimble file, else the one there now (after a rename).
   let f =
     if fileExists(c.ownNimble):
@@ -532,7 +586,7 @@ proc regen(c: var Ctx) =
     c.lock["nimbleFile"] =
       %*{"filename": f.lastPathPart, "content": readFile(f).split('\n')}
   c.saveLock
-  echo "deps: rewrote nim.cfg's Atlas section and the lock's nimble copy"
+  echo "deps: rewrote nim.cfg's Atlas section and updated the lock's config and nimble copies"
 
 proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
   let key = packageOf(url)
@@ -543,6 +597,7 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
   let abs = c.root / dir
   if c.isMounted(dir):
     fail dir & " is a bind mount"
+  let cfg = if dry: "" else: c.readyCfg
   var reused = false
   if dirExists(abs) and toSeq(walkDir(abs)).len > 0:
     # Left by an add that stopped before writing the lock? Reuse it only when it is
@@ -636,8 +691,9 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
   c.lock["items"][key] =
     %*{"dir": "$deps/" & name, "url": url, "commit": commit, "version": ""}
   c.setPathLines(c.pathLines & ("--path:\"" & modPath & "\""))
+  c.writeCfg(cfg)
+  c.lock["nimcfg"] = %c.wholeCfg
   c.saveLock
-  c.writeCfg
   if missing.len > 0:
     echo "deps: next, add each missing requirement with its git URL (a bare name is in ",
       "https://github.com/nim-lang/packages packages.json): ", missing.join(", ")
