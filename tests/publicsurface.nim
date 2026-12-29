@@ -21,6 +21,10 @@ static:
   doAssert cell.kind == ckString and cell.text == "a"
   doAssert toNumber(numberCell(2)) == 2 and booleanCell(true).boolean
   doAssert errorCell(7).errorCode == 7 and numberCell(3).number == 3
+  doAssert [errNull, errDiv0, errValue, errRef, errName, errNum, errNA] == [
+    0x800A07D0'i32, 0x800A07D7'i32, 0x800A07DF'i32, 0x800A07E7'i32, 0x800A07ED'i32,
+    0x800A07F4'i32, 0x800A07FA'i32,
+  ]
   doAssert {ckEmpty, ckNumber, ckBoolean, ckString, ckError}.card ==
     CellKind.high.ord + 1
   doAssert compiles(

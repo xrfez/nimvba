@@ -5,6 +5,15 @@
 
 import std/[bitops, strutils]
 
+const
+  errNull* = 0x800A07D0'i32 ## `#NULL!`
+  errDiv0* = 0x800A07D7'i32 ## `#DIV/0!`
+  errValue* = 0x800A07DF'i32 ## `#VALUE!`
+  errRef* = 0x800A07E7'i32 ## `#REF!`
+  errName* = 0x800A07ED'i32 ## `#NAME?`
+  errNum* = 0x800A07F4'i32 ## `#NUM!`
+  errNA* = 0x800A07FA'i32 ## `#N/A`
+
 type
   CellKind* = enum ## The worksheet value stored by a `Cell`.
     ckEmpty ## Empty worksheet cell.
@@ -25,7 +34,9 @@ type
     of ckString:
       text*: string ## Owned text, including any embedded NUL bytes.
     of ckError:
-      errorCode*: int32 ## The exact signed 32-bit worksheet error code.
+      errorCode*: int32
+        ## The raw signed 32-bit code. Compare with `errNull`, `errDiv0`, `errValue`,
+        ## `errRef`, `errName`, `errNum`, or `errNA`.
 
 func emptyCell*(): Cell {.raises: [].} =
   ## Creates an Empty worksheet cell.
@@ -44,7 +55,9 @@ func stringCell*(text: string): Cell {.raises: [].} =
   Cell(kind: ckString, text: text)
 
 func errorCell*(errorCode: int32): Cell {.raises: [].} =
-  ## Creates an error cell with the supplied code.
+  ## Creates an error cell with the supplied raw signed 32-bit code.
+  ## Use `errNull`, `errDiv0`, `errValue`, `errRef`, `errName`, `errNum`, or `errNA`
+  ## for the corresponding worksheet error.
   Cell(kind: ckError, errorCode: errorCode)
 
 func skipDigits(text: string, i: int): int =

@@ -5,6 +5,7 @@
 ## A manifest that omits `cell` is refused, exit 2, with the same text as a non-boolean,
 ## on the report, on `--bas` and on `call`. Saw fail first: with the missing-field check
 ## removed, `cellRequired` got exit 0, expected 2, and NoCell.json was ok.
+## The old SCODE prefix check made callWorksheetErrors print {"error":2041} for a raw code.
 ## Saw fail first: before the tool existed it did not build. Dropping the machine check
 ## accepts the 32-bit header; dropping the IMAGE_FILE_DLL check accepts the tool's own .exe;
 ## reporting every symbol `ok` misses the stale manifest's addInts. Before `call` existed
@@ -70,8 +71,10 @@
 ## Saw fail first: widening winim's signed low word directly to uint64 made creationTimeRollover
 ## count zero descendants when the low word wrapped.
 import std/[assertions, json, os, osproc, streams, strutils, tempfiles, widestrs]
-import ../../tools/nimvbacheck/retry
+import ../../tools/nimvbacheck/[retry, variantjson]
+from nimvba/cell import errNull, errDiv0, errValue, errRef, errName, errNum, errNA
 import checkhelp
+from winim/inc/objbase import VARIANT, VT_ERROR, `vt=`, `scode=`
 from winim/inc/windef import
   DWORD, DWORD_PTR, FALSE, FILETIME, HANDLE, LPCCH, LPWSTR, PROCESS_CREATE_PROCESS,
   PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, SIZE_T, SYNCHRONIZE
@@ -630,13 +633,35 @@ proc main() =
     call("echoCell", """["Jörg 😀"]""").expectResult("\"Jörg 😀\"")
     call("echoCell", "[null]").expectResult("null")
     call("describe", "[null]").expectResult("\"Empty\"")
-    call("echoCell", """[{"error": 2042}]""").expectResult("""{"error":2042}""")
     call("echoCell", "[[]]").expectResult("[]")
     call("doubleTable").expectResult("[[11.0,12.0,13.0],[21.0,22.0,23.0]]")
     let o = call("negate", "[4.5]")
     o.expectResult("null")
     doAssert $o.json["writeBack"] == """{"values":-4.5}""", $o.json
     call("negate", "[true]").expectStatus(1, "negate: values is not a number")
+
+  block callWorksheetErrors:
+    var shortErrors = newJArray()
+    var rawErrors = newJArray()
+    for (short, raw) in [
+      (2000, errNull),
+      (2007, errDiv0),
+      (2015, errValue),
+      (2023, errRef),
+      (2029, errName),
+      (2036, errNum),
+      (2042, errNA),
+    ]:
+      shortErrors.add %*{"error": short}
+      rawErrors.add %*{"error": raw}
+    for errors in [shortErrors, rawErrors]:
+      call("echoCell", $(%*[errors])).expectResult($shortErrors)
+    call("echoCell", """[{"error": 2041}]""").expectResult("-2146826247")
+    call("echoCell", """[{"error": -7}]""").expectResult("-7")
+    var rawError: VARIANT
+    rawError.vt = VT_ERROR
+    rawError.scode = 2042
+    doAssert toJson(addr rawError) == %2042, "a raw short code is returned as a number"
 
   block callRefused:
     call("addInts", "[1]").expectError(1, "addInts takes 2 arguments (a, b), got 1")

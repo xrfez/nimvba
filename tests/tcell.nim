@@ -1,5 +1,5 @@
 ## The mixed-cell test fails without the Cell module, when errorCell always
-## stores 2007, or when the callback reads a string without checking its kind.
+## stores errDiv0, or when the callback reads a string without checking its kind.
 ## toNumber fails if Empty is not 0, a Boolean is not 1 or 0, numeric text is
 ## left unchanged, or an error code is omitted from the failure. plainDecimal
 ## failed with "1_000" giving 1000.0 under the old parseFloat-only rule, and
@@ -31,9 +31,9 @@ block mixedCallback:
     booleanCell(true),
     emptyCell(),
     stringCell(""),
-    errorCell(2007),
+    errorCell(errDiv0),
     numberCell(-3.5),
-    errorCell(2042),
+    errorCell(errNA),
     booleanCell(false),
     stringCell("12"),
   ]
@@ -47,11 +47,11 @@ block mixedCallback:
   doAssert output[3].kind == ckEmpty, "Empty stays Empty"
   doAssert output[4].kind == ckString and output[4].text == "",
     "empty string stays text"
-  doAssert output[5].kind == ckError and output[5].errorCode == 2007,
+  doAssert output[5].kind == ckError and output[5].errorCode == errDiv0,
     "#DIV/0! code survives"
   doAssert output[6].kind == ckNumber and output[6].number == -7.0,
     "negative number doubles"
-  doAssert output[7].kind == ckError and output[7].errorCode == 2042,
+  doAssert output[7].kind == ckError and output[7].errorCode == errNA,
     "#N/A code survives"
   doAssert output[8].kind == ckBoolean and not output[8].boolean, "false stays Boolean"
   doAssert output[9].kind == ckString and output[9].text == "12",
@@ -92,7 +92,7 @@ block worksheetNumber:
   doAssert valueError(toNumber(stringCell("1.5x"))) == "text is not a number"
   doAssert valueError(toNumber(stringCell("inf"))) == "text is not a number"
   doAssert valueError(toNumber(stringCell("nan"))) == "text is not a number"
-  doAssert valueError(toNumber(errorCell(2042))) == "worksheet error 2042"
+  doAssert valueError(toNumber(errorCell(errNA))) == "worksheet error " & $errNA
 
 block plainDecimal:
   for (text, number) in [

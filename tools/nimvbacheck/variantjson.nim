@@ -10,12 +10,14 @@
 ##
 ## A parameter's `default` is VBA literal text, not JSON: `vbaLiteral` reads it.
 ##
-## Out: Empty as `null`, numbers, text as UTF-8, Booleans, an error value as
-## `{"error": 2015}`, 1-D arrays as JSON arrays and 2-D arrays as arrays of rows, nested
-## Variants recursively. A Variant type with no JSON form is shown as `{"vartype": N}`.
+## Out: Empty as `null`, numbers, text as UTF-8, Booleans, and worksheet errors as
+## `{"error": 2015}`. Other error values are their raw signed 32-bit codes. 1-D arrays
+## are JSON arrays and 2-D arrays are arrays of rows, with nested Variants converted
+## recursively. A Variant type with no JSON form is shown as `{"vartype": N}`.
 
 import std/[json, math, parseutils, strutils, unicode]
 import winim/inc/[objbase, windef, winerror]
+from nimvba/cell import errNull, errDiv0, errValue, errRef, errName, errNum, errNA
 import ./manifest
 import ./utf8
 
@@ -311,8 +313,9 @@ proc floatJson(x: float64): JsonNode =
 proc toJson*(v: ptr VARIANT): JsonNode
   ## The JSON of the Variant at `v`, which stays as it is: nothing is cleared, freed or
   ## converted in place, and a by-reference Variant is followed. A one- or two-dimensional
-  ## array becomes an array, or an array of rows, an error cell `{"error": code}`, and a
-  ## type with no JSON form `{"vartype": n}`.
+  ## array becomes an array or an array of rows. A worksheet error becomes
+  ## `{"error": code}`, other errors become raw signed 32-bit codes, and types with
+  ## no JSON form become `{"vartype": n}`.
 
 proc scalarJson(vt: VARTYPE, p: pointer): JsonNode =
   ## The JSON of a value of type `vt` stored at `p`.
@@ -338,11 +341,12 @@ proc scalarJson(vt: VARTYPE, p: pointer): JsonNode =
   of VT_BSTR:
     %fromBstr(cast[ptr BSTR](p)[])
   of VT_ERROR:
-    let scode = cast[ptr uint32](p)[]
-    if (scode and 0xFFFF0000'u32) == excelErrorBase:
+    let scode = cast[ptr int32](p)[]
+    case scode
+    of errNull, errDiv0, errValue, errRef, errName, errNum, errNA:
       %*{"error": int(scode and 0xFFFF)}
     else:
-      %*{"error": cast[int32](scode)}
+      %scode
   of VT_VARIANT:
     toJson(cast[ptr VARIANT](p))
   else:

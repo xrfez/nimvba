@@ -307,17 +307,19 @@ in one formula too, and Nim sees one cell at a time.
 
 ### Mixed worksheet cells in Nim
 
-`import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds, constructors and
-`toNumber`, and nothing else. `Cell` comes from `nimvba/cell`, which a pure Nim callback can
-import alone. Build values with
+`import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
+constructors, worksheet error codes and `toNumber`. A pure Nim callback can import
+`nimvba/cell` alone. Build values with
 `emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
-or `errorCell(2042)`. Use `case cell.kind` to select the corresponding field
+or `errorCell(errNA)`. Use `case cell.kind` to select the corresponding field
 (`number`, `boolean`, `text`, or `errorCode`). `ckEmpty` has no payload.
 
 `Cell` owns its text, including Unicode and embedded NUL bytes. `stringCell("")`
-is a string cell distinct from Empty, and `errorCell` stores the supplied 32-bit
-code exactly. A mixed callback can return a cell unchanged to preserve its kind
-and value. `toNumber` is what that cell contributes to worksheet arithmetic:
+is a string cell distinct from Empty, and `errorCell` stores the supplied raw
+32-bit code exactly. For a `ckError` cell, test `cell.errorCode == errNA` for
+`#N/A`. The other worksheet error codes are `errNull`, `errDiv0`, `errValue`,
+`errRef`, `errName` and `errNum`. A mixed callback can return a cell unchanged to
+preserve its kind and value. `toNumber` is what that cell contributes to worksheet arithmetic:
 a finite number unchanged, Empty as 0, a Boolean as 1 or 0, and text only when it
 is a plain decimal number: an optional sign, digits with an optional decimal point,
 an optional exponent, and spaces around it (`" -1.5e3 "`). Any other text ("1,000",
@@ -611,8 +613,9 @@ or kind, is refused before the DLL is loaded. A lone surrogate escape is refused
 `"\ud800"` as not JSON (exit 2), `"\udc00"` as not valid UTF-8 (exit 1); the escaped text
 `"\\ud800"` is six ordinary characters. A Nim exception in the tool is one JSON object and
 exit 2. The result Variant becomes JSON: numbers,
-text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, an error value as
-`{"error":2015}`; a write-back parameter's new value is printed under `writeBack`.
+text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, and worksheet errors
+as `{"error":2015}`. Other errors appear as raw signed 32-bit codes. A write-back
+parameter's new value is printed under `writeBack`.
 A status-0 result whose Variant type is not the one the manifest's `result` names
 (Empty for `"result": null`, any type for a Variant) is an error naming both types,
 exit 1. Every Variant and string the tool made is freed.

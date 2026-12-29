@@ -1234,8 +1234,8 @@ proc write*[T](dest: ptr VARIANT, value: T) =
     raise
 
 const
-  ExcelValueError* = 0x800A07DF'i32 ## `CVErr(xlErrValue)`, `#VALUE!`
-  ExcelNumError* = 0x800A07F4'i32 ## `CVErr(xlErrNum)`, `#NUM!`
+  ExcelValueError* = errValue ## Alias for `errValue` (`#VALUE!`).
+  ExcelNumError* = errNum ## Alias for `errNum` (`#NUM!`).
 
 proc mapAt(view: var Borrow, row, col: int): Cell {.inline.} =
   # The common cells of a Variant array without naming the cell; the rest through cellAt.
@@ -1259,13 +1259,13 @@ proc numberStep(fn: proc(x: float64): float64 {.nimcall.}, c: Cell): Cell {.inli
   of nfNone:
     let y = fn(x)
     if y != y or y == Inf or y == NegInf:
-      result = errorCell(ExcelNumError)
+      result = errorCell(errNum)
     else:
       result = numberCell(y)
   of nfErrorCell:
     result = c
   else:
-    result = errorCell(ExcelValueError)
+    result = errorCell(errValue)
 
 proc isFinite(x: float64): bool {.inline.} =
   x == x and x != Inf and x != NegInf
@@ -1285,7 +1285,7 @@ proc numberSlot(
         slot[].dblVal = y
       else:
         slot[].vt = VT_ERROR
-        slot[].scode = ExcelNumError
+        slot[].scode = errNum
 
 template delivering(body: untyped): untyped =
   # A result that cannot be built or handed over is the call's failure (status 2), not an
@@ -1378,7 +1378,7 @@ proc mapNumbers*(src, dest: ptr VARIANT, fn: proc(x: float64): float64 {.nimcall
   ## straight to `fn`. Other numeric inputs follow `toNumber` (Empty 0, a Boolean 1
   ## or 0, plain decimal text).
   ## An error cell passes through unchanged; a cell that is not a number is `#VALUE!`
-  ## (`ExcelValueError`) and a result that is not finite `#NUM!` (`ExcelNumError`), in
+  ## (`errValue`) and a result that is not finite `#NUM!` (`errNum`), in
   ## that cell: neither fails the call.
   mapInto(src, dest, fn)
 
