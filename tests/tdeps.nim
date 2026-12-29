@@ -69,7 +69,7 @@ proc main*() =
       unused = "",
   ): string =
     inc n
-    let root = fx / ("p" & $n)
+    let root = fx / ("my p" & $n)
     var cfg = @["############# begin Atlas config section ##########", "--noNimblePath"]
     let items = newJObject()
     for d in deps:
@@ -115,7 +115,7 @@ proc main*() =
     doAssert c == 0, "a locked transitive requirement:\n" & o
 
     block wholeCfg:
-      let root = fx / ("p" & $n)
+      let root = fx / ("my p" & $n)
       let section = readFile(root / "nim.cfg")
       let whole = "# ours\n--path:\"src\"\n\n" & section & "\n--define:after\n"
       writeFile(root / "nim.cfg", whole)
@@ -405,7 +405,7 @@ proc main*() =
       let (gout, gcode) = execCmdEx(git & cmd)
       doAssert gcode == 0, gout
     discard check("", @[])
-    let addRoot = fx / ("p" & $n)
+    let addRoot = fx / ("my p" & $n)
     (o, c) = run("add " & quoteShell(repo) & " --dry --root:" & quoteShell(addRoot))
     doAssert c == 0 and o.startsWith("add   foo @ ") and " -> deps/foo," in o,
       "add cut the path at RUNNER~1:\n" & o
@@ -422,7 +422,7 @@ proc main*() =
     # A real add, with nim.cfg there and gone: the project's own lines stay in both files.
     for gone in [false, true]:
       discard check("", @[])
-      let root = fx / ("p" & $n)
+      let root = fx / ("my p" & $n)
       let own = "# ours\n--path:\"src\"\n\n"
       let after = "\n--define:after\n"
       let define = "--define:\"feature.foo.x\""
@@ -504,7 +504,7 @@ proc main*() =
         ),
       ]:
         discard check("", @[])
-        let root = fx / ("p" & $n)
+        let root = fx / ("my p" & $n)
         let lock = parseFile(root / "atlas.lock")
         lock["nimcfg"] = %locked
         let lockText = lock.pretty
@@ -521,7 +521,7 @@ proc main*() =
           doAssert not dirExists(root / "deps"), "a refused add cloned"
 
       discard check("", @[])
-      let root = fx / ("p" & $n)
+      let root = fx / ("my p" & $n)
       let lock = parseFile(root / "atlas.lock")
       lock["nimcfg"] = %*[own, beginMark]
       writeFile(root / "atlas.lock", lock.pretty)
@@ -543,7 +543,7 @@ proc main*() =
       doAssert aheadCode == 0, ahead
       let (last, _) = execCmdEx(git & " rev-parse HEAD")
       discard check("", @[])
-      let root = fx / ("p" & $n)
+      let root = fx / ("my p" & $n)
       let place = root / "deps" / "foo"
       let add = "add " & quoteShell(repo) & " --root:" & quoteShell(root)
       # A dry run leaves an empty deps/foo, and one with a clone at its commit.
@@ -622,7 +622,7 @@ proc main*() =
       # The place of a locked package whose checkout is not there.
       for dir in ["foo", "other"]:
         discard check("", @[("bar", "https://github.com/a/bar", "")])
-        let root = fx / ("p" & $n)
+        let root = fx / ("my p" & $n)
         let lockFile = root / "atlas.lock"
         writeFile(lockFile, readFile(lockFile).replace("deps/bar", "deps/foo"))
         removeDir(root / "deps")
@@ -635,7 +635,7 @@ proc main*() =
         doAssert readFile(lockFile) == before
       # deps/foobar's line is not deps/foo's.
       discard check("", @[("foo", "https://github.com/a/foo", "")])
-      let near = fx / ("p" & $n)
+      let near = fx / ("my p" & $n)
       createDir(near / "deps" / "foobar")
       for file in ["atlas.lock", "nim.cfg"]:
         let text = readFile(near / file)
@@ -664,7 +664,7 @@ proc main*() =
         commit = head.strip,
       )
       let
-        atRoot = fx / ("p" & $n)
+        atRoot = fx / ("my p" & $n)
         dep = atRoot / "deps" / "foo"
       removeDir(dep)
       if linked:
@@ -730,7 +730,7 @@ proc main*() =
           "dependency discovery changed the project's HEAD"
 
     discard check("", @[("foo", "https://github.com/a/foo", ""), ("foo~", "", "")])
-    let root = fx / ("p" & $n)
+    let root = fx / ("my p" & $n)
     createDir(root / "deps" / "occupied")
     writeFile(root / "deps" / "occupied" / "keep", "")
     for target in [

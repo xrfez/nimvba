@@ -3,9 +3,8 @@
 ## `atlas.lock` is the source of truth. This tool reads it and keeps `deps/`
 ## and `nim.cfg` in line with it. It only changes the lock when you run `add`
 ## or `regen`. It never runs Atlas, and it **never touches a bind-mounted
-## dependency**: in the devcontainer, `deps/<lib>`, `deps/<lib>` and
-## `deps/<lib>/deps/<lib>` are the real repositories, possibly with
-## uncommitted work in them. `sync` skips linked checkouts and refuses a linked
+## dependency**: a folder mounted under `deps/` is a real repository, possibly with
+## uncommitted work in it. `sync` skips linked checkouts and refuses a linked
 ## `deps/` directory. Git discovery for checkouts stops at `deps/`. Before
 ## moving an existing checkout, `sync` and `add --ref` require a branch or tag
 ## that contains its current commit.
