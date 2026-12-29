@@ -18,11 +18,13 @@
 ##   nim r tools/deps.nim regen    # rewrite nim.cfg's Atlas section and the lock's two copies
 ##   nim r tools/deps.nim add <git-url> [--ref:TAG|COMMIT] [--dir:NAME] [--path:SUBDIR] [--dry]
 ##
-## `regen` and a real `add` use the lock's copy when `nim.cfg` is missing and refuse a config
-## with an unclosed Atlas section before writing anything.
+## `nim.cfg` and the lock's copy of it each hold no Atlas mark, or one begin mark and one end
+## mark below it. Else `check` fails and names the marks' lines, and `regen` and a real `add`
+## stop before they write or clone. Both use the lock's copy when `nim.cfg` is missing.
 ##
 ## `add` clones the package into `deps/`, pins its commit in the lock, adds its
-## module path to the lock and `nim.cfg`, and lists the package's own `requires`
+## module path to the lock and `nim.cfg`, keeping the other lines of the Atlas section (a
+## feature's define), and lists the package's own `requires`
 ## that the lock does not have yet. Add those the same way (Atlas would have
 ## resolved them for you; here you choose each version). It clones into a
 ## temporary `deps/.NAME.adding` and renames it into place only when the clone
@@ -118,9 +120,15 @@ proc pathLines(c: Ctx): seq[string] =
   c.cfgLines.filterIt(it.startsWith("--path:"))
 
 proc setPathLines(c: var Ctx, paths: seq[string]) =
-  ## Rebuilds the lock's nimcfg from `paths` (sorted, as Atlas writes them).
+  ## Rebuilds the lock's nimcfg from `paths` (sorted, as Atlas writes them). What else the
+  ## section holds stays, such as the define of a feature.
+  let others = c.cfgLines.filterIt(
+    it.len > 0 and it notin [beginMark, "--noNimblePath", endMark] and
+      not it.startsWith("--path:")
+  )
   var lines = @[beginMark, "--noNimblePath"]
   lines.add paths.deduplicate.sorted
+  lines.add others
   lines.add [endMark, ""]
   c.lock["nimcfg"] = %lines
 
@@ -154,18 +162,34 @@ proc wholeCfg(c: Ctx): seq[string] =
   if fileExists(c.root / cfgName):
     result = readFile(c.root / cfgName).splitLines
 
+func marksFault(lines: openArray[string], what: string): string =
+  ## Why the Atlas marks in `lines`, read from `what`, are unsound; "" when they are sound.
+  var marks: seq[int]
+  for i, line in lines:
+    if line == beginMark or line == endMark:
+      marks.add i
+  let sound =
+    marks.len == 0 or
+    marks.len == 2 and lines[marks[0]] == beginMark and lines[marks[1]] == endMark
+  if not sound:
+    result =
+      what & " has Atlas marks at " & marks.mapIt("line " & $(it + 1)).join(", ") &
+      ". Expected no Atlas marks or exactly one begin mark followed by one end mark."
+
 proc readyCfg(c: Ctx): string =
-  ## Reads the source for a rewrite. Validate it before the command can write any files.
+  ## Reads the source for a rewrite. Validate both copies before the command can write any files.
+  let lockFault = marksFault(c.lockedCfg, "atlas.lock's nimcfg")
+  if lockFault.len > 0:
+    fail lockFault
   let path = c.root / cfgName
   result =
     if fileExists(path):
       readFile(path)
     else:
       c.lockedCfg.join("\n")
-  let section = result.splitLines.cfgSection
-  if section.len > 0 and endMark notin section:
-    fail "nim.cfg's Atlas section has no end mark; restore the line before retrying:\n" &
-      endMark
+  let fault = marksFault(result.splitLines, cfgName)
+  if fault.len > 0:
+    fail fault
 
 proc nimbleFile(root: string): string =
   for kind, f in walkDir(root):
@@ -542,7 +566,12 @@ proc check(c: Ctx): bool =
   result = true
   let whole = c.wholeCfg
   let locked = c.lockedCfg
-  if whole != locked:
+  for fault in [marksFault(locked, "atlas.lock's nimcfg"), marksFault(whole, cfgName)]:
+    if fault.len > 0:
+      echo fault
+      result = false
+  # Unsound marks: no section to compare, and the regen a difference suggests would refuse.
+  if result and whole != locked:
     if whole.cfgSection != locked.cfgSection:
       echo "nim.cfg's Atlas section differs from the lock's nimcfg (fix: deps regen)"
     else:
