@@ -4,152 +4,238 @@ nimvba turns Nim procedures into Windows DLL exports and generates the VBA modul
 calls them.
 
 ## Modules
-- `src/nimvba.nim`: the public module. It re-exports `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with
-  its kinds, constructors and `toNumber`. The other modules are imported by the macros, which
-  name their symbols in the generated code, and are not re-exported. `examples/mylib/` is an
-  author's module that uses it.
-- `src/nimvba/cell.nim`: standalone `nimvba/cell` import for owned worksheet values
-  and `toNumber`.
+
+- `src/nimvba/` holds the implementation behind `src/nimvba.nim`.
+- `tests/` holds the runner, shared build configuration and native tests. `tests/windows/`
+  holds the Windows tests, which run under Wine on Linux. `tests/golden/` holds expected
+  generated output. See [What the tests cover](#what-the-tests-cover).
+- `examples/` holds the sample DLL and the Office kits. The Excel acceptance kit includes
+  tools to write workbooks with VBA modules and read their results.
+- `tools/` holds the dependency checker, cross-compiler wrapper and DLL checker.
+- `contrib/devcontainer/` holds the contributor container setup.
+- `deps/` holds local dependency checkouts. `atlas.lock` pins them and `nim.cfg` gives
+  the compiler their paths.
+
+### Public modules
+
+- `src/nimvba.nim` re-exports `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
+  constructors and `toNumber`. The macros import the internal modules and refer to their
+  symbols in generated code. See `examples/mylib/` for an example of the public import.
+- `src/nimvba/cell.nim` provides the standalone `nimvba/cell` import for owned worksheet
+  values and `toNumber`.
 - `src/nimvba/marshal.nim`: borrowed reads, fresh results, and write-back into a
   caller's Variant. Internal to the library, not an API for users. Not re-exported.
-- `src/nimvba/types.nim`: `ExportTypes`, the closed list of types an export takes and
-  returns; the `{.vbaExport.}` check and its error message both read it.
-- `src/nimvba/exports.nim`: the `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` macros.
-  The first two have one body: a
-  `vbaFormula` function may be used in a worksheet cell, and the generated function of a
-  `vbaExport` one refuses a cell before it calls the DLL. It is a typed macro: the compiler
-  resolves each parameter and result type first, so an alias or a `distinct` type is followed
-  to its base before the check against `ExportTypes`. A refusal is a compile error at the
-  proc's line naming the parameter, its type and the supported list. The proc stays as
-  written; on Windows the macro adds a stub `<name>_<hash8>` with the one export shape
-  `int32 __stdcall (<arguments>, VARIANT *result)`: numbers by value, `bool` as `int32`,
-  text as a pointer to a BSTR's UTF-16 data, a list, table or `Cell` as a pointer to the
-  caller's Variant, read with marshal.nim's `read` (an argument error names the parameter
-  before marshal.nim's `row R, column C holds ...`). Status 0 leaves the value in `result`.
-  Status 1 is an argument that could not be used: invalid UTF-16 text, a cell of the wrong
-  kind (`<proc>: <parameter>: row R, column C holds ...`), or a shape the parameter cannot
-  take. Status 2 is the proc raising an ordinary error, or a result or write-back that could
-  not be delivered (a ragged table, a whole number too large for a cell, invalid UTF-8 text,
-  a typed VBA array that cannot hold the new value). Status 3 is a bug Nim detected. On
-  failure `result` holds `<proc>: <message>`. Building a DLL (`--app:lib`) is a
-  compile error at the exported proc in two cases. A Defect could not reach the stub (`--panics:on`,
-  `-d:nimPanics`, `--exceptions:quirky`): the switches are global, so the macro tests
-  them itself. Or `overflowChecks`, `boundChecks`, `rangeChecks`, `objChecks`,
-  `fieldChecks` or `assertions` is off at that proc: the macro emits a
-  `when not compileOption(...)` with `{.error.}` beside the stub, so the compiler
-  evaluates it where the proc is and sees a switch, a config file and a `{.push.}` above
-  the proc alike. `-d:release` keeps all six. What the proc calls and a push inside its
-  body are not looked at; a nil dereference, a stack overflow and `quit()` have no check.
-- `src/nimvba/abi.nim`: the stubs' run-time side on Windows: starting the runtime on the
-  first call (static C data; an interlocked compare-and-swap so one caller runs NimMain
-  and a second thread's first call waits until it has returned; a thread-local flag set
-  around NimMain). Built with `--noMain`, a call that the starting thread itself makes while the library
-  is starting (top-level code that calls back into the DLL) returns status 3 with the text
-  `<proc>: called while the library is starting`; a second thread calling meanwhile waits
-  for the start and then runs normally. Built without `--noMain`, Windows starts the runtime
-  when the DLL is loaded and such a call runs normally. This module's own initialisation claims the started state if it is still
-  idle, so NimMain runs once whether a stub ran it or, in a build without `--noMain`,
-  the `DllMain` Nim emits. Calls come from the host's one thread (VBA); a call from
-  another thread is not supported beyond not corrupting the start. Also the raw
-  VARIANT writes of scalar results and messages; text goes through marshal.nim's
-  `decodeUtf16` and `toBstr`, the library's one UTF-16/UTF-8 conversion (strict, the same
-  on every platform; `toBstr` is lenient only for a failure message).
-  `toBstr` counts UTF-16 units before requesting one BSTR of that length. In strict mode,
-  malformed UTF-8 fails before allocation. The writer counts leading ASCII bytes directly
-  and widens them in the write pass.
-- `src/nimvba/selfcheck.nim`: the fixed values of the self-check, each with its VBA type,
-  listed only here.
-- `src/nimvba/builtins.nim`: the three exports every DLL carries for its self-check, with
-  fixed names and the one stub shape: `nimvba_about(result)` gives `built <date> <time>,
-  nimvba <version>, Nim <version>, <debug|release>`, and `nimvba_echo(value, result)` an
-  exact copy of `value` in its shape (marshal.nim's `mapCells` with a proc returning its
-  cell), and `nimvba_selfcheck(probe, result)` compares each element of the array `probe`
-  with selfcheck.nim's list, type and value, reading it with marshal.nim's `read`, and gives
-  `ok, nimvba <version>` or one line naming the first difference. They are compiled with
-  this module, so once per DLL however many modules export, and are not in the export list
-  or the manifest.
-- `src/nimvba/registry.nim`: the one compile-time list of exports (`vbaExports`): name,
-  symbol `<name>_<hash8>` (FNV-1a of the resolved signature: form, name, each parameter's
-  name, resolved type, shape, write-back and default, and the result's type and shape),
-  doc comment, parameters with their Nim and VBA types, result, and whether a cell may use
-  it (the symbol does not cover that: the stub is the same). The
-  compiler holds it for the whole compilation, so exports of every module are in it, and
-  nothing is written to disk while it fills.
-- `src/nimvba/codegen.nim`: `renderBas`, a pure function giving the whole VBA module of a
-  DLL from the export list: private `Declare`s, one public `Function` or `Sub` per export,
-  `<Name>_SelfCheck` (its array rendered from selfcheck.nim's list by `selfCheckLines`),
-  `<Name>_Put`, `<Name>_Unload` and their private helpers, ASCII with CRLF line ends.
-  A custom `HostSpec` is refused before rendering unless `program` and `fileNoun` are
-  nonempty printable ASCII without double quotes, and `folderExpr` is nonempty printable
-  ASCII. `folderExpr` is a VBA expression, not a string literal, so it may contain quotes.
-  A nonempty `locationAdvice` follows the `program` rule. The host overload applies that
-  rule to each built-in spec. Generated locals use the `nvl_` prefix,
-  which an export or a parameter cannot start with, so a local cannot hide a Declare or
-  another name in the module. Declares, helpers and the real procedures are under
-  `#If Win64`; the `#Else` is the same public names as `Variant` stubs that only raise
-  20001, so 32-bit Excel compiles. `Bind` records the module handle of the bare DLL
-  name, loads the workbook's DLL, and raises 20001 when that handle was already a
-  different module. Handles are compared; paths are not. A path of 260 characters or
-  more, beside the workbook or under a OneDrive folder, raises 20001 with its length
-  and is not skipped for a shorter candidate.
-  A wrapper, a cell function's helper and `<Name>_SelfCheck` put only the Declare call
-  under an error handler. Error 453 marks the module not ready and runs `Bind` again,
-  then repeats that call once; Excel looks the entry point up again and does not call a
-  stale address, so the retry is safe. A second 453 raises 20001; any other error is
-  re-raised with its number, source and description, and the library's own errors stay
-  outside the handler.
-  Each `On Error Resume Next` clears `Err` before the probed statement and reads only that
-  result. The caller's `Err` is not saved or restored.
-  `renderManifest` gives the JSON manifest
-  of the same list. In a library build the macro writes both beside the output file, named
-  after it, whole, once per export; the output folder is made with the host's shell, since
-  the compiler creates it only when it links. A POSIX host probes each output file the
-  same way before writing it, and a failure names the path and the shell's reason. A
-  Windows host keeps the directory check; a failure there is still the compiler's stack
-  trace.
-- `src/nimvba/excelnames.nim`: the names of Excel's own worksheet functions, which
-  `{.vbaFormula.}` and `{.vbaMap.}` refuse; updated by hand from Microsoft's list. The same
-  check refuses a proc named `r`, `c` or `rc` in any letter case under those two pragmas, and
-  one named as any of 103 Excel 4.0 macro functions (`step`, `run`, `error`, ...), which Excel
-  refuses in a cell formula; that list is the second one in the module, copied from what
-  desktop Excel refused in December 2026.
-- `src/nimvba/hosts.nim` supplies the module header and DLL folder lookup. The build
-  define `nimvbaHost` and the manifest use these host values. Excel is the default
-  and supplies worksheet adaptations.
 
-  | Host | `program` | `fileNoun` | `HostSpec.folderExpr` | `locationAdvice` | `canHaveWebPath` | `worksheet` | `fixedFile` | `suppliedFolder` |
-  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-  | `excel` | `Excel` | `workbook` | `ThisWorkbook.Path` | `""` | true | true | false | false |
-  | `word` | `Word` | `document or template` | `MacroContainer.Path` | `""` | true | false | false | false |
-  | `access` | `Access` | `database` | `CodeProject.Path` | `use the local database folder` | false | false | false | false |
-  | `powerpoint` | `PowerPoint` | `active presentation` | `ActivePresentation.Path` | `save the active presentation beside it in a local folder` | true | false | false | false |
-  | `outlook` | `Outlook` | `VbaProject.otm` | `Environ$("APPDATA") & "\Microsoft\Outlook"` | `put it beside VbaProject.otm in the local Outlook profile folder` | false | false | true | false |
-  | `other` | `this program` | `specified folder` | `nvs_folder` | `""` | false | false | false | true |
+### The export macros
 
-  `canHaveWebPath` enables OneDrive lookup. An empty `locationAdvice` uses save advice
-  for Excel and Word, unless `suppliedFolder` takes precedence:
-  "save this " followed by the file noun and " beside it in a local folder". The miss
-  text uses "an" before a file noun that starts with a vowel, so
-  PowerPoint reads "an active presentation". Outlook uses the folder beside the fixed
-  `VbaProject.otm` file. `fixedFile`, not the file noun, selects the advice about
-  shorter module names and redirected or roaming `APPDATA` for DLL paths of 260
-  characters or more, and the advice to restart Outlook on a second error 453.
+`exports.nim` implements `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}`. The first
+two share one typed macro body. A `vbaFormula` function may run in a worksheet cell. A
+generated `vbaExport` function refuses a cell call before it reaches the DLL.
 
-  With `other` (unproven outside Word), the author calls `<Name>_Use "<folder>"` once
-  to set the local or UNC folder that `Bind` checks. `<Name>_Use` removes one trailing
-  backslash before storing or comparing the folder, except at a drive root such as
-  `C:\`. `Bind` adds a backslash only when needed. `<Name>_Unload` keeps that folder
-  and allows `<Name>_Use` to change it.
-- `src/nimvba/vbanames.nim`: which names the module can hold. In a library build
-  `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}` refuse, at the proc's line, a DLL name
-  that is not a VBA module name (including `ThisWorkbook`, `MacroContainer`, `CodeProject`,
-  `ActivePresentation` and `Environ` from the folder lookups) and an export or parameter that is a VBA keyword, a cell
-  reference (`XFD1048576` is the last cell; `XFE1` and `A1048577` are not), a name the
-  module generates or uses (among them `Mid`, which its code calls) or one VBA reads as equal
-  to another. The error names the pragma used. A parameter may still be `left`: that name is
-  refused only as an export.
-  The keywords are the words Excel for Microsoft 365 (64-bit) rejected as a variable,
-  parameter and procedure name in December 2026, plus every name beginning `VB_`.
+The compiler resolves the parameter and result types before the macro checks the
+signature. It follows aliases and `distinct` types to their base. `ExportTypes` in
+`types.nim` supplies the closed list of supported types and the list shown in errors.
+The compiler reports unsupported types at the proc's line and names the parameter
+and its type. The proc stays as written and remains callable from Nim.
+
+On Windows the macro adds a stub named `<name>_<hash8>`. It records the export in
+`registry.nim`'s compile-time list, `vbaExports`, along with its doc comment, parameter
+names and Nim and VBA types, result and whether a cell may call it. The list gathers
+exports across all modules in the compilation. The library build writes the files
+from that list as described under [The generated module](#the-generated-module).
+
+The symbol ends in eight lowercase hex digits from the FNV-1a hash of the resolved
+signature. That signature includes the form, the proc name, each parameter's name,
+resolved type, shape, write-back and default, and the result's type and shape.
+A changed symbol prevents a declaration for the old signature from binding. An alias
+of the same base type keeps the symbol. The cell permission is outside the hash
+because it affects the VBA wrapper and the stub stays the same.
+
+### The stub and its status codes
+
+Each Windows stub has the same calling convention and result parameter.
+
+```c
+int32_t __stdcall <name>_<hash8>(<arguments>, VARIANT *result);
+```
+
+Numbers arrive by value and `bool` as `int32`. Text arrives as a `const OLECHAR *`
+to the BSTR's UTF-16 data from VBA's `StrPtr`, then is decoded strictly to UTF-8.
+Lists, tables and `Cell` arrive as pointers to the caller's Variant and are read
+with `marshal.nim`'s `read`. The caller supplies an Empty result.
+
+| Status | Meaning | `result` holds |
+|---|---|---|
+| 0 | The call succeeded | The value, or Empty for a proc with no result |
+| 1 | An argument could not be used because of invalid UTF-16, a wrong cell kind or an unsupported shape | `<proc>: <message>`, for example `<proc>: <parameter>: row R, column C holds ...` |
+| 2 | A `CatchableError` reached the stub, or it could not deliver a result or write-back. Examples include ragged tables, integers too large for a cell, invalid UTF-8 and typed arrays that cannot hold the replacement. | `<proc>: <message>` |
+| 3 | A `Defect` or other exception reached the stub, or the starting thread called back during a `--noMain` start | `<proc>: <message>` |
+
+A `Defect` can be an overflow, a division by zero, an index or range error, or a
+failed assertion. The next call can run after a caught exception. Allocations
+held by the failing call can leak when a `Defect` is caught.
+
+In a DLL build (`--app:lib`), the macro rejects `--panics:on`, `-d:nimPanics` and
+`--exceptions:quirky` at the exported proc because a Defect must reach the stub.
+It emits a `compileOption` check with `{.error.}` beside the stub for each of
+`overflowChecks`, `boundChecks`, `rangeChecks`, `objChecks`, `fieldChecks` and
+`assertions`. The compiler sees the options in effect at the proc, including
+`-d:danger`, `--checks:off`, config files and a `{.push.}` above the proc.
+`-d:release` keeps all six checks. A DLL with only the built-in exports skips
+these checks.
+
+A `{.push checks: off.}` inside the proc body and options in helpers and dependencies
+are outside those checks. Code built that way can give a wrong result or end Excel.
+A nil dereference, a stack overflow, `quit()` and memory errors through `cast`,
+`ptr` or C code can also end Excel. Check a float before converting it to an integer,
+since NaN or a value outside the target type's range can give a wrong result or
+end Excel.
+
+`abi.nim` writes scalar results and messages as raw VARIANTs. Text goes through
+`marshal.nim`'s `decodeUtf16` and `toBstr`, the shared UTF-16/UTF-8 conversion.
+The conversion is strict on every platform, with a lenient `toBstr` path for
+failure messages. `toBstr` counts the UTF-16 units before allocating one BSTR.
+In strict mode, malformed UTF-8 fails before allocation. The writer counts leading
+ASCII bytes directly and widens them in the write pass.
+
+### Starting the runtime
+
+With `--noMain`, the first stub call starts the Nim runtime. An interlocked
+compare-and-swap on static C data lets one caller run `NimMain`. A second thread
+waits for startup to finish, then runs normally. A thread-local flag marks the
+thread inside `NimMain`. If top-level Nim code calls back into the DLL on that
+thread, the stub returns status 3 with `<proc>: called while the library is starting`.
+
+Without `--noMain`, the `DllMain` emitted by Nim starts the runtime when Windows
+loads the DLL. The initialization of `abi.nim` claims the started state if it
+is still idle. A callback on the loading thread runs normally after that claim.
+VBA calls from one host thread. The startup coordination only protects runtime
+initialization when another thread calls.
+
+### The built-in exports
+
+`builtins.nim` supplies three fixed names with the same stub ABI. They are compiled
+once per DLL, even when several modules export procs. The export list and manifest
+omit them.
+
+- `nimvba_about(result)` returns `built <date> <time>, nimvba <version>, Nim <version>, <debug|release>`.
+- `nimvba_echo(value, result)` copies a supported value cell by cell in its original
+  shape with an identity callback to `marshal.nim`'s `mapCells`.
+- `nimvba_selfcheck(probe, result)` reads the probe through `marshal.nim`'s `read` and
+  compares each element's type and value with the fixed list in `selfcheck.nim`.
+  It returns `ok, nimvba <version>` or a line naming the first difference.
+
+### The generated module
+
+`codegen.nim` has two pure renderers. `renderBas` produces the VBA module named after
+the DLL, with private `Declare`s and one public `Function` or `Sub` with its doc comment
+per export. `<Name>_Put` writes a scalar, list as one row or table to `Value2`.
+`<Name>_Unload` frees the DLL for a rebuild. `<Name>_SelfCheck` sends the array rendered
+by `selfCheckLines` from the fixed list to `nimvba_selfcheck` and returns its answer.
+
+The Declare statements, helpers and procedures are under `#If Win64`. The `#Else`
+branch declares every public name as a `Variant` stub that raises 20001, so the
+module compiles in 32-bit Excel. The 64-bit procedures load the DLL on first use.
+Excel looks beside the workbook. For a OneDrive or SharePoint URL, the lookup tries
+the corresponding path under local OneDrive folders.
+
+`Bind` compares DLL handles to detect an already loaded copy from another folder.
+It raises 20001 if the handle for the bare DLL name differs from the handle for
+the workbook's DLL. A path of at least 260 characters raises 20001 with its length,
+even if another OneDrive candidate might be shorter.
+
+The wrappers, cell helpers and `<Name>_SelfCheck` handle errors around the Declare
+call alone. Error 453 marks the module unready, runs `Bind` again and retries that
+call once. Excel looks up the entry point again, so the retry avoids a stale
+address. A second 453 raises 20001. Other Declare errors are re-raised with their
+number, source and description. The library raises its own errors outside that
+handler. Each `On Error Resume Next` clears `Err` before the probed statement and
+reads that statement's result. See the [error table and `Err` warning](../README.md#the-generated-files).
+
+`renderManifest` produces the JSON with `host`, `dll`, `module`, the `nimvba` version
+and each export's name, symbol, form, `cell`, doc comment, parameters, result and
+VBA signature. Parameter entries include the Nim and VBA types, write-back and
+default. Both files use ASCII and CRLF. The module uses `?` for non-ASCII doc
+characters and the manifest uses `\uXXXX` escapes.
+
+A library build rewrites both complete files once per export, beside the output
+DLL. For example, `-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`.
+The macro creates the output folder with the host shell before the compiler links.
+A POSIX host probes each file before writing so that an error names the path
+and the shell's reason. Windows checks the directory, and a write failure can
+still produce a compiler stack trace.
+
+A failed build can leave freshly generated files beside an older DLL. If a
+signature changed, binding raises 20002 and names the mismatched functions.
+When the signatures still match, the module calls the older DLL until the build
+succeeds.
+
+### Hosts
+
+`src/nimvba/hosts.nim` supplies the module header and DLL folder lookup. The build
+define `nimvbaHost` and the manifest use these host values. Excel is the default
+and supplies worksheet adaptations.
+
+| Host | `program` | `fileNoun` | `HostSpec.folderExpr` | `locationAdvice` | `canHaveWebPath` | `worksheet` | `fixedFile` | `suppliedFolder` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `excel` | `Excel` | `workbook` | `ThisWorkbook.Path` | `""` | true | true | false | false |
+| `word` | `Word` | `document or template` | `MacroContainer.Path` | `""` | true | false | false | false |
+| `access` | `Access` | `database` | `CodeProject.Path` | `use the local database folder` | false | false | false | false |
+| `powerpoint` | `PowerPoint` | `active presentation` | `ActivePresentation.Path` | `save the active presentation beside it in a local folder` | true | false | false | false |
+| `outlook` | `Outlook` | `VbaProject.otm` | `Environ$("APPDATA") & "\Microsoft\Outlook"` | `put it beside VbaProject.otm in the local Outlook profile folder` | false | false | true | false |
+| `other` | `this program` | `specified folder` | `nvs_folder` | `""` | false | false | false | true |
+
+`canHaveWebPath` enables OneDrive lookup. An empty `locationAdvice` uses save advice
+for Excel and Word, unless `suppliedFolder` takes precedence:
+"save this " followed by the file noun and " beside it in a local folder". The miss
+text uses "an" before a file noun that starts with a vowel, so
+PowerPoint reads "an active presentation". Outlook uses the folder beside the fixed
+`VbaProject.otm` file. `fixedFile`, not the file noun, selects the advice about
+shorter module names and redirected or roaming `APPDATA` for DLL paths of 260
+characters or more, and the advice to restart Outlook on a second error 453.
+
+With `other` (unproven outside Word), the author calls `<Name>_Use "<folder>"` once
+to set the local or UNC folder that `Bind` checks. `<Name>_Use` removes one trailing
+backslash before storing or comparing the folder, except at a drive root such as
+`C:\`. `Bind` adds a backslash only when needed. `<Name>_Unload` keeps that folder
+and allows `<Name>_Use` to change it.
+
+Before rendering, `renderBas` checks a custom `HostSpec`. Its `program`, `fileNoun`
+and any nonempty `locationAdvice` must be printable ASCII without double quotes.
+`program` and `fileNoun` must be nonempty. The `folderExpr` VBA expression must be
+nonempty printable ASCII and may include quotes. The host overload checks each
+built-in spec by the same rules.
+
+### Names
+
+`vbanames.nim` checks names at the exported proc's line in a library build. The
+error names the pragma. The DLL base name must be a VBA identifier of at most
+31 characters. It cannot be a VBA keyword or a name used in a host folder lookup,
+such as `ThisWorkbook`, `MacroContainer`, `CodeProject`, `ActivePresentation`
+or `Environ`.
+
+An export or parameter cannot use a VBA keyword, a cell reference like `A1` or
+`R1C1`, or a name the module generates or uses. `XFD1048576` is the last worksheet
+cell. `XFE1` and `A1048577` are outside that grid. Reserved module names include
+`Mid` and names starting with `nv_`, `nvc_`, `nvs_` or `nvl_`. Generated locals
+use `nvl_` so that an export or parameter cannot hide a Declare or another module
+name. VBA compares names without regard to case. `left` is refused as an export
+and allowed as a parameter.
+
+The keywords are the words Excel for Microsoft 365 (64-bit) rejected as variable,
+parameter and procedure names in December 2026, plus names beginning with `VB_`.
+`nim check --app:lib` enforces the naming rules too. Without `-o` it has no DLL
+name, so the DLL name and names derived from it, such as `MyLib_Put`, are checked
+when the DLL name is available.
+
+`src/nimvba/excelnames.nim`: the names of Excel's own worksheet functions, which
+`{.vbaFormula.}` and `{.vbaMap.}` refuse; updated by hand from Microsoft's list. The same
+check refuses a proc named `r`, `c` or `rc` in any letter case under those two pragmas, and
+one named as any of 103 Excel 4.0 macro functions (`step`, `run`, `error`, ...), which Excel
+refuses in a cell formula; that list is the second one in the module, copied from what
+desktop Excel refused in December 2026.
+
+### Worksheet values
 
 Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
@@ -312,8 +398,9 @@ nim depsCheck
 nim depsStatus
 ```
 
-`nim depsSync` fetches a missing dependency checkout and puts it at the commit
-in `atlas.lock`. `nim depsStatus` compares locked and checked-out revisions.
+`nim depsSync` clones a missing dependency checkout and moves an existing one
+to the commit in `atlas.lock`. It stops if a checkout that must move has local
+changes. `nim depsStatus` compares locked and checked-out revisions.
 `config.nims` adds the library's source directory and selects ORC. `nim.cfg`
 holds the project's own lines and the dependency paths. The lock pins the
 whole file and winim for checkout builds.
@@ -499,7 +586,10 @@ tests both give the run status 1.
 - `tdeps`: the dependency checker.
 - `tformat`: Nim formatting in `src/`, `tests/`, `tools/` and `examples/`.
 - `tci`: the public-repository condition on each CI job.
-- `tcontrib`: contributor environment versions and commands.
+- `tcontrib`: contributor image contents, build instructions and the CI container job.
+- `tcontainer`: matching Nim download sources, checksums and version mentions in CI and the contributor setup.
+- `thostcheckread`: the host report reader accepts a complete report and rejects failed or missing rows.
+- `thostcheckrunner`: the kit task, runner text and instructions for each host.
 - `ttester`: the test runner.
 - `ttesterwine`: Wine tests and the Windows runner under Wine. Its nested
   builds reuse the caller's Zig global cache. Timeouts include available log
@@ -529,6 +619,7 @@ On Linux they run under Wine.
   checker, once released, can still report JSON.
 - `tcheckreal`: the checker on the example DLL.
 - `taccept` and `tacceptkit`: the acceptance kit's DLLs and staged build.
+- `thostcheckkit`: builds each Windows x64 host kit and loads its DLL with `nimvbacheck`.
 - `tmarshal_read` and `tmarshal_write`: borrowed Variant reads and worksheet
   result writes.
 - `tmarshal_fail`: each Windows call in the read and write paths failing in
@@ -558,13 +649,15 @@ it does not emit, so the task points those entries at the enum.
 `tools/doclinks.nim` fails the task if a relative link or source points to a
 missing file or fragment.
 
-### Office kits
+### Build the example DLL
 
 Build the example on Windows with
 `nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim` or
 `nimble example_mylib`. On Linux, `nim winRelease` uses Zig and Bash to
 cross-compile the same Windows x64 DLL. Testing the DLL from Excel requires
 Windows.
+
+### Office kits
 
 #### Host check kits
 
