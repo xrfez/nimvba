@@ -2,6 +2,8 @@
 
 > **Write idiomatic Nim. Call it from Excel.**
 
+New here or looking for something? [docs/index.md](docs/index.md) lists where to read about each goal.
+
 nimvba is a Nim library that eliminates the boilerplate of building Windows DLLs
 callable from VBA/Excel.  One pragma on an ordinary Nim proc — `{.vbaExport.}` (VBA),
 `{.vbaFormula.}` (VBA and worksheet cells) or `{.vbaMap.}` (once per cell) — checks its
