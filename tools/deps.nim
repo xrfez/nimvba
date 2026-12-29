@@ -3,28 +3,26 @@
 ## `atlas.lock` is the source of truth. This tool reads it and keeps `deps/`
 ## and `nim.cfg` in line with it. It only changes the lock when you run `add`
 ## or `regen`. It never runs Atlas, and it **never touches a bind-mounted
-## dependency**: in the devcontainer, `deps/<lib>`, `deps/<lib>` and
-## `deps/<lib>/deps/<lib>` are the real repositories, possibly with
-## uncommitted work in them.
+## dependency**: a folder mounted under `deps/` is a real repository, possibly with
+## uncommitted work in it. `sync` skips linked checkouts and refuses a linked
+## `deps/` directory. Git discovery for checkouts stops at `deps/`. Before
+## moving an existing checkout, `sync` and `add --ref` require a branch or tag
+## that contains its current commit.
 ##
 ## Usage, from the repository root (or with `--root:DIR` for another Atlas
 ## project, such as `deps/<lib>`):
 ##
 ##   nim r tools/deps.nim status   # each lock entry: locked vs checked-out commit, mounts, dirt
 ##   nim r tools/deps.nim sync     # clone or check out each unmounted entry at its locked commit
-##   nim r tools/deps.nim check    # nim.cfg matches the lock, Atlas paths exist, nimble copy current,
-##                                 # the recorded manifest exists, explicit pins match,
-##                                 # every active requirement is locked and every entry is used
-##   nim r tools/deps.nim regen    # rewrite nim.cfg's Atlas section and the lock's two copies
+##   nim r tools/deps.nim check    # nim.cfg matches the lock, paths exist, nimble copy current,
+##                                 # every `requires` locked (transitively), every entry required;
+##                                 # numbers config differences on both sides; reports moved checkouts (no failure:
+##                                 # a merge that moves the lock is checked before anybody can sync)
+##   nim r tools/deps.nim regen    # rewrite nim.cfg's Atlas section and the lock's copies of both files
 ##   nim r tools/deps.nim add <git-url> [--ref:TAG|COMMIT] [--dir:NAME] [--path:SUBDIR] [--dry]
 ##
-## `nim.cfg` and the lock's copy of it each hold no Atlas mark, or one begin mark and one end
-## mark below it. Else `check` fails and names the marks' lines, and `regen` and a real `add`
-## stop before they write or clone. Both use the lock's copy when `nim.cfg` is missing.
-##
 ## `add` clones the package into `deps/`, pins its commit in the lock, adds its
-## module path to the lock and `nim.cfg`, keeping the other lines of the Atlas section (a
-## feature's define), and lists the package's own `requires`
+## module path to the lock and `nim.cfg`, and lists the package's own `requires`
 ## that the lock does not have yet. Add those the same way (Atlas would have
 ## resolved them for you; here you choose each version). It clones into a
 ## temporary `deps/.NAME.adding` and renames it into place only when the clone
@@ -34,6 +32,21 @@
 ##
 ## Paths written to `nim.cfg` and the lock always use `/`, on every OS: Nim
 ## reads `\` in a quoted `nim.cfg` string as an escape and stops parsing.
+##
+## In both `nim.cfg` and the lock's copy, Atlas marks must be absent or form one
+## begin/end pair in that order. `check` reports every misplaced set of marks.
+## `regen` and `add` refuse it before writing or cloning. `add --dry` skips this check.
+##
+## `deps.unused` (in the root, tracked; optional) names requirements of LOCKED
+## packages that this project never builds, such as a GUI library's other
+## backends. `check` does not ask the lock for them. One per line, as the
+## package's nimble file writes the target (name or URL), with the reason:
+##
+##   imguin nimgl        # we draw with SDL3 only
+##
+## A line that no longer matches a requirement of that locked package fails
+## `check`, and so does one whose requirement is in the lock after all. The
+## project's own `requires` are never excused.
 
 import std/[algorithm, json, os, osproc, parseopt, sequtils, streams, strutils]
 
@@ -65,6 +78,17 @@ proc gitOrFail(args: varargs[string]): string =
     fail "git " & args.toSeq.join(" ") & " failed:\n" & output
   output
 
+proc needHeld(abs, dir: string) =
+  ## Before a checkout is moved: a commit that no branch and no tag holds would be lost with it.
+  let refs = gitOrFail(
+    "-C", abs, "for-each-ref", "--count=1", "--format=held", "--contains", "HEAD",
+    "refs/heads", "refs/remotes", "refs/tags",
+  )
+  # Git can print a warning for a broken ref and still exit successfully.
+  if "held" notin refs.splitLines:
+    fail dir & " is at a commit that no branch holds: give it one (git -C " & dir &
+      " branch NAME), then run this again. Nothing was changed"
+
 proc readMounts(): seq[string] =
   ## Mount points from /proc/self/mountinfo (Linux); empty elsewhere.
   if fileExists("/proc/self/mountinfo"):
@@ -79,6 +103,13 @@ func slashed(p: string): string =
 
 proc isMounted(c: Ctx, dir: string): bool =
   (c.root / dir).normalizedPath in c.mounts
+
+proc isRepo(dir: string): bool =
+  ## A checkout with a `.git` of its own; a copy without one has no commit to compare.
+  dirExists(dir / ".git") or fileExists(dir / ".git")
+
+proc isDangling(path: string): bool =
+  symlinkExists(path) and not dirExists(path)
 
 proc dirOf(item: JsonNode): string =
   ## The entry's checkout directory, relative to the project root.
@@ -161,35 +192,6 @@ proc wholeCfg(c: Ctx): seq[string] =
   ## Every line of nim.cfg, as Atlas pins them.
   if fileExists(c.root / cfgName):
     result = readFile(c.root / cfgName).splitLines
-
-func marksFault(lines: openArray[string], what: string): string =
-  ## Why the Atlas marks in `lines`, read from `what`, are unsound; "" when they are sound.
-  var marks: seq[int]
-  for i, line in lines:
-    if line == beginMark or line == endMark:
-      marks.add i
-  let sound =
-    marks.len == 0 or
-    marks.len == 2 and lines[marks[0]] == beginMark and lines[marks[1]] == endMark
-  if not sound:
-    result =
-      what & " has Atlas marks at " & marks.mapIt("line " & $(it + 1)).join(", ") &
-      ". Expected no Atlas marks or exactly one begin mark followed by one end mark."
-
-proc readyCfg(c: Ctx): string =
-  ## Reads the source for a rewrite. Validate both copies before the command can write any files.
-  let lockFault = marksFault(c.lockedCfg, "atlas.lock's nimcfg")
-  if lockFault.len > 0:
-    fail lockFault
-  let path = c.root / cfgName
-  result =
-    if fileExists(path):
-      readFile(path)
-    else:
-      c.lockedCfg.join("\n")
-  let fault = marksFault(result.splitLines, cfgName)
-  if fault.len > 0:
-    fail fault
 
 proc nimbleFile(root: string): string =
   for kind, f in walkDir(root):
@@ -407,6 +409,50 @@ proc isNim(req: string): bool =
   let t = targetOf(req)
   not t.isUrl and t.toLowerAscii == "nim"
 
+const unusedName = "deps.unused"
+
+type Unused = object
+  pkg, target, text: string
+    ## the locked package, the requirement's target, the line as written
+  line: int
+  hit: bool ## matched a requirement in this check
+
+proc loadUnused(c: Ctx): seq[Unused] =
+  ## The lines of `deps.unused`: `<locked package> <requirement target>  # why`.
+  let f = c.root / unusedName
+  if not fileExists(f):
+    return
+  var n = 0
+  for raw in readFile(f).splitLines:
+    inc n
+    let parts = raw.split('#', maxsplit = 1)[0].splitWhitespace
+    if parts.len == 0:
+      continue
+    if parts.len != 2:
+      fail unusedName & " line " & $n & ": want `<package> <requirement>  # why`, got: " &
+        raw.strip
+    result.add Unused(pkg: parts[0], target: parts[1], text: raw.strip, line: n)
+
+proc sameTarget(a, b: string): bool =
+  ## Two requirements name the same package: URLs by host/owner/name, names Atlas-style.
+  let (ta, tb) = (targetOf(a), targetOf(b))
+  if ta.isUrl and tb.isUrl:
+    urlId(ta) == urlId(tb)
+  elif ta.isUrl or tb.isUrl:
+    false
+  else:
+    packageOf(ta).normName == packageOf(tb).normName
+
+proc unusedFor(unused: seq[Unused], owner, req: string): int =
+  ## The deps.unused line excusing `owner`'s requirement `req`; -1 for none (and always for
+  ## the project's own requirements: owner "").
+  if owner.len == 0:
+    return -1
+  for i, u in unused:
+    if u.pkg.normName == owner.normName and sameTarget(u.target, req):
+      return i
+  -1
+
 proc requiresAgree(c: Ctx): bool =
   ## The nimble file's `requires` and the lock agree: every requirement is locked (a locked
   ## package's own too, with the features asked of it), an explicit commit pin is the locked
@@ -423,18 +469,43 @@ proc requiresAgree(c: Ctx): bool =
   var done: seq[(string, string)]
     # (lock key, feature) whose requirements were read; "" = none
   var todo: seq[(string, seq[string])]
-  proc need(who: string, reqs: seq[Requirement]) =
+  var unused = c.loadUnused
+  var excused = 0
+  proc need(who, owner: string, reqs: seq[Requirement]) =
+    ## `owner`: the lock key of the package whose requirements these are; "" for the project.
     for r in reqs:
       if r.text.isNim:
         continue
       let key = c.lockKeyOf(r.text)
+      let u = unused.unusedFor(owner, r.text)
+      if u >= 0:
+        unused[u].hit = true
+        if key.len > 0:
+          echo unusedName,
+            " line ",
+            unused[u].line,
+            " (",
+            unused[u].text,
+            "): ",
+            key,
+            " is in the lock after all: remove the line"
+          ok = false
       if key.len == 0:
+        if u >= 0:
+          inc excused
+          continue
         echo who,
           " requires ",
           r.text,
           " but the lock has no ",
           targetOf(r.text),
-          " (fix: deps add <git-url> --ref:<tag>)"
+          (
+            if owner.len > 0:
+            " (fix: deps add <git-url> --ref:<tag>, or if this project never " &
+              "builds it, a line `" & owner & " " & targetOf(r.text) & "  # why` in " &
+              unusedName & ")"
+            else: " (fix: deps add <git-url> --ref:<tag>)"
+          )
         ok = false
         continue
       let pin = pinOf(r.text)
@@ -446,7 +517,7 @@ proc requiresAgree(c: Ctx): bool =
         ok = false
       todo.add (key, @[""] & featuresOf(r.text))
 
-  need(own.lastPathPart, requirementsOf(own).filterIt(it.feature.len == 0))
+  need(own.lastPathPart, "", requirementsOf(own).filterIt(it.feature.len == 0))
   var unread = false # a locked checkout is missing: its requirements are unknown
   while todo.len > 0:
     let (key, features) = todo.pop
@@ -462,10 +533,20 @@ proc requiresAgree(c: Ctx): bool =
     let theirs = nimbleFile(dir)
     need(
       key & " (" & theirs.lastPathPart & ")",
+      key,
       requirementsOf(theirs).filterIt(it.feature in fresh),
     )
   if unread:
     return ok # "missing path" already failed; deps sync, then check again
+  for u in unused:
+    if not u.hit:
+      echo unusedName,
+        " line ", u.line, " (", u.text, "): ", u.pkg, " is not in the lock or ",
+        "does not require ", u.target, ": remove the line"
+      ok = false
+  if excused > 0 and ok:
+    echo "deps: ",
+      excused, " requirement(s) of locked packages left out, as ", unusedName, " says"
   for key, item in c.lock["items"]:
     if not done.anyIt(it[0] == key):
       echo "entry ",
@@ -487,8 +568,13 @@ proc status(c: Ctx) =
     var line =
       key.alignLeft(16) & " " & dir.alignLeft(24) & " lock " &
       locked[0 ..< min(10, locked.len)]
-    if not dirExists(c.root / dir / ".git") and not fileExists(c.root / dir / ".git"):
-      line.add "  MISSING (run sync)"
+    if not isRepo(c.root / dir):
+      line.add(
+        if isDangling(c.root / dir):
+          "  DANGLING LINK (remove it, then run sync)"
+        else:
+          "  MISSING (run sync)"
+      )
     else:
       let head = gitOrFail("-C", c.root / dir, "rev-parse", "HEAD")
       line.add " head " & head[0 ..< 10]
@@ -497,13 +583,21 @@ proc status(c: Ctx) =
         line.add "  [MOUNTED live repo" &
           (if branch.len > 0: ", branch " & branch else: "") & "]"
       elif head != locked:
-        line.add "  MISMATCH (run sync)"
+        line.add(
+          if symlinkExists(c.root / dir):
+            "  MISMATCH (a link: move it yourself)"
+          else:
+            "  MISMATCH (run sync)"
+        )
       if git("-C", c.root / dir, "status", "--porcelain").output.len > 0:
         line.add "  [dirty]"
     echo line
 
 proc sync(c: Ctx) =
   ## Puts every unmounted entry at its locked commit. Never discards local changes.
+  if symlinkExists(c.root / "deps"):
+    fail "deps/ is a symbolic link: its checkouts are another tree's, and sync would move them. " &
+      "Make it a folder of its own first"
   for key, item in c.lock["items"]:
     let dir = item.dirOf
     let abs = c.root / dir
@@ -511,7 +605,12 @@ proc sync(c: Ctx) =
     if c.isMounted(dir):
       echo "skip  ", key, ": ", dir, " is a bind mount (the real repository)"
       continue
-    if not dirExists(abs / ".git") and not fileExists(abs / ".git"):
+    if symlinkExists(abs):
+      if isDangling(abs):
+        fail dir & " is a symbolic link that leads nowhere: remove it, then sync again"
+      echo "skip  ", key, ": ", dir, " is a symbolic link (somebody's repository)"
+      continue
+    if not isRepo(abs):
       if dirExists(abs) and toSeq(walkDir(abs)).len > 0:
         fail dir & " exists, is not empty and is not a git checkout; move it away first"
       echo "clone ", key, " -> ", dir
@@ -525,6 +624,7 @@ proc sync(c: Ctx) =
     if git("-C", abs, "status", "--porcelain").output.len > 0:
       fail dir &
         " has local changes and is not at the locked commit; commit or move them first"
+    needHeld(abs, dir)
     discard gitOrFail("-C", abs, "checkout", "-q", "--detach", commit)
     echo "moved ", key, " ", head[0 ..< 10], " -> ", commit[0 ..< 10]
 
@@ -534,6 +634,22 @@ proc nimbleCopyCurrent(c: Ctx): bool =
     return true
   let copy = c.lock["nimbleFile"]["content"].getElems.mapIt(it.getStr)
   readFile(f).split('\n') == copy
+
+func marksFault(lines: openArray[string], what: string): string =
+  var marks: seq[int] = @[]
+  for i, line in lines:
+    if line == beginMark or line == endMark:
+      marks.add i
+  var valid = marks.len == 0
+  if marks.len == 2:
+    valid = lines[marks[0]] == beginMark and lines[marks[1]] == endMark
+  if valid:
+    result = ""
+  else:
+    let locations = marks.mapIt("line " & $(it + 1)).join(", ")
+    result =
+      what & " has Atlas marks at " & locations &
+      ". Expected no Atlas marks or exactly one begin mark followed by one end mark."
 
 proc showCfgDiff(whole, locked: seq[string]) =
   var i, j = 0
@@ -587,11 +703,19 @@ proc check(c: Ctx): bool =
         " uses \\ (Nim stops reading nim.cfg there): write it with / in the lock's nimcfg, then deps regen"
       result = false
     if not dirExists(c.root / dir):
-      echo "missing path ", dir, " (fix: deps sync)"
+      var fix = "deps sync"
+      for _, item in c.lock["items"]:
+        if (dir & "/").startsWith(item.dirOf & "/") and isDangling(c.root / item.dirOf):
+          fix =
+            "remove the link " & item.dirOf & ", which leads nowhere, then deps sync"
+      echo "missing path ", dir, " (fix: ", fix, ")"
       result = false
   for key, item in c.lock["items"]:
     let dir = item.dirOf
-    if not c.pathLines.anyIt(dir in it):
+    # Up to the end of the folder's name: deps/foobar is no line of deps/foo.
+    if not c.pathLines.anyIt(
+      it.startsWith("--path:\"" & dir & "\"") or it.startsWith("--path:\"" & dir & "/")
+    ):
       echo "entry ", key, " (", dir, ") has no --path line"
       result = false
   if not c.nimbleCopyCurrent:
@@ -599,12 +723,79 @@ proc check(c: Ctx): bool =
     result = false
   if not c.requiresAgree:
     result = false
+  var elsewhere, compared = 0
+  for key, item in c.lock["items"]:
+    let dir = item.dirOf
+    if c.isMounted(dir) or not isRepo(c.root / dir):
+      continue
+    # Its own .git, by name: in a damaged checkout git looks further up and answers for the project.
+    let (head, code) = git("--git-dir=" & c.root / dir / ".git", "rev-parse", "HEAD")
+    inc compared
+    if code != 0:
+      inc elsewhere
+      echo "note: ", dir, ": git cannot say its commit: ", head
+    elif cmpIgnoreCase(head, item["commit"].getStr) != 0:
+      inc elsewhere
+      echo "note: ",
+        dir,
+        " is at ",
+        head[0 ..< min(10, head.len)],
+        ", the lock says ",
+        item["commit"].getStr[0 ..< min(10, item["commit"].getStr.len)],
+        if symlinkExists(c.root / dir):
+          " (a link: move it yourself)"
+        else:
+          " (deps sync)"
   if result:
-    echo "deps: lock, nim.cfg, the nimble requires and deps/ agree"
+    echo "deps: lock, nim.cfg, the paths and the nimble requires agree; ",
+      compared - elsewhere,
+      " of ",
+      c.lock["items"].len,
+      " checkouts seen at their locked commit"
+
+func ownLines(lines: seq[string]): seq[string] =
+  ## The project's own lines: those outside the Atlas section.
+  var inside = false
+  for line in lines:
+    if line == beginMark:
+      inside = true
+    if not inside:
+      result.add line
+    if line == endMark:
+      inside = false
+
+proc readyCfg(c: Ctx): tuple[text: string, leaving: seq[string]] =
+  ## Validates both copies and reads the source for a rewrite. Reports which
+  ## project lines leave the lock when the rewrite is saved.
+  let locked = c.lockedCfg
+  let lockFault = marksFault(locked, "atlas.lock's nimcfg")
+  if lockFault.len > 0:
+    fail lockFault
+  let path = c.root / cfgName
+  if fileExists(path):
+    result.text = readFile(path)
+  if result.text.strip(chars = Whitespace + {'\xEF', '\xBB', '\xBF'}).len == 0:
+    result.text = locked.join("\n")
+    echo "deps: nim.cfg was missing or empty: it comes back from the lock's copy"
+    return
+  let lines = result.text.splitLines
+  let fault = marksFault(lines, cfgName)
+  if fault.len > 0:
+    fail fault
+  let kept = lines.ownLines
+  result.leaving =
+    locked.ownLines.filterIt(it.strip.len > 0 and it notin kept).deduplicate
+
+proc saveCfg(c: var Ctx, leaving: seq[string]) =
+  ## The whole nim.cfg into the lock, and then a word on each line that left the lock by it.
+  c.lock["nimcfg"] = %c.wholeCfg
+  c.saveLock
+  for line in leaving:
+    echo "deps: nim.cfg does not have this line, it left the lock's copy too: ", line
 
 proc regen(c: var Ctx) =
-  c.writeCfg(c.readyCfg)
-  c.lock["nimcfg"] = %c.wholeCfg
+  let (cfg, leaving) = c.readyCfg
+  c.writeCfg cfg
   # The recorded nimble file, else the one there now (after a rename).
   let f =
     if fileExists(c.ownNimble):
@@ -614,19 +805,34 @@ proc regen(c: var Ctx) =
   if f.len > 0:
     c.lock["nimbleFile"] =
       %*{"filename": f.lastPathPart, "content": readFile(f).split('\n')}
-  c.saveLock
-  echo "deps: rewrote nim.cfg's Atlas section and updated the lock's config and nimble copies"
+  c.saveCfg leaving
+  echo "deps: rewrote nim.cfg's Atlas section and the lock's copies of nim.cfg and the nimble file"
 
 proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
   let key = packageOf(url)
   if c.lock["items"].hasKey(key):
     fail key & " is already in the lock; edit its commit by hand, then deps sync"
   let name = (if dirArg.len > 0: dirArg else: key.normName).slashed.strip(chars = {'/'})
+  if '/' in name or name.startsWith("."):
+    fail "--dir wants the name of one folder in deps/, not " & name
   let dir = "deps/" & name
   let abs = c.root / dir
+  if symlinkExists(abs) and (gitRef.len > 0 or isDangling(abs)):
+    fail dir & " is a symbolic link" & (
+      if isDangling(abs): " that leads nowhere: remove it"
+      else: ": check " & gitRef & " out where it leads, then add without --ref"
+    ) & ". Nothing was changed"
   if c.isMounted(dir):
     fail dir & " is a bind mount"
-  let cfg = if dry: "" else: c.readyCfg
+  for other, item in c.lock["items"]:
+    if cmpIgnoreCase(item.dirOf, dir) == 0:
+      fail dir & " is the place of " & other &
+        " in the lock: use another --dir:NAME. Nothing was changed"
+  let (cfg, leaving) =
+    if dry:
+      ("", newSeq[string]())
+    else:
+      c.readyCfg
   var reused = false
   if dirExists(abs) and toSeq(walkDir(abs)).len > 0:
     # Left by an add that stopped before writing the lock? Reuse it only when it is
@@ -647,10 +853,12 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
         ".old`, or use another " & "--dir:NAME, then run this add again."
     reused = true
     echo "reuse ", dir, " (a clone of ", url, " not yet in the lock)"
-  else:
+  let tmp = c.root / "deps" / ("." & name & ".adding")
+  # Where the package is read: a dry run leaves deps/NAME as it is, its commit too.
+  let at = if dry and (not reused or gitRef.len > 0): tmp else: abs
+  if not reused or at == tmp:
     # Clone beside the target and rename it into place only when everything worked, so a
     # failed clone or checkout leaves no half-made deps/NAME behind.
-    let tmp = c.root / "deps" / ("." & name & ".adding")
     if dirExists(tmp):
       removeDir(tmp) # our own leftover from an earlier failed add
     proc step(args: varargs[string]) =
@@ -659,23 +867,25 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
         removeDir(tmp)
         fail "git " & args.toSeq.join(" ") & " failed (nothing was changed):\n" & output
 
-    step("clone", "-q", url, tmp)
+    step("clone", "-q", (if reused: abs else: url), tmp)
     if gitRef.len > 0:
       step("-C", tmp, "checkout", "-q", "--detach", gitRef)
-    moveDir(tmp, abs)
-  if reused and gitRef.len > 0:
+    if not dry:
+      moveDir(tmp, abs)
+  elif gitRef.len > 0:
+    needHeld(abs, dir)
     discard gitOrFail("-C", abs, "checkout", "-q", "--detach", gitRef)
-  let commit = gitOrFail("-C", abs, "rev-parse", "HEAD")
-  let tag = git("-C", abs, "describe", "--tags", "--exact-match").output
+  let commit = gitOrFail("-C", at, "rev-parse", "HEAD")
+  let tag = git("-C", at, "describe", "--tags", "--exact-match").output
   # Module root: --path, else the nimble srcDir, else src/ if it has modules, else the root.
   var sub = pathArg
-  let nimble = nimbleFile(abs)
+  let nimble = nimbleFile(at)
   if sub.len == 0 and nimble.len > 0:
     for line in lines(nimble):
       let s = line.strip
       if s.startsWith("srcDir") and '=' in s:
         sub = s.split('=', 1)[1].strip.strip(chars = {'"'})
-  if sub.len == 0 and toSeq(walkFiles(abs / "src" / "*.nim")).len > 0:
+  if sub.len == 0 and toSeq(walkFiles(at / "src" / "*.nim")).len > 0:
     sub = "src"
   sub = sub.slashed.strip(chars = {'/'})
   let modPath =
@@ -707,22 +917,25 @@ proc add(c: var Ctx, url, gitRef, dirArg, pathArg: string, dry: bool) =
         pkg.normName == key.normName
     if c.isLocked(req) or itself:
       echo "      requires ", req, "  (in the lock)"
+    elif c.loadUnused.unusedFor(key, req) >= 0:
+      echo "      requires ", req, "  (never built here: ", unusedName, ")"
     else:
       echo "      requires ", req, "  NOT IN THE LOCK"
       missing.add pkg
   if dry:
-    if reused:
-      echo "deps: dry run, nothing written (", dir, " kept: it was there before)"
-    else:
-      removeDir(abs)
-      echo "deps: dry run, nothing written (clone removed)"
+    if at == tmp:
+      removeDir(tmp)
+    echo "deps: dry run, nothing written",
+      if reused:
+        " (" & dir & " kept as it is)"
+      else:
+        " (clone removed)"
     return
   c.lock["items"][key] =
     %*{"dir": "$deps/" & name, "url": url, "commit": commit, "version": ""}
   c.setPathLines(c.pathLines & ("--path:\"" & modPath & "\""))
-  c.writeCfg(cfg)
-  c.lock["nimcfg"] = %c.wholeCfg
-  c.saveLock
+  c.writeCfg cfg
+  c.saveCfg leaving
   if missing.len > 0:
     echo "deps: next, add each missing requirement with its git URL (a bare name is in ",
       "https://github.com/nim-lang/packages packages.json): ", missing.join(", ")
@@ -757,6 +970,9 @@ proc main() =
     fail "usage: deps status|sync|check|regen|add <git-url> [--ref:R] [--dir:D] [--path:P] [--dry] [--root:DIR]"
   var c = Ctx(root: absolutePath(root).normalizedPath, mounts: readMounts())
   c.lock = loadLock(c.root)
+  # In a checkout whose .git is damaged git would look further up, find the project itself and
+  # move that: it may not look above deps/.
+  putEnv("GIT_CEILING_DIRECTORIES", c.root / "deps")
   case args[0]
   of "status":
     c.status
