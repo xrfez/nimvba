@@ -304,7 +304,7 @@ manifest without it as malformed, exactly as it treats a non-boolean.
 project's own lines and the dependency paths from `atlas.lock`, which pins the
 whole file and winim for checkout builds.
 `nim depsCheck` verifies the whole `nim.cfg` agrees with the lock and that the
-configured compiler paths exist.
+Atlas dependency paths exist.
 It requires the exact project manifest recorded in the lock and reports missing
 or unused lock entries. It follows direct and transitive Nimble requirements
 and feature blocks explicitly selected on dependencies. A full commit pin must
