@@ -602,15 +602,12 @@ proc decodeUtf16*(text: BSTR, dest: var string): int =
   dest.setLen(written)
 
 proc nextCodePoint(s: string, i: var int): int32 =
-  ## Decodes the UTF-8 sequence at `i` and moves past it. An invalid sequence (truncated,
-  ## overlong, a surrogate or above U+10FFFF) gives -1 and moves one byte.
+  ## Decodes a non-ASCII UTF-8 sequence at `i` and moves past it. An invalid sequence
+  ## gives -1 and moves one byte.
   let b0 = uint32(s[i])
   var need = 0
   var cp, least: uint32
-  if b0 < 0x80:
-    inc i
-    return int32(b0)
-  elif b0 in 0xC2'u32 .. 0xDF'u32:
+  if b0 in 0xC2'u32 .. 0xDF'u32:
     (need, cp, least) = (1, b0 and 0x1F, 0x80'u32)
   elif b0 in 0xE0'u32 .. 0xEF'u32:
     (need, cp, least) = (2, b0 and 0x0F, 0x800'u32)
@@ -635,38 +632,58 @@ proc nextCodePoint(s: string, i: var int): int32 =
   int32(cp)
 
 proc toBstr*(s: string, strict: bool): BSTR {.raises: [ValueError].} =
-  ## The library's one UTF-8 to UTF-16 conversion: a fresh BSTR holding `s` as UTF-16.
-  ## Invalid UTF-8 (truncated, overlong, a surrogate or above U+10FFFF) raises `ValueError`
-  ## when `strict`, and becomes U+FFFD otherwise. Nil when the allocation fails.
-  var n = 0
-  var i = 0
+  ## Converts `s` to UTF-16 in a fresh BSTR of the exact length, keeping embedded NULs.
+  ## Counts and checks the whole text before allocating. In strict mode, invalid UTF-8
+  ## raises `ValueError` naming the 1-based start of the first malformed sequence.
+  ## In lenient mode, each rejected byte becomes U+FFFD. Returns nil when allocation fails.
+  # The ASCII prefix takes one UTF-16 unit per byte.
+  var ascii = 0
+  while ascii < s.len:
+    if s[ascii] >= '\x80':
+      break
+    inc ascii
+
+  var n = ascii
+  var i = ascii
   while i < s.len:
-    let at = i
-    let cp = nextCodePoint(s, i)
-    if cp < 0 and strict:
-      raise newException(
-        ValueError, "the result is not valid UTF-8 text (byte " & $(at + 1) & ")"
-      )
-    n += (if cp >= 0x10000: 2 else: 1)
+    if s[i] < '\x80':
+      inc i
+      inc n
+    else:
+      let at = i
+      let cp = nextCodePoint(s, i)
+      if cp < 0 and strict:
+        raise newException(
+          ValueError, "the result is not valid UTF-8 text (byte " & $(at + 1) & ")"
+        )
+      n += (if cp >= 0x10000: 2 else: 1)
+
   result = SysAllocStringLen(nil, UINT(n))
   if pointer(result) == nil:
     return
   let units = cast[Units](result)
-  var j = 0
-  i = 0
+  for k in 0 ..< ascii:
+    units[k] = uint16(s[k])
+  var j = ascii
+  i = ascii
   while i < s.len:
-    let cp = nextCodePoint(s, i)
-    if cp < 0:
-      units[j] = 0xFFFD
+    if s[i] < '\x80':
+      units[j] = uint16(s[i])
+      inc i
       inc j
-    elif cp >= 0x10000:
-      let v = uint32(cp) - 0x10000
-      units[j] = uint16(0xD800'u32 + (v shr 10))
-      units[j + 1] = uint16(0xDC00'u32 + (v and 0x3FF))
-      j += 2
     else:
-      units[j] = uint16(cp)
-      inc j
+      let cp = nextCodePoint(s, i)
+      if cp < 0:
+        units[j] = 0xFFFD
+        inc j
+      elif cp >= 0x10000:
+        let v = uint32(cp) - 0x10000
+        units[j] = uint16(0xD800'u32 + (v shr 10))
+        units[j + 1] = uint16(0xDC00'u32 + (v and 0x3FF))
+        j += 2
+      else:
+        units[j] = uint16(cp)
+        inc j
 
 proc readText(text: BSTR, where: CellLocation): string =
   let fault = decodeUtf16(text, result)

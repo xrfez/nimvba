@@ -400,6 +400,9 @@ rows differ in length, an `int64` or `int` a double cannot hold exactly (beyond 
 text that is not valid UTF-8 fail the call (status 2) with a message naming the row, or
 the row and column.
 
+Scalar `string` results report the 1-based byte position of malformed UTF-8. Text results
+preserve embedded NULs.
+
 ### Write-back: `var` parameters
 
 `var` on a `seq[T]`, `seq[seq[T]]` or `Cell` parameter makes the call change the caller's
