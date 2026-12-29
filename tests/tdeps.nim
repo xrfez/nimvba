@@ -9,6 +9,8 @@
 ## Skipping config recovery loses project settings on regen and add. Skipping the end-mark
 ## check lets both commands write a damaged config into the lock. Skipping the lock copy's
 ## end-mark check lets regen and add write an unclosed section into nim.cfg.
+## Removing `showCfgDiff`'s trailing loop for nim.cfg hides an extra last line of nim.cfg;
+## removing the one for the lock hides its last line once nim.cfg is gone (cfgTails).
 ## Validating the config during a dry add refuses the preview.
 ## Omitting either side of the comparison hides changed lines. Listing all locked lines
 ## in the diagnostic falsely reports `--noNimblePath` as missing.
@@ -220,6 +222,28 @@ proc main*() =
       doAssert c == 1 and "Atlas section differs" in o and
         "nim.cfg:2: --define:inside" in o and "atlas.lock nimcfg:2: --noNimblePath" in o,
         "check omitted the Atlas section difference:\n" & o
+
+    block cfgTails:
+      let root = project("", @[])
+      let cfg = root / "nim.cfg"
+      let path = root / "atlas.lock"
+      # No final newline: a blank last element would match the lock's and hide the extra line.
+      let text = readFile(cfg).strip
+      let section = text.splitLines
+      let lock = parseFile(path)
+      lock["nimcfg"] = %section
+      writeFile(path, lock.pretty)
+      writeFile(cfg, text)
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 0, "check with matching copies:\n" & o
+      writeFile(cfg, text & "\n--define:extra")
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 1 and "nim.cfg:" & $(section.len + 1) & ": --define:extra" in o,
+        "check omitted nim.cfg's last line:\n" & o
+      removeFile(cfg)
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 1 and "atlas.lock nimcfg:" & $section.len & ": " & cfgEnd in o,
+        "check omitted the lock's last line with nim.cfg gone:\n" & o
 
     (o, c) =
       check("requires \"winim\"\n", @[("winim", winim, "requires \"child >= 1\"\n")])
