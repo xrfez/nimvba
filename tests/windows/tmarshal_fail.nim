@@ -691,6 +691,11 @@ proc only(name: string, inputs: seq[Input]): Scenario =
       return sc
   doAssert false, "no scenario " & name
 
+# Nim 2.2.0 does not fit a set literal of numbers to `set[0 .. 3]` in a call.
+const
+  firstInput: set[0 .. 3] = {0}
+  bothInputs: set[0 .. 3] = {0, 1}
+
 proc expect(
     sc: Scenario,
     faults: openArray[(OleCall, int)],
@@ -956,7 +961,12 @@ block releases:
   # ... while the replaced value of a var parameter is freed: the new value is in and the
   # call succeeded; the old value (an array and three texts) leaks.
   expect(
-    only("grow", @[texts]), [(ocVariantClear, 1)], 0, "<0>", leaks = 4, changed = {0}
+    only("grow", @[texts]),
+    [(ocVariantClear, 1)],
+    0,
+    "<0>",
+    leaks = 4,
+    changed = firstInput,
   )
   expect(
     only("scale", @[typedDoubles]),
@@ -964,7 +974,7 @@ block releases:
     0,
     "<0>",
     leaks = 1,
-    changed = {0},
+    changed = firstInput,
   )
 
 block severalWriteBacks:
@@ -974,7 +984,7 @@ block severalWriteBacks:
   var leaks: seq[int] = @[]
   for nth in 1 .. 2:
     let o = run(both, [(ocVariantClear, nth)])
-    doAssert o.status == 0 and o.changed == {0, 1},
+    doAssert o.status == 0 and o.changed == bothInputs,
       "growBoth VariantClear " & $nth & ": " & $o
     leaks.add o.leaked.len
   doAssert leaks == @[4, 1] or leaks == @[1, 4], "each old value leaks once: " & $leaks

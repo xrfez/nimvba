@@ -55,6 +55,14 @@ jobs:
         run: nim winRelease
       - name: Run native tests
         run: nim test ttypes tcell tborrow texports tcodegen tpublic tutf8 trefuse --no-display
+      - name: Compile all headless tests
+        run: nim test all --compile-only --no-display
+      - name: Cross-compile every export form
+        shell: bash
+        run: |
+          flags=$(nim winFlags)
+          mapfile -t win_flags <<< "$flags"
+          nim c "${win_flags[@]}" --app:lib --noMain -d:release -o:bin/formsfixture.dll tests/windows/formsfixture.nim
 
   linux:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
