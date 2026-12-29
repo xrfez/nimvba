@@ -1025,10 +1025,38 @@ proc attachArray(dest: ptr VARIANT, elem: VARTYPE, sa: ptr SAFEARRAY) =
   dest[].vt = VT_ARRAY or elem
   dest[].parray = sa
 
+# Resolve winim's setters here for generic callers on Nim 2.2.0.
+proc putScalar(dest: ptr VARIANT, value: int16) {.inline.} =
+  dest[].vt = VT_I2
+  dest[].iVal = value
+
+proc putScalar(dest: ptr VARIANT, value: int32) {.inline.} =
+  dest[].vt = VT_I4
+  dest[].lVal = value
+
+proc putScalar(dest: ptr VARIANT, value: int64) {.inline.} =
+  dest[].vt = VT_I8
+  dest[].llVal = value
+
+proc putScalar(dest: ptr VARIANT, value: uint8) {.inline.} =
+  dest[].vt = VT_UI1
+  dest[].bVal = value
+
+proc putScalar(dest: ptr VARIANT, value: float32) {.inline.} =
+  dest[].vt = VT_R4
+  dest[].fltVal = value
+
+proc putScalar(dest: ptr VARIANT, value: float64) {.inline.} =
+  dest[].vt = VT_R8
+  dest[].dblVal = value
+
+proc putScalar(dest: ptr VARIANT, value: bool) {.inline.} =
+  dest[].vt = VT_BOOL
+  dest[].boolVal = if value: VARIANT_TRUE else: VARIANT_FALSE
+
 proc putElem[E](slot: ptr VARIANT, value: E, row, col: int) =
   when E is bool:
-    slot[].vt = VT_BOOL
-    slot[].boolVal = if value: VARIANT_TRUE else: VARIANT_FALSE
+    putScalar(slot, value)
   elif E is string:
     putText(slot, value, row, col, true)
   elif E is Cell:
@@ -1119,27 +1147,11 @@ proc emitTable[E](dest: ptr VARIANT, rows: seq[seq[E]]) =
     unlockData(sa, filled)
 
 proc emit[T](dest: ptr VARIANT, value: T) =
-  when T is int16:
-    dest[].vt = VT_I2
-    dest[].iVal = value
-  elif T is int32:
-    dest[].vt = VT_I4
-    dest[].lVal = value
-  elif T is int64 or T is int:
-    dest[].vt = VT_I8
-    dest[].llVal = int64(value)
-  elif T is uint8:
-    dest[].vt = VT_UI1
-    dest[].bVal = value
-  elif T is float32:
-    dest[].vt = VT_R4
-    dest[].fltVal = value
-  elif T is float64:
-    dest[].vt = VT_R8
-    dest[].dblVal = value
-  elif T is bool:
-    dest[].vt = VT_BOOL
-    dest[].boolVal = if value: VARIANT_TRUE else: VARIANT_FALSE
+  when T is int64 or T is int:
+    putScalar(dest, int64(value))
+  elif T is int16 or T is int32 or T is uint8 or T is float32 or T is float64 or
+      T is bool:
+    putScalar(dest, value)
   elif T is string:
     putText(dest, value, 0, 0, false)
   elif T is Cell:
