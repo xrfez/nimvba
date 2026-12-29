@@ -362,10 +362,13 @@ Failed:
     Judge = Array("NO VERDICT", failure & "; got " & Shown(got))
 End Function
 Private Function MeasureScale() As String
-    Const rows As Long = 2000, columns As Long = 96
+    Const rows As Long = 20000, columns As Long = 96, cellRows As Long = 2000
     Dim scratch As Workbook, target As Range, seed As Variant, data As Variant
-    Dim r As Long, c As Long, value As Double, started As Double
-    Dim arraySeconds As Double, dllSeconds As Double, cellSeconds As Double
+    Dim vbaScaled As Variant, dllScaled As Variant
+    Dim vbaMedians As Variant, dllMedians As Variant
+    Dim sorted(1 To columns) As Double, report As String
+    Dim r As Long, c As Long, k As Long, passes As Long
+    Dim value As Double, started As Double, elapsed As Double
     Dim updating As Boolean, calculation As XlCalculation
     updating = Application.ScreenUpdating
     calculation = Application.Calculation
@@ -374,34 +377,138 @@ Private Function MeasureScale() As String
     Application.Calculation = xlCalculationManual
     Set scratch = Workbooks.Add(xlWBATWorksheet)
     Set target = scratch.Worksheets(1).Range("A1").Resize(rows, columns)
-    seed = Accept.big(rows, columns)
-    target.Value2 = seed
-    started = Timer
-    data = target.Value2
+    value = Rnd(-1)
+    Randomize 1
+    ReDim seed(1 To rows, 1 To columns)
     For r = 1 To rows
         For c = 1 To columns
-            value = data(r, c)
-            data(r, c) = value * 3#
+            seed(r, c) = CDbl(Int(Rnd * 1000000#))
         Next c
     Next r
-    target.Value2 = data
-    arraySeconds = ScaleElapsed(started)
     target.Value2 = seed
+
+    passes = 0
     started = Timer
-    data = target.Value2
-    target.Value2 = MyLib.scaleBy(data, 3#)
-    dllSeconds = ScaleElapsed(started)
-    target.Value2 = seed
+    Do
+        data = target.Value2
+        passes = passes + 1
+        elapsed = ScaleElapsed(started)
+    Loop While elapsed < 0.5
+    report = "seconds: " & ScalePart("read 20000 x 96", elapsed, passes)
+
+    passes = 0
     started = Timer
+    Do
+        ReDim vbaScaled(1 To rows, 1 To columns)
+        For r = 1 To rows
+            For c = 1 To columns
+                value = data(r, c)
+                vbaScaled(r, c) = value * 3#
+            Next c
+        Next r
+        passes = passes + 1
+        elapsed = ScaleElapsed(started)
+    Loop While elapsed < 0.5
+    report = report & ", " & ScalePart("times 3 VBA 20000 x 96", elapsed, passes)
+
+    passes = 0
+    started = Timer
+    Do
+        dllScaled = MyLib.scaleBy(data, 3#)
+        passes = passes + 1
+        elapsed = ScaleElapsed(started)
+    Loop While elapsed < 0.5
+    report = report & ", " & ScalePart("times 3 DLL 20000 x 96", elapsed, passes)
+
+    If UBound(dllScaled, 1) <> rows Or UBound(dllScaled, 2) <> columns Then
+        MeasureScale = "FAIL: times 3: the DLL result has the wrong size"
+        GoTo Cleanup
+    End If
     For r = 1 To rows
         For c = 1 To columns
-            value = target.Cells(r, c).Value2
-            target.Cells(r, c).Value2 = value * 3#
+            If dllScaled(r, c) <> vbaScaled(r, c) Then
+                MeasureScale = "FAIL: times 3 differs at row " & r & ", column " & c
+                GoTo Cleanup
+            End If
         Next c
     Next r
-    cellSeconds = ScaleElapsed(started)
-    MeasureScale = "seconds: 2000 x 96, VBA array=" & Trim$(Str$(arraySeconds)) & _
-        ", MyLib.scaleBy=" & Trim$(Str$(dllSeconds)) & ", VBA cells=" & Trim$(Str$(cellSeconds))
+
+    passes = 0
+    started = Timer
+    Do
+        target.Value2 = dllScaled
+        passes = passes + 1
+        elapsed = ScaleElapsed(started)
+    Loop While elapsed < 0.5
+    report = report & ", " & ScalePart("write 20000 x 96", elapsed, passes)
+
+    passes = 0
+    started = Timer
+    Do
+        ReDim vbaMedians(1 To rows, 1 To 1)
+        For r = 1 To rows
+            For c = 1 To columns
+                value = data(r, c)
+                k = c - 1
+                Do While k >= 1
+                    If sorted(k) <= value Then
+                        Exit Do
+                    End If
+                    sorted(k + 1) = sorted(k)
+                    k = k - 1
+                Loop
+                sorted(k + 1) = value
+            Next c
+            vbaMedians(r, 1) = (sorted(columns \ 2) + sorted(columns \ 2 + 1)) / 2#
+        Next r
+        passes = passes + 1
+        elapsed = ScaleElapsed(started)
+    Loop While elapsed < 0.5
+    report = report & ", " & ScalePart("median VBA 20000 x 96", elapsed, passes)
+
+    passes = 0
+    started = Timer
+    Do
+        dllMedians = Accept.rowMedians(data)
+        passes = passes + 1
+        elapsed = ScaleElapsed(started)
+    Loop While elapsed < 0.5
+    report = report & ", " & ScalePart("median DLL 20000 x 96", elapsed, passes)
+
+    If UBound(dllMedians, 1) <> rows Or UBound(dllMedians, 2) <> 1 Then
+        MeasureScale = "FAIL: median: the DLL result has the wrong size"
+        GoTo Cleanup
+    End If
+    For r = 1 To rows
+        If dllMedians(r, 1) <> vbaMedians(r, 1) Then
+            MeasureScale = "FAIL: median differs at row " & r
+            GoTo Cleanup
+        End If
+    Next r
+
+    passes = 0
+    started = Timer
+    Do
+        target.Offset(0, columns).Resize(rows, 1).Value2 = dllMedians
+        passes = passes + 1
+        elapsed = ScaleElapsed(started)
+    Loop While elapsed < 0.5
+    report = report & ", " & ScalePart("write 20000 x 1", elapsed, passes)
+
+    target.Value2 = seed
+    passes = 0
+    started = Timer
+    Do
+        For r = 1 To cellRows
+            For c = 1 To columns
+                value = target.Cells(r, c).Value2
+                target.Cells(r, c).Value2 = value * 3#
+            Next c
+        Next r
+        passes = passes + 1
+        elapsed = ScaleElapsed(started)
+    Loop While elapsed < 0.5
+    MeasureScale = report & ", " & ScalePart("cell by cell 2000 x 96", elapsed, passes)
 Cleanup:
     On Error Resume Next
     If Not scratch Is Nothing Then
@@ -413,6 +520,11 @@ Cleanup:
 Failed:
     MeasureScale = "ERROR " & Err.Number & " " & Err.Source & ": " & Err.Description
     Resume Cleanup
+End Function
+
+' One measurement: the seconds of one pass, and how many passes were timed.
+Private Function ScalePart(label As String, elapsed As Double, passes As Long) As String
+    ScalePart = label & "=" & Trim$(Str$(elapsed / passes)) & ", passes=" & passes
 End Function
 
 Private Function ScaleElapsed(started As Double) As Double

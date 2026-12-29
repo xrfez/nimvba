@@ -14,7 +14,9 @@
 ## With `On Error GoTo Failed` taken out of `j-xlm`, the trap check failed with
 ## "j-xlm lost its trap".
 ## With z-loop missing, loop_report failed with "no row named z-loop".
-## With the cleanup or midnight guard removed, loop_runner lost that guard.
+## With the cleanup or midnight guard removed, loop_runner lost that guard; so it did with
+## either comparison of the VBA and DLL results, or either size check before it, removed.
+## With z-loop's fields left at the three of a shorter line, loop_report refused the good line.
 ## With z-cost missing, cost_report failed with "no row named z-cost". With its
 ## measurement check bypassed, or the end check removed, it accepted trailing text.
 ## With the label and number check removed, it accepted "allocate=". With the
@@ -125,7 +127,11 @@ let
   costLine =
     "ns per cell: wall clock, allocate=0.0, free=1.0, write text=2.0, " &
     "read text=3.0, map numbers stored as text=4.0, map plain numbers=5.0, map words=6.0"
-  loopLine = "seconds: 2000 x 96, VBA array=.03125, MyLib.scaleBy=0, VBA cells=2.5"
+  loopLine =
+    "seconds: read 20000 x 96=.03125, passes=16, times 3 VBA 20000 x 96=.25, " &
+    "passes=2, times 3 DLL 20000 x 96=.125, passes=4, write 20000 x 96=.75, passes=1, " &
+    "median VBA 20000 x 96=2.5, passes=1, median DLL 20000 x 96=.0625, passes=8, " &
+    "write 20000 x 1=1E-02, passes=50, cell by cell 2000 x 96=9, passes=1"
   plants = @[
     Plant(
       id: "a-place",
@@ -538,8 +544,13 @@ block loop_report:
   let good = verdict("z-loop", @[@[t(loopLine)]], folder, 0, 0)
   doAssert good.status == "ok" and good.detail.startsWith(loopLine),
     "z-loop good: " & good.detail
-  var badLines = @["", loopLine["seconds: ".len .. ^1]]
-  for number in [".03125", "0", "2.5"]:
+  var badLines = @[
+    "",
+    loopLine["seconds: ".len .. ^1],
+    "FAIL: median differs at row 1",
+    loopLine.replace(", passes=50", ""),
+  ]
+  for number in [".03125", ".25", ".125", ".75", "2.5", ".0625", "1E-02", "9,"]:
     badLines.add loopLine.replace("=" & number, "=")
   for bad in badLines:
     let judged = verdict("z-loop", @[@[t(bad)]], folder, 0, 0)
@@ -1503,22 +1514,29 @@ block loop_runner:
   doAssert start >= 0, "z-loop runner missing MeasureScale"
   var pos = start
   for statement in [
-    "Const rows As Long = 2000, columns As Long = 96",
-    "Dim r As Long, c As Long, value As Double, started As Double",
+    "Const rows As Long = 20000, columns As Long = 96, cellRows As Long = 2000",
     "updating = Application.ScreenUpdating", "calculation = Application.Calculation",
     "Application.ScreenUpdating = False",
     "Application.Calculation = xlCalculationManual",
     "Set scratch = Workbooks.Add(xlWBATWorksheet)",
     "Set target = scratch.Worksheets(1).Range(\"A1\").Resize(rows, columns)",
-    "target.Value2 = seed", "started = Timer", "data = target.Value2",
-    "value = data(r, c)", "data(r, c) = value * 3#", "target.Value2 = data",
-    "arraySeconds = ScaleElapsed(started)", "target.Value2 = seed", "started = Timer",
-    "data = target.Value2", "target.Value2 = MyLib.scaleBy(data, 3#)",
-    "dllSeconds = ScaleElapsed(started)", "target.Value2 = seed", "started = Timer",
+    "Randomize 1", "target.Value2 = seed", "data = target.Value2",
+    "Loop While elapsed < 0.5", "\"read 20000 x 96\"", "vbaScaled(r, c) = value * 3#",
+    "\"times 3 VBA 20000 x 96\"", "dllScaled = MyLib.scaleBy(data, 3#)",
+    "\"times 3 DLL 20000 x 96\"",
+    "If UBound(dllScaled, 1) <> rows Or UBound(dllScaled, 2) <> columns Then",
+    "If dllScaled(r, c) <> vbaScaled(r, c) Then", "\"FAIL: times 3 differs",
+    "target.Value2 = dllScaled", "\"write 20000 x 96\"", "If sorted(k) <= value Then",
+    "sorted(k + 1) = value", "vbaMedians(r, 1) =", "\"median VBA 20000 x 96\"",
+    "dllMedians = Accept.rowMedians(data)", "\"median DLL 20000 x 96\"",
+    "If UBound(dllMedians, 1) <> rows Or UBound(dllMedians, 2) <> 1 Then",
+    "If dllMedians(r, 1) <> vbaMedians(r, 1) Then", "\"FAIL: median differs",
+    ".Value2 = dllMedians", "\"write 20000 x 1\"", "target.Value2 = seed",
     "value = target.Cells(r, c).Value2", "target.Cells(r, c).Value2 = value * 3#",
-    "cellSeconds = ScaleElapsed(started)", "Cleanup:", "If Not scratch Is Nothing Then",
+    "\"cell by cell 2000 x 96\"", "Cleanup:", "If Not scratch Is Nothing Then",
     "scratch.Close False", "Application.Calculation = calculation",
     "Application.ScreenUpdating = updating", "Resume Cleanup",
+    "ScalePart = label & \"=\" & Trim$(Str$(elapsed / passes)) & \", passes=\" & passes",
     "ScaleElapsed = Timer - started", "If ScaleElapsed < 0 Then",
     "ScaleElapsed = ScaleElapsed + 86400#",
   ]:

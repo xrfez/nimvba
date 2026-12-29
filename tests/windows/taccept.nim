@@ -11,6 +11,7 @@
 ## failed `sameCells`; with `specials` returning zeros, `makers` failed `sameCells`. With row `d-same-typed` absent,
 ## `same_typed_array_twice` failed `judge("d-same-typed", read) == @["ok", ""]`.
 ## With the cost size check removed, cost_report failed with "cost accepted shape (0, 1)".
+## With `rowMedians` taking the upper middle value for an even count, `row_medians` failed.
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, excelnames]
@@ -98,6 +99,47 @@ block cost_report:
     doAssert textOf(r) == "cost needs 1 to 20000 rows and 1 to 96 columns",
       "cost accepted shape " & $shape
     clear(r)
+
+block row_medians:
+  # An odd and an even number of columns, each row unsorted; one row; no rows.
+  let medians =
+    load[proc(table: ptr VARIANT, r: Out): Status {.stdcall.}](accept, "rowMedians")
+  proc check(table: seq[seq[float64]], want: seq[float64]) =
+    var rows: seq[seq[Cell]]
+    for row in table:
+      rows.add @[]
+      for x in row:
+        rows[^1].add numberCell(x)
+    var wanted: seq[seq[Cell]]
+    for x in want:
+      wanted.add @[numberCell(x)]
+    var v = grid(rows)
+    doAssert medians(addr v, addr r) == 0, "rowMedians " & $table
+    doAssert sameCells(cellsOf(r), wanted), $table & ": " & $cellsOf(r)
+    clear(r)
+    clear(v)
+
+  check(@[@[9.0, 1.0, 4.0], @[-2.0, -8.0, 7.0]], @[4.0, -2.0])
+  check(@[@[9.0, 1.0, 4.0, 2.0], @[5.0, 5.0, 8.0, 0.0]], @[3.0, 5.0])
+  check(@[@[3.0, 1.0, 2.0]], @[2.0])
+  var none = grid(@[])
+  doAssert medians(addr none, addr r) == 0, "rowMedians of no rows"
+  doAssert dims(r) == @[0, 0], "rowMedians of no rows: " & $dims(r)
+  clear(r)
+  clear(none)
+  var big = doubles(
+    20_000,
+    96,
+    proc(row, c: int): float64 =
+      float64(((row * 96 + c) * 7919) mod 100_003),
+  )
+  let started = getMonoTime()
+  doAssert medians(addr big, addr r) == 0
+  let seconds = (getMonoTime() - started).inNanoseconds.float64 / 1e9
+  doAssert dims(r) == @[20_000, 1], $dims(r)
+  clear(r)
+  clear(big)
+  echo "rowMedians of 20000 x 96: ", seconds.formatFloat(ffDecimal, 3), " s"
 
 block shapes_of_got:
   # Check 7: every shape Excel puts into `got` crosses and is judged.

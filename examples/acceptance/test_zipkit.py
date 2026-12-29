@@ -213,7 +213,7 @@ class KitTest(unittest.TestCase):
         expected = [
             ("j-names", 120), ("z-special", 30), ("z-make", 120), ("z-put", 300),
             ("z-read", 300), ("z-return", 120), ("z-twice", 120), ("z-writeback", 120),
-            ("z-close", 120), ("z-cost", 120), ("z-loop", 120), ("z-swap-first", 30),
+            ("z-close", 120), ("z-cost", 120), ("z-loop", 300), ("z-swap-first", 30),
             ("z-swap-cell", 30), ("z-freed", 30), ("z-swap", 30), ("j-xlm", 120),
         ]
         self.assertEqual(zipkit.risky_limits(source), expected)

@@ -3,7 +3,7 @@
 ##
 ## Built as `Accept.dll`, and as `AcceptNext.dll` with `-d:acceptNext`, which differs only in
 ## what `version` returns. `-d:acceptCommit=<commit>` names the kit's commit in `kit`.
-import std/[monotimes, os, sequtils, strutils]
+import std/[algorithm, monotimes, os, sequtils, strutils]
 from winim/inc/objbase import VT_VARIANT, VARIANT, SafeArrayDestroy, VariantClear
 from nimvba/marshal {.all.} import freshArray, mapCells, mapNumbers, read, write
 import nimvba
@@ -45,6 +45,20 @@ proc zeroRows*(): seq[seq[float64]] {.vbaExport.} =
 proc oneRow*(): seq[seq[float64]] {.vbaExport.} =
   ## A table of one row: 1, 2, 3.
   @[@[1.0, 2.0, 3.0]]
+
+proc rowMedians*(
+    table: seq[seq[float64]]
+): seq[seq[float64]] {.vbaExport, raises: [].} =
+  ## The median of each row, as a table of one column. Every row needs at least one number.
+  result = newSeq[seq[float64]](table.len)
+  for i, row in table:
+    let values = sorted(row)
+    let mid = values.len div 2
+    result[i] =
+      if values.len mod 2 == 1:
+        @[values[mid]]
+      else:
+        @[(values[mid - 1] + values[mid]) / 2]
 
 proc big*(rows, columns: int32): seq[seq[float64]] {.vbaExport.} =
   ## `rows` x `columns` numbers, `bigValue(r, c)` at row r and column c.

@@ -664,12 +664,17 @@ const
     Row(
       id: "z-loop",
       kind: rkRisky,
-      budget: 120,
+      budget: 300,
       vba: @["got = MeasureScale()"],
       expect: Expect(
         kind: ekPrefix,
-        text: "seconds: 2000 x 96, ",
-        fields: @["VBA array", "MyLib.scaleBy", "VBA cells"],
+        text: "seconds: ",
+        fields: @[
+          "read 20000 x 96", "passes", "times 3 VBA 20000 x 96", "passes",
+          "times 3 DLL 20000 x 96", "passes", "write 20000 x 96", "passes",
+          "median VBA 20000 x 96", "passes", "median DLL 20000 x 96", "passes",
+          "write 20000 x 1", "passes", "cell by cell 2000 x 96", "passes",
+        ],
       ),
     ),
     Row(

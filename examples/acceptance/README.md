@@ -70,10 +70,15 @@ table. The row reports allocation and release of an empty Variant array, text re
 writes, and maps of numbers, numbers stored as text, and words. The verdict checks that
 all seven measurements are present.
 
-z-loop: wall-clock seconds from VBA's Timer for three ways to triple the same
-2,000 x 96 table in a temporary workbook. The VBA array loop and MyLib.scaleBy each
-read Value2 once and write the result once. The cell loop reads and writes each cell
-individually. All three run with screen updating and automatic calculation off.
+z-loop: what a plain VBA loop and the DLL take for the same work on a 20,000 x 96 table of
+numbers in a temporary workbook, in wall-clock seconds from VBA's Timer. Two jobs: a simple
+one, every number times 3 (MyLib.scaleBy), and a real one, the median of each row
+(Accept.rowMedians; VBA copies the row into an array and uses an insertion sort). Each job
+is done by a VBA loop over the array that Value2 gives and by one DLL call, and both results
+must be equal. Reading the range and writing each result back are timed apart. The simple job
+is also done cell by cell, on 2,000 x 96 cells only, because that is slow. A step shorter
+than half a second is repeated; the line gives the time of one pass and the number of passes.
+Screen updating and automatic calculation are off.
 
 j-xlm: the last row, after z-swap. Which of 123 Excel 4.0 macro function names, every one
 tried, Excel refuses when `=name()` is written into a cell (refused on write; the detail
