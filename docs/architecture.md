@@ -210,9 +210,10 @@ inside the block, runs the proc, then replaces. Inside the block the array is
 still locked, and `replace` refuses it with a message saying so.
 `mapCells` and `mapNumbers` are the per-cell path of `{.vbaMap.}`: they borrow the
 input, call the proc once per cell in storage order and write a fresh scalar or
-1-based array of Variants of the same shape; `mapNumbers` turns a cell into a number
-by `toNumber`, passes an error through, and writes `#VALUE!` for a cell that is not a
-number and `#NUM!` for a result that is not finite. A raise in the proc propagates
+1-based array of Variants of the same shape. `mapNumbers` passes a finite Double in a
+Variant slot directly to the proc and uses `toNumber` for other numeric inputs. It
+passes an error through, writes `#VALUE!` for a cell that cannot be used as a number
+and writes `#NUM!` for a non-finite result. A raise in the proc propagates
 with the cell's place put in front of its message; a cell that cannot be read raises
 `MarshalError`, a result cell that cannot be written, or a result Windows cannot
 allocate, lock or unlock, `ValueError`. `replace` is

@@ -1254,6 +1254,26 @@ proc numberStep(fn: proc(x: float64): float64 {.nimcall.}, c: Cell): Cell {.inli
   else:
     numberCell(y)
 
+proc isFinite(x: float64): bool {.inline.} =
+  x == x and x != Inf and x != NegInf
+
+proc numberSlot(
+    fn: proc(x: float64): float64 {.nimcall.}, p, slot: ptr VARIANT
+): bool {.inline.} =
+  # A false result leaves the slot and callback to worksheet coercion.
+  result = false
+  if p[].vt == VT_R8:
+    let x = p[].dblVal
+    result = isFinite(x)
+    if result:
+      let y = fn(x)
+      if isFinite(y):
+        slot[].vt = VT_R8
+        slot[].dblVal = y
+      else:
+        slot[].vt = VT_ERROR
+        slot[].scode = ExcelNumError
+
 template delivering(body: untyped): untyped =
   # A result that cannot be built or handed over is the call's failure (status 2), not an
   # argument's: MarshalError means an argument here.
@@ -1262,9 +1282,8 @@ template delivering(body: untyped): untyped =
   except MarshalError as e:
     raise newException(ValueError, e.msg)
 
-template mapInto(src, dest: ptr VARIANT, c, step: untyped) =
-  ## Calls `step` (an expression of the cell `c`) once per cell of `src` and writes a
-  ## fresh value of the same shape into the empty `dest`.
+template mapInto[T](src, dest: ptr VARIANT, fn: proc(x: T): T {.nimcall.}) =
+  ## Maps `src` into the empty `dest` in the same shape.
   if dest == nil:
     raise newException(MarshalError, "missing result")
   if dest[].vt != VT_EMPTY:
@@ -1273,15 +1292,40 @@ template mapInto(src, dest: ptr VARIANT, c, step: untyped) =
   copyMem(addr original[0], dest, sizeof(VARIANT))
   try:
     withBorrow(src, view):
-      if view.rank == 0:
-        let c = mapAt(view, 0, 0)
-        let made =
+      template putMapped(
+          row, col, index: int, slot: ptr VARIANT, located: static[bool]
+      ) =
+        template atCell(body: untyped): untyped =
           try:
-            step
+            body
           except Exception as e:
-            e.msg = "the value: " & e.msg
+            when located:
+              e.msg = place(row, col) & ": " & e.msg
+            else:
+              e.msg = "the value: " & e.msg
             raise
-        delivering(putCell(dest, made, 0, 0, false))
+
+        when T is float64:
+          let direct =
+            if view.variantElems:
+              let p = cast[ptr VARIANT](cast[uint](view.data) +
+                uint(index) * uint(view.elemSize))
+              atCell(numberSlot(fn, p, slot))
+            else:
+              false
+        else:
+          const direct = false
+        if not direct:
+          let c = mapAt(view, row, col)
+          let made = atCell:
+            when T is float64:
+              numberStep(fn, c)
+            else:
+              fn(c)
+          delivering(putCell(slot, made, row, col, located))
+
+      if view.rank == 0:
+        putMapped(0, 0, 0, dest, false)
       else:
         let rows = if view.rank == 1: 1 else: view.rows
         let cols = view.cols
@@ -1293,14 +1337,8 @@ template mapInto(src, dest: ptr VARIANT, c, step: untyped) =
           try:
             for col in 0 ..< cols:
               for row in 0 ..< rows:
-                let c = mapAt(view, row, col)
-                let made =
-                  try:
-                    step
-                  except Exception as e:
-                    e.msg = place(row, col) & ": " & e.msg
-                    raise
-                delivering(putCell(addr slots[col * rows + row], made, row, col, true))
+                let index = col * rows + row
+                putMapped(row, col, index, addr slots[index], true)
             filled = true
           finally:
             delivering(unlockData(sa, filled))
@@ -1320,15 +1358,16 @@ proc mapCells*(src, dest: ptr VARIANT, fn: proc(c: Cell): Cell {.nimcall.}) =
   ## valid UTF-8) raises `ValueError` naming the cell, and so does a result Windows cannot
   ## allocate, lock or unlock. Either way `dest` is left as it arrived and the input is
   ## unlocked; an input whose unlock fails raises `MarshalError`.
-  mapInto(src, dest, c, fn(c))
+  mapInto(src, dest, fn)
 
 proc mapNumbers*(src, dest: ptr VARIANT, fn: proc(x: float64): float64 {.nimcall.}) =
-  ## `mapCells` with worksheet arithmetic (D4): each cell becomes a number by `toNumber`
-  ## (Empty 0, a Boolean 1 or 0, plain decimal text) and `fn`'s result is a number cell.
+  ## Maps with worksheet arithmetic (D4). A finite Double in a Variant slot goes
+  ## straight to `fn`. Other numeric inputs follow `toNumber` (Empty 0, a Boolean 1
+  ## or 0, plain decimal text).
   ## An error cell passes through unchanged; a cell that is not a number is `#VALUE!`
   ## (`ExcelValueError`) and a result that is not finite `#NUM!` (`ExcelNumError`), in
   ## that cell: neither fails the call.
-  mapInto(src, dest, c, numberStep(fn, c))
+  mapInto(src, dest, fn)
 
 const typedArrayMsg =
   "a typed array cannot hold this value; declare the variable As Variant"
