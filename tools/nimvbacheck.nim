@@ -163,16 +163,17 @@ proc seconds(text: string): int =
 proc parseCommand(params: seq[string]): Command =
   result = Command(timeout: defaultSeconds)
   var i = 0
+  proc missingValue(option: string) {.noreturn.} =
+    usage(
+      option & (
+        if option == "--timeout": " needs a number of seconds" else: " needs a file name"
+      )
+    )
+
   proc value(i: var int, option: string): string =
     inc i
     if i >= params.len:
-      usage(
-        option & (
-          if option == "--timeout": " needs a number of seconds"
-          else:
-            " needs a file name"
-        )
-      )
+      missingValue(option)
     params[i]
 
   var positional: seq[string]
@@ -193,6 +194,8 @@ proc parseCommand(params: seq[string]): Command =
           value(i, key)
         else:
           p[cut + 1 .. ^1]
+      if file.len == 0:
+        missingValue(key)
       case key
       of "--manifest":
         result.manifest = file

@@ -30,6 +30,11 @@
 ## lone-surrogate pre-scan `["\\ud800"]` (plain text) is refused; a `writeBack` Long passes
 ## the manifest and expects `ByRef a As Long`.
 ## `@file` is parsed as JSON, not read as a UTF-8 argument file.
+## An empty `--manifest`, `--bas`, `--usage` or `--timeout` (`--name=`, `--name:` or
+## `--name ""`, before or after the DLL, with or without `call`, and `--usage` beside a
+## good `--bas`) is a usage error naming the option. Saw fail first: those commands
+## exited 0; `--timeout` exited 2 with "not ", not "needs a number of seconds". With the
+## empty-value refusal removed, `--manifest= before` exited 0, expected 2.
 ## With the call in the tool's own process the crash stubs fail: `boom` is "access
 ## violation", `oleCrash` "the stub called quit", `raised`, `quitPrinting` and `prints`
 ## are not one JSON object, and `--timeout` is unknown. Without `TerminateProcess` the
@@ -456,6 +461,72 @@ proc main() =
       2, "no DLL given; usage: nimvbacheck", "UTF-8 locale", "DLL you trust"
     )
     run(dll, "--frobnicate").expectError(2, "unknown option --frobnicate")
+    block emptyValue:
+      # `$BAS` empty and a quoted "" are values, not omitted options.
+      let module = work / "EmptyUsage.bas"
+      writeFile(module, basText)
+      proc refused(label: string, args: seq[string], need: string) =
+        let o = run(args)
+        doAssert o.code == 2, label & " exited " & $o.code & ", expected 2"
+        doAssert need in o.messages, label & ": no \"" & need & "\" in the usage error"
+
+      proc placed(words: seq[string], place: string, withCall: bool): seq[string] =
+        let tail =
+          if withCall and place != "afterCall":
+            @["call", "touch"]
+          else:
+            @[]
+        if place == "before":
+          words & @[dll] & tail
+        elif place == "after":
+          @[dll] & words & tail
+        else:
+          @[dll, "call", "touch"] & words
+
+      for option in ["--manifest", "--bas", "--usage", "--timeout"]:
+        let need =
+          if option == "--timeout":
+            option & " needs a number of seconds"
+          else:
+            option & " needs a file name"
+        let forms =
+          @[("=", @[option & "="]), (":", @[option & ":"]), ("''", @[option, ""])]
+        for item in forms:
+          let form = item[0]
+          let words = item[1]
+          for withCall in [false, true]:
+            let callNote = if withCall: " call" else: ""
+            for place in ["before", "after"]:
+              refused(
+                option & form & " " & place & callNote,
+                placed(words, place, withCall),
+                need,
+              )
+            if withCall:
+              refused(
+                option & form & " afterCall call",
+                placed(words, "afterCall", true),
+                need,
+              )
+      let usageNeed = "--usage needs a file name"
+      refused("--usage= beside bas", @[dll, "--bas", module, "--usage="], usageNeed)
+      refused(
+        "--usage '' beside bas", @[dll, "--bas", module, "--usage", ""], usageNeed
+      )
+      refused("--usage: beside bas", @[dll, "--bas", module, "--usage:"], usageNeed)
+      refused(
+        "--usage= beside bas before", @["--usage=", "--bas", module, dll], usageNeed
+      )
+      refused(
+        "--usage '' beside bas before",
+        @["--usage", "", "--bas", module, dll],
+        usageNeed,
+      )
+      refused(
+        "--usage= beside bas call",
+        @[dll, "--bas", module, "--usage=", "call", "touch"],
+        usageNeed,
+      )
 
   proc call(name: string, args = ""): Outcome =
     if args.len == 0:
