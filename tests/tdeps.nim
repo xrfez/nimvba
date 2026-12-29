@@ -3,6 +3,10 @@
 ## matched with their owner (forge aliases too), commit pins kept, features followed only when
 ## selected, comments and blank lines inside lists handled, the recorded nimble file present;
 ## and `deps add`'s report on a package's own requirements.
+## Comparing only the Atlas section lets `check` pass when the lock omits `--path:"src"`.
+## Reading past the end marker makes `check` reject the section-only lock for the wrong reason.
+## Assuming a begin marker or a local config exists breaks an empty, markerless lock.
+## Listing locked lines in the diagnostic falsely reports `--noNimblePath` as missing.
 ## With the name-only checker, a mismatched commit pin and a requirement after a comment
 ## line both pass the check.
 ## Removing the visited-feature check makes a two-package cycle time out. Using an absolute
@@ -90,6 +94,36 @@ proc main*() =
       @[("winim", winim, "requires \"child\"\n"), child],
     )
     doAssert c == 0, "a locked transitive requirement:\n" & o
+
+    block wholeCfg:
+      let root = fx / ("p" & $n)
+      let cfg = root / "nim.cfg"
+      let section = readFile(cfg)
+      let whole = "# ours\n--path:\"src\"\n\n" & section & "\n--define:after\n"
+      writeFile(cfg, whole)
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 1 and "outside the Atlas section" in o and "--path:\"src\"" in o and
+        "--noNimblePath" notin o and "fix: deps regen" in o,
+        "lines the lock does not have:\n" & o
+      (o, c) = run("regen --root:" & quoteShell(root))
+      doAssert c == 0 and readFile(cfg) == whole,
+        "regen changed the project's own lines:\n" & o
+      var locked: seq[string]
+      for line in parseFile(root / "atlas.lock")["nimcfg"]:
+        locked.add line.getStr
+      doAssert locked.join("\n") == whole, "the lock's copy: " & $locked
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 0, "check after regen:\n" & o
+
+    block markerlessCfg:
+      let root = project("", @[])
+      let path = root / "atlas.lock"
+      let lock = parseFile(path)
+      lock["nimcfg"] = %newSeq[string]()
+      writeFile(path, lock.pretty)
+      removeFile(root / "nim.cfg")
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 0, "check with no config and an empty lock copy:\n" & o
 
     (o, c) =
       check("requires \"winim\"\n", @[("winim", winim, "requires \"child >= 1\"\n")])
@@ -218,6 +252,23 @@ proc main*() =
     doAssert "requires https://github.com/b/foo  NOT IN THE LOCK" in o,
       "add counted b/foo as the package itself:\n" & o
     doAssert " -> deps/foo," in o, "add did not place foo in deps/:\n" & o
+
+    block addWholeCfg:
+      let cfg = root / "nim.cfg"
+      let before = "# ours\n--path:\"src\"\n\n"
+      let after = "\n--define:after\n"
+      writeFile(cfg, before & readFile(cfg) & after)
+      (o, c) = execCmdEx(
+        quoteShell(tool) & " add RUNNER~1/foo --root:" & quoteShell(root),
+        workingDir = fx,
+      )
+      doAssert c == 0, "add failed:\n" & o
+      let whole = readFile(cfg)
+      doAssert whole.startsWith(before) and whole.endsWith(after) and
+        "--path:\"deps/foo\"" in whole,
+        "add rewrote project settings or omitted its path:\n" & whole
+      doAssert parseFile(root / "atlas.lock")["nimcfg"] == %whole.splitLines,
+        "add did not save the whole config"
 
     let addRoot =
       project("", @[("foo", "https://github.com/a/foo", ""), ("foo~", "", "")])
