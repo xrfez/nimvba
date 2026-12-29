@@ -70,6 +70,11 @@ table. The row reports allocation and release of an empty Variant array, text re
 writes, and maps of numbers, numbers stored as text, and words. The verdict checks that
 all seven measurements are present.
 
+z-loop: wall-clock seconds from VBA's Timer for three ways to triple the same
+2,000 x 96 table in a temporary workbook. The VBA array loop and MyLib.scaleBy each
+read Value2 once and write the result once. The cell loop reads and writes each cell
+individually. All three run with screen updating and automatic calculation off.
+
 j-xlm: the last row, after z-swap. Which of 123 Excel 4.0 macro function names, every one
 tried, Excel refuses when `=name()` is written into a cell (refused on write; the detail
 gives the error number), which it accepts (accepted and what the cell showed, 20 characters

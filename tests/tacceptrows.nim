@@ -13,6 +13,8 @@
 ## With Piece's `ElseIf IsError` absent, `judge_keeps_what_got_held` failed.
 ## With `On Error GoTo Failed` taken out of `j-xlm`, the trap check failed with
 ## "j-xlm lost its trap".
+## With z-loop missing, loop_report failed with "no row named z-loop".
+## With the cleanup or midnight guard removed, loop_runner lost that guard.
 ## With z-cost missing, cost_report failed with "no row named z-cost". With its
 ## measurement check bypassed, or the end check removed, it accepted trailing text.
 ## With the label and number check removed, it accepted "allocate=". With the
@@ -123,6 +125,7 @@ let
   costLine =
     "ns per cell: wall clock, allocate=0.0, free=1.0, write text=2.0, " &
     "read text=3.0, map numbers stored as text=4.0, map plain numbers=5.0, map words=6.0"
+  loopLine = "seconds: 2000 x 96, VBA array=.03125, MyLib.scaleBy=0, VBA cells=2.5"
   plants = @[
     Plant(
       id: "a-place",
@@ -492,6 +495,7 @@ let
       says: "row 1, column 1: got Empty, want \"closed\"",
     ),
     Plant(id: "z-cost", good: @[@[t(costLine)]], bad: @[@[t""]], says: "got "),
+    Plant(id: "z-loop", good: @[@[t(loopLine)]], bad: @[@[t""]], says: "got "),
     Plant(
       id: "z-swap",
       good: @[@[t"next"]],
@@ -529,6 +533,17 @@ block cost_report:
   for bad in badLines:
     let judged = verdict("z-cost", @[@[t(bad)]], folder, 0, 0)
     doAssert judged.status == "FAIL", "z-cost accepted " & bad
+
+block loop_report:
+  let good = verdict("z-loop", @[@[t(loopLine)]], folder, 0, 0)
+  doAssert good.status == "ok" and good.detail.startsWith(loopLine),
+    "z-loop good: " & good.detail
+  var badLines = @["", loopLine["seconds: ".len .. ^1]]
+  for number in [".03125", "0", "2.5"]:
+    badLines.add loopLine.replace("=" & number, "=")
+  for bad in badLines:
+    let judged = verdict("z-loop", @[@[t(bad)]], folder, 0, 0)
+    doAssert judged.status == "FAIL", "z-loop accepted " & bad
 
 block planted_good_and_bad:
   # Check 1: one good and one bad `got` for every row, and no plant without its row.
@@ -1048,8 +1063,9 @@ block order_and_budgets:
   doAssert last == @["z-swap-first", "z-swap-cell", "z-freed", "z-swap"],
     last.join(", ")
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows[^6].id == "z-cost" and kitRows[^7].id == "z-close"
-  doAssert kitRows.len == 55 and kitRows[41].id == "z-special" and
+  doAssert kitRows[^6].id == "z-loop" and kitRows[^7].id == "z-cost" and
+    kitRows[^8].id == "z-close"
+  doAssert kitRows.len == 56 and kitRows[41].id == "z-special" and
     kitRows[42].id == "z-make"
 
 block specials_are_judged:
@@ -1185,7 +1201,7 @@ const
     "Left", "Array", "Application", "ThisWorkbook", "Union", "ChrW", "TypeName",
     "UBound", "Timer", "Workbooks", "Empty", "False", "Nothing", "True", "ReDim", "Set",
     "FileCopy", "To", "Err", "For", "Next", "If", "Then", "End", "LBound", "CStr",
-    "StrPtr",
+    "StrPtr", "MeasureScale",
   ]
   bodyVars = [
     "GetModuleHandleW", "FreeLibrary", "got", "work", "v", "res", "dd", "ll", "bigBook",
@@ -1480,6 +1496,35 @@ func structureProblems(text: string): seq[string] =
   for name in decls:
     if times(decls, name) != 1:
       result.add name & " declared " & $times(decls, name) & " times"
+
+block loop_runner:
+  let runner = renderRunner(kitRows)
+  let start = runner.find("Private Function MeasureScale()")
+  doAssert start >= 0, "z-loop runner missing MeasureScale"
+  var pos = start
+  for statement in [
+    "Const rows As Long = 2000, columns As Long = 96",
+    "Dim r As Long, c As Long, value As Double, started As Double",
+    "updating = Application.ScreenUpdating", "calculation = Application.Calculation",
+    "Application.ScreenUpdating = False",
+    "Application.Calculation = xlCalculationManual",
+    "Set scratch = Workbooks.Add(xlWBATWorksheet)",
+    "Set target = scratch.Worksheets(1).Range(\"A1\").Resize(rows, columns)",
+    "target.Value2 = seed", "started = Timer", "data = target.Value2",
+    "value = data(r, c)", "data(r, c) = value * 3#", "target.Value2 = data",
+    "arraySeconds = ScaleElapsed(started)", "target.Value2 = seed", "started = Timer",
+    "data = target.Value2", "target.Value2 = MyLib.scaleBy(data, 3#)",
+    "dllSeconds = ScaleElapsed(started)", "target.Value2 = seed", "started = Timer",
+    "value = target.Cells(r, c).Value2", "target.Cells(r, c).Value2 = value * 3#",
+    "cellSeconds = ScaleElapsed(started)", "Cleanup:", "If Not scratch Is Nothing Then",
+    "scratch.Close False", "Application.Calculation = calculation",
+    "Application.ScreenUpdating = updating", "Resume Cleanup",
+    "ScaleElapsed = Timer - started", "If ScaleElapsed < 0 Then",
+    "ScaleElapsed = ScaleElapsed + 86400#",
+  ]:
+    let at = runner.find(statement, pos)
+    doAssert at >= 0, "z-loop runner lost " & statement
+    pos = at + statement.len
 
 func goldenDiff(text, want: string): string =
   if text == want:

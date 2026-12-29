@@ -27,8 +27,8 @@ Private xlmCode As Long
 Private dllName As String
 Private handle As LongPtr
 Private frees As Long
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-cost|z-swap-first|z-swap-cell|z-freed|z-swap|j-xlm"
-Private Const RowCount As Long = 55
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-cost|z-loop|z-swap-first|z-swap-cell|z-freed|z-swap|j-xlm"
+Private Const RowCount As Long = 56
 Private Const FirstRisky As Long = 41
 
 Public Sub RunAcceptance()
@@ -270,14 +270,16 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
         Case 50
             got = Accept.cost(20000, 96)
         Case 51
+            got = MeasureScale()
+        Case 52
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
             got = Accept.version()
-        Case 52
+        Case 53
             v = work.Range("AA1").Value2
             Application.CalculateFull
             got = Array(v, work.Range("AA1").Value2)
-        Case 53
+        Case 54
             dllName = "Accept.dll"
             frees = 0
             For k = 1 To 1000
@@ -291,9 +293,9 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             handle = GetModuleHandleW(StrPtr(dllName))
             v = Accept.version()
             got = Array(frees, handle = 0, v)
-        Case 54
-            got = Accept.version()
         Case 55
+            got = Accept.version()
+        Case 56
             v = Accept.xlmNames()
             xlmRefused = 0
             xlmAccepted = 0
@@ -359,6 +361,67 @@ Failed:
     failure = "ERROR " & Err.Number & " " & Err.Source & ": " & Err.Description
     Judge = Array("NO VERDICT", failure & "; got " & Shown(got))
 End Function
+Private Function MeasureScale() As String
+    Const rows As Long = 2000, columns As Long = 96
+    Dim scratch As Workbook, target As Range, seed As Variant, data As Variant
+    Dim r As Long, c As Long, value As Double, started As Double
+    Dim arraySeconds As Double, dllSeconds As Double, cellSeconds As Double
+    Dim updating As Boolean, calculation As XlCalculation
+    updating = Application.ScreenUpdating
+    calculation = Application.Calculation
+    On Error GoTo Failed
+    Application.ScreenUpdating = False
+    Application.Calculation = xlCalculationManual
+    Set scratch = Workbooks.Add(xlWBATWorksheet)
+    Set target = scratch.Worksheets(1).Range("A1").Resize(rows, columns)
+    seed = Accept.big(rows, columns)
+    target.Value2 = seed
+    started = Timer
+    data = target.Value2
+    For r = 1 To rows
+        For c = 1 To columns
+            value = data(r, c)
+            data(r, c) = value * 3#
+        Next c
+    Next r
+    target.Value2 = data
+    arraySeconds = ScaleElapsed(started)
+    target.Value2 = seed
+    started = Timer
+    data = target.Value2
+    target.Value2 = MyLib.scaleBy(data, 3#)
+    dllSeconds = ScaleElapsed(started)
+    target.Value2 = seed
+    started = Timer
+    For r = 1 To rows
+        For c = 1 To columns
+            value = target.Cells(r, c).Value2
+            target.Cells(r, c).Value2 = value * 3#
+        Next c
+    Next r
+    cellSeconds = ScaleElapsed(started)
+    MeasureScale = "seconds: 2000 x 96, VBA array=" & Trim$(Str$(arraySeconds)) & _
+        ", MyLib.scaleBy=" & Trim$(Str$(dllSeconds)) & ", VBA cells=" & Trim$(Str$(cellSeconds))
+Cleanup:
+    On Error Resume Next
+    If Not scratch Is Nothing Then
+        scratch.Close False
+    End If
+    Application.Calculation = calculation
+    Application.ScreenUpdating = updating
+    Exit Function
+Failed:
+    MeasureScale = "ERROR " & Err.Number & " " & Err.Source & ": " & Err.Description
+    Resume Cleanup
+End Function
+
+Private Function ScaleElapsed(started As Double) As Double
+    ScaleElapsed = Timer - started
+    If ScaleElapsed < 0 Then
+        ScaleElapsed = ScaleElapsed + 86400#
+    End If
+End Function
+
 
 ' What value holds as one line: a value, a list or a table, cut at 200 characters.
 Private Function Shown(value As Variant) As String

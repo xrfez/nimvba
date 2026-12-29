@@ -662,6 +662,17 @@ const
       ),
     ),
     Row(
+      id: "z-loop",
+      kind: rkRisky,
+      budget: 120,
+      vba: @["got = MeasureScale()"],
+      expect: Expect(
+        kind: ekPrefix,
+        text: "seconds: 2000 x 96, ",
+        fields: @["VBA array", "MyLib.scaleBy", "VBA cells"],
+      ),
+    ),
+    Row(
       id: "z-swap-first",
       kind: rkRisky,
       budget: 30,

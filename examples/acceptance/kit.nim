@@ -135,6 +135,71 @@ func crlf(lines: seq[string]): string =
   s.add "\r\n"
   s
 
+const scaleProbe = [
+  "Private Function MeasureScale() As String",
+  "    Const rows As Long = 2000, columns As Long = 96",
+  "    Dim scratch As Workbook, target As Range, seed As Variant, data As Variant",
+  "    Dim r As Long, c As Long, value As Double, started As Double",
+  "    Dim arraySeconds As Double, dllSeconds As Double, cellSeconds As Double",
+  "    Dim updating As Boolean, calculation As XlCalculation",
+  "    updating = Application.ScreenUpdating",
+  "    calculation = Application.Calculation",
+  "    On Error GoTo Failed",
+  "    Application.ScreenUpdating = False",
+  "    Application.Calculation = xlCalculationManual",
+  "    Set scratch = Workbooks.Add(xlWBATWorksheet)",
+  "    Set target = scratch.Worksheets(1).Range(\"A1\").Resize(rows, columns)",
+  "    seed = Accept.big(rows, columns)",
+  "    target.Value2 = seed",
+  "    started = Timer",
+  "    data = target.Value2",
+  "    For r = 1 To rows",
+  "        For c = 1 To columns",
+  "            value = data(r, c)",
+  "            data(r, c) = value * 3#",
+  "        Next c",
+  "    Next r",
+  "    target.Value2 = data",
+  "    arraySeconds = ScaleElapsed(started)",
+  "    target.Value2 = seed",
+  "    started = Timer",
+  "    data = target.Value2",
+  "    target.Value2 = MyLib.scaleBy(data, 3#)",
+  "    dllSeconds = ScaleElapsed(started)",
+  "    target.Value2 = seed",
+  "    started = Timer",
+  "    For r = 1 To rows",
+  "        For c = 1 To columns",
+  "            value = target.Cells(r, c).Value2",
+  "            target.Cells(r, c).Value2 = value * 3#",
+  "        Next c",
+  "    Next r",
+  "    cellSeconds = ScaleElapsed(started)",
+  "    MeasureScale = \"seconds: 2000 x 96, VBA array=\" & Trim$(Str$(arraySeconds)) & _",
+  "        \", MyLib.scaleBy=\" & Trim$(Str$(dllSeconds)) & " &
+    "\", VBA cells=\" & Trim$(Str$(cellSeconds))",
+  "Cleanup:",
+  "    On Error Resume Next",
+  "    If Not scratch Is Nothing Then",
+  "        scratch.Close False",
+  "    End If",
+  "    Application.Calculation = calculation",
+  "    Application.ScreenUpdating = updating",
+  "    Exit Function",
+  "Failed:",
+  "    MeasureScale = \"ERROR \" & Err.Number & \" \" & Err.Source & \": \" & Err.Description",
+  "    Resume Cleanup",
+  "End Function",
+  "",
+  "Private Function ScaleElapsed(started As Double) As Double",
+  "    ScaleElapsed = Timer - started",
+  "    If ScaleElapsed < 0 Then",
+  "        ScaleElapsed = ScaleElapsed + 86400#",
+  "    End If",
+  "End Function",
+  "",
+]
+
 func renderRunner*(rows: seq[Row]): string =
   ## `Acceptance.bas` for `rows`: the fixed runner and one arm per row, in order.
   var ids: seq[string]
@@ -212,6 +277,7 @@ func renderRunner*(rows: seq[Row]): string =
     "    Judge = Array(\"NO VERDICT\", failure & \"; got \" & Shown(got))",
     "End Function",
   ]
+  lines.add scaleProbe
   lines.add showing
   crlf(lines)
 

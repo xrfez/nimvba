@@ -199,7 +199,7 @@ class KitTest(unittest.TestCase):
 
         Saw fail first: the line-based reader found 0 of 14 risky rows after nph.
         A hand-written table omitted z-special, and dropping the last entry omitted z-swap.
-        Adding z-cost without its expected budget made the lists differ.
+        Adding z-cost or z-loop without its expected budget made the lists differ.
         Saw fail first: with 7 s added to every budget in risky_limits, the list check failed
         (120 != 127 for j-names); with that check removed, the README words check failed
         (j-names has no line with its limit).
@@ -213,8 +213,8 @@ class KitTest(unittest.TestCase):
         expected = [
             ("j-names", 120), ("z-special", 30), ("z-make", 120), ("z-put", 300),
             ("z-read", 300), ("z-return", 120), ("z-twice", 120), ("z-writeback", 120),
-            ("z-close", 120), ("z-cost", 120), ("z-swap-first", 30), ("z-swap-cell", 30),
-            ("z-freed", 30), ("z-swap", 30), ("j-xlm", 120),
+            ("z-close", 120), ("z-cost", 120), ("z-loop", 120), ("z-swap-first", 30),
+            ("z-swap-cell", 30), ("z-freed", 30), ("z-swap", 30), ("j-xlm", 120),
         ]
         self.assertEqual(zipkit.risky_limits(source), expected)
         for row_id, budget in expected:
