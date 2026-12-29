@@ -16,6 +16,7 @@
 ## `#VALUE!` in its cell fails `worksheet_arithmetic` (`doubled(addr g, addr r) == 0`).
 ## Calling a number proc on a non-finite input fails `non_finite_map_inputs`. Writing a
 ## non-finite result as a Double or changing a boundary Double fails `double_map_slots`.
+## Swallowing a Defect from a number proc on text fails `per_cell_failures`.
 ## Reading a typed array or a by-reference element as a plain Variant Double fails
 ## `typed_and_indirect_map_slots`.
 ## Text parameters (abi.nim) and text cells (marshal.nim) share one converter: breaking its
@@ -637,11 +638,12 @@ block worksheet_arithmetic:
   doAssert sameCells(cellsOf(r), @[@[errorCell(numError), numberCell(0.25)]])
   clear(r)
   clear(z)
-  var text = scalar(stringCell("abc"))
-  doAssert doubled(addr text, addr r) == 0
-  doAssert r.vt == VT_ERROR and r.scode == valueError
-  clear(r)
-  clear(text)
+  for rejected in ["abc", "1e400"]:
+    var text = scalar(stringCell(rejected))
+    doAssert doubled(addr text, addr r) == 0
+    doAssert r.vt == VT_ERROR and r.scode == valueError, rejected
+    clear(r)
+    clear(text)
 
 block non_finite_map_inputs:
   var l = row(@[numberCell(NaN), numberCell(Inf), numberCell(NegInf)])
@@ -735,10 +737,13 @@ block per_cell_failures:
     textOf(r)
   clear(r)
   clear(l)
-  var number = scalar(numberCell(5))
-  doAssert defectAt(addr number, addr r) == 3
-  doAssert textOf(r).startsWith("defectAt: the value: index 5 not in 0 .. 0"), textOf(r)
-  clear(r)
+  for input in [numberCell(5), stringCell("5.")]:
+    var value = scalar(input)
+    doAssert defectAt(addr value, addr r) == 3
+    doAssert textOf(r).startsWith("defectAt: the value: index 5 not in 0 .. 0"),
+      textOf(r)
+    clear(r)
+    clear(value)
   let badCell = load[One](f, "badCell")
   var one = row(@[emptyCell()])
   expectFail(
