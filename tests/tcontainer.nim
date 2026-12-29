@@ -1,10 +1,11 @@
 ## Keeps the Nim downloads in CI and the contributor image in sync. Both sources for each
 ## archive must use the same SHA-256. The Dockerfile also records the pins used by CI alone.
-## The README files name the version from those pins.
+## The README files and the architecture page name the version from those pins.
 ## Saw fail first on the workflow before it had the shared pins. Then changed one digit of
 ## each pin in either file, lengthened a checksum in both, changed each URL, removed each
 ## checksum check, restored setup-nim-action in each job, and restored 2.4.2 in each README
-## mention. Saw fail first with the Nim fetch moved after `apt-get purge` in the Dockerfile:
+## mention. The checkout version check also failed with the sentence missing from architecture.md.
+## Saw fail first with the Nim fetch moved after `apt-get purge` in the Dockerfile:
 ## `fetch_before_purge` failed. Restored, it passed.
 
 import std/[assertions, os, strutils]
@@ -87,7 +88,7 @@ block documented_version:
   let nim = dockerfile.setting("ARG NIM_VERSION=")
   for (path, mention) in [
     ("README.md", "Nim " & nim & ", the version nimvba is tested with"),
-    ("README.md", "From a fresh checkout, use Nim " & nim & " and Git."),
+    ("docs" / "architecture.md", "From a fresh checkout, use Nim " & nim & " and Git."),
     ("contrib/devcontainer/README.md", "Nim " & nim & ", with Nimble"),
   ]:
     doAssert mention in readFile(root / path), path & " does not name " & mention
