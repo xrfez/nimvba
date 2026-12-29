@@ -636,6 +636,7 @@ On Linux they run under Wine.
 - `tabi`, `tforms` and `tmylib`: DLL stubs, export forms and the example built
   as a DLL, respectively.
 - `tselfcheck`: the self-check export.
+- `tthreads` checks worker joins, thread counts, caught errors and process exit on uncaught errors.
 - `tcheck`: `nimvbacheck` on a fixture DLL with hand-written manifest and
   modules in `fixtures/check/`. It waits for the DLL stub to enter the job
   and hold its temporary files, then kills the checker. It tracks children by
