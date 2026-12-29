@@ -1475,20 +1475,27 @@ block another_copy_is_the_bound_file:
   doAssert "Another MyLib.dll is already loaded from " in text
   doAssert "GetModuleFileNameW" in text
 
-block a_refused_load_is_given_back:
-  ## Saw fail first: with no FreeLibrary on the two refusals, this fails with
-  ## `excel: a refusal after LoadLibraryW keeps the load`. Removing either one alone
-  ## fails the same way.
+block a_refused_load_is_given_back_if_the_file_was_loaded:
+  ## Saw fail first: with a bare `FreeLibrary nvl_dll` on the two refusals this fails with
+  ## `excel: a refusal after LoadLibraryW does not give the load back under its condition`,
+  ## as it does with either one alone. With the look-up of the path after the load it fails
+  ## with `excel: the path is not looked up before LoadLibraryW`.
   for host in VbaHost:
     let body =
       bodyOf(renderBas("MyLib", goldenExports(), host = host).splitLines, "Bind")
-    let load = indexOf(body, "nvl_dll = LoadLibraryW(")
+    let held = indexOf(body, "nvl_held = GetModuleHandleW(StrPtr(nvl_path))")
+    let load = indexOf(body, "nvl_dll = LoadLibraryW(StrPtr(nvl_path))")
     doAssert load >= 0, $host & ": Bind does not load the DLL"
+    doAssert held >= 0 and held < load,
+      $host & ": the path is not looked up before LoadLibraryW"
+    doAssert body.join("\n").count("nvl_held = ") == 1,
+      $host & ": the answer of the look-up is overwritten"
     var refusals: seq[string]
     for i in load + 1 ..< body.len:
       if "Err.Raise" in body[i] and "If nvl_dll = 0 Then" notin body[i]:
-        doAssert body[i - 1].strip == "FreeLibrary nvl_dll",
-          $host & ": a refusal after LoadLibraryW keeps the load"
+        doAssert body[i - 1].strip == "If nvl_held <> 0 Then FreeLibrary nvl_dll",
+          $host &
+            ": a refusal after LoadLibraryW does not give the load back under its condition"
         refusals.add body[i].strip.split(',')[0]
     doAssert refusals == @["Err.Raise 20001", "Err.Raise 20002"],
       $host & ": " & $refusals

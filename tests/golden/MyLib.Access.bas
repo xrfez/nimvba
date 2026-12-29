@@ -114,6 +114,7 @@ nvl_stale:
 End Function
 Private Sub Bind()
     Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String
+    Dim nvl_held As LongPtr
     Dim nvl_bare As String
     nvl_path = CodeProject.Path
     nvl_path = nvl_path & "\MyLib.dll"
@@ -123,10 +124,11 @@ Private Sub Bind()
     ' the file a bare Lib name is already bound to, if anything
     nvl_bare = "MyLib.dll"
     nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))
+    nvl_held = GetModuleHandleW(StrPtr(nvl_path))
     nvl_dll = LoadLibraryW(StrPtr(nvl_path))
     If nvl_dll = 0 Then Err.Raise 20001, "MyLib", LoadText(nvl_path, Err.LastDllError)
     If nvl_bound <> 0 And nvl_bound <> nvl_dll Then
-        FreeLibrary nvl_dll
+        If nvl_held <> 0 Then FreeLibrary nvl_dll
         Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
     End If
     If GetProcAddress(nvl_dll, "addInts_1a011fbc") = 0 Then nvl_stale = nvl_stale & ", addInts"
@@ -136,7 +138,7 @@ Private Sub Bind()
     If GetProcAddress(nvl_dll, "normalizeRows_eadbda71") = 0 Then nvl_stale = nvl_stale & ", normalizeRows"
     If GetProcAddress(nvl_dll, "twice_08945281") = 0 Then nvl_stale = nvl_stale & ", twice"
     If Len(nvl_stale) > 0 Then
-        FreeLibrary nvl_dll
+        If nvl_held <> 0 Then FreeLibrary nvl_dll
         Err.Raise 20002, "MyLib", StaleText(Mid$(nvl_stale, 3))
     End If
     ready = True
