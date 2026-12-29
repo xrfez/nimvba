@@ -915,7 +915,7 @@ nimvba/
 │   └── nimvbacheck/          # its PE, manifest and conversion modules
 ├── deps/                     # local dependency checkouts
 ├── atlas.lock                # locked development dependencies
-├── nim.cfg                   # dependency paths
+├── nim.cfg                   # project and dependency paths
 ├── nimvba.nimble
 ├── config.nims
 └── README.md

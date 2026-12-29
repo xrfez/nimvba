@@ -15,7 +15,7 @@
 ##   nim r tools/deps.nim check    # nim.cfg matches the lock, paths exist, nimble copy current,
 ##                                 # the recorded manifest exists, explicit pins match,
 ##                                 # every active requirement is locked and every entry is used
-##   nim r tools/deps.nim regen    # rewrite nim.cfg's Atlas section and the lock's copies of both files
+##   nim r tools/deps.nim regen    # rewrite nim.cfg's Atlas section and the lock's two copies
 ##   nim r tools/deps.nim add <git-url> [--ref:TAG|COMMIT] [--dir:NAME] [--path:SUBDIR] [--dry]
 ##
 ## `add` clones the package into `deps/`, pins its commit in the lock, adds its
