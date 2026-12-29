@@ -5,8 +5,12 @@
 ## and `deps add`'s report on a package's own requirements.
 ## Comparing only the Atlas section lets `check` pass when the lock omits `--path:"src"`.
 ## Reading past the end marker makes `check` reject the section-only lock for the wrong reason.
-## Assuming a begin marker or a local config exists breaks an empty, markerless lock.
-## Listing locked lines in the diagnostic falsely reports `--noNimblePath` as missing.
+## Treating a markerless lock copy as a section duplicates project settings on regen.
+## Skipping config recovery loses project settings on regen and add. Skipping the end-mark
+## check lets both commands write a damaged config into the lock.
+## Validating the config during a dry add refuses the preview.
+## Omitting either side of the comparison hides changed lines. Listing all locked lines
+## in the diagnostic falsely reports `--noNimblePath` as missing.
 ## With the name-only checker, a mismatched commit pin and a requirement after a comment
 ## line both pass the check.
 ## Removing the visited-feature check makes a two-package cycle time out. Using an absolute
@@ -22,6 +26,8 @@ import std/[json, monotimes, os, osproc, strutils, times]
 
 type Dep = tuple[key, url, nimble: string]
   ## nimble: the package's own nimble text ("" = none)
+
+const cfgEnd = "############# end Atlas config section   ##########"
 
 proc main*() =
   ## Runs dependency checks against temporary projects and a local Git package.
@@ -39,8 +45,8 @@ proc main*() =
   doAssert ccode == 0, cout
   var n = 0
 
-  proc run(args: string): (string, int) =
-    result = execCmdEx(quoteShell(tool) & " " & args)
+  proc run(args: string, workingDir = ""): (string, int) =
+    result = execCmdEx(quoteShell(tool) & " " & args, workingDir = workingDir)
     # LeakSanitizer can exit with the same code as an expected command failure.
     doAssert "LeakSanitizer: detected memory leaks" notin result[0], result[0]
 
@@ -63,7 +69,7 @@ proc main*() =
       items[d.key] =
         %*{"dir": "$deps/" & d.key, "url": d.url, "commit": commit, "version": ""}
       cfg.add "--path:\"deps/" & d.key & "\""
-    cfg.add ["############# end Atlas config section   ##########", ""]
+    cfg.add [cfgEnd, ""]
     createDir(root)
     let lock = %*{
       "items": items,
@@ -117,13 +123,79 @@ proc main*() =
 
     block markerlessCfg:
       let root = project("", @[])
+      let cfg = root / "nim.cfg"
       let path = root / "atlas.lock"
       let lock = parseFile(path)
       lock["nimcfg"] = %newSeq[string]()
       writeFile(path, lock.pretty)
-      removeFile(root / "nim.cfg")
+      removeFile(cfg)
       (o, c) = run("check --root:" & quoteShell(root))
       doAssert c == 0, "check with no config and an empty lock copy:\n" & o
+      for copy in [@["# ours", "--path:\"src\"", ""], newSeq[string]()]:
+        lock["nimcfg"] = %copy
+        writeFile(path, lock.pretty)
+        writeFile(cfg, copy.join("\n"))
+        (o, c) = run("regen --root:" & quoteShell(root))
+        let once = readFile(cfg)
+        let pinned = readFile(path)
+        doAssert c == 0 and once.count("--path:\"src\"") == min(copy.len, 1),
+          "regen duplicated a markerless lock's project path:\n" & once
+        doAssert cfgEnd in once, "regen did not write an empty Atlas section:\n" & once
+        (o, c) = run("regen --root:" & quoteShell(root))
+        doAssert c == 0 and readFile(cfg) == once and readFile(path) == pinned,
+          "second regen changed a markerless fixture:\n" & readFile(cfg)
+        (o, c) = run("check --root:" & quoteShell(root))
+        doAssert c == 0, "check after regen of a markerless lock:\n" & o
+
+    block restoreCfg:
+      let root = project("", @[])
+      let cfg = root / "nim.cfg"
+      let path = root / "atlas.lock"
+      let whole = "--path:\"src\"\n" & readFile(cfg) & "\n--define:after\n"
+      writeFile(cfg, whole)
+      (o, c) = run("regen --root:" & quoteShell(root))
+      doAssert c == 0, o
+      let pinned = readFile(path)
+      removeFile(cfg)
+      (o, c) = run("regen --root:" & quoteShell(root))
+      doAssert c == 0 and readFile(cfg) == whole, "regen did not restore nim.cfg:\n" & o
+      doAssert readFile(path) == pinned, "regen changed the lock during recovery"
+
+    block damagedCfg:
+      let root = project("", @[])
+      let cfg = root / "nim.cfg"
+      let path = root / "atlas.lock"
+      let pinned = readFile(path)
+      let cut = readFile(cfg).replace(cfgEnd & "\n", "") & "--define:after\n"
+      writeFile(cfg, cut)
+      (o, c) = run("regen --root:" & quoteShell(root))
+      doAssert c == 1 and "no end mark" in o, "regen accepted a damaged nim.cfg:\n" & o
+      doAssert readFile(cfg) == cut and readFile(path) == pinned,
+        "a refused regen wrote something"
+
+    block cfgDiff:
+      let root = project("", @[])
+      let cfg = root / "nim.cfg"
+      let path = root / "atlas.lock"
+      let lock = parseFile(path)
+      let section = readFile(cfg)
+      lock["nimcfg"] = %("--define:locked\n" & section).splitLines
+      writeFile(path, lock.pretty)
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 1 and "atlas.lock nimcfg:1: --define:locked" in o and
+        "--noNimblePath" notin o, "check omitted a lock-only line:\n" & o
+      writeFile(cfg, "--define:local\n" & section)
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 1 and "nim.cfg:1: --define:local" in o and
+        "atlas.lock nimcfg:1: --define:locked" in o,
+        "check omitted one side of the config difference:\n" & o
+      lock["nimcfg"] = %section.splitLines
+      writeFile(path, lock.pretty)
+      writeFile(cfg, section.replace("--noNimblePath", "--define:inside"))
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 1 and "Atlas section differs" in o and
+        "nim.cfg:2: --define:inside" in o and "atlas.lock nimcfg:2: --noNimblePath" in o,
+        "check omitted the Atlas section difference:\n" & o
 
     (o, c) =
       check("requires \"winim\"\n", @[("winim", winim, "requires \"child >= 1\"\n")])
@@ -243,10 +315,7 @@ proc main*() =
       let (gout, gcode) = execCmdEx(git & cmd, workingDir = repo)
       doAssert gcode == 0, gout
     let root = project("", @[])
-    (o, c) = execCmdEx(
-      quoteShell(tool) & " add RUNNER~1/foo --dry --root:" & quoteShell(root),
-      workingDir = fx,
-    )
+    (o, c) = run("add RUNNER~1/foo --dry --root:" & quoteShell(root), workingDir = fx)
     doAssert c == 0 and o.startsWith("add   foo @ "),
       "add did not report package foo:\n" & o
     doAssert "requires https://github.com/b/foo  NOT IN THE LOCK" in o,
@@ -254,21 +323,39 @@ proc main*() =
     doAssert " -> deps/foo," in o, "add did not place foo in deps/:\n" & o
 
     block addWholeCfg:
+      for gone in [false, true]:
+        let root = project("", @[])
+        let cfg = root / "nim.cfg"
+        let before = "# ours\n--path:\"src\"\n\n"
+        let after = "\n--define:after\n"
+        writeFile(cfg, before & readFile(cfg) & after)
+        if gone:
+          (o, c) = run("regen --root:" & quoteShell(root))
+          doAssert c == 0, o
+          removeFile(cfg)
+        (o, c) = run("add RUNNER~1/foo --root:" & quoteShell(root), workingDir = fx)
+        doAssert c == 0, "add failed:\n" & o
+        let whole = readFile(cfg)
+        doAssert whole.startsWith(before) and whole.endsWith(after) and
+          "--path:\"deps/foo\"" in whole,
+          "add lost project settings or omitted its path, nim.cfg gone = " & $gone &
+            ":\n" & whole
+        doAssert parseFile(root / "atlas.lock")["nimcfg"] == %whole.splitLines,
+          "add did not save the whole config"
+
+    block addDamagedCfg:
+      let root = project("", @[])
       let cfg = root / "nim.cfg"
-      let before = "# ours\n--path:\"src\"\n\n"
-      let after = "\n--define:after\n"
-      writeFile(cfg, before & readFile(cfg) & after)
-      (o, c) = execCmdEx(
-        quoteShell(tool) & " add RUNNER~1/foo --root:" & quoteShell(root),
-        workingDir = fx,
-      )
-      doAssert c == 0, "add failed:\n" & o
-      let whole = readFile(cfg)
-      doAssert whole.startsWith(before) and whole.endsWith(after) and
-        "--path:\"deps/foo\"" in whole,
-        "add rewrote project settings or omitted its path:\n" & whole
-      doAssert parseFile(root / "atlas.lock")["nimcfg"] == %whole.splitLines,
-        "add did not save the whole config"
+      let path = root / "atlas.lock"
+      let pinned = readFile(path)
+      let cut = readFile(cfg).replace(cfgEnd & "\n", "") & "--define:after\n"
+      writeFile(cfg, cut)
+      (o, c) = run("add RUNNER~1/foo --root:" & quoteShell(root), workingDir = fx)
+      doAssert c == 1 and "no end mark" in o, "add accepted a damaged nim.cfg:\n" & o
+      doAssert readFile(cfg) == cut and readFile(path) == pinned and
+        not dirExists(root / "deps"), "a refused add wrote something"
+      (o, c) = run("add RUNNER~1/foo --dry --root:" & quoteShell(root), workingDir = fx)
+      doAssert c == 0 and "dry run, nothing written" in o, "add dry run failed:\n" & o
 
     let addRoot =
       project("", @[("foo", "https://github.com/a/foo", ""), ("foo~", "", "")])
