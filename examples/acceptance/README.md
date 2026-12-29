@@ -65,6 +65,11 @@ arguments takes, to compare with j-time-vba.
 j-names: which names on the library's list of Excel worksheet functions this Excel does not
 know; a function a later Excel adds is not found by this row until the list is updated.
 
+z-cost: monotonic wall-clock nanoseconds per cell inside Accept.dll on a 20,000 x 96
+table. The row reports allocation and release of an empty Variant array, text reads and
+writes, and maps of numbers, numbers stored as text, and words. The verdict checks that
+all seven measurements are present.
+
 j-xlm: the last row, after z-swap. Which of 123 Excel 4.0 macro function names, every one
 tried, Excel refuses when `=name()` is written into a cell (refused on write; the detail
 gives the error number), which it accepts (accepted and what the cell showed, 20 characters

@@ -10,6 +10,7 @@
 ## returning `x`, `doubled_texts` failed `sameCells`; with `texts` writing `"no"`, `makers`
 ## failed `sameCells`; with `specials` returning zeros, `makers` failed `sameCells`. With row `d-same-typed` absent,
 ## `same_typed_array_twice` failed `judge("d-same-typed", read) == @["ok", ""]`.
+## With the cost size check removed, cost_report failed with "cost accepted shape (0, 1)".
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, excelnames]
@@ -84,6 +85,19 @@ proc judge(id: string, got: var VARIANT, folder = "C:\\Book"): seq[string] =
   clear(r)
   doAssert cells[0][0].kind == ckString and cells[0][1].kind == ckString
   @[cells[0][0].text, cells[0][1].text]
+
+block cost_report:
+  let cost =
+    load[proc(rows, columns: int32, r: Out): Status {.stdcall.}](accept, "cost")
+  doAssert cost(2, 3, addr r) == 0 and r.vt == VT_BSTR, "cost must return a text report"
+  let line = textOf(r)
+  clear(r)
+  doAssert verdict("z-cost", @[@[stringCell(line)]], "", 0, 0).status == "ok", line
+  for shape in [(0'i32, 1'i32), (1'i32, 0'i32), (20_001'i32, 1'i32), (1'i32, 97'i32)]:
+    doAssert cost(shape[0], shape[1], addr r) == 0 and r.vt == VT_BSTR
+    doAssert textOf(r) == "cost needs 1 to 20000 rows and 1 to 96 columns",
+      "cost accepted shape " & $shape
+    clear(r)
 
 block shapes_of_got:
   # Check 7: every shape Excel puts into `got` crosses and is judged.

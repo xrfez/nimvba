@@ -27,8 +27,8 @@ Private xlmCode As Long
 Private dllName As String
 Private handle As LongPtr
 Private frees As Long
-Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-swap-first|z-swap-cell|z-freed|z-swap|j-xlm"
-Private Const RowCount As Long = 54
+Private Const RowIds As String = "a-place|b-add|b-overflow|b-scale|b-summarize|b-greet|b-greet-empty|b-twice|b-normalize|b-areas|b-words|c-add|c-scale|c-summarize|c-greet|c-twice|c-build|d-list|d-cell|d-double|d-long|d-long-kept|d-same|d-same-typed|e-list|e-one-row|e-empty-list|e-zero-rows|e-untouched|f-text|g-special|g-err|h-selfcheck|i-missing|i-missing-again|i-32bit|i-stale|i-still|j-time-vba|j-time-formula|j-names|z-special|z-make|z-put|z-read|z-return|z-twice|z-writeback|z-close|z-cost|z-swap-first|z-swap-cell|z-freed|z-swap|j-xlm"
+Private Const RowCount As Long = 55
 Private Const FirstRisky As Long = 41
 
 Public Sub RunAcceptance()
@@ -268,14 +268,16 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             res = Empty
             got = "closed"
         Case 50
+            got = Accept.cost(20000, 96)
+        Case 51
             Accept_Unload
             FileCopy ThisWorkbook.Path & "\AcceptNext.dll", ThisWorkbook.Path & "\Accept.dll"
             got = Accept.version()
-        Case 51
+        Case 52
             v = work.Range("AA1").Value2
             Application.CalculateFull
             got = Array(v, work.Range("AA1").Value2)
-        Case 52
+        Case 53
             dllName = "Accept.dll"
             frees = 0
             For k = 1 To 1000
@@ -289,9 +291,9 @@ Private Sub RunRow(i As Long, ByRef got As Variant)
             handle = GetModuleHandleW(StrPtr(dllName))
             v = Accept.version()
             got = Array(frees, handle = 0, v)
-        Case 53
-            got = Accept.version()
         Case 54
+            got = Accept.version()
+        Case 55
             v = Accept.xlmNames()
             xlmRefused = 0
             xlmAccepted = 0

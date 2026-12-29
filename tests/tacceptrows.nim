@@ -13,6 +13,10 @@
 ## With Piece's `ElseIf IsError` absent, `judge_keeps_what_got_held` failed.
 ## With `On Error GoTo Failed` taken out of `j-xlm`, the trap check failed with
 ## "j-xlm lost its trap".
+## With z-cost missing, cost_report failed with "no row named z-cost". With its
+## measurement check bypassed, or the end check removed, it accepted trailing text.
+## With the label and number check removed, it accepted "allocate=". With the
+## finite-number check removed, it accepted "allocate=NaN".
 import std/[assertions, json, os, osproc, strutils]
 import nimvba
 from nimvba/codegen import NimvbaVersion
@@ -116,6 +120,9 @@ let
       )
     ]
   ]
+  costLine =
+    "ns per cell: wall clock, allocate=0.0, free=1.0, write text=2.0, " &
+    "read text=3.0, map numbers stored as text=4.0, map plain numbers=5.0, map words=6.0"
   plants = @[
     Plant(
       id: "a-place",
@@ -484,6 +491,7 @@ let
       bad: @[@[e()]],
       says: "row 1, column 1: got Empty, want \"closed\"",
     ),
+    Plant(id: "z-cost", good: @[@[t(costLine)]], bad: @[@[t""]], says: "got "),
     Plant(
       id: "z-swap",
       good: @[@[t"next"]],
@@ -508,6 +516,19 @@ let
       says: "version after 10 frees: got \"first\", " & "want \"next\"",
     ),
   ]
+
+block cost_report:
+  let good = verdict("z-cost", @[@[t(costLine)]], folder, 0, 0)
+  doAssert good.status == "ok" and good.detail.startsWith(costLine),
+    "z-cost good: " & good.detail
+  var badLines = @["", costLine["ns per cell: ".len .. ^1], costLine & " extra"]
+  for i in 0 .. 6:
+    badLines.add costLine.replace("=" & $i & ".0", "=")
+  badLines.add costLine.replace("allocate=", "")
+  badLines.add costLine.replace("allocate=0.0", "allocate=NaN")
+  for bad in badLines:
+    let judged = verdict("z-cost", @[@[t(bad)]], folder, 0, 0)
+    doAssert judged.status == "FAIL", "z-cost accepted " & bad
 
 block planted_good_and_bad:
   # Check 1: one good and one bad `got` for every row, and no plant without its row.
@@ -1027,7 +1048,8 @@ block order_and_budgets:
   doAssert last == @["z-swap-first", "z-swap-cell", "z-freed", "z-swap"],
     last.join(", ")
   doAssert kitRows[0].kind == rkCheck
-  doAssert kitRows.len == 54 and kitRows[41].id == "z-special" and
+  doAssert kitRows[^6].id == "z-cost" and kitRows[^7].id == "z-close"
+  doAssert kitRows.len == 55 and kitRows[41].id == "z-special" and
     kitRows[42].id == "z-make"
 
 block specials_are_judged:
