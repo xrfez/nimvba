@@ -54,6 +54,9 @@ calls them.
   VARIANT writes of scalar results and messages; text goes through marshal.nim's
   `decodeUtf16` and `toBstr`, the library's one UTF-16/UTF-8 conversion (strict, the same
   on every platform; `toBstr` is lenient only for a failure message).
+  `toBstr` counts UTF-16 units before requesting one BSTR of that length. In strict mode,
+  malformed UTF-8 fails before allocation. The writer counts leading ASCII bytes directly
+  and widens them in the write pass.
 - `src/nimvba/selfcheck.nim`: the fixed values of the self-check, each with its VBA type,
   listed only here.
 - `src/nimvba/builtins.nim`: the three exports every DLL carries for its self-check, with

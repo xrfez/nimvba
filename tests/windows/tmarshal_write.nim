@@ -14,10 +14,12 @@
 ## Double array into a variable declared `String()` (prepareThenCommit);
 ## not reading the element type in `prepare` accepts an array whose contents
 ## contradict its declared type (prepareThenCommit).
+## Treating U+0080's lead byte as ASCII fails utf8Boundaries with
+## "text is not valid UTF-8".
 
 import std/[assertions, monotimes, times]
 import winim/inc/[objbase, psapi, winbase, windef]
-import nimvba/[cell, marshal]
+import nimvba/[abi, cell, marshal]
 
 type
   Bound = tuple[lo, hi: int32]
@@ -314,6 +316,93 @@ proc variantAt(sa: ptr SAFEARRAY, index: int): VARIANT =
   doAssert SafeArrayAccessData(sa, addr data) == 0, "lock variants"
   result = cast[ptr VARIANT](cast[uint](data) + uint(index) * sizeof(VARIANT).uint)[]
   doAssert SafeArrayUnaccessData(sa) == 0, "unlock variants"
+
+block utf8Boundaries:
+  var texts: seq[string]
+  var expected: seq[seq[uint16]]
+  let ascii = @[0x61'u16, 0x62'u16]
+  for (text, units) in [
+    ("\x7F", @[0x007F'u16]),
+    ("\xC2\x80", @[0x0080'u16]),
+    ("\xDF\xBF", @[0x07FF'u16]),
+    ("\xE0\xA0\x80", @[0x0800'u16]),
+    ("\xEF\xBF\xBF", @[0xFFFF'u16]),
+    ("\xF0\x90\x80\x80", @[0xD800'u16, 0xDC00'u16]),
+  ]:
+    texts.add @[text, "ab" & text, text & "ab"]
+    expected.add @[units, ascii & units, units & ascii]
+  texts.add @["a\0b", ""]
+  expected.add @[@[0x61'u16, 0'u16, 0x62'u16], @[]]
+
+  template checkText(value: VARIANT, want: seq[uint16], context: string) =
+    let v = value
+    doAssert v.vt == VT_BSTR, context & " tag"
+    doAssert bstrUnits(v.bstrVal) == want, context & " UTF-16 units"
+
+  var slot, mapped: VARIANT
+  for i, text in texts:
+    write[Cell](addr slot, stringCell(text))
+    checkText(slot, expected[i], "cell " & $i)
+    replace[string](addr slot, text)
+    checkText(slot, expected[i], "write-back " & $i)
+    abi.putResult(addr slot, text)
+    checkText(slot, expected[i], "ABI result " & $i)
+    clear(slot)
+
+  write[seq[string]](addr slot, texts)
+  for i, units in expected:
+    checkText(variantAt(slot.parray, i), units, "list " & $i)
+  clear(slot)
+
+  write[seq[seq[string]]](addr slot, @[texts])
+  mapCells(
+    addr slot,
+    addr mapped,
+    proc(c: Cell): Cell {.nimcall.} =
+      c,
+  )
+  for i, units in expected:
+    checkText(variantAt(slot.parray, i), units, "table " & $i)
+    checkText(variantAt(mapped.parray, i), units, "map " & $i)
+  clear(mapped)
+  clear(slot)
+
+block malformedUtf8:
+  var slot: VARIANT
+  for (bad, replacements) in [
+    ("\x80", 1),
+    ("\xF0\x90\x80", 3),
+    ("\xC0\xAF", 2),
+    ("\xED\xA0\x80", 3),
+    ("\xF4\x90\x80\x80", 4),
+  ]:
+    for prefix in ["", "ab"]:
+      var msg = ""
+      try:
+        abi.putResult(addr slot, prefix & bad)
+        clear(slot)
+        doAssert false, "strict UTF-8 accepted malformed text"
+      except ValueError as err:
+        msg = err.msg
+      doAssert msg ==
+        "the result is not valid UTF-8 text (byte " & $(prefix.len + 1) & ")", msg
+      doAssert slot.vt == VT_EMPTY
+
+      var units: seq[uint16]
+      for c in prefix:
+        units.add uint16(c)
+      for i in 0 ..< replacements:
+        units.add 0xFFFD'u16
+      let text = toBstr(prefix & bad, strict = false)
+      try:
+        doAssert bstrUnits(text) == units, "lenient UTF-8 units"
+      finally:
+        SysFreeString(text)
+      doAssert abi.fail(addr slot, 2, "f", prefix & bad) == 2
+      doAssert slot.vt == VT_BSTR
+      doAssert bstrUnits(slot.bstrVal) == @[0x66'u16, 0x3A'u16, 0x20'u16] & units,
+        "error text UTF-16 units"
+      clear(slot)
 
 proc roundOwned[T](value: T): T =
   var slot: VARIANT

@@ -374,6 +374,10 @@ table `seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
 An `int64` or `int` result is exact in VBA (`LongLong`); in a cell Excel shows it as a Double,
 rounded beyond 2^53.
 
+If an exported proc returns a `string` with malformed UTF-8, the call fails (status 2) and
+the error gives the 1-based byte position of the first malformed sequence. Scalar and array
+text results preserve embedded NULs.
+
 Any other type is a compile error at the proc's line that names the parameter (or
 "result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
 `ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
