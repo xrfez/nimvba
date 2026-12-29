@@ -398,18 +398,23 @@ nim depsCheck
 nim depsStatus
 ```
 
-`nim depsSync` clones a missing dependency checkout and moves an existing one
-to the commit in `atlas.lock`. It stops if a checkout that must move has local
-changes. `nim depsStatus` compares locked and checked-out revisions.
+`nim depsSync` clones missing dependencies and moves managed checkouts to
+the commits in `atlas.lock`. It skips bind mounts and linked checkouts.
+It refuses dangling links and a linked `deps/` directory. Before moving a
+checkout, it checks for local changes and requires a branch or tag that
+contains the current commit.
+Git's search for a checkout stops at `deps/`.
+`nim depsStatus` compares locked and checked-out revisions.
 `config.nims` adds the library's source directory and selects ORC. `nim.cfg`
 holds the project's own lines and the dependency paths. The lock pins the
 whole file and winim for checkout builds.
 
 `nim depsCheck` compares the whole `nim.cfg` and the recorded Nimble manifest
-with the lock and checks that the Atlas dependency paths exist. Direct and
-transitive requirements, including those of explicitly selected dependency
-features, must account for the lock entries. Explicit 40-digit hexadecimal
-commit pins must match the lock. URL requirements, including `gh:` and `gl:`
+with the lock and checks that the Atlas dependency paths exist. It numbers the
+differing `nim.cfg` lines on both sides and reports checkout revision mismatches
+as notes. Direct and transitive requirements, including those of explicitly
+selected dependency features, must account for the lock entries. Explicit
+40-digit hexadecimal commit pins must match the lock. URL requirements, including `gh:` and `gl:`
 aliases, must match the locked repository and owner. The check skips line and
 block comments and reads multiline requirement lists across blank and comment
 lines.
