@@ -137,14 +137,20 @@ Private Sub Bind()
     nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))
     nvl_dll = LoadLibraryW(StrPtr(nvl_path))
     If nvl_dll = 0 Then Err.Raise 20001, "MyLib", LoadText(nvl_path, Err.LastDllError)
-    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
+    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then
+        FreeLibrary nvl_dll
+        Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
+    End If
     If GetProcAddress(nvl_dll, "addInts_1a011fbc") = 0 Then nvl_stale = nvl_stale & ", addInts"
     If GetProcAddress(nvl_dll, "scaleBy_9cee3ff1") = 0 Then nvl_stale = nvl_stale & ", scaleBy"
     If GetProcAddress(nvl_dll, "summarize_3e3ab5b8") = 0 Then nvl_stale = nvl_stale & ", summarize"
     If GetProcAddress(nvl_dll, "greet_929d7ea8") = 0 Then nvl_stale = nvl_stale & ", greet"
     If GetProcAddress(nvl_dll, "normalizeRows_eadbda71") = 0 Then nvl_stale = nvl_stale & ", normalizeRows"
     If GetProcAddress(nvl_dll, "twice_08945281") = 0 Then nvl_stale = nvl_stale & ", twice"
-    If Len(nvl_stale) > 0 Then Err.Raise 20002, "MyLib", StaleText(Mid$(nvl_stale, 3))
+    If Len(nvl_stale) > 0 Then
+        FreeLibrary nvl_dll
+        Err.Raise 20002, "MyLib", StaleText(Mid$(nvl_stale, 3))
+    End If
     ready = True
 End Sub
 Private Function LocationText(ByVal path As String) As String

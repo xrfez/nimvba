@@ -245,7 +245,7 @@ block supplied_folder:
       "Then Err.Raise 20001, \"Kit\", LocationText(nvl_path)",
     "If Len(nvl_path) >= 260 Then Err.Raise 20001",
     "GetFileAttributesW(StrPtr(nvl_path))",
-    "If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001",
+    "If nvl_bound <> 0 And nvl_bound <> nvl_dll Then",
     "Kit.dll was not found in the specified folder", "Move Kit.dll to a shorter folder",
     "Restart this program.", "Close this program to free it.",
   ]:
@@ -1465,8 +1465,7 @@ block another_copy_is_the_bound_file:
   let text = renderBas("MyLib", goldenExports())
   let bound = text.find("nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))")
   let load = text.find("nvl_dll = LoadLibraryW(StrPtr(nvl_path))")
-  let compare =
-    text.find("If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001,")
+  let compare = text.find("If nvl_bound <> 0 And nvl_bound <> nvl_dll Then")
   doAssert bound >= 0 and load > bound,
     "the bare-name lookup is not before LoadLibraryW"
   doAssert compare > load, "handle comparison is missing"
@@ -1475,6 +1474,26 @@ block another_copy_is_the_bound_file:
   doAssert "GetLongPathNameW" notin text
   doAssert "Another MyLib.dll is already loaded from " in text
   doAssert "GetModuleFileNameW" in text
+
+block a_refused_load_is_given_back:
+  ## Saw fail first: with no FreeLibrary on the two refusals, this fails with
+  ## `excel: a refusal after LoadLibraryW keeps the load`. Removing either one alone
+  ## fails the same way.
+  for host in VbaHost:
+    let body =
+      bodyOf(renderBas("MyLib", goldenExports(), host = host).splitLines, "Bind")
+    let load = indexOf(body, "nvl_dll = LoadLibraryW(")
+    doAssert load >= 0, $host & ": Bind does not load the DLL"
+    var refusals: seq[string]
+    for i in load + 1 ..< body.len:
+      if "Err.Raise" in body[i] and "If nvl_dll = 0 Then" notin body[i]:
+        doAssert body[i - 1].strip == "FreeLibrary nvl_dll",
+          $host & ": a refusal after LoadLibraryW keeps the load"
+        refusals.add body[i].strip.split(',')[0]
+    doAssert refusals == @["Err.Raise 20001", "Err.Raise 20002"],
+      $host & ": " & $refusals
+    doAssert body.join("\n").count("FreeLibrary") == 2,
+      $host & ": a load is given back where nothing refused it"
 
 block bind_messages_are_the_failure_table:
   let text = renderBas("MyLib", goldenExports())
