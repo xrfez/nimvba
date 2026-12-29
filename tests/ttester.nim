@@ -58,7 +58,7 @@
 ## the bundle (Nim reads -fr as -f -r and runs; -dr is -d then -r, and Nim 2.4.2
 ## errors on the missing -d argument rather than defining r) does the same.
 ## Reporting -j as --j, or dropping "--timeout:0 turns the limit off" from the usage
-## line, README or docs/architecture.md, fails these probes.
+## line or docs/architecture.md fails these probes. Saw fail with the architecture wording changed.
 ## Leaving NIM_TEST_FLAGS inherited or moving required flags before caller flags fails tflags.
 ## Hard-coding GCC breaks tflags under Clang. Omitting cleanup leaks the probe's flags.
 ## Removing the memory check from the start loop (or reading no NIM_DEV_MIN_GB) lets the
@@ -420,7 +420,6 @@ chmod +x "$out"
     let phrase = "--timeout:0 turns the limit off"
     for (name, path) in [
       ("usage", testDir / "tester.nim"),
-      ("README", root / "README.md"),
       ("architecture", root / "docs" / "architecture.md"),
     ]:
       doAssert phrase in readFile(path).replace("`", ""),

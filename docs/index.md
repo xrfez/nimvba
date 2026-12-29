@@ -20,6 +20,7 @@ Find what you want to do, and read that page or section.
 | check a DLL without Excel | [Checking a DLL](../README.md#checking-a-dll-without-excel) |
 | know what is not supported | [Limitations](../README.md#limitations) |
 | understand how the library works inside | [Architecture](architecture.md) |
-| work on nimvba and build the host check kits | [Development](../README.md#development) |
-| build and run the Excel acceptance kit | [Build the kit](../README.md#development), then [run it in Excel](../examples/acceptance/README.md) |
+| set up a checkout and test nimvba | [Build and test](architecture.md#build-and-test) |
+| build a VBA host check kit | [Host check kits](architecture.md#host-check-kits) |
+| build and run the Excel acceptance kit | [Excel acceptance kit](architecture.md#excel-acceptance-kit), then [run it in Excel](../examples/acceptance/README.md) |
 | use a ready-made environment with Nim, Zig and Wine | [Dev container](../contrib/devcontainer/README.md) |

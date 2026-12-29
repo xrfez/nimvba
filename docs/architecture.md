@@ -301,173 +301,308 @@ manifest without it as malformed, exactly as it treats a non-boolean.
 
 ## Build and test
 
-`config.nims` adds the library's source directory and selects ORC. `nim.cfg` holds the
-project's own lines and the dependency paths from `atlas.lock`, which pins the
-whole file and winim for checkout builds.
-`nim depsCheck` verifies the whole `nim.cfg` agrees with the lock and that the
-Atlas dependency paths exist.
-It requires the exact project manifest recorded in the lock and reports missing
-or unused lock entries. It follows direct and transitive Nimble requirements
-and feature blocks explicitly selected on dependencies. A full commit pin must
-match the locked commit. URL requirements and supported forge aliases match by
-repository URL, including the owner. Line and block comments are skipped, and
-blank or comment-only lines can appear inside multiline requirement lists.
-`nim depsStatus` reports the locked and checked-out revisions. In a fresh clone,
-`nim depsSync` fetches the missing checkout at the locked revision.
+### Set up a checkout
 
-`nim test` and `nim asan` change to the checkout root before building and
-running the runner. Nim opens the first test argument as a project file
-relative to the folder you start from, so a path that does not lead to a file
-there may be refused by Nim before the task runs; giving the test's name always
-works. Later test arguments match by basename without the extension, regardless
-of their folders.
-Both tasks keep the executable and compiler cache in a private directory.
-They forward compiler options that precede the task name and
-follow Nim's convention of ignoring case and underscores in task names. Use
-`nim test all` or `nim asan all` to pass runner options without naming a test.
-When `nim test` or `nim asan` receives a leading separator, it refuses the
-command and suggests the test names (or `all`), followed by the runner options.
-`all` is reserved: the tasks stop when `tests/all.nim`, `tests/tall.nim` or either
-name under `tests/windows` exists. `nimble test` runs the whole suite through
-`nim test`. The nimble `test` task refuses arguments after `test`: it prints
-`` nimble test takes no arguments: give test names and options to `nim test` ``
-and exits 1. Nimble's own flags (such as `--help`) are Nimble's and behave as
-Nimble defines.
-`tests/tester.nim` builds each test separately using the runner's build mode and C
-compiler, except a file marked `## Under Wine`, which is always cross-compiled with
-Zig. The ASan task adds required Clang sanitizer flags after the caller's
-`--flags` in each test compilation.
-For nested builds, the runner sets `NIM_TEST_FLAGS` for each compiler and test
-process with the C compiler or Wine cross-build flags, build mode, caller's
-`--flags` and required flags, in that order. The runner replaces any inherited
-value with one shell-quoted command line. It uses `quoteShellCommand` with
-POSIX quoting on Linux and Windows quoting on Windows.
-Each invocation has private binaries, compiler caches, and logs.
-Each compilation and execution gets a fresh
-temporary directory through `TMPDIR`, `TMP`, and `TEMP` (Wine runs share one `TMPDIR`,
-through which Wine finds its server). This isolates files written during each retry. The
-runner removes these temporary directories at the end of the invocation and when
-it dies from an unhandled exception. On Linux, when the runner or its process
-group receives SIGTERM, SIGINT or SIGHUP, it also kills every running compile and
-test (each leads its own process group), removes them and exits with status
-128 + the signal. On Windows a stop does none of this.
+From a fresh checkout, use Nim 2.4.4 and Git.
+
+```sh
+nim depsSync
+nim depsCheck
+nim depsStatus
+```
+
+`nim depsSync` fetches a missing dependency checkout and puts it at the commit
+in `atlas.lock`. `nim depsStatus` compares locked and checked-out revisions.
+`config.nims` adds the library's source directory and selects ORC. `nim.cfg`
+holds the project's own lines and the dependency paths. The lock pins the
+whole file and winim for checkout builds.
+
+`nim depsCheck` compares the whole `nim.cfg` and the recorded Nimble manifest
+with the lock and checks that the Atlas dependency paths exist. Direct and
+transitive requirements, including those of explicitly selected dependency
+features, must account for the lock entries. Explicit 40-digit hexadecimal
+commit pins must match the lock. URL requirements, including `gh:` and `gl:`
+aliases, must match the locked repository and owner. The check skips line and
+block comments and reads multiline requirement lists across blank and comment
+lines.
+
+### Run the tests
+
+```sh
+nim test
+nim asan ttypes
+nimble test
+```
+
+Run `nim test` or `nim asan` from any directory in the checkout on Linux or
+Windows. Both build and run the test runner from the checkout root, using a
+private runner executable and compiler cache. Each invocation has private build
+and log directories. Every compile and run, including retries, gets a fresh
+temporary directory through `TMPDIR`, `TMP` and `TEMP`. Wine runs share a
+`TMPDIR` so Wine can find its server.
+
+`nimble test` runs the whole suite through `nim test`. The Nimble task refuses
+arguments after `test` with status 1 and the message
+`` nimble test takes no arguments: give test names and options to `nim test` ``.
+Nimble itself handles its own flags such as `--help`. The Python tests need
+Python 3.10 or newer.
+
+### Choose tests and options
+
+```sh
+nim test tcodegen
+nim -d:release test tcodegen
+nim test all --compile-only
+nim test all --no-display
+nim test tcodegen --compile-only
+nim test tcodegen --flags:'--path:"dir with space"'
+```
+
+The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. Test names are
+file basenames without the extension and must be unique across both directories.
+Nim opens the first test argument as a project file relative to the folder you
+start from. Use the test name to avoid a path that Nim may refuse before the
+task runs. Later arguments match by basename regardless of their folders.
+
+Put compiler options such as `-d:release` and `--cc:clang` before the task
+name. Nim ignores case and underscores in task names, so `Test` also works.
+Put runner options after the test names. Use `nim test all` or `nim asan all`
+to pass runner options without selecting a test. On its own, `all` selects the
+same tests as omitting it. It is reserved. Both tasks stop if `all.nim` or
+`tall.nim` exists in either test directory. If a leading separator reaches
+either task, it refuses the command and suggests test names or `all` followed
+by runner options.
+
+`--compile-only` builds the tests that would otherwise run under the current
+filters. Omit the names to build all eligible tests. Quote spans inside
+`--flags` to keep spaces in one argument. The example above passes one path
+argument. The parser preserves backslashes in Windows paths.
+
+The runner exits with status 2 before compiling tests unless `--jobs` is a
+whole number of at least 1 and `--timeout` is a whole number of at least 0.
+It also exits with status 2 if `--flags` contains an unterminated quote or a
+compiler run switch. The switches are `-r`, `--r`, `--run` and single-dash
+words whose letters before `:` or `=` include `r`, ignoring case.
+`--timeout:0` turns the limit off.
+
+The runner passes the build mode and C compiler to each test. Wine cross-builds
+use Zig. For every compiler and test process, `NIM_TEST_FLAGS` contains the
+C compiler or Wine cross-build flags, the build mode, the caller's `--flags`,
+then the required flags. For `nim asan` the required flags enable
+AddressSanitizer with Clang. The runner replaces any inherited value with one
+command line using `quoteShellCommand` and the host's shell quoting rules.
+
+On Linux, while less than 6 GB of memory is available, the runner starts a
+compile or test only when none of its own is running, whatever `--jobs` says.
+`NIM_DEV_MIN_GB` sets that threshold in GB. A value outside the whole-number
+range of 0 or more is refused with status 2.
+
+### Wine tests
+
+```sh
+nim winFlags
+```
+
+A file marked `## Under Wine` in its opening doc comments is Windows-only.
+On Windows the runner compiles and runs it natively. On Linux the runner uses
+the Zig flags from `nim winFlags` to cross-compile for Windows x64, then runs the
+test without a display. These are the flags of `nim winRelease` and precede
+the build-mode flags and `--flags`. On Windows, `nim winFlags` prints only the
+DLL's CPU flag.
+
+Install `zig`, `wine` and `wineserver` on `PATH`. A compile-only run needs
+only `zig`. If a required tool is missing, the test is reported as `SKIP` with
+the missing tool and counted as skipped. This does not change the exit status.
+`nim asan` skips Wine cross-builds.
+
+The runner creates one private Wine prefix per invocation at
+`nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME` or, when unset,
+under the temporary directory. At the end, after a Linux stop or on an
+unhandled exception, it stops the Wine server before removing the prefix.
+
+On Linux a detached helper starts before Wine setup and waits on a pipe held
+by the runner. If SIGKILL ends the runner, the helper stops that run's Wine
+server and processes and removes its private prefix and Wine `TMPDIR`. It
+keeps the logs and the build directory and records cleanup errors in
+`winecleanup.log`. If it cannot open that log, the readiness pipe reports an
+early exit. If the helper cannot start or become ready, Wine tests fail with
+the reason and the other tests still run.
+
+### Stops and time limits
+
+The runner removes the temporary directories at the end and on an unhandled
+exception. On Linux, when it or its process group receives SIGTERM, SIGINT or
+SIGHUP, it kills each running compile and test's process group, cleans up and
+exits with status 128 + the signal. Ctrl-C and `timeout` can signal the group.
 
 On Linux, after building the runner, `nim test` and `nim asan` pass their PID
 and start time from `/proc/self/stat` in `NIMVBA_TEST_OWNER`. The runner strips
-this variable before starting children. At startup and at each 20 or 50 ms
-wait tick, including Wine setup, it checks that PID in `/proc`. A missing
-process, a zombie or a different start time requests SIGTERM (status 143).
-The first signal wins. The shell removes the private runner directory even
-if Nim exits, including when a group SIGTERM, SIGINT or SIGHUP reaches that
-shell. Direct runs have no watch. The watch cannot detect an ignored
-signal, cover the initial runner build or interrupt a blocking `winFlags` read.
+this variable before starting children. It checks that PID at startup and at
+each 20 or 50 ms wait tick, including Wine setup. A missing process, a zombie
+or a different start time triggers the same cleanup with status 143 (SIGTERM).
+The first signal wins. The waiting shell removes the private runner directory
+even if Nim exits, including when a group SIGTERM, SIGINT or SIGHUP reaches it.
+A directly started runner has no owner watch. The watch cannot cover the
+initial runner build, interrupt a blocking `winFlags` read or detect a signal
+that Nim ignores, such as SIGINT while waiting for its shell.
 
-With `--compile-only`, the runner builds the same selection it would normally
-run and skips execution.
-Quoted spans in `--flags` keep spaces inside compiler arguments and preserve
-backslashes in Windows paths.
-The runner exits with status 2 before compiling tests if `--jobs` or `--timeout`
-is outside its whole-number range (at least 1 and 0, respectively), or if
-`--flags` contains an unterminated quote or a compiler run switch (`-r`, `--r`,
-`--run`, or a single-dash word whose letters before `:` or `=` include `r`;
-case is ignored). `--timeout:0` turns the limit off.
-On Linux, while less than 6 GB of memory is available, the runner starts a compile
-or a test only when none of its own is running, whatever `--jobs` says.
-`NIM_DEV_MIN_GB` sets that number of GB; a value that is not a whole number of 0
-or more is refused with status 2.
-Before retrying a failure, the runner saves its
-output in `<name>.fail.log` and reports it alongside the retry result.
-Timeouts are recorded when the runner terminates a process. Programs that
-return status 124 are reported with that exit code.
-A run past its time limit is named in a flushed `LIMIT` line before the runner kills it,
-and with `CI` or `GITHUB_ACTIONS` set every compile and run prints a `START` line as it
-begins, so a log cut off by a job limit still names the step. The kill is bounded: on
-Windows `taskkill /T /F /PID` (started with an argument list, its output kept in
-`kill-<pid>.log`), elsewhere SIGKILL to the step's process group, then the process's own
-termination after 5 seconds; a step still running 5 seconds after that is reported as
-"could not be stopped" and the runner goes on. On Linux each wrapper requests
-SIGTERM on parent death, whose handler SIGKILLs the process group the wrapper leads
-and calls `_exit(1)` if the kill fails. The wrapper checks that its parent is still
-the runner. Fork clears the signal setting, so the child requests SIGKILL on the
-wrapper's death and checks its parent before exec. If either request fails, the step
-exits with status 1 and puts the reason in its log. Even if SIGKILL ends a nested runner,
-its wrappers and their groups die with it: the compiler or test, and xvfb-run with Xvfb.
-A process that leaves its group with its own `setsid`, and the run's build and temporary
-directories, can remain. On Windows the `--exec` wrapper reads only
-the output that is there and ends with its test, so a process the test started that
-keeps the output pipe open cannot hold the step.
-The runner returns status 1 for failures and flaky tests.
+On Linux each step wrapper requests SIGTERM on parent death and verifies that
+its parent is still the runner. The handler sends SIGKILL to the process group
+and calls `_exit(1)` if the kill fails. Fork clears the signal setting, so the
+child requests SIGKILL on the wrapper's death and checks its parent before
+exec. If either request fails, the step exits with status 1 and the reason
+appears in its log. Even if SIGKILL ends the runner, this stops the compilers,
+native tests and xvfb-run with its Xvfb. A process that leaves its group with
+`setsid` can survive. Build and temporary directories can remain after
+SIGKILL. Windows has no corresponding stop cleanup.
 
-The runner discovers `tests/t*.nim` and `tests/windows/t*.nim`. A file marked
-`## Under Wine` is Windows-only: on Windows it is compiled and run natively; on
-Linux it is cross-compiled for x64 Windows with the Zig flags of `nim winRelease`
-(printed by `nim winFlags`, which on a Windows host prints only the DLL's CPU, as the
-x64 builds are native there; those flags precede the build-mode flags) and run with
-Wine, headless, in a private prefix that each invocation creates once and removes,
-after stopping its Wine server, at the end, on a stop as described above, and when
-the runner dies from an unhandled exception. On Linux, a detached helper starts
-before Wine setup and waits on a pipe held by the runner. If SIGKILL ends the
-runner, the helper stops that run's Wine server and processes, then removes its
-private prefix and Wine `TMPDIR`. It keeps the run's logs and
-its build directory, and records cleanup errors in `winecleanup.log`. If the helper cannot start or does not become ready,
-every Wine test fails with that reason and the other tests still run.
-If the helper cannot open `winecleanup.log`, that failure is an early exit on the
-readiness pipe, not a missing log.
-The prefix is
-`nim/nimvba-tests/run-*/tmp/wineprefix` under `$XDG_CACHE_HOME`, or under the
-temporary directory when that is unset. Without `zig`, `wine` or `wineserver` on
-`PATH` the test is reported as skipped and the exit status does not change.
+When a test passes its time limit, the runner immediately prints
+`LIMIT  run <name> passed its limit of <seconds>s; stopping it`. With `CI` or
+`GITHUB_ACTIONS` set, it also prints `START  compile <name>` and
+`START  run <name>` as each step starts, so a truncated job log still names
+the step. Compiles have no time limit. A test stopped at the limit is reported
+as timed out. A program that returns 124 is reported as `exit 124`.
 
-The tests it discovers cover type mapping (`ttypes`), the export list
-(`texports`), compile-time refusals of unsupported export types (`trefuse`), borrowed views
-that cannot leave their block (`tborrow`), the stub ABI of an
-export DLL under Wine (`tabi` in `tests/windows/`), the generated VBA module and manifest (`tcodegen`), worksheet cell values (`tcell`),
-what `import nimvba` shows (`tpublic`), a doc comment on every exported name of
-`src/` and `tools/` (`tdocs`), the link check of `nim docs` (`tdoclinks`), the docs task's output
-folder (`tdocsoutdir`), the dependency checker (`tdeps`), Nim file
-formatting in `src/`, `tests/`, `tools/` and `examples/` (`tformat`),
-the CI workflow's public-repository condition on each job (`tci`),
-the container files' versions and commands (`tcontrib`),
-the test runner (`ttester`, and `ttesterwine` for Wine tests and the runner built for
-Windows), the
-`nim test`, `nim asan` and `nimble test` tasks (`trunnercli`, whose nested runners use
-an `XDG_CACHE_HOME` inside the test's temporary directory), the checker's UTF-8 handling (`tutf8`) and
-retried child start (`tretry`), the command that runs `zig cc` and the Windows x64 flags
-(`tzigcommand`), the Excel acceptance kit's rows (`tacceptrows`), kit check
-(`tkitcheck`), workbook writer and reader (`tworkbook`) and result reader (`tacceptread`) and,
-under Wine, the export forms (`tforms`), the example built as a DLL (`tmylib`), the
-self-check export (`tselfcheck`), the checker on a fixture DLL (`tcheck`) and on the example
-(`tcheckreal`), the acceptance kit's DLLs (`taccept`) and its staged build (`tacceptkit`),
-borrowed Variant reads (`tmarshal_read`), result writes (`tmarshal_write`) and each
-Windows call of both failing in turn (`tmarshal_fail`).
+On Windows the runner starts `taskkill /T /F /PID <pid>` with an argument list
+and saves its output in `kill-<pid>.log` beside the test logs. On Linux it sends
+SIGKILL to the step's group. After 5 seconds it tries to end the wrapper alone
+with `TerminateProcess` on Windows or SIGKILL elsewhere. On Linux this also
+ends the direct child. Further descendants can survive. A wrapper still
+running 5 seconds later is reported as
+`timed out after <seconds>s and could not be stopped`, and the runner goes on.
+On Windows the `--exec` wrapper reads only the available output and ends with
+its test, so a child keeping the pipe open cannot hold the step. If a process
+still holds a file and prevents cleanup on Windows, the runner names the
+directory it leaves behind.
 
-`tcheck` waits for the DLL stub before killing its checker, so the child is already in the
-job and holds the temporary files. It tracks the child by parent process ID, and counts a
-checker it started plus that checker's children, so a child that outlived its tool is still
-seen after the parent has exited. It releases a concurrent checker to verify that it can
-still report its result.
+When the runner retries a failure, it saves the first result as
+`<name>.fail.log` and writes the retry to `<name>.log`. A test that passes on
+retry is reported as flaky alongside the first failure. Failures and flaky
+tests both give the run status 1.
 
-`tacceptread` checks relative and absolute UTF-8 workbook paths under an ASCII locale.
-`nim acceptanceRead` starts Python with `-X utf8` so the reader decodes the workbook argument
-before printing its diagnostic.
+### What the tests cover
 
-`nim hostcheckKit <host>` writes one kit for each `VbaHost` except excel and other to
-`dist/<host>/`. Each kit has the host's generated module with the common runner appended,
-the DLL and instructions for its VBA project. Set `NIMVBA_KIT_OUT` to change the parent folder. An empty setting is an error. The VBA runner finds the folder
-of the loaded DLL by its last backslash and closes the report after each row. The final
-message gives the row count, the number marked FAIL and the full report path.
-`nim hostcheckRead -- <file>` (run from the repository root; the report may lie anywhere) prints the report and requires a PASS for each row.
+- `ttypes`: Nim-to-VBA type mapping.
+- `texports`: the `{.vbaExport.}` macro and its list of exports.
+- `trefuse`: compile-time refusals of unsupported export types.
+- `tborrow`: borrowed views that cannot leave their block.
+- `tcodegen`: the generated VBA module and manifest against golden files, name
+  rules and the files a library build writes.
+- `tcell`: standalone worksheet cell values.
+- `tpublic`: what `import nimvba` exposes and what it keeps internal.
+- `tdocs`: doc comments on every exported name in `src/` and `tools/`.
+- `tdoclinks`: links in the HTML produced by `nim docs`.
+- `tdocsoutdir`: the docs task's output folder.
+- `tpages`: Markdown links and headings, and whether the documentation index
+  reaches every page.
+- `tdeps`: the dependency checker.
+- `tformat`: Nim formatting in `src/`, `tests/`, `tools/` and `examples/`.
+- `tci`: the public-repository condition on each CI job.
+- `tcontrib`: contributor environment versions and commands.
+- `ttester`: the test runner.
+- `ttesterwine`: Wine tests and the Windows runner under Wine. Its nested
+  builds reuse the caller's Zig global cache. Timeouts include available log
+  tails, and a missed Wine start names the startup stage.
+- `trunnercli`: the `nim test`, `nim asan` and `nimble test` tasks. Its nested
+  runs use a private `XDG_CACHE_HOME` removed with the test's temporary directory.
+- `tutf8`: UTF-8 replacement in reported `output` and the byte offset of text
+  that is invalid under RFC 3629.
+- `tretry`: retrying a child start only on error 1359, at most three times.
+- `tzigcommand`: the command that runs `zig cc` and the Windows x64 flags.
+- `tacceptrows`, `tkitcheck` and `tworkbook`: the Excel acceptance kit's rows,
+  kit check and workbook writer and reader, respectively.
+- `tacceptread`: the acceptance result reader, including relative and absolute
+  UTF-8 workbook paths under an ASCII locale.
 
-The nested builds in `ttesterwine` use the caller's Zig global cache. Its timeouts
-include available output tails, and a missed Wine start names its startup stage.
+The tests in `tests/windows/` include the following DLL and worksheet checks.
+On Linux they run under Wine.
 
-`nim docs` builds the API reference from the source comments into the folder `htmldocs`
-beside `config.nims`, which it empties first, whatever the working directory. If that
-path is a link or a placeholder, not a plain folder, or exists and is not a folder, the task stops with one line naming it
-and deletes nothing. It documents the public module `nimvba`, then every module under
-`src/nimvba/` as on Windows, and the index `theindex.html`. The public API is `nimvba`; a page of
-another module is there because the module can be linked to, not because it is an API for users. `nim doc`
-indexes an enum value with an anchor it does not write, so the task points those entries at
-the enum. `tools/doclinks.nim` then fails the task on a relative link or source in a page
-whose file or fragment is missing. See the [README](../README.md#development) for checkout
-setup and commands.
+- `tabi`, `tforms` and `tmylib`: DLL stubs, export forms and the example built
+  as a DLL, respectively.
+- `tselfcheck`: the self-check export.
+- `tcheck`: `nimvbacheck` on a fixture DLL with hand-written manifest and
+  modules in `fixtures/check/`. It waits for the DLL stub to enter the job
+  and hold its temporary files, then kills the checker. It tracks children by
+  parent process ID, so a child that outlives its checker is still counted.
+  It checks that the child and temporary files are gone and that a concurrent
+  checker, once released, can still report JSON.
+- `tcheckreal`: the checker on the example DLL.
+- `taccept` and `tacceptkit`: the acceptance kit's DLLs and staged build.
+- `tmarshal_read` and `tmarshal_write`: borrowed Variant reads and worksheet
+  result writes.
+- `tmarshal_fail`: each Windows call in the read and write paths failing in
+  turn, using the fault seam `-d:nimvbaFaults`.
+- `tmarshal_allocs`: the Nim allocation budget for reading worksheet arrays.
+- `treadme`: builds the DLL from the README's
+  [Quick Start](../README.md#quick-start) code blocks and calls it.
+
+### Formatting and reference pages
+
+```sh
+nim fmt
+nim docs
+```
+
+`nim fmt` formats the library, tests, tools and examples with nph. CI checks
+formatting with nph 0.7.0 on Linux. `nim docs` empties the `htmldocs/` directory beside `config.nims`
+regardless of the working directory. If the path is a link, a placeholder or
+another existing object besides a plain directory, the task stops with one
+line naming it and deletes nothing.
+
+The docs task builds the API reference from source comments. It documents the
+public module `nimvba`, builds pages for every module under `src/nimvba/` as on
+Windows and creates `theindex.html`. The individual module pages are link
+targets. The public API is `nimvba`. `nim doc` indexes enum values with anchors
+it does not emit, so the task points those entries at the enum.
+`tools/doclinks.nim` fails the task if a relative link or source points to a
+missing file or fragment.
+
+### Office kits
+
+Build the example on Windows with
+`nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim` or
+`nimble example_mylib`. On Linux, `nim winRelease` uses Zig and Bash to
+cross-compile the same Windows x64 DLL. Testing the DLL from Excel requires
+Windows.
+
+#### Host check kits
+
+Run `nim hostcheckKit word|access|powerpoint|outlook` with one host name.
+Each call builds one kit in `dist/<host>/`. The choices are the `VbaHost` values
+other than `excel` and `other`. The kit contains the DLL, the host's importable
+VBA module with the common runner appended and a `README.txt` for its VBA
+project. Set `NIMVBA_KIT_OUT` to change the parent folder. An empty setting is
+an error.
+
+The VBA runner uses the loaded DLL's last backslash to find its folder and
+closes the report after each row. Its final message gives the row count,
+the number marked FAIL and the full report path.
+Run `nim hostcheckRead -- <file>` from the checkout to print the returned
+report and require a PASS for every row. The report can be anywhere.
+
+#### Excel acceptance kit
+
+Run `nim acceptanceKit` to build the Excel acceptance kit with the same x64
+flags as `nim winRelease`. It writes `dist/NimAccept/` and
+`dist/NimAccept-Excel.zip`, with the DLLs, one workbook `Acceptance.xlsm`
+containing six VBA modules, the `.bas` files, `README.txt` and `KIT.txt`.
+`KIT.txt` records the commit and each file's SHA-256. The task reopens the
+zip and workbook and fails if they differ from the build. It protects a
+workbook saved in Excel and copied back. Move that workbook before rebuilding.
+
+Use `NIMVBA_KIT_OUT=<folder> nim acceptanceKit` to put the kit and zip in
+another folder. The folder can be absolute or relative to the project.
+Pass it through the environment because Nim can open a folder argument as
+the project and skip the task.
+
+Run `nim acceptanceRead <workbook>` for a workbook inside the checkout, such
+as in `dist/`. For a workbook at any path, run
+`python3 -X utf8 -B examples/acceptance/results.py <path> [--work]` from
+the checkout root. The Nim task starts Python in UTF-8 mode as well, so
+diagnostics preserve UTF-8 paths even under an ASCII locale.
+
+The reader prints the first sheet of a workbook saved after `RunAcceptance`,
+whatever that sheet is named. The table columns are Row, Result and Detail.
+Numbers use 17 significant digits. The first line names the sheets and a
+summary line counts each result. The reader exits with status 0 only when
+every row is `ok` or `fact`. Add `--work` to also print the second sheet.

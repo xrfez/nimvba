@@ -2,15 +2,16 @@
 ## workflow is read as text: each job under `jobs:` has the job-level `if:` line below.
 ## Saw fail first: on the workflow whose one job had no `if:`, "jobs without the line: test".
 ## With the line removed from one of two jobs, that job was named.
-## The Windows job also proves the README's commands before its test run, so a failing test
+## The Windows job also proves the documented commands before its test run, so a failing test
 ## cannot hide them. Saw fail first: with `Run native tests` moved back above them, "the step
 ## `Build the example DLL` does not run before `Run native tests`".
-## The commands typed in the workflow are the README's. Saw fail first: on the workflow
+## The commands typed in the workflow also appear in the docs. Saw fail first: on the workflow
 ## without the new steps, "the step `Extract the release builds from README.md` does not run
 ## before `Run native tests`"; then, one at a time, with `-d:release` added to the checker's
 ## command in README.md, "README.md: no command ...", with that step's `run:` line removed,
 ## "the Windows job does not run ...", and without the step that removes the example DLL,
-## "the example DLL is not removed before `nimble example_mylib`".
+## "the example DLL is not removed before `nimble example_mylib`". The documented command
+## check also failed with `nimble example_mylib` missing from docs/architecture.md.
 ## The job `oldest` pins Nim 2.2.0, so it must hold the Zig step of `linux` (same version) and
 ## the PATH line, and nimvba.nimble must require `nim >= 2.2.0`. Saw fail first: with the Zig
 ## step deleted from `oldest`, or its version changed, "does not install Zig"; with its PATH line
@@ -100,14 +101,13 @@ doAssert "\n  cancel-in-progress: false\n" in workflow,
 
 const
   step = "\n      - name: "
-  # Typed in the workflow, not extracted: a change to one in the README fails here.
+  # The workflow spells out these commands. The docs must match.
   checker = "nim c -o:bin/nimvbacheck.exe tools/nimvbacheck.nim"
   nimbleTask = "nimble example_mylib"
 
 let start = workflow.find("\n  windows:\n")
 doAssert start >= 0, "ci.yml: no job `windows`"
 let
-  readme = readFile(root / "README.md")
   windows = workflow[start .. ^1]
   tests = windows.find(step & "Run native tests\n")
 doAssert tests >= 0, "ci.yml: no step `Run native tests`"
@@ -120,8 +120,11 @@ for name in [
   let at = windows.find(step & name & "\n")
   doAssert at >= 0 and at < tests,
     "ci.yml: the step `" & name & "` does not run before `Run native tests`"
-for command in [checker, nimbleTask]:
-  doAssert "`" & command & "`" in readme, "README.md: no command `" & command & "`"
+for (path, command) in [
+  ("README.md", checker), ("docs" / "architecture.md", nimbleTask)
+]:
+  doAssert "`" & command & "`" in readFile(root / path),
+    path & ": no command `" & command & "`"
   let at = windows.find("\n        run: " & command & "\n")
   doAssert at >= 0 and at < tests,
     "ci.yml: the Windows job does not run `" & command & "` before `Run native tests`"
