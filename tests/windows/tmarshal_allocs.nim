@@ -1,6 +1,8 @@
 ## Under Wine: counts Nim allocations when reading oleaut32 worksheet arrays.
 ## Saw fail first: formatting the location on every float32 read exceeded the budget.
 ## Passing decoded text through stringCell also exceeded the Cell text budget.
+## Calling the number proc twice, calling it on an error, skipping Empty, or rounding
+## the largest Double before passing it to the proc fails `numberMapCalls`.
 
 import std/[assertions, importutils, sequtils]
 import winim/inc/[objbase, windef, winerror]
@@ -32,3 +34,33 @@ block worksheetReads:
   checkAllocs(numberCell(1.25), TableAllocs, "Cell number")
   checkAllocs("abc", TableAllocs + StringAllocs, "string")
   checkAllocs(stringCell("abc"), TableAllocs + StringAllocs, "Cell text")
+
+var
+  callCount: int
+  firstCalls: array[3, float64]
+
+proc observe(x: float64): float64 =
+  if callCount < firstCalls.len:
+    firstCalls[callCount] = x
+  inc callCount
+  x
+
+block numberMapCalls:
+  privateAccess(AllocStats)
+  const largest = cast[float64](0x7FEFFFFFFFFFFFFF'u64)
+  var input, dest: VARIANT
+  write[seq[seq[Cell]]](
+    addr input,
+    @[@[numberCell(3), errorCell(ExcelValueError)], @[numberCell(largest), emptyCell()]],
+  )
+  let before = getAllocStats()
+  mapNumbers(addr input, addr dest, observe)
+  let allocs = (getAllocStats() - before).allocCount
+  doAssert callCount == 3, "the map calls the proc once for each number and Empty"
+  doAssert firstCalls == [3.0, largest, 0.0], "callback arguments in storage order"
+  doAssert allocs == 0, "the number map allocates no Nim memory: " & $allocs
+  let cells = read[seq[seq[Cell]]](addr dest)
+  doAssert cells[1][0].kind == ckNumber and cells[1][0].number == largest,
+    "largest Double"
+  doAssert VariantClear(addr dest) == 0
+  doAssert VariantClear(addr input) == 0

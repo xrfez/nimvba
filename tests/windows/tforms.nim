@@ -14,6 +14,10 @@
 ## changed`). Before defaults, `scaleBy` (`factor = 2.0`) was refused.
 ## Turning the text "1,000" into an error for the whole `{.vbaMap.}` call instead of
 ## `#VALUE!` in its cell fails `worksheet_arithmetic` (`doubled(addr g, addr r) == 0`).
+## Calling a number proc on a non-finite input fails `non_finite_map_inputs`. Writing a
+## non-finite result as a Double or changing a boundary Double fails `double_map_slots`.
+## Reading a typed array or a by-reference element as a plain Variant Double fails
+## `typed_and_indirect_map_slots`.
 ## Text parameters (abi.nim) and text cells (marshal.nim) share one converter: breaking its
 ## surrogate pairs fails `one_text_conversion` for both.
 ## Before the built-in exports, `built_in_exports` failed with "the DLL exports
@@ -639,6 +643,81 @@ block worksheet_arithmetic:
   clear(r)
   clear(text)
 
+block non_finite_map_inputs:
+  var l = row(@[numberCell(NaN), numberCell(Inf), numberCell(NegInf)])
+  var wrong: seq[string] = @[]
+  for name in ["doubled", "inverse"]:
+    let transform = load[One](f, name)
+    keeps(l, "non-finite input"):
+      doAssert transform(addr l, addr r) == 0
+    let got = cellsOf(r)[0]
+    for i, value in ["NaN", "Inf", "-Inf"]:
+      if not sameCell(got[i], errorCell(valueError)):
+        wrong.add name & "(" & value & ")"
+    clear(r)
+  clear(l)
+  doAssert wrong.len == 0, "expected #VALUE! from " & wrong.join(", ")
+
+block double_map_slots:
+  const
+    smallest = cast[float64](1'u64)
+    largest = cast[float64](0x7FEFFFFFFFFFFFFF'u64)
+  let doubled = load[One](f, "doubled")
+  var s = scalar(numberCell(smallest))
+  doAssert doubled(addr s, addr r) == 0
+  doAssert r.vt == VT_R8 and cast[uint64](r.dblVal) == 2, "scalar subnormal"
+  clear(r)
+  var l = row(@[numberCell(-0.0), numberCell(smallest), numberCell(largest)], lo = -2)
+  doAssert doubled(addr l, addr r) == 0
+  doAssert dims(r) == @[3]
+  let got = cellsOf(r)[0]
+  doAssert got[0].kind == ckNumber and cast[uint64](got[0].number) == (1'u64 shl 63),
+    "negative zero keeps its sign"
+  doAssert sameCell(got[1], numberCell(smallest * 2)), "list subnormal"
+  doAssert sameCell(got[2], errorCell(numError)), "overflow is #NUM!"
+  clear(r)
+  clear(l)
+
+block typed_and_indirect_map_slots:
+  let doubled = load[One](f, "doubled")
+  let taggedBits = cast[float64](VT_R8.uint64)
+  var typed = doubles(
+    2,
+    2,
+    proc(row, col: int): float64 =
+      if row == 0 and col == 0:
+        taggedBits
+      else:
+        float64(2 * col + row),
+  )
+  var held = typed.parray
+  var typedRef = refToArray(held, VT_R8)
+  keeps(typedRef, "typed Double map"):
+    doAssert doubled(addr typedRef, addr r) == 0
+  doAssert r.vt == (VT_ARRAY or VT_VARIANT) and
+    sameCells(
+      cellsOf(r),
+      @[@[numberCell(taggedBits * 2), numberCell(4)], @[numberCell(2), numberCell(6)]],
+    ), "typed Double elements"
+  clear(r)
+  clear(typed)
+  var value = 7.25
+  var l = row(@[numberCell(1.5), emptyCell()])
+  var data: pointer
+  doAssert SafeArrayAccessData(l.parray, addr data) == 0
+  let slot = addr cast[ptr UncheckedArray[VARIANT]](data)[1]
+  slot[].vt = VT_BYREF or VT_R8
+  slot[].pdblVal = addr value
+  doAssert SafeArrayUnaccessData(l.parray) == 0
+  var byRef = refTo(l)
+  keeps(l, "a by-reference Variant containing a by-reference element"):
+    doAssert doubled(addr byRef, addr r) == 0
+  doAssert sameCells(cellsOf(r), @[@[numberCell(3), numberCell(14.5)]]),
+    "by-reference Double element"
+  doAssert value == 7.25
+  clear(r)
+  clear(l)
+
 block per_cell_failures:
   # D41: a raise inside the proc fails the whole call and names the cell.
   let boomAt = load[One](f, "boomAt")
@@ -650,12 +729,16 @@ block per_cell_failures:
   expectFail(boomAt(addr s, addr r), r, 2, "boomAt: the value: boom")
   clear(s)
   let defectAt = load[One](f, "defectAt")
-  var l = row(@[numberCell(0), numberCell(5)])
+  var l = numberGrid(@[@[0.0, 0.0, 0.0], @[0.0, 5.0, 0.0], @[0.0, 0.0, 0.0]])
   doAssert defectAt(addr l, addr r) == 3
-  doAssert textOf(r).startsWith("defectAt: row 1, column 2: index 5 not in 0 .. 0"),
+  doAssert textOf(r).startsWith("defectAt: row 2, column 2: index 5 not in 0 .. 0"),
     textOf(r)
   clear(r)
   clear(l)
+  var number = scalar(numberCell(5))
+  doAssert defectAt(addr number, addr r) == 3
+  doAssert textOf(r).startsWith("defectAt: the value: index 5 not in 0 .. 0"), textOf(r)
+  clear(r)
   let badCell = load[One](f, "badCell")
   var one = row(@[emptyCell()])
   expectFail(

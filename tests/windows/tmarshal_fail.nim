@@ -18,6 +18,8 @@
 ## refused with the lock's message and unlocked (`noDataAfterLock`). Saw fail first: without
 ## marshal's nil-data check, "returned: " (the borrow ran its body); without its unlock
 ## before the raise, "locks left: 1".
+## Losing the failing Double's location or leaving a partially written result fails
+## `numberMapRestoresResult`.
 import std/[assertions, dynlib, os, strutils, tables]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, exports, faults, marshal, registry]
@@ -891,6 +893,38 @@ block mapLeavesResultEmpty:
   doAssert dest.vt == VT_EMPTY, "dest is left as it arrived"
   unmake(input)
   doAssert alive() == 0 and problems.len == 0, "the built result is freed: " & $alive()
+
+proc failOnFive(x: float64): float64 =
+  if x == 5:
+    raise newException(ValueError, "five")
+  x
+
+block numberMapRestoresResult:
+  ledger.clear()
+  problems = @[]
+  var input: VARIANT
+  input.vt = VT_ARRAY or VT_VARIANT
+  input.parray = fresh(VT_VARIANT, [3, 3])
+  let slots = cast[ptr UncheckedArray[VARIANT]](input.parray.pvData)
+  for i in 0 ..< 9:
+    slots[i].vt = VT_R8
+    slots[i].dblVal = float64(i + 1)
+  let before = shot(input)
+  var dest: VARIANT
+  dest.wReserved1 = 123
+  dest.dblVal = 9.25
+  let original = shot(dest)
+  var message = ""
+  try:
+    mapNumbers(addr input, addr dest, failOnFive)
+  except ValueError as e:
+    message = e.msg
+  doAssert message == "row 2, column 2: five", message
+  doAssert shot(dest) == original, "the result Variant is left as it arrived"
+  doAssert shot(input) == before, "the input is unchanged and unlocked"
+  unmake(input)
+  doAssert alive() == 0 and problems.len == 0,
+    "the partial result is freed: " & $alive()
 
 block releases:
   # VariantClear failing while a half-built result is released: nothing else can free it,
