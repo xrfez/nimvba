@@ -52,6 +52,8 @@
 ## The oldest job cross-builds the DLL with Nim 2.2.0.
 ## Saw fail first without the job: "ci.yml: no job `oldest`".
 ## With `nim winRelease` removed, the job failed the check for that command.
+## Saw fail with the headless compile step missing: "lacks run: nim test all --compile-only
+## --no-display". With the export form build missing: "does not cross-compile formsfixture.nim".
 
 import std/[assertions, os, osproc, sequtils, strutils]
 
@@ -199,8 +201,15 @@ block oldest_nim:
     "\n        run: nim winRelease\n",
     "\n        run: nim test ttypes tcell tborrow texports tcodegen tpublic tutf8 trefuse " &
       "--no-display\n",
+    "\n        run: nim test all --compile-only --no-display\n",
   ]:
     doAssert line in oldest, "ci.yml: the `oldest` job lacks " & line.strip
+  doAssert (
+    "\n          flags=$(nim winFlags)\n" &
+    "          mapfile -t win_flags <<< \"$flags\"\n" &
+    "          nim c \"${win_flags[@]}\" --app:lib --noMain -d:release " &
+    "-o:bin/formsfixture.dll tests/windows/formsfixture.nim\n"
+  ) in oldest, "ci.yml: the `oldest` job does not cross-compile formsfixture.nim"
   doAssert (zigStep & "\n") in oldest,
     "ci.yml: the `oldest` job does not install Zig as the `linux` job does:" & zigStep
   let nimble = readFile(root / "nimvba.nimble")

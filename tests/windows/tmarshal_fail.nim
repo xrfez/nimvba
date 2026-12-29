@@ -956,7 +956,12 @@ block releases:
   # ... while the replaced value of a var parameter is freed: the new value is in and the
   # call succeeded; the old value (an array and three texts) leaks.
   expect(
-    only("grow", @[texts]), [(ocVariantClear, 1)], 0, "<0>", leaks = 4, changed = {0}
+    only("grow", @[texts]),
+    [(ocVariantClear, 1)],
+    0,
+    "<0>",
+    leaks = 4,
+    changed = {range[0 .. 3](0)},
   )
   expect(
     only("scale", @[typedDoubles]),
@@ -964,7 +969,7 @@ block releases:
     0,
     "<0>",
     leaks = 1,
-    changed = {0},
+    changed = {range[0 .. 3](0)},
   )
 
 block severalWriteBacks:
