@@ -3,6 +3,8 @@
 ## Passing decoded text through stringCell also exceeded the Cell text budget.
 ## Calling the number proc twice, calling it on an error, skipping Empty, or rounding
 ## the largest Double before passing it to the proc fails `numberMapCalls`.
+## Raising for words or building a digit string for short decimals exceeds
+## `numberMapTextAllocs`'s budget.
 
 import std/[assertions, importutils, sequtils]
 import winim/inc/[objbase, windef, winerror]
@@ -51,7 +53,7 @@ block numberMapCalls:
   var input, dest: VARIANT
   write[seq[seq[Cell]]](
     addr input,
-    @[@[numberCell(3), errorCell(ExcelValueError)], @[numberCell(largest), emptyCell()]],
+    @[@[numberCell(3), errorCell(ExcelNumError)], @[numberCell(largest), emptyCell()]],
   )
   let before = getAllocStats()
   mapNumbers(addr input, addr dest, observe)
@@ -60,7 +62,34 @@ block numberMapCalls:
   doAssert firstCalls == [3.0, largest, 0.0], "callback arguments in storage order"
   doAssert allocs == 0, "the number map allocates no Nim memory: " & $allocs
   let cells = read[seq[seq[Cell]]](addr dest)
+  doAssert cells[0][1].kind == ckError and cells[0][1].errorCode == ExcelNumError,
+    "worksheet error passes through"
   doAssert cells[1][0].kind == ckNumber and cells[1][0].number == largest,
     "largest Double"
   doAssert VariantClear(addr dest) == 0
   doAssert VariantClear(addr input) == 0
+
+block numberMapTextAllocs:
+  privateAccess(AllocStats)
+  var excess: seq[string] = @[]
+  for (text, accepted) in [
+    ("abc", false),
+    ("  +0001234567890123.40  ", true),
+    ("0.0000000000000000000004", true),
+  ]:
+    var input, dest: VARIANT
+    write[seq[seq[Cell]]](
+      addr input, newSeqWith(Rows, newSeqWith(Cols, stringCell(text)))
+    )
+    defer:
+      doAssert VariantClear(addr dest) == 0
+      doAssert VariantClear(addr input) == 0
+    callCount = 0
+    let before = getAllocStats()
+    mapNumbers(addr input, addr dest, observe)
+    let allocs = (getAllocStats() - before).allocCount
+    doAssert callCount == (if accepted: StringAllocs else: 0), text
+    if allocs != StringAllocs:
+      excess.add text & ": " & $allocs
+  doAssert excess.len == 0,
+    "one Nim allocation per text cell (" & $StringAllocs & " per map), got " & $excess

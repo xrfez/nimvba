@@ -7,9 +7,15 @@
 ## exactText failed with "1." & 500 twos giving 1.22e-7, and "1e" & 19 nines
 ## giving 0.0, while the text branch called parseFloat. The too-large refusal
 ## failed with Inf returned once that check was removed.
+## Widening the fast conversion to 16 digits or 23 places fails decimalBoundaries
+## with "995312476854968.3" or "0.00000000000000000000004".
 
 import std/[assertions, sequtils, strutils]
 import nimvba/cell
+
+static:
+  doAssert not declared(tryNumber)
+  doAssert not declared(NumberFault)
 
 func twiceNumbers(c: Cell): Cell =
   if c.kind == ckNumber:
@@ -95,8 +101,11 @@ block plainDecimal:
     ("-2", -2.0),
     ("007", 7.0),
     ("1.", 1.0),
+    ("5.", 5.0),
     (".5", 0.5),
+    ("+.5", 0.5),
     ("-.5", -0.5),
+    ("1e5", 100000.0),
     ("1E+2", 100.0),
     ("2.5e-1", 0.25),
     ("   12   ", 12.0),
@@ -147,6 +156,23 @@ block nonFinite:
 
 func bits(v: float64): uint64 =
   cast[uint64](v)
+
+block decimalBoundaries:
+  for (text, number) in [
+    ("0.1", 0.1),
+    ("12345678901234.5", 12345678901234.5),
+    ("0001234567890123.40", 1234567890123.4),
+    ("995312476854968.3", 995312476854968.2),
+    ("000995312476854968.3", 995312476854968.2),
+    ("00099531247685496.80", 99531247685496.8),
+    ("0.0000000000000000000004", 4e-22),
+    ("0.00000000000000000000004", 4e-23),
+    ("-0." & '0'.repeat(40), -0.0),
+  ]:
+    doAssert bits(toNumber(stringCell(text))) == bits(number), text
+  let tooLarge = '9'.repeat(400)
+  doAssert valueError(toNumber(stringCell(tooLarge))) ==
+    "text is a number too large for a cell", "400-digit number"
 
 block exactText:
   # Section 1 of the readers' step-back: each text and the value the exact

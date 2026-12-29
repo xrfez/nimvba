@@ -25,6 +25,7 @@ when defined(nimvbaFaults):
 else:
   import winim/inc/[objbase, windef, winerror]
 import nimvba/cell
+from nimvba/cell {.all.} import tryNumber, nfNone, nfErrorCell
 type
   MarshalError* = object of ValueError ## A worksheet value could not be read or written.
   Borrow* = object
@@ -1241,18 +1242,18 @@ proc mapAt(view: var Borrow, row, col: int): Cell {.inline.} =
 proc numberStep(fn: proc(x: float64): float64 {.nimcall.}, c: Cell): Cell {.inline.} =
   # Worksheet arithmetic (D4): an error passes through, a cell that is not a number is
   # #VALUE! and a result that is not finite is #NUM!, in that cell.
-  if c.kind == ckError:
-    return c
   var x = 0.0
-  try:
-    x = toNumber(c)
-  except ValueError:
-    return errorCell(ExcelValueError)
-  let y = fn(x)
-  if y != y or y == Inf or y == NegInf:
-    errorCell(ExcelNumError)
+  case tryNumber(c, x)
+  of nfNone:
+    let y = fn(x)
+    if y != y or y == Inf or y == NegInf:
+      result = errorCell(ExcelNumError)
+    else:
+      result = numberCell(y)
+  of nfErrorCell:
+    result = c
   else:
-    numberCell(y)
+    result = errorCell(ExcelValueError)
 
 proc isFinite(x: float64): bool {.inline.} =
   x == x and x != Inf and x != NegInf

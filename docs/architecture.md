@@ -208,10 +208,11 @@ Variant". A locked array is an error and is not freed. `replace` runs after
 the `withBorrow` block of the same argument has ended: the stub reads a copy
 inside the block, runs the proc, then replaces. Inside the block the array is
 still locked, and `replace` refuses it with a message saying so.
-`mapCells` and `mapNumbers` are the per-cell path of `{.vbaMap.}`: they borrow the
-input, call the proc once per cell in storage order and write a fresh scalar or
-1-based array of Variants of the same shape. `mapNumbers` passes a finite Double in a
-Variant slot directly to the proc and uses `toNumber` for other numeric inputs. It
+`mapCells` and `mapNumbers` borrow the `{.vbaMap.}` input and write a fresh scalar or
+1-based Variant array of the same shape, calling the proc once in storage order for
+each cell in `mapCells` or for each finite number, Boolean, text that converts to a
+finite number or Empty in `mapNumbers` (which passes a finite Double in a Variant
+slot directly to the proc). `mapNumbers`
 passes an error through, writes `#VALUE!` for a cell that cannot be used as a number
 and writes `#NUM!` for a non-finite result. A raise in the proc propagates
 with the cell's place put in front of its message; a cell that cannot be read raises

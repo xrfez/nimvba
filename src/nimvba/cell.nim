@@ -254,13 +254,81 @@ func decimalValue(c: Canon): float64 =
   of rIn:
     if c.digits.len <= 15 and abs(c.e10) <= 22:
       # Both operands are exact doubles, so one multiplication or division rounds once.
-      let whole = float64(parseBiggestUInt(c.digits))
+      var mantissa = 0'u64
+      for ch in c.digits:
+        mantissa = mantissa * 10 + uint64(ord(ch) - ord('0'))
+      let whole = float64(mantissa)
       if c.e10 < 0:
         whole / Pow10[-c.e10]
       else:
         whole * Pow10[c.e10]
     else:
       exactDouble(c.digits, c.e10, c.sticky)
+
+func shortDecimal(text: string, first, last: int, number: var float64): bool =
+  # The syntax is already checked. Up to 15 significant digits and 22 places
+  # keep both operands exact, so the division rounds only once.
+  let sign = text[first]
+  var start = first
+  if sign in {'+', '-'}:
+    inc start
+  var whole = 0'u64
+  var digits, places = 0
+  var afterPoint = false
+  for i in start .. last:
+    case text[i]
+    of '.':
+      afterPoint = true
+    of Digits:
+      whole = whole * 10 + uint64(ord(text[i]) - ord('0'))
+      digits += int(whole != 0)
+      places += int(afterPoint)
+      if digits > 15 or places > Pow10.high:
+        return false
+    else:
+      return false # exponent
+  let magnitude = float64(whole) / Pow10[places]
+  number =
+    if sign == '-':
+      -magnitude
+    else:
+      magnitude
+  result = true
+
+type NumberFault = enum
+  nfNone
+  nfNotFinite
+  nfNotNumber
+  nfTooLarge
+  nfErrorCell
+
+func tryNumber(cell: Cell, number: var float64): NumberFault {.raises: [].} =
+  result = nfNone
+  case cell.kind
+  of ckNumber:
+    number = cell.number
+    if number != number or number == Inf or number == NegInf:
+      result = nfNotFinite
+  of ckEmpty:
+    number = 0.0
+  of ckBoolean:
+    number = if cell.boolean: 1.0 else: 0.0
+  of ckString:
+    var first = 0
+    while first < cell.text.len and cell.text[first] == ' ':
+      inc first
+    var last = cell.text.high
+    while last >= first and cell.text[last] == ' ':
+      dec last
+    if last < first or plainDecimalEnd(cell.text, first) != last + 1:
+      result = nfNotNumber
+    elif not shortDecimal(cell.text, first, last, number):
+      let c = canon(cell.text, first, last)
+      number = signed(c, decimalValue(c))
+      if number == Inf or number == NegInf:
+        result = nfTooLarge
+  of ckError:
+    result = nfErrorCell
 
 proc toNumber*(cell: Cell): float64 =
   ## Returns the value this cell contributes to worksheet arithmetic.
@@ -271,29 +339,14 @@ proc toNumber*(cell: Cell): float64 =
   ## "1/2/2020", "1_000", "0x10", "inf") and text too large for a cell raise
   ## `ValueError`. A value too small to be a float64 rounds to 0. A number that
   ## is not finite and an error cell also raise `ValueError`.
-  case cell.kind
-  of ckNumber:
-    result = cell.number
-    if result != result or result == Inf or result == NegInf:
-      raise newException(ValueError, "the number is not finite")
-  of ckEmpty:
-    result = 0.0
-  of ckBoolean:
-    result = if cell.boolean: 1.0 else: 0.0
-  of ckString:
-    let text = cell.text
-    var first = 0
-    while first < text.len and text[first] == ' ':
-      inc first
-    var last = text.high
-    while last >= first and text[last] == ' ':
-      dec last
-    if last < first or plainDecimalEnd(text, first) != last + 1:
-      raise newException(ValueError, "text is not a number")
-    let c = canon(text, first, last)
-    let v = signed(c, decimalValue(c))
-    if v == Inf or v == NegInf:
-      raise newException(ValueError, "text is a number too large for a cell")
-    result = v
-  of ckError:
+  case tryNumber(cell, result)
+  of nfNone:
+    discard
+  of nfNotFinite:
+    raise newException(ValueError, "the number is not finite")
+  of nfNotNumber:
+    raise newException(ValueError, "text is not a number")
+  of nfTooLarge:
+    raise newException(ValueError, "text is a number too large for a cell")
+  of nfErrorCell:
     raise newException(ValueError, "worksheet error " & $cell.errorCode)

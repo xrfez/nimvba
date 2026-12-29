@@ -435,8 +435,10 @@ proc twice*(c: Cell): Cell {.vbaMap.} =
 
 A `{.vbaMap.}` proc is `(c: Cell): Cell` or `(x: float64): float64`; any other signature,
 `var` included, is a compile error showing these two. VBA passes one value, a row or a table
-(a Range's `Value2` too) and gets the same shape back: the proc is called once per cell and
-the input is not copied, so it is the form for very big ranges. The `float64` form follows
+(a Range's `Value2` too) and gets the same shape back without copying the input, so this
+form suits very big ranges, with one call per cell in a `Cell` map or one call per finite
+number, Boolean, text that converts to a finite number or Empty in a `float64` map.
+The `float64` form follows
 worksheet arithmetic, as `=A1*2` does: Empty is 0, a Boolean 1 or 0, text a number only
 when it is a plain decimal number; an error cell passes through unchanged, a cell that is
 not a number becomes `#VALUE!` and a result that is not finite `#NUM!`, in that cell only.
