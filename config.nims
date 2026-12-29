@@ -347,5 +347,5 @@ task depsStatus, "Each locked dependency: locked vs checked-out commit, mounts, 
 task depsSync, "Check out each managed dependency at its locked commit":
   selfExec "r --hints:off --warnings:off tools/deps.nim sync"
 
-task depsCheck, "Check locked configuration and the existence of compiler paths":
+task depsCheck, "Check locked configuration and the existence of Atlas dependency paths":
   selfExec "r --hints:off --warnings:off tools/deps.nim check"
