@@ -6,9 +6,11 @@
 ## Comparing only the Atlas section lets `check` pass when the lock omits `--path:"src"`.
 ## Reading past the end marker makes `check` reject the section-only lock for the wrong reason.
 ## Treating a markerless lock copy as a section duplicates project settings on regen.
-## Skipping config recovery loses project settings on regen and add. Skipping the end-mark
-## check lets both commands write a damaged config into the lock. Skipping the lock copy's
-## end-mark check lets regen and add write an unclosed section into nim.cfg.
+## Skipping config recovery loses project settings on regen and add. Skipping the mark rule
+## for either copy lets `check` pass it, or `regen` and `add` write a damaged section into
+## both files (atlasMarks). Accepting any two marks passes an end above its begin; accepting
+## any begin and end among more passes a second section; suggesting regen beside a fault names
+## a command that refuses. Rebuilding the section from its paths alone drops a feature's define.
 ## Removing `showCfgDiff`'s trailing loop for nim.cfg hides an extra last line of nim.cfg;
 ## removing the one for the lock hides its last line once nim.cfg is gone (cfgTails).
 ## Validating the config during a dry add refuses the preview.
@@ -30,7 +32,10 @@ import std/[json, monotimes, os, osproc, strutils, times]
 type Dep = tuple[key, url, nimble: string]
   ## nimble: the package's own nimble text ("" = none)
 
-const cfgEnd = "############# end Atlas config section   ##########"
+const
+  cfgBegin = "############# begin Atlas config section ##########"
+  cfgEnd = "############# end Atlas config section   ##########"
+  emptySection = @[cfgBegin, "--noNimblePath", cfgEnd, ""]
 
 proc main*() =
   ## Runs dependency checks against temporary projects and a local Git package.
@@ -63,7 +68,7 @@ proc main*() =
   ): string =
     inc n
     let root = fx / ("p" & $n)
-    var cfg = @["############# begin Atlas config section ##########", "--noNimblePath"]
+    var cfg = @[cfgBegin, "--noNimblePath"]
     let items = newJObject()
     for d in deps:
       createDir(root / "deps" / d.key)
@@ -172,7 +177,8 @@ proc main*() =
       let cut = readFile(cfg).replace(cfgEnd & "\n", "") & "--define:after\n"
       writeFile(cfg, cut)
       (o, c) = run("regen --root:" & quoteShell(root))
-      doAssert c == 1 and "no end mark" in o, "regen accepted a damaged nim.cfg:\n" & o
+      doAssert c == 1 and "nim.cfg has Atlas marks at line 1." in o,
+        "regen accepted a damaged nim.cfg:\n" & o
       doAssert readFile(cfg) == cut and readFile(path) == pinned,
         "a refused regen wrote something"
 
@@ -186,7 +192,7 @@ proc main*() =
       let pinned = readFile(path)
       let before = readFile(cfg)
       (o, c) = run("regen --root:" & quoteShell(root))
-      doAssert c == 1 and "atlas.lock" in o and "no end mark" in o,
+      doAssert c == 1 and "atlas.lock's nimcfg has Atlas marks at" in o,
         "regen accepted a lock with an unclosed Atlas section:\n" & o
       doAssert readFile(cfg) == before and readFile(path) == pinned,
         "a refused regen wrote something"
@@ -195,7 +201,7 @@ proc main*() =
         "add accepted a lock with an unclosed Atlas section:\n" & o
       removeFile(cfg)
       (o, c) = run("regen --root:" & quoteShell(root))
-      doAssert c == 1 and "atlas.lock" in o and "no end mark" in o and
+      doAssert c == 1 and "atlas.lock's nimcfg has Atlas marks at" in o and
         not fileExists(cfg), "regen with no nim.cfg did not name atlas.lock:\n" & o
       doAssert readFile(path) == pinned, "a refused regen changed the lock"
 
@@ -376,7 +382,12 @@ proc main*() =
         let cfg = root / "nim.cfg"
         let before = "# ours\n--path:\"src\"\n\n"
         let after = "\n--define:after\n"
-        writeFile(cfg, before & readFile(cfg) & after)
+        let define = "--define:\"feature.foo.x\""
+        let section = readFile(cfg).replace(cfgEnd, define & "\n" & cfgEnd)
+        let lock = parseFile(root / "atlas.lock")
+        lock["nimcfg"] = %section.splitLines
+        writeFile(root / "atlas.lock", lock.pretty)
+        writeFile(cfg, before & section & after)
         if gone:
           (o, c) = run("regen --root:" & quoteShell(root))
           doAssert c == 0, o
@@ -388,6 +399,7 @@ proc main*() =
           "--path:\"deps/foo\"" in whole,
           "add lost project settings or omitted its path, nim.cfg gone = " & $gone &
             ":\n" & whole
+        doAssert whole.count(define) == 1, "add lost the section's define:\n" & whole
         doAssert parseFile(root / "atlas.lock")["nimcfg"] == %whole.splitLines,
           "add did not save the whole config"
 
@@ -399,11 +411,70 @@ proc main*() =
       let cut = readFile(cfg).replace(cfgEnd & "\n", "") & "--define:after\n"
       writeFile(cfg, cut)
       (o, c) = run("add RUNNER~1/foo --root:" & quoteShell(root), workingDir = fx)
-      doAssert c == 1 and "no end mark" in o, "add accepted a damaged nim.cfg:\n" & o
+      doAssert c == 1 and "nim.cfg has Atlas marks at line 1." in o,
+        "add accepted a damaged nim.cfg:\n" & o
       doAssert readFile(cfg) == cut and readFile(path) == pinned and
         not dirExists(root / "deps"), "a refused add wrote something"
       (o, c) = run("add RUNNER~1/foo --dry --root:" & quoteShell(root), workingDir = fx)
       doAssert c == 0 and "dry run, nothing written" in o, "add dry run failed:\n" & o
+
+    block atlasMarks:
+      const
+        own = "--path:\"src\""
+        fileMarks = "nim.cfg has Atlas marks at "
+        lockMarks = "atlas.lock's nimcfg has Atlas marks at "
+        rule =
+          "Expected no Atlas marks or exactly one begin mark followed by one end mark."
+      for (cfg, locked, fault) in [
+        (@[cfgBegin, own], emptySection, fileMarks & "line 1"),
+        (@[cfgEnd, own, cfgBegin], emptySection, fileMarks & "line 1, line 3"),
+        (
+          @[cfgEnd, own] & emptySection,
+          emptySection,
+          fileMarks & "line 1, line 3, line 5",
+        ),
+        (
+          @[cfgBegin, own] & emptySection,
+          emptySection,
+          fileMarks & "line 1, line 3, line 5",
+        ),
+        (emptySection & @[cfgBegin], emptySection, fileMarks & "line 1, line 3, line 5"),
+        (@[own, cfgEnd], emptySection, fileMarks & "line 2"),
+        (
+          emptySection & emptySection,
+          emptySection,
+          fileMarks & "line 1, line 3, line 5, line 7",
+        ),
+        (emptySection, @[own, cfgBegin], lockMarks & "line 2"),
+        (emptySection, @[cfgBegin] & emptySection, lockMarks & "line 1, line 2, line 4"),
+      ]:
+        let root = project("", @[])
+        let lock = parseFile(root / "atlas.lock")
+        lock["nimcfg"] = %locked
+        let lockText = lock.pretty
+        let cfgText = cfg.join("\n")
+        writeFile(root / "atlas.lock", lockText)
+        writeFile(root / "nim.cfg", cfgText)
+        for cmd in ["check", "regen", "add RUNNER~1/foo"]:
+          (o, c) = run(cmd & " --root:" & quoteShell(root), workingDir = fx)
+          doAssert c == 1 and (fault & ". " & rule) in o,
+            cmd & " missed " & fault & ":\n" & o
+          doAssert "fix: deps regen" notin o, "check suggested a refused regen:\n" & o
+          doAssert readFile(root / "nim.cfg") == cfgText and
+            readFile(root / "atlas.lock") == lockText, cmd & " changed a file"
+          doAssert not dirExists(root / "deps"), "a refused add cloned"
+
+      let root = project("", @[])
+      let lock = parseFile(root / "atlas.lock")
+      lock["nimcfg"] = %[own, cfgBegin]
+      writeFile(root / "atlas.lock", lock.pretty)
+      writeFile(root / "nim.cfg", cfgEnd)
+      (o, c) = run("check --root:" & quoteShell(root))
+      doAssert c == 1 and (fileMarks & "line 1") in o and (lockMarks & "line 2") in o,
+        "check missed one of two faults:\n" & o
+      (o, c) = run("regen --root:" & quoteShell(root))
+      doAssert c == 1 and (lockMarks & "line 2") in o,
+        "regen missed the lock fault:\n" & o
 
     let addRoot =
       project("", @[("foo", "https://github.com/a/foo", ""), ("foo~", "", "")])
