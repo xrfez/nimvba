@@ -155,7 +155,11 @@ proc wholeCfg(c: Ctx): seq[string] =
     result = readFile(c.root / cfgName).splitLines
 
 proc readyCfg(c: Ctx): string =
-  ## Reads the source for a rewrite. Validate it before the command can write any files.
+  ## Reads the source for a rewrite. Validate both copies before the command can write any files.
+  let locked = c.lockedCfg.cfgSection
+  if locked.len > 0 and endMark notin locked:
+    fail "atlas.lock's nimcfg has no end mark; restore the line before retrying:\n" &
+      endMark
   let path = c.root / cfgName
   result =
     if fileExists(path):

@@ -7,7 +7,8 @@
 ## Reading past the end marker makes `check` reject the section-only lock for the wrong reason.
 ## Treating a markerless lock copy as a section duplicates project settings on regen.
 ## Skipping config recovery loses project settings on regen and add. Skipping the end-mark
-## check lets both commands write a damaged config into the lock.
+## check lets both commands write a damaged config into the lock. Skipping the lock copy's
+## end-mark check lets regen and add write an unclosed section into nim.cfg.
 ## Validating the config during a dry add refuses the preview.
 ## Omitting either side of the comparison hides changed lines. Listing all locked lines
 ## in the diagnostic falsely reports `--noNimblePath` as missing.
@@ -172,6 +173,29 @@ proc main*() =
       doAssert c == 1 and "no end mark" in o, "regen accepted a damaged nim.cfg:\n" & o
       doAssert readFile(cfg) == cut and readFile(path) == pinned,
         "a refused regen wrote something"
+
+    block unclosedLockCfg:
+      let root = project("", @[])
+      let cfg = root / "nim.cfg"
+      let path = root / "atlas.lock"
+      let lock = parseFile(path)
+      lock["nimcfg"] = %readFile(cfg).replace(cfgEnd & "\n", "").splitLines
+      writeFile(path, lock.pretty)
+      let pinned = readFile(path)
+      let before = readFile(cfg)
+      (o, c) = run("regen --root:" & quoteShell(root))
+      doAssert c == 1 and "atlas.lock" in o and "no end mark" in o,
+        "regen accepted a lock with an unclosed Atlas section:\n" & o
+      doAssert readFile(cfg) == before and readFile(path) == pinned,
+        "a refused regen wrote something"
+      (o, c) = run("add RUNNER~1/foo --root:" & quoteShell(root), workingDir = fx)
+      doAssert c == 1 and "atlas.lock" in o and not dirExists(root / "deps"),
+        "add accepted a lock with an unclosed Atlas section:\n" & o
+      removeFile(cfg)
+      (o, c) = run("regen --root:" & quoteShell(root))
+      doAssert c == 1 and "atlas.lock" in o and "no end mark" in o and
+        not fileExists(cfg), "regen with no nim.cfg did not name atlas.lock:\n" & o
+      doAssert readFile(path) == pinned, "a refused regen changed the lock"
 
     block cfgDiff:
       let root = project("", @[])
