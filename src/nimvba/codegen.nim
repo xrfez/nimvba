@@ -315,12 +315,17 @@ func bindLines(
   ## bound to the bare DLL name and checks that every export resolves. The copy check
   ## compares module handles: the handle of the bare name before `LoadLibraryW`, and the
   ## handle that call returned. A path of 260 characters or more is an error, not a load.
+  ## A refusal after the load gives that load back only if the file at this path was
+  ## loaded before the call. So one load stays however many cells call, which keeps the
+  ## Nim runtime from starting again on each call, and `<Name>_Unload`, which gives back
+  ## at most 1,000 loads, can still free the file.
   ## `canHaveWebPath` false skips the web-address branch.
   let dll = module & ".dll"
   let m = "\"" & module & "\""
   result = @[
     "Private Sub Bind()",
     "    Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String",
+    "    Dim nvl_held As LongPtr",
     "    Dim nvl_bare As String",
     "    nvl_path = " & spec.folderExpr,
   ]
@@ -349,18 +354,25 @@ func bindLines(
     "    ' the file a bare Lib name is already bound to, if anything",
     "    nvl_bare = \"" & dll & "\"",
     "    nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))",
+    "    nvl_held = GetModuleHandleW(StrPtr(nvl_path))",
     "    nvl_dll = LoadLibraryW(StrPtr(nvl_path))",
     "    If nvl_dll = 0 Then Err.Raise 20001, " & m &
       ", LoadText(nvl_path, Err.LastDllError)",
-    "    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, " & m &
-      ", OtherCopyText(nvl_bound)",
+    "    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then",
+    "        If nvl_held <> 0 Then FreeLibrary nvl_dll",
+    "        Err.Raise 20001, " & m & ", OtherCopyText(nvl_bound)",
+    "    End If",
   ]
   for e in exports:
     result.add "    If GetProcAddress(nvl_dll, \"" & e.symbol &
       "\") = 0 Then nvl_stale = nvl_stale & \", " & e.name & "\""
   result.add [
-    "    If Len(nvl_stale) > 0 Then Err.Raise 20002, " & m &
-      ", StaleText(Mid$(nvl_stale, 3))", "    ready = True", "End Sub",
+    "    If Len(nvl_stale) > 0 Then",
+    "        If nvl_held <> 0 Then FreeLibrary nvl_dll",
+    "        Err.Raise 20002, " & m & ", StaleText(Mid$(nvl_stale, 3))",
+    "    End If",
+    "    ready = True",
+    "End Sub",
   ]
 
 func messageLines(module: string, spec: HostSpec): seq[string] =

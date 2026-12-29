@@ -206,6 +206,7 @@ nvl_stale:
 End Sub
 Private Sub Bind()
     Dim nvl_path As String, nvl_bound As LongPtr, nvl_dll As LongPtr, nvl_stale As String
+    Dim nvl_held As LongPtr
     Dim nvl_bare As String
     nvl_path = MacroContainer.Path
     If LCase$(nvl_path) Like "http://*" Or LCase$(nvl_path) Like "https://*" Then
@@ -219,9 +220,13 @@ Private Sub Bind()
     ' the file a bare Lib name is already bound to, if anything
     nvl_bare = "MyLib.dll"
     nvl_bound = GetModuleHandleW(StrPtr(nvl_bare))
+    nvl_held = GetModuleHandleW(StrPtr(nvl_path))
     nvl_dll = LoadLibraryW(StrPtr(nvl_path))
     If nvl_dll = 0 Then Err.Raise 20001, "MyLib", LoadText(nvl_path, Err.LastDllError)
-    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
+    If nvl_bound <> 0 And nvl_bound <> nvl_dll Then
+        If nvl_held <> 0 Then FreeLibrary nvl_dll
+        Err.Raise 20001, "MyLib", OtherCopyText(nvl_bound)
+    End If
     If GetProcAddress(nvl_dll, "addInts_0123abcd") = 0 Then nvl_stale = nvl_stale & ", addInts"
     If GetProcAddress(nvl_dll, "scaleBy_0123abcd") = 0 Then nvl_stale = nvl_stale & ", scaleBy"
     If GetProcAddress(nvl_dll, "summarize_0123abcd") = 0 Then nvl_stale = nvl_stale & ", summarize"
@@ -233,7 +238,10 @@ Private Sub Bind()
     If GetProcAddress(nvl_dll, "combine_0123abcd") = 0 Then nvl_stale = nvl_stale & ", combine"
     If GetProcAddress(nvl_dll, "r_0123abcd") = 0 Then nvl_stale = nvl_stale & ", r"
     If GetProcAddress(nvl_dll, "longNames_0123abcd") = 0 Then nvl_stale = nvl_stale & ", longNames"
-    If Len(nvl_stale) > 0 Then Err.Raise 20002, "MyLib", StaleText(Mid$(nvl_stale, 3))
+    If Len(nvl_stale) > 0 Then
+        If nvl_held <> 0 Then FreeLibrary nvl_dll
+        Err.Raise 20002, "MyLib", StaleText(Mid$(nvl_stale, 3))
+    End If
     ready = True
 End Sub
 Private Function LocationText(ByVal path As String) As String
