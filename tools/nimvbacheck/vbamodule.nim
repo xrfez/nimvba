@@ -573,11 +573,11 @@ func endsOperand(s: seq[Token], i: int): bool =
     of ")", "]":
       true
     of "%", "&", "^", "#", "@", "$":
+      # a type suffix or the end of a date
       not t.spaced
-    # a type suffix or the end of a date
     of "!":
+      # `rs!name` is a member
       i > 0 and s[i - 1].kind == tkNumber
-    # `rs!name` is a member
     else:
       false
 
