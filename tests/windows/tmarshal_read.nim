@@ -8,6 +8,7 @@
 ## element size is wrong".
 ## Saw fail first when the location formatter always used array coordinates.
 ## The Boolean read of a by-reference scalar failed its "the value" assertion.
+## Saw fail first when the one-byte UTF-8 range included U+0080.
 import std/[assertions, monotimes, strutils, times]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, marshal]
@@ -520,10 +521,14 @@ block integers:
       doAssert read[float32](view) == 1.25'f32
 
 block textFailures:
-  var unpaired = 0xD800'u16
+  var unpaired = [uint16('a'), uint16('b'), 0xD800'u16, uint16('c'), 0xDC00'u16]
   var input: VARIANT
   input.vt = VT_BSTR
-  input.bstrVal = SysAllocStringLen(addr unpaired, UINT(1))
+  input.bstrVal = SysAllocStringLen(addr unpaired[0], UINT(unpaired.len))
+  doAssert pointer(input.bstrVal) != nil, "unpaired surrogate setup"
+  var decoded = "previous value"
+  doAssert decodeUtf16(input.bstrVal, decoded) == 3, "first unpaired surrogate"
+  doAssert decoded == "ab", "decoded prefix before the unpaired surrogate"
   keeps(input, "bad utf16"):
     withBorrow(addr input, view):
       let msg = caught(textAt(view, 0, 0))
@@ -540,6 +545,42 @@ block textFailures:
       doAssert msg == "the value holds text with a broken length"
       doAssert caught(cellAt(view, 0, 0)) == msg
   clear(input)
+
+block utf16Boundaries:
+  proc checkText(bstr: BSTR, expected: string) =
+    var input: VARIANT
+    input.vt = VT_BSTR
+    input.bstrVal = bstr
+    defer:
+      clear(input)
+    withBorrow(addr input, view):
+      doAssert textAt(view, 0, 0) == expected, "UTF-16 text read"
+      let cell = cellAt(view, 0, 0)
+      doAssert cell.kind == ckString and cell.text == expected, "UTF-16 Cell read"
+      doAssert read[seq[string]](view) == @[expected]
+      doAssert read[seq[Cell]](view)[0].text == expected
+      doAssert read[seq[seq[string]]](view) == @[@[expected]]
+      doAssert read[seq[seq[Cell]]](view)[0][0].text == expected
+
+  proc checkUnits(units: openArray[uint16], expected: string) =
+    let bstr =
+      SysAllocStringLen((if units.len > 0: addr units[0] else: nil), UINT(units.len))
+    doAssert pointer(bstr) != nil, "UTF-16 boundary setup"
+    checkText(bstr, expected)
+
+  for (unit, expected) in [
+    (0x007F'u16, "\x7F"),
+    (0x0080'u16, "\xC2\x80"),
+    (0x07FF'u16, "\xDF\xBF"),
+    (0x0800'u16, "\xE0\xA0\x80"),
+    (0xFFFF'u16, "\xEF\xBF\xBF"),
+  ]:
+    checkUnits([unit], expected)
+    checkUnits([uint16('a'), uint16('b'), unit], "ab" & expected)
+  checkUnits([uint16('a'), uint16('b'), 0xD83D'u16, 0xDE00'u16], "ab😀")
+  checkUnits([uint16('a'), 0'u16, uint16('b')], "a\0b")
+  checkUnits([], "")
+  checkText(BSTR(nil), "")
 
 block innerRejection:
   var input = rectangle(2, 2, 1, 1)
