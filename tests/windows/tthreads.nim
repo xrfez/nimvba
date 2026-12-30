@@ -1,11 +1,13 @@
-## Under Wine: one host thread calls a DLL whose exports start and join Nim workers.
-## We claim only these six results under Wine, nothing beyond them:
+## Under Wine: run the Windows DLL worker tests on Linux as well as on Windows.
 ## 1. One and four workers give the same table in release and debug.
 ## 2. A reported error and an IndexDefect give status 2 and a message. The next call works.
 ## 3. An uncaught exception in a worker ends the child process with exit code 1.
-## 4. After 1,000 four-worker calls the live thread count is unchanged.
-## 5. Those calls leave 4,000 more handles of ended threads. Over 2,000 reported errors,
-##    committed memory grows by at most 1 MB from the reading after the first 200.
+## 4. Zero live threads that started in the DLL remain after a call or 1,000 four-worker calls.
+##    A thread belongs to the DLL when its Win32 start address lies in the loaded image.
+## 5. Those calls leave 4,000 more ended worker handles, identified by the same address.
+##    An unreadable start address bounds how much the handle count can differ.
+##    Under Wine, 2,000 reported errors grow committed memory by at most 1 MB from the
+##    reading after the first 200.
 ## 6. A failed third start returns status 2 only after both workers have ended.
 ##
 ## Closing each handle after the join leaves zero more handles. Moving the joins out of
@@ -13,21 +15,28 @@
 ## Skipping each slice's last row fails the first cell check. Removing either input check
 ## gives status 0, expected 2. Raising unconditionally after the join fails the first
 ## square root. Letting the uncaught worker return gives child exit 42. Leaving a worker
-## parked on the thousandth table call gives two live threads instead of one. Raising the
-## domain error in the worker grows the process by 7 MB, at most 1 MB expected. Without
-## `reportTo` in either worker, or with `except CatchableError` in it, the planted IndexDefect
-## ends the test. Without either check of `failed` after the join, the call has status 0.
+## parked gives one live thread with the DLL's name, while a parked host thread gives zero.
+## Under Wine, raising the domain error in the worker grows the process by 7 MB, at most
+## 1 MB expected. Without `reportTo` in either worker, or with `except CatchableError` in it,
+## the planted IndexDefect ends the test. Without either check of `failed` after the join,
+## the call has status 0.
 import std/[assertions, dynlib, os, osproc, streams, strutils, widestrs]
 import winim/inc/[objbase, windef]
 from winim/inc/tlhelp32 import
   CreateToolhelp32Snapshot, Thread32First, Thread32Next, THREADENTRY32,
   TH32CS_SNAPTHREAD
 from winim/inc/winbase import
-  CloseHandle, GetCurrentProcess, GetCurrentProcessId, GetLastError, GetModuleHandleW,
-  GetThreadId, GetExitCodeThread, STILL_ACTIVE, INVALID_HANDLE_VALUE,
-  SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode
-from winim/inc/psapi import GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS
-from winim/inc/winerror import ERROR_NO_MORE_FILES
+  CloseHandle, CreateThread, CREATE_SUSPENDED, DuplicateHandle, GetCurrentProcess,
+  GetCurrentProcessId, GetLastError, GetModuleHandleExW, GetModuleHandleW,
+  GetProcAddress, GetProcessIdOfThread, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+  GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, INVALID_HANDLE_VALUE, OpenThread,
+  ResumeThread, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode,
+  WaitForSingleObject, WAIT_OBJECT_0
+from winim/inc/psapi import
+  GetModuleBaseNameW, GetModuleInformation, GetProcessMemoryInfo, MODULEINFO,
+  PROCESS_MEMORY_COUNTERS
+from winim/inc/winerror import
+  ERROR_INVALID_HANDLE, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, WAIT_TIMEOUT
 from nimvba/cell import numberCell
 import formhelp
 
@@ -71,6 +80,9 @@ const
   plantedManifest = staticRead(outDir & "/threadsplanted.json")
   RootError = "square root needs a non-negative number"
   MemoryMargin = 1024 * 1024 # Raising in the worker instead grows by 7 MB under Wine.
+  ThreadQuerySetWin32StartAddress = THREADINFOCLASS(9)
+  SystemExtendedHandleInformation = SYSTEM_INFORMATION_CLASS(64)
+  ThreadAccess = DWORD(THREAD_QUERY_INFORMATION or SYNCHRONIZE)
   Expected = [
     [2.0, -1.0, 6.0],
     [8.0, 10.0, 0.0],
@@ -82,8 +94,58 @@ const
 type
   DoubleTable = proc(rows: ptr VARIANT, workers: int32, r: Out): Status {.stdcall.}
   SqrtOnThread = proc(value: float64, r: Out): Status {.stdcall.}
+  SystemHandleEntry = object
+    obj: pointer
+    processId, handleValue: uint
+    grantedAccess: ULONG
+    creatorBackTraceIndex, objectTypeIndex: USHORT
+    handleAttributes, reserved: ULONG
 
-proc threadCount(): int =
+  SystemHandles = object
+    count, reserved: uint
+    entries: UncheckedArray[SystemHandleEntry]
+
+  EndedHandles = tuple[known, unknown: int]
+
+static:
+  doAssert sizeof(SystemHandleEntry) == 3 * sizeof(uint) + 16
+  doAssert offsetOf(SystemHandles, entries) == 2 * sizeof(uint)
+
+proc moduleInfo(f: Fixture): MODULEINFO =
+  doAssert GetModuleInformation(
+    GetCurrentProcess(), cast[HMODULE](f.lib), addr result, DWORD(sizeof(result))
+  ) != 0, "DLL image: " & $GetLastError()
+
+func contains(image: MODULEINFO, address: pointer): bool =
+  let start = cast[uint](address)
+  let base = cast[uint](image.lpBaseOfDll)
+  start >= base and start < base + uint(image.SizeOfImage)
+
+proc startAddress(thread: HANDLE, address: var pointer): NTSTATUS =
+  NtQueryInformationThread(
+    thread, ThreadQuerySetWin32StartAddress, addr address, ULONG(sizeof(address)), nil
+  )
+
+proc running(thread: HANDLE): bool =
+  let state = WaitForSingleObject(thread, 0)
+  doAssert state == WAIT_OBJECT_0 or state == WAIT_TIMEOUT,
+    "thread state: " & $GetLastError()
+  state == WAIT_TIMEOUT
+
+proc startModule(address: pointer): string =
+  result = "unknown"
+  var module: HMODULE
+  let flags = DWORD(
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS or
+      GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT
+  )
+  if GetModuleHandleExW(flags, cast[LPCWSTR](address), addr module) != 0:
+    var name: array[MAX_PATH, WCHAR]
+    if GetModuleBaseNameW(GetCurrentProcess(), module, addr name[0], DWORD(name.len)) !=
+        0:
+      result = $cast[WideCString](addr name[0])
+
+proc threadCount(image: MODULEINFO, dll: string, report: var string): int =
   let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
   doAssert snapshot != INVALID_HANDLE_VALUE,
     "thread snapshot failed: " & $GetLastError()
@@ -92,24 +154,108 @@ proc threadCount(): int =
   var entry = THREADENTRY32(dwSize: DWORD(sizeof(THREADENTRY32)))
   doAssert Thread32First(snapshot, addr entry) != 0, "first thread: " & $GetLastError()
   let pid = GetCurrentProcessId()
+  var unreadable = false
   while true:
     if entry.th32OwnerProcessID == pid:
-      inc result
+      let tid = entry.th32ThreadID
+      let thread = OpenThread(ThreadAccess, 0, tid)
+      if thread == 0:
+        let error = GetLastError()
+        # The snapshot may include a thread that has already exited.
+        if error != ERROR_INVALID_PARAMETER:
+          unreadable = true
+          report.add "\nthread " & $tid & " from unknown (OpenThread: " & $error & ")"
+      else:
+        defer:
+          discard CloseHandle(thread)
+        let owner = GetProcessIdOfThread(thread)
+        # A thread ID from the snapshot may have been reused by another process.
+        if owner == pid or owner == 0:
+          var address: pointer
+          let status = startAddress(thread, address)
+          if running(thread):
+            let label = "\nthread " & $tid & " from "
+            if status < 0:
+              unreadable = true
+              report.add label & "unknown (start address status " & $status & ")"
+            elif address in image:
+              inc result
+              report.add label & dll
+            else:
+              report.add label & startModule(address)
     entry.dwSize = DWORD(sizeof(THREADENTRY32))
     if Thread32Next(snapshot, addr entry) == 0:
       doAssert GetLastError() == ERROR_NO_MORE_FILES, "thread enumeration failed"
       break
+  doAssert not unreadable, dll & " could not identify all live threads:" & report
 
-proc endedThreadHandles(): int =
-  # Wine assigns handles in steps of four. Both builds together start just over
-  # 12,000 workers in this process, so scan 16,384 slots.
-  for handle in countup(4, 65536, 4):
-    if GetThreadId(handle) != 0:
-      var code: DWORD
-      doAssert GetExitCodeThread(handle, addr code) != 0,
-        "thread exit code: " & $GetLastError()
-      if code != STILL_ACTIVE:
-        inc result
+proc checkNoWorkers(image: MODULEINFO, dll, phase: string) =
+  var report = ""
+  let count = threadCount(image, dll, report)
+  doAssert count == 0,
+    dll & " live worker count " & phase & " was " & $count & ", expected 0:" & report
+
+proc endedThreadHandles(image: MODULEINFO): EndedHandles =
+  # Size a complete snapshot so high handle values are included as well.
+  var buffer = newSeq[uint](512)
+  while true:
+    let status = NtQuerySystemInformation(
+      SystemExtendedHandleInformation,
+      addr buffer[0],
+      ULONG(buffer.len * sizeof(uint)),
+      nil,
+    )
+    if status != STATUS_INFO_LENGTH_MISMATCH:
+      doAssert status >= 0, "handle snapshot status: " & $status
+      break
+    buffer.setLen(buffer.len * 2)
+  let handles = cast[ptr SystemHandles](addr buffer[0])
+  let process = GetCurrentProcess()
+  let pid = GetCurrentProcessId()
+  for i in 0 ..< int(handles.count):
+    let entry = handles.entries[i]
+    # CreateThread returns a handle with both query and wait access.
+    if entry.processId == uint(pid) and
+        (entry.grantedAccess and ThreadAccess) == ThreadAccess:
+      var thread: HANDLE
+      if DuplicateHandle(
+        process,
+        cast[HANDLE](entry.handleValue),
+        process,
+        addr thread,
+        0,
+        0,
+        DUPLICATE_SAME_ACCESS,
+      ) != 0:
+        defer:
+          discard CloseHandle(thread)
+        if GetProcessIdOfThread(thread) == pid:
+          if not running(thread):
+            var address: pointer
+            let status = startAddress(thread, address)
+            if status < 0 or address == nil:
+              inc result.unknown
+            elif address in image:
+              inc result.known
+      else:
+        let error = GetLastError()
+        doAssert error == ERROR_INVALID_HANDLE,
+          "could not duplicate handle " & $entry.handleValue & ": " & $error
+
+proc checkAddedHandles(
+    image: MODULEINFO, dll: string, before: EndedHandles, expected: int
+) =
+  let after = endedThreadHandles(image)
+  let added = after.known - before.known
+  # Every unreadable ended thread could belong to the DLL, at either snapshot.
+  let least = added - before.unknown
+  let most = added + after.unknown
+  doAssert expected in least .. most,
+    dll & " added " & $added & " known ended worker handles (possible " & $least & ".." &
+      $most & "), expected " & $expected
+
+proc hostWorker(arg: pointer): DWORD {.stdcall.} =
+  0
 
 proc memoryUsed(): int =
   ## Bytes of memory this process has committed.
@@ -175,7 +321,6 @@ proc checkFixture(dll, manifest: string) =
   defer:
     clear(rows)
   let basename = newWideCString(dll)
-  let baseline = threadCount()
   for visit in 1 .. 2:
     let f = openFixture(getAppDir() / dll, manifest)
     defer:
@@ -183,30 +328,37 @@ proc checkFixture(dll, manifest: string) =
       unloadLib(f.lib)
       doAssert GetModuleHandleW(cast[LPCWSTR](WideCString(basename))) == 0,
         dll & " was unloaded"
+    let image = moduleInfo(f)
     checkCalls(f, rows)
-    let afterCalls = threadCount()
-    doAssert afterCalls == baseline,
-      dll & " left threads after a call: " & $afterCalls & ", expected " & $baseline
+    checkNoWorkers(image, dll, "after a call")
     if visit == 1:
       let doubleTable = load[DoubleTable](f, "doubleTable")
       var r: VARIANT
       defer:
         clear(r)
-      let before = endedThreadHandles()
+      let before = endedThreadHandles(image)
+      let host = CreateThread(nil, 0, hostWorker, nil, CREATE_SUSPENDED, nil)
+      doAssert host != 0, "create host thread: " & $GetLastError()
+      defer:
+        discard CloseHandle(host)
+      try:
+        checkNoWorkers(image, dll, "with a parked host thread")
+      finally:
+        doAssert ResumeThread(host) == 1, "resume host thread: " & $GetLastError()
+        doAssert WaitForSingleObject(host, 5000) == WAIT_OBJECT_0,
+          "host thread did not exit"
       for i in 1 .. 1000:
         doAssert doubleTable(addr rows, 4, addr r) == 0, "table call " & $i
         clear(r)
-      let afterLoop = threadCount()
-      doAssert afterLoop == baseline,
-        dll & " left threads after 1000 calls: " & $afterLoop & ", expected " & $baseline
-      let added = endedThreadHandles() - before
-      doAssert added == 4000,
-        dll & " left " & $added & " more handles of ended threads, expected 4000" & (
-          if added < 4000:
-          ". Nim now closes the handle. Remove the sentence from the README."
-          else: ""
-        )
-      checkErrorMemory(f, dll)
+      checkNoWorkers(image, dll, "after 1000 calls")
+      checkAddedHandles(image, dll, before, 4000)
+      # Windows' loader and thread pool can change the process-wide memory reading.
+      let ntdll = newWideCString("ntdll.dll")
+      if GetProcAddress(
+        GetModuleHandleW(cast[LPCWSTR](WideCString(ntdll))),
+        cast[LPCSTR]("wine_get_version".cstring),
+      ) != nil:
+        checkErrorMemory(f, dll)
 
 proc checkPlanted() =
   ## A bug in a worker is an ordinary error of its call, and the next call works.
@@ -223,12 +375,13 @@ proc checkPlanted() =
     clear(narrow)
     clear(wide)
     clear(r)
-  let before = endedThreadHandles()
+  let image = moduleInfo(f)
+  let before = endedThreadHandles(image)
   expectFail(
     doubleTable(addr three, 3, addr r), r, 2, "doubleTable: third start failed"
   )
-  doAssert endedThreadHandles() - before == 2,
-    "both workers ended before the error returned"
+  checkNoWorkers(image, plantedDll, "after the third start failed")
+  checkAddedHandles(image, plantedDll, before, 2)
 
   expectFail(
     doubleTable(addr narrow, 2, addr r), r, 2, "doubleTable: index 2 not in 0 .. 1"
