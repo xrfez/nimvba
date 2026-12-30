@@ -5,7 +5,7 @@
 ## and Nimble paths are switched off. The two functions are called directly and through
 ## nimvbacheck. The page's VBA and failure messages are checked against the module. On Linux the
 ## page's Linux line runs; on Windows its Windows line, which is the same, beside the same
-## `config.nims`. There `nim c -r` of another file must still run natively.
+## `config.nims`. The page's `hello.nim` is run with `nim c -r` and its last line is compared.
 ## Saw fail first, each by changing the page: without the `clang.options.linker` switch,
 ## "unable to find dynamic system library"; without `defined(dll)`, the native run built a
 ## Windows program; without `fileExists`, the edited `zigcc` was written over; with `zigcc`
@@ -19,6 +19,10 @@
 ## Saw fail first: changing only the Linux build line to `-d:danger` gave "the Windows and
 ## Linux build lines differ". Changing only the checker's arguments gave 4.0 from hypotenuse
 ## and 3 from wordCount. Omitting "changed or" from the page failed the error text check.
+## With the hello block left out, "getting-started.md has 2 nim blocks, expected 3".
+## Changing its echo to `echo "no"` gave "hello.nim printed `no`". Omitting the error 193
+## words from the page gave "the page does not say: is not a 64-bit Windows library
+## (Windows error 193).".
 import std/[assertions, compilesettings, json, os, strutils]
 import winim/inc/[objbase, windef]
 import formhelp, hostrun
@@ -58,9 +62,10 @@ proc run(dir: string, command: openArray[string]) {.compileTime.} =
 
 proc buildGuide(): string {.compileTime.} =
   ## Builds the page's file by the page's line; copies the DLL, the module and the manifest
-  ## beside the test and writes the page's VBA there.
+  ## beside the test and writes the page's VBA there. Runs the page's `hello.nim` and compares
+  ## its last line.
   let
-    sources = blocks("nim", 2)
+    sources = blocks("nim", 3)
     windows = blocks("bat", 1)[0]
     linux = blocks("sh", 1)[0]
     nim = getCurrentCompilerExe()
@@ -78,10 +83,12 @@ proc buildGuide(): string {.compileTime.} =
     options.add " " & quoteShell(option)
   doAssert windows == linux, "the Windows and Linux build lines differ"
   doAssert windows.splitWhitespace[0 .. 1] == @["nim", "c"], windows
-  let dir = tempFolder("nimvba guide ")
-  writeFile(dir & "/mytool.nim", sources[0])
-  writeFile(dir & "/config.nims", sources[1])
-  writeFile(dir & "/native.nim", "echo \"native\"\n")
+  let
+    dir = tempFolder("nimvba guide ")
+    compile = @[nim, "c"] & @isolation & "--nimcache:cache"
+  writeFile(dir & "/hello.nim", sources[0])
+  writeFile(dir & "/mytool.nim", sources[1])
+  writeFile(dir & "/config.nims", sources[2])
   when crossBuild:
     # `nim` is this compiler with the isolation options; the rest is the page's text. The
     # second build must leave the reader's own change to `zigcc` alone.
@@ -89,14 +96,17 @@ proc buildGuide(): string {.compileTime.} =
       dir & "/build.sh",
       "set -eu\nunset TEMP TMP\n" & "nim() { [ \"$1\" = c ]; shift; " & quoteShell(nim) &
         " c" & options & " --nimcache:cache \"$@\"; }\n" & linux &
-        "test -x zigcc\necho '# mine' >> zigcc\n" & linux & "grep -q '# mine' zigcc\n" &
-        "nim c -r native.nim\n",
+        "test -x zigcc\necho '# mine' >> zigcc\n" & linux & "grep -q '# mine' zigcc\n",
     )
     run(dir, ["sh", "build.sh"])
   else:
-    let compile = @[nim, "c"] & @isolation & "--nimcache:cache"
     run(dir, compile & windows.splitWhitespace[2 .. ^1])
-    run(dir, compile & @["-r", "native.nim"])
+  let (helloOut, helloCode) = runIn(dir, compile & @["-r", "hello.nim"])
+  doAssert helloCode == 0, "guide hello failed:\n" & helloOut
+  let
+    printed = helloOut.strip.splitLines[^1]
+    expected = "Nim " & NimVersion & " builds and runs programs for " & hostCPU
+  doAssert printed == expected, "hello.nim printed `" & printed & "`"
   # The compiler creates the output folder only when it links.
   copyFiles(dir, outDir, ["MyTool.dll", "MyTool.bas", "MyTool.json"])
   removeFolder(dir)
@@ -154,6 +164,7 @@ block failureMessages:
     "MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.",
     "MyTool.bas does not match MyTool.dll", " changed or ",
     "Import the MyTool.bas built with this DLL.",
+    "is not a 64-bit Windows library (Windows error 193).",
   ]:
     doAssert words in page, "the page does not say: " & words
     doAssert words in module, "the module does not say: " & words

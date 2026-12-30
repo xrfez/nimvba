@@ -7,6 +7,11 @@
 ## `Build the example DLL` does not run before `Run native tests`".
 ## Saw fail first: swapping each adjacent pair of guide extraction, build, file check and
 ## native tests named the earlier step and reported that it did not run before the next.
+## With the guide's Nim check step removed, "the step `Extract the guide from
+## docs/guide/getting-started.md` does not run before `Check Nim with the guide's
+## hello.nim`". With `block nim 2` writing config.nims, "does not take nim block 2 as
+## mytool.nim". With `block nim 3` writing other.nims, "does not take nim block 3 as
+## config.nims". With the hello command removed, "does not run `nim c -r hello.nim`".
 ## The commands typed in the workflow also appear in the docs. Saw fail first: on the workflow
 ## without the new steps, "the step `Extract the release builds from README.md` does not run
 ## before `Run native tests`"; then, one at a time, with `-d:release` added to the checker's
@@ -117,7 +122,11 @@ let
 doAssert tests >= 0, "ci.yml: no step `Run native tests`"
 for (name, following) in [
   ("Build the example DLL", "Run native tests"),
-  ("Extract the guide from docs/guide/getting-started.md", "Build the guide's example"),
+  (
+    "Extract the guide from docs/guide/getting-started.md",
+    "Check Nim with the guide's hello.nim",
+  ),
+  ("Check Nim with the guide's hello.nim", "Build the guide's example"),
   ("Build the guide's example", "Check the guide's files"),
   ("Check the guide's files", "Run native tests"),
   ("Extract the release builds from README.md", "Run native tests"),
@@ -132,6 +141,13 @@ for (name, following) in [
     nextAt = windows.find(step & following & "\n")
   doAssert at >= 0 and at < nextAt,
     "ci.yml: the step `" & name & "` does not run before `" & following & "`"
+doAssert """block nim 2 > "$RUNNER_TEMP/quickstart/mytool.nim"""" in windows,
+  "ci.yml: the guide extract does not take nim block 2 as mytool.nim"
+doAssert """block nim 3 > "$RUNNER_TEMP/quickstart/config.nims"""" in windows,
+  "ci.yml: the guide extract does not take nim block 3 as config.nims"
+let helloRun = windows.find("nim c -r hello.nim")
+doAssert helloRun >= 0 and helloRun < tests,
+  "ci.yml: the Windows job does not run `nim c -r hello.nim` before `Run native tests`"
 for (path, command) in [
   ("README.md", checker), ("docs" / "architecture.md", nimbleTask)
 ]:

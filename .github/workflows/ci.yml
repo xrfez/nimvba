@@ -333,14 +333,26 @@ jobs:
               inside && $0 == "```" { exit }
               inside' docs/guide/getting-started.md
           }
-          block nim > "$RUNNER_TEMP/quickstart/mytool.nim"
-          block nim 2 > "$RUNNER_TEMP/quickstart/config.nims"
+          block nim > "$RUNNER_TEMP/quickstart/hello.nim"
+          block nim 2 > "$RUNNER_TEMP/quickstart/mytool.nim"
+          block nim 3 > "$RUNNER_TEMP/quickstart/config.nims"
           block bat > "$RUNNER_TEMP/quickstart/build.bat"
+          test -s "$RUNNER_TEMP/quickstart/hello.nim"
           test -s "$RUNNER_TEMP/quickstart/mytool.nim"
           test -s "$RUNNER_TEMP/quickstart/config.nims"
           test -s "$RUNNER_TEMP/quickstart/build.bat"
           cd "$RUNNER_TEMP/quickstart"
-          cat mytool.nim config.nims build.bat
+          cat hello.nim mytool.nim config.nims build.bat
+      - name: Check Nim with the guide's hello.nim
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/quickstart"
+          nim c -r hello.nim > hello.txt
+          last=$(tail -n 1 hello.txt | tr -d '\r')
+          case "$last" in
+            "Nim "*" builds and runs programs for amd64") ;;
+            *) echo "the guide's hello.nim printed: $last"; exit 1 ;;
+          esac
       - name: Build the guide's example
         shell: cmd
         working-directory: ${{ runner.temp }}/quickstart
