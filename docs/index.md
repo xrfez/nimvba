@@ -16,7 +16,7 @@ Find what you want to do, and read that page or section.
 | call a proc once for each cell | [Worksheet cells](guide/worksheet.md#discount-a-column-of-prices) |
 | diagnose a value or type error | [Passing values](guide/pass-values.md#if-it-does-not-work) |
 | look up an error number from VBA | [The generated files](../README.md#the-generated-files) |
-| build the DLL you hand out | [Building for release](../README.md#building-for-release) |
+| build the DLL you hand out and give the workbook to someone | [Release](guide/release.md) |
 | use an Office program other than Excel | [Other Office programs](guide/hosts.md) |
 | check a DLL without Excel | [Checking a DLL](../README.md#checking-a-dll-without-excel) |
 | know what is not supported | [Limitations](../README.md#limitations) |

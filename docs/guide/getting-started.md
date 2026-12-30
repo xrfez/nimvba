@@ -167,4 +167,5 @@ remove the old `MyTool` module before importing the new `MyTool.bas`.
 
 - [Worksheet cells](worksheet.md) shows how to write formulas over ranges.
 - [Passing values](pass-values.md) shows how to pass text, numbers, ranges and dates.
+- [Release](release.md): build the DLL to give away, and give the workbook to someone.
 - [A larger example](../../examples/mylib/README.md): a whole library with the VBA that calls it.
