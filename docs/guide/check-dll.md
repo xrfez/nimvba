@@ -96,7 +96,7 @@ When you have found the fault, put your own function back and build again.
 ## Get the tool
 
 nimvbacheck is a 64-bit Windows program in nimvba's repository.
-You build it in a clone, set up as in [The example, from a clone](../../README.md#the-example-from-a-clone).
+You build it in a clone, set up as in [the example's build](../../examples/mylib/README.md#build).
 
 On Windows, run in the clone:
 
