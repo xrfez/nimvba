@@ -1,4 +1,15 @@
 ## Under Wine: one host thread calls a DLL whose exports start and join Nim workers.
+## We claim only these six results under Wine, nothing beyond them:
+## 1. One and four workers give the same table in release and debug.
+## 2. A reported error and an IndexDefect give status 2 and a message. The next call works.
+## 3. An uncaught exception in a worker ends the child process with exit code 1.
+## 4. After 1,000 four-worker calls the live thread count is unchanged.
+## 5. Those calls leave 4,000 more handles of ended threads. Over 2,000 reported errors,
+##    committed memory grows by at most 1 MB from the reading after the first 200.
+## 6. A failed third start returns status 2 only after both workers have ended.
+##
+## Closing each handle after the join leaves zero more handles. Moving the joins out of
+## finally skips both joins on the failed third start.
 ## Skipping each slice's last row fails the first cell check. Removing either input check
 ## gives status 0, expected 2. Raising unconditionally after the join fails the first
 ## square root. Letting the uncaught worker return gives child exit 42. Leaving a worker
@@ -13,7 +24,8 @@ from winim/inc/tlhelp32 import
   TH32CS_SNAPTHREAD
 from winim/inc/winbase import
   CloseHandle, GetCurrentProcess, GetCurrentProcessId, GetLastError, GetModuleHandleW,
-  INVALID_HANDLE_VALUE, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode
+  GetThreadId, GetExitCodeThread, STILL_ACTIVE, INVALID_HANDLE_VALUE,
+  SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode
 from winim/inc/psapi import GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS
 from winim/inc/winerror import ERROR_NO_MORE_FILES
 from nimvba/cell import numberCell
@@ -21,10 +33,27 @@ import formhelp
 
 proc buildPlanted(): string {.compileTime.} =
   ## The fixture with a bug in each worker: one takes every table to be 3 wide, the other
-  ## looks the root up in a table of two.
-  var source = staticRead("threadsfixture.nim")
+  ## looks the root up in a table of two. Fail the third start and count actual joins
+  ## so even a worker that finishes before the failure cannot hide a missing join.
+  const probe = """
+  var first, started = 0
+  var joined = 0
+  template startWorker(t, fn, arg: untyped) =
+    if started == 2:
+      raise newException(ResourceExhaustedError, "third start failed")
+    createThread(t, fn, arg)
+  template joinWorker(t: untyped) =
+    joinThread(t)
+    inc joined
+  defer:
+    doAssert joined == started, "joined " & $joined & " of " & $started
+"""
+  var source = staticRead("workerfixture.nim")
   for (code, bug) in [
     ("0 ..< job.source[][row].len", "0 ..< 3"),
+    ("  var first, started = 0", probe),
+    ("createThread(threads[i]", "startWorker(threads[i]"),
+    ("joinThread(threads[i])", "joinWorker(threads[i])"),
     ("sqrt(job.value)", "[0.0, 1.0][int(job.value)]"),
   ]:
     doAssert source.count(code) == 1, "the fixture has one " & code
@@ -34,9 +63,9 @@ proc buildPlanted(): string {.compileTime.} =
   buildFixture(path, "threadsplanted", "-d:release")
 
 const
-  releaseDll = buildFixture("threadsfixture.nim", "threadsrelease", "-d:release")
+  releaseDll = buildFixture("workerfixture.nim", "threadsrelease", "-d:release")
   releaseManifest = staticRead(outDir & "/threadsrelease.json")
-  debugDll = buildFixture("threadsfixture.nim", "threadsdebug", "--skipParentCfg")
+  debugDll = buildFixture("workerfixture.nim", "threadsdebug", "--skipParentCfg")
   debugManifest = staticRead(outDir & "/threadsdebug.json")
   plantedDll = buildPlanted()
   plantedManifest = staticRead(outDir & "/threadsplanted.json")
@@ -70,6 +99,17 @@ proc threadCount(): int =
     if Thread32Next(snapshot, addr entry) == 0:
       doAssert GetLastError() == ERROR_NO_MORE_FILES, "thread enumeration failed"
       break
+
+proc endedThreadHandles(): int =
+  # Wine assigns handles in steps of four. Both builds together start just over
+  # 12,000 workers in this process, so scan 16,384 slots.
+  for handle in countup(4, 65536, 4):
+    if GetThreadId(handle) != 0:
+      var code: DWORD
+      doAssert GetExitCodeThread(handle, addr code) != 0,
+        "thread exit code: " & $GetLastError()
+      if code != STILL_ACTIVE:
+        inc result
 
 proc memoryUsed(): int =
   ## Bytes of memory this process has committed.
@@ -152,12 +192,20 @@ proc checkFixture(dll, manifest: string) =
       var r: VARIANT
       defer:
         clear(r)
+      let before = endedThreadHandles()
       for i in 1 .. 1000:
         doAssert doubleTable(addr rows, 4, addr r) == 0, "table call " & $i
         clear(r)
       let afterLoop = threadCount()
       doAssert afterLoop == baseline,
         dll & " left threads after 1000 calls: " & $afterLoop & ", expected " & $baseline
+      let added = endedThreadHandles() - before
+      doAssert added == 4000,
+        dll & " left " & $added & " more handles of ended threads, expected 4000" & (
+          if added < 4000:
+          ". Nim now closes the handle. Remove the sentence from the README."
+          else: ""
+        )
       checkErrorMemory(f, dll)
 
 proc checkPlanted() =
@@ -166,13 +214,22 @@ proc checkPlanted() =
   defer:
     unloadLib(f.lib)
   let doubleTable = load[DoubleTable](f, "doubleTable")
+  var three = numberGrid(@[@[1.0, 2.0, 3.0], @[4.0, 5.0, 6.0], @[7.0, 8.0, 9.0]])
   var narrow = numberGrid(@[@[1.0, 2.0], @[3.0, 4.0]])
   var wide = numberGrid(@[@[1.0, 2.0, 3.0]])
   var r: VARIANT
   defer:
+    clear(three)
     clear(narrow)
     clear(wide)
     clear(r)
+  let before = endedThreadHandles()
+  expectFail(
+    doubleTable(addr three, 3, addr r), r, 2, "doubleTable: third start failed"
+  )
+  doAssert endedThreadHandles() - before == 2,
+    "both workers ended before the error returned"
+
   expectFail(
     doubleTable(addr narrow, 2, addr r), r, 2, "doubleTable: index 2 not in 0 .. 1"
   )

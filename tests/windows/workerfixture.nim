@@ -1,18 +1,12 @@
-## Exports that start and join their own workers from a single host call.
-import std/[math, typedthreads]
-import nimvba/exports
+## Start and join worker threads inside a single call.
+import std/typedthreads
+import nimvba
 
-type
-  RowJob = object
-    source, dest: ptr seq[seq[float64]]
-    first, stop: int
-    failed: bool
-    error: string
-
-  RootJob = object
-    value: float64
-    failed: bool
-    error: string
+type RowJob = object
+  source, dest: ptr seq[seq[float64]]
+  first, stop: int
+  failed: bool
+  error: string
 
 template reportTo(job, body: untyped) =
   ## Runs a worker's `body` and writes whatever it raises into `job`.
@@ -20,8 +14,7 @@ template reportTo(job, body: untyped) =
     body
   except Exception as e:
     # The last net, for bugs: an exception that leaves a worker, a Defect too, ends Office
-    # with the workbook unsaved. Each use leaves the 16 KB buffer of ORC's cycle collector
-    # behind until Office closes, so a worker writes an expected error and does not raise it.
+    # with the workbook unsaved.
     job.failed = true
     job.error = e.msg
 
@@ -40,8 +33,8 @@ proc doubleTable(
     raise newException(ValueError, "workers must be positive")
 
   result = newSeq[seq[float64]](rows.len)
-  for i, row in rows:
-    result[i] = newSeq[float64](row.len)
+  for i in 0 ..< rows.len:
+    result[i] = newSeq[float64](rows[i].len)
 
   let count = min(int(workers), rows.len)
   var threads = newSeq[Thread[ptr RowJob]](count)
@@ -62,6 +55,13 @@ proc doubleTable(
   for job in jobs:
     if job.failed:
       raise newException(ValueError, job.error)
+
+import std/math
+
+type RootJob = object
+  value: float64
+  failed: bool
+  error: string
 
 proc computeRoot(job: ptr RootJob) {.thread.} =
   reportTo job:
