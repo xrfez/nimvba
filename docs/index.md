@@ -15,11 +15,11 @@ Find what you want to do, and read that page or section.
 | change a VBA variable from Nim | [Write-back](guide/write-back.md) |
 | call a proc once for each cell | [Worksheet cells](guide/worksheet.md#discount-a-column-of-prices) |
 | diagnose a value or type error | [Passing values](guide/pass-values.md#if-it-does-not-work) |
-| look up an error number from VBA | [The generated files](../README.md#the-generated-files) |
+| look up an error number from VBA | [Error numbers](limits.md#error-numbers) |
 | build the DLL you hand out and give the workbook to someone | [Release](guide/release.md) |
 | use an Office program other than Excel | [Other Office programs](guide/hosts.md) |
 | check a DLL without Excel | [Find a fault and check a DLL](guide/check-dll.md) |
-| know what is not supported | [Limitations](../README.md#limitations) |
+| decide if nimvba fits your job | [Limits and errors](limits.md) |
 | understand how the library works inside | [Architecture](architecture.md) |
 | set up a checkout and test nimvba | [Build and test](architecture.md#build-and-test) |
 | build a VBA host check kit | [Host check kits](architecture.md#host-check-kits) |

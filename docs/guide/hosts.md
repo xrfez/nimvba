@@ -161,4 +161,4 @@ Enter `?TextTools_SelfCheck()`.
 - `expected excel, word, access, powerpoint, outlook or other` — use a define value from the
   table when building.
 
-For other VBA error numbers, see [The generated files](../../README.md#the-generated-files).
+For other VBA error numbers, see [Error numbers](../limits.md#error-numbers).

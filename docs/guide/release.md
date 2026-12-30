@@ -140,5 +140,5 @@ In these messages `…` stands for a path or a number.
 ## Where to go next
 
 - [Getting started](getting-started.md#change-the-code): change the code while Excel stays open.
-- [The generated files](../../README.md#the-generated-files): every error number.
+- [Error numbers](../limits.md#error-numbers)
 - [Other Office programs](hosts.md): Word, Access, PowerPoint and Outlook.
