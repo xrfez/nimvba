@@ -14,7 +14,8 @@
 ## config.nims". With the hello command removed, "does not run `nim c -r hello.nim`".
 ## With `git version` in place of `git --version`, the Windows Git step check failed.
 ## The commands typed in the workflow also appear in the docs. Saw fail first: on the workflow
-## without the new steps, "the step `Extract the release builds from README.md` does not run
+## with the old README extraction, "the step `Extract the release builds from
+## docs/guide/release.md` does not run
 ## before `Run native tests`"; then, one at a time, with `-d:release` added to the checker's
 ## command in README.md, "README.md: no command ...", with that step's `run:` line removed,
 ## "the Windows job does not run ...", and without the step that removes the example DLL,
@@ -134,10 +135,10 @@ for (name, following) in [
   ("Check Nim with the guide's hello.nim", "Build the guide's example"),
   ("Build the guide's example", "Check the guide's files"),
   ("Check the guide's files", "Run native tests"),
-  ("Extract the release builds from README.md", "Run native tests"),
-  ("Build with the release command", "Run native tests"),
-  ("Build with the config.nims shortcut", "Run native tests"),
-  ("Check the release builds' files", "Run native tests"),
+  ("Extract the release builds from docs/guide/release.md", "Run native tests"),
+  ("Build the release guide's command", "Run native tests"),
+  ("Build the release guide with config.nims", "Run native tests"),
+  ("Check the release guide's files", "Run native tests"),
   ("Check the DLL checker's file", "Run native tests"),
   ("Check the Nimble task's files", "Run native tests"),
 ]:
