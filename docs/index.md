@@ -9,6 +9,7 @@ Find what you want to do, and read that page or section.
 | write your first function and call it from Excel | [Quick Start](../README.md#quick-start) |
 | build and run the example from a clone | [The example, from a clone](../README.md#the-example-from-a-clone) |
 | read a whole library with the VBA that calls it | [examples/mylib](../examples/mylib/README.md) |
+| look up a Nim type, proc or pragma | [Nim API](api.md) |
 | pick the pragma for a proc used in a worksheet cell | [Worksheet cells](../README.md#worksheet-cells) |
 | know which types cross between VBA and Nim | [Type mapping](../README.md#type-mapping-reference) |
 | change a VBA variable from Nim | [Write-back](../README.md#write-back-var-parameters) |
