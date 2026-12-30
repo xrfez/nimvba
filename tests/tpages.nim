@@ -1,7 +1,8 @@
 ## The structure of the Markdown pages, read as GitHub shows them (`tests/tdoclinks.nim` checks
 ## the HTML of `nim docs` instead). In README.md and every `.md` file under docs/: a relative link
 ## leads to a file or folder that exists, and its `#anchor` to a heading of that page; every page
-## under docs/ is reached from docs/index.md; README.md links to docs/index.md. The READMEs under
+## under docs/ is reached from docs/index.md; README.md links to docs/index.md and has at most
+## 150 lines. The READMEs under
 ## contrib/devcontainer/ and examples/ have their links into README.md and docs/ checked the same
 ## way. A link label must open in the same block where it closes. No page may leave a fenced block
 ## open. An http(s) link is not followed. `docs/api.md` must be what `nim apidoc` writes from
@@ -14,6 +15,7 @@
 ## - unclosed fence: a block that hid the rest of its page passed.
 ## - README without the link: a README.md that does not lead to docs/index.md passed.
 ## - broken label: with `](` accepted without `[`, missing labels passed both reachability checks.
+## - front page: with README.md padded to 151 lines, the `frontPage` block failed.
 ## - host guide: leaving the index link on the README heading failed the direct link check.
 ## Saw fail first with a stale page, a renamed heading, the index link missing and the
 ## checks for a failed compiler and an undocumented export removed one at a time.
@@ -415,13 +417,21 @@ block theCheckout:
   let found = faults(currentSourcePath().parentDir.parentDir)
   doAssert found.len == 0, "\n" & found.join("\n")
 
+block frontPage:
+  const limit = 150
+  let
+    text = readFile(currentSourcePath().parentDir.parentDir / "README.md")
+    lines = text.countLines - ord(text.endsWith('\n'))
+  doAssert lines <= limit,
+    "README.md has " & $lines & " lines, at most " & $limit &
+      ": move text to a page under docs/"
+
 block hostsGuide:
   let
     root = currentSourcePath().parentDir.parentDir
     index = root / "docs" / "index.md"
   doAssert readPage(index).links.anyIt(it.target == "guide/hosts.md"),
     "docs/index.md: link directly to guide/hosts.md"
-  # The README heading keeps its anchor, so a link to it passes the heading check.
   # Saw fail first: with README.md's link to the old anchor put back, this block failed.
   for path in [root / "README.md", index]:
     doAssert not readPage(path).links.anyIt(it.target == "#other-office-programs"),
@@ -429,7 +439,7 @@ block hostsGuide:
         ": links to #other-office-programs, not guide/hosts.md"
 
 block checkGuide:
-  # The README section is a pointer now: every other page links to the guide itself.
+  # The README has no such section: every page links to the guide itself.
   # Saw fail first: with the old link left in docs/guide/worksheet.md, this block failed.
   let root = currentSourcePath().parentDir.parentDir
   for path in walkDirRec(root / "docs"):

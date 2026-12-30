@@ -92,6 +92,8 @@ nim c --app:lib -d:release -o:MyTool.dll mytool.nim
 The folder now holds `MyTool.dll`, the VBA module `MyTool.bas` and the manifest `MyTool.json`.
 A build with Zig also leaves files that Excel does not need.
 The name after `-o:` names the DLL and the VBA module.
+It has at most 31 characters. A name that VBA or the module already uses is a compile error;
+[Names](../architecture.md#names) has the rules for it, exports and parameters.
 Nimvba warns when the build targets another OS or produces a `.dll` without `--app:lib`.
 
 ## Put it into Excel

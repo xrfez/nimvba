@@ -3,6 +3,8 @@
 This page starts where [Getting started](getting-started.md) ends. You'll pass
 text, numbers, a range and dates to Nim, then use the results in VBA or write
 them to the sheet.
+The module also has `<Name>_Put anchor, value`, which writes a scalar, a list as one row
+or a table to the sheet with `Value2`.
 
 ## Pass sales data
 

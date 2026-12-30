@@ -224,7 +224,7 @@ nimvbacheck <dll> [--manifest FILE] [--timeout SECONDS] --bas <module> [--usage 
 
 - A command that takes longer than `--timeout` seconds (60 unless given) is stopped.
 - A crash, or a DLL that ends the process, prints `"status":"crash"` with the exit code, such as `0xC0000005 (access violation)`. The exit code of the tool is 1.
-- If the process fails after it finished the command, the crash object holds the answer as `finished`.
+- If the process ends with a code above 2 after its answer, the crash object holds the answer as `finished`.
 - What the DLL printed appears as `output`: its first 2,000 bytes, with `?` for bytes that are not UTF-8.
 
 ### What `--bas` checks

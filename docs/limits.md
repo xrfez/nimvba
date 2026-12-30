@@ -43,9 +43,9 @@ The generated module uses its name as the source of these VBA errors.
 
 | Number | What happened | What to do first |
 |---|---|---|
-| 20001 | The module could not locate or load the DLL. This includes a missing file, a path of 260 characters or more, 32-bit Office, and a file that Windows rejects as a 64-bit library. It also includes a copy already loaded from another folder or a DLL replaced while VBA still holds the old copy. | Read the description and run the module's `_SelfCheck` from VBA. Check the reported path and host. If VBA holds another copy, close the host and reopen the file with the intended DLL. |
+| 20001 | The module could not locate or load the DLL. This includes a missing file, a path of 260 characters or more, 32-bit Office, and a file that Windows rejects as a 64-bit library. It also includes a copy already loaded from another folder or a DLL replaced while VBA still holds the old copy. It also comes from `<Name>_Unload` when the DLL stays loaded, and from `<Name>_Use` when the folder changes. | Read the description and run the module's `_SelfCheck` from VBA. Check the reported path and host. If VBA holds another copy, close the host and reopen the file with the intended DLL. |
 | 20002 | The module and DLL disagree. The description names the functions that changed or are missing. | Remove the old module and import the `.bas` built with this DLL. |
-| 20003 | The call failed. It can come from the DLL or from the VBA wrapper itself, for example for a Range with more than one area or a VBA-only function called from a cell. | Read `Err.Description` for the function and the problem. Check the input or the Nim proc named there. |
+| 20003 | The call failed. It can come from the DLL or from the VBA wrapper itself, for example for a Range with more than one area or a VBA-only function called from a cell. | From a cell you see only `#VALUE!`: call it from VBA or use `{.vbaFormula.}`. Read `Err.Description` for the function and the problem. Check the input or the Nim proc named there. |
 
 A call of a library function clears `Err`, so read `Err` before the next call.
 
@@ -186,4 +186,4 @@ recursion or use a loop, and raise a catchable exception instead of calling `qui
 | Build a DLL with `-d:danger`. | Build with `-d:release` to keep the required checks. | `overflowChecks is off at this proc` |
 | Copy the new `MyTool.dll` after changing `wordCount`'s signature, leaving the old module in the workbook. | Remove the old module and import the `.bas` built with the new DLL. | `MyTool.bas does not match MyTool.dll (wordCount changed or is missing). Import the MyTool.bas built with this DLL.` |
 | Pass a range with an empty or text cell to a number table such as `doubleTable`'s `seq[seq[float64]]`. | Take `seq[seq[Cell]]` and handle each kind, or use [`vbaMap`](guide/worksheet.md#which-pragma) with a `Cell` parameter for work on each cell. | `row 1, column 1 holds Empty, expected a number` or `row 1, column 1 holds text, expected a number` |
-| Use a `{.vbaExport.}` function such as `doubleTable` in a worksheet cell. | Call it from VBA, or mark a function intended for cells with `{.vbaFormula.}`. | `doubleTable cannot be used in a cell: it is not marked vbaFormula` |
+| The cell shows `#VALUE!`; the module raises the message on the right, because a `{.vbaExport.}` function such as `doubleTable` is in the cell. | Call it from VBA, or mark a function intended for cells with `{.vbaFormula.}`. | `doubleTable cannot be used in a cell: it is not marked vbaFormula` |
