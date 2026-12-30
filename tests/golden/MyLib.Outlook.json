@@ -2,7 +2,7 @@
   "dll": "MyLib.dll",
   "module": "MyLib",
   "host": "outlook",
-  "nimvba": "2.0.0",
+  "nimvba": "2.1.0",
   "exports": [
     {
       "name": "addInts",
