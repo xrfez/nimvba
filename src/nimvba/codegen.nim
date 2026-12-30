@@ -448,7 +448,7 @@ func article(noun: string): string =
     "a"
 
 func oneDriveLines(module: string, spec: HostSpec): seq[string] =
-  ## D34: for a host file whose location is a web address, the DLL is looked for under each
+  ## For a host file whose location is a web address, the DLL is looked for under each
   ## local OneDrive folder Windows names, at the longest tail of the address that exists.
   ## A candidate of 260 characters or more is an error; it is not skipped for a shorter one.
   ## Emitted only when `spec.canHaveWebPath`. The miss text uses "an" before a file noun

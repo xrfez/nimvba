@@ -514,7 +514,7 @@ proc stub(procDef: NimNode, sig: Signature, info: ExportInfo): NimNode =
         )
         call.add value
         if p.writeBack:
-          # Every replacement is built and checked before the first is swapped in (D42).
+          # Every replacement is built and checked before the first is swapped in.
           let replacement = genSym(nskVar, p.name & "New")
           let built = fromProc(value, p.typeNode, p.kind, p.shape, p.retype)
           let prepare =

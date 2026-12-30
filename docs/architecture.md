@@ -318,7 +318,7 @@ allocate, lock or unlock, `ValueError`. `replace` is
 changing nothing) followed by `commit` (move the new one in; the old value is freed
 when the replacement is destroyed, after every commit of the call).
 A stub with several write-back parameters prepares each before the first commit,
-so a refusal of any leaves every caller variable as it was (D42). When the same VBA
+so a refusal of any leaves every caller variable as it was. When the same VBA
 variable is passed for two write-back parameters, the last one written wins.
 
 When a Windows call fails: every OleAut call of marshal.nim and abi.nim
