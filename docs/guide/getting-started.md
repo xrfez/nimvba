@@ -165,6 +165,6 @@ remove the old `MyTool` module before importing the new `MyTool.bas`.
 
 ## Where to go next
 
-- [Worksheet cells](../../README.md#worksheet-cells): formulas over ranges.
+- [Worksheet cells](worksheet.md) shows how to write formulas over ranges.
 - [Type mapping](../../README.md#type-mapping-reference): what can pass between VBA and Nim.
 - [A larger example](../../examples/mylib/README.md): a whole library with the VBA that calls it.
