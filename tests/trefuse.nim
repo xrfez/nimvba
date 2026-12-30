@@ -51,6 +51,8 @@
 ## the checks-off fixture `mapChecks.nim` got that module's error first. `nim check` goes
 ## on after an error, so the fixture's own line was in the output too and the case passed;
 ## a build stops at the first. Every compiler `Error:` line is at the proc now.
+## Saw fail first: stacked pragmas blamed the declaration kind, and generic procs
+## and duplicate names were refused without saying how to export them.
 
 import std/[os, osproc, strutils]
 include nimvba/excelnames
@@ -67,6 +69,12 @@ const
   supported = types & ", Cell, and seq[T] and seq[seq[T]] of those"
   head = "import nimvba/exports\n\n"
   okProc = "proc ok(a: int32): int32 {.vbaExport.} = a\n"
+  onePragma =
+    "a proc takes one of vbaExport, vbaFormula and vbaMap. " &
+    "vbaFormula already serves VBA code too."
+  concreteProc =
+    "a generic proc cannot be exported. Export one proc for each concrete type."
+  renameOverload = "VBA has no overloads. Rename one of the procs."
 
 type Case = object
   name, source, needle, flags: string
@@ -307,7 +315,19 @@ proc main() =
       name: "generic",
       line: 3,
       source: "proc bad[T](a: T) {.vbaExport.} = discard\n",
-      needle: "{.vbaExport.} bad: a generic proc cannot be exported",
+      needle: "{.vbaExport.} bad: " & concreteProc,
+    ),
+    Case(
+      name: "genericFormula",
+      line: 3,
+      source: "proc bad[T](a: T): T {.vbaFormula.} = a\n",
+      needle: "{.vbaFormula.} bad: " & concreteProc,
+    ),
+    Case(
+      name: "genericMap",
+      line: 3,
+      source: "proc bad[T](a: T): T {.vbaMap.} = a\n",
+      needle: "{.vbaMap.} bad: " & concreteProc,
     ),
     Case(
       name: "duplicate",
@@ -316,7 +336,8 @@ proc main() =
         "proc addInts(a: int32) {.vbaExport.} = discard\n" &
         "proc AddInts(a: int64) {.vbaExport.} = discard\n",
       needle:
-        "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case)",
+        "{.vbaExport.} AddInts: another export is already named addInts (VBA names ignore case). " &
+        renameOverload,
     ),
     formula(
       "formulaVar",
@@ -427,7 +448,45 @@ proc main() =
       source:
         "proc twice(x: float64): float64 {.vbaExport.} = x\n" &
         "proc Twice(x: float64): float64 {.vbaMap.} = x\n",
-      needle: "{.vbaMap.} Twice: another export is already named twice",
+      needle:
+        "{.vbaMap.} Twice: another export is already named twice (VBA names ignore case). " &
+        renameOverload,
+    ),
+    Case(
+      name: "exportAndFormula",
+      line: 3,
+      source: "proc bad(x: float64): float64 {.vbaExport, vbaFormula.} = x\n",
+      needle: onePragma,
+    ),
+    Case(
+      name: "formulaAndMap",
+      line: 3,
+      source: "func bad(x: float64): float64 {.vbaFormula, vbaMap.} = x\n",
+      needle: onePragma,
+    ),
+    Case(
+      name: "mapAndExport",
+      line: 3,
+      source: "proc bad(x: float64): float64 {.vbaMap, vbaExport.} = x\n",
+      needle: onePragma,
+    ),
+    Case(
+      name: "ordinaryMacro",
+      line: 6,
+      source:
+        "import std/macros\n" & "macro passthrough(p: typed): untyped =\n" &
+        "  newStmtList(p, newEmptyNode(), newEmptyNode())\n" &
+        "proc bad(x: float64): float64 {.vbaExport, passthrough.} = x\n",
+      needle: "{.vbaExport.} applies to a proc or a func",
+    ),
+    Case(
+      name: "nonProcExpansion",
+      line: 6,
+      source:
+        "import std/macros\n" & "macro replaceProc(p: typed): untyped =\n" &
+        "  newStmtList(newTree(nnkDiscardStmt, newEmptyNode()), newEmptyNode(), newEmptyNode())\n" &
+        "proc bad(x: float64): float64 {.vbaExport, replaceProc.} = x\n",
+      needle: "{.vbaExport.} applies to a proc or a func",
     ),
     # The VBA name rules need no DLL name: a check without -o applies them too.
     Case(

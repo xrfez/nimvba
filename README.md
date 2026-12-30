@@ -270,6 +270,9 @@ No start-up call is needed. In a cell, `=addInts(A1,B1)` works; `greet` is for V
 | `{.vbaExport.}` | what only VBA code should call, and every proc with no result | yes | no: `#VALUE!` |
 | `{.vbaMap.}` | a per-cell function ([below](#per-cell-functions-vbamap)) | yes | yes |
 
+Use one pragma per proc. Choose `{.vbaFormula.}` when both VBA code and worksheet cells
+should call it.
+
 A `{.vbaExport.}` function typed into a cell raises `<name> cannot be used in a cell: it is
 not marked vbaFormula` before the DLL is called. VBA offers no way to tell a cell from the VBA
 function a cell calls, so a call through your own VBA function in a cell is refused too.
@@ -394,6 +397,9 @@ Any other type is a compile error at the proc's line that names the parameter (o
 `ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
 `Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` on a scalar
 or text parameter is refused with what `var` supports.
+
+For a generic proc, export one proc per concrete type. Give each export a distinct name
+because VBA has no overloads.
 
 ### Lists, tables and cells
 

@@ -32,6 +32,9 @@ calls them.
 two share one typed macro body. A `vbaFormula` function may run in a worksheet cell. A
 generated `vbaExport` function refuses a cell call before it reaches the DLL.
 
+Use one export pragma per proc, with `vbaFormula` for calls from both VBA and worksheet
+cells. Export a separate proc for each concrete type and use distinct names for overloads.
+
 The compiler resolves the parameter and result types before the macro checks the
 signature. It follows aliases and `distinct` types to their base. `ExportTypes` in
 `types.nim` supplies the closed list of supported types and the list shown in errors.
