@@ -187,14 +187,14 @@ proc defaults(
   a & " " & $b & " " & $c & " " & $d & " " & $e & " " & $f & " " & $g & " " & $h & " " &
     $i
 
-proc twice(c: Cell): Cell {.vbaMap.} =
+proc twice(c: Cell): Cell {.vbaMap, cdecl.} =
   ## Called once per cell of whatever VBA passes; same shape back (D4).
   if c.kind == ckNumber:
     numberCell(c.number * 2)
   else:
     c
 
-proc doubled(x: float64): float64 {.vbaMap.} =
+proc doubled(x: float64): float64 {.vbaMap, inline.} =
   x * 2
 
 proc inverse(x: float): float {.vbaMap.} =

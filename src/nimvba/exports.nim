@@ -11,7 +11,8 @@
 ## Use one export pragma per proc. For a generic proc, export one proc for each concrete
 ## type, each with its own VBA name.
 ## A literal default on a number, `bool` or `string` parameter is recorded as a VBA literal
-## (the parameter is `Optional` in VBA); any other default is a compile error. An alias or a `distinct`
+## (the parameter is `Optional` in VBA). A number must be finite in the parameter's type.
+## Any other default is a compile error. An alias or a `distinct`
 ## type of one of these resolves to its base. Anything else is a compile error at the proc's
 ## line that names the parameter (or "result"), its type and the supported list.
 
@@ -177,7 +178,11 @@ proc vbaLiteral(
     else:
       result = $n.intVal
   of nnkFloatLit .. nnkFloat64Lit:
-    let x = n.floatVal
+    let x =
+      if kind == etFloat32:
+        float64(float32(n.floatVal))
+      else:
+        n.floatVal
     if x != x or x == Inf or x == NegInf:
       refuseDefault("VBA has no literal for a number that is not finite")
     result =
@@ -457,7 +462,9 @@ proc register(procDef: NimNode, info: ExportInfo, pragma: string) =
       procDef,
     )
   addVbaExport(info)
-  if vbaExports().len == 1 and querySetting(command) in ["c", "cpp", "objc"]:
+  if vbaExports().len == 1 and
+      querySetting(command).toLowerAscii in
+      ["c", "cpp", "objc", "compile", "cc", "compiletoc", "compiletocpp"]:
     if appType == "lib":
       when not defined(windows):
         warning(
@@ -667,7 +674,8 @@ macro vbaExport*(procDef: typed): untyped =
   ##
   ## Parameters with defaults become `Optional` in VBA and must come last. Only
   ## numbers, `bool` and `string` take defaults. Use a literal number, `true`,
-  ## `false` or a printable ASCII string. Floating-point defaults must be finite.
+  ## `false` or a printable ASCII string. Floating-point defaults must be finite
+  ## in the parameter's type.
   ## Integer defaults must be between -2^53 and 2^53 inclusive.
   ##
   ## If your proc raises, VBA gets error 20003 with `<proc>: <message>`, even for
@@ -755,6 +763,17 @@ proc mapSignature(procDef: NimNode): ExportInfo =
   )
   result.symbol = symbolFor(result)
 
+when defined(windows):
+  template mapCallback(T: untyped, fn: typed): untyped =
+    ## Adapt the calling convention only when the mapper cannot take the original proc.
+    when fn is (proc(value: T): T {.nimcall.}):
+      fn
+    else:
+      (
+        proc(value: T): T {.nimcall.} =
+          fn(value)
+      )
+
 proc mapStub(procDef: NimNode, info: ExportInfo): NimNode =
   ## `proc <symbol>(cells, result: ptr VARIANT): int32 {.exportc, dynlib, stdcall.}`: the
   ## stub shape of `stub`, calling the proc once per cell through marshal.nim's
@@ -772,7 +791,7 @@ proc mapStub(procDef: NimNode, info: ExportInfo): NimNode =
         bindSym"mapNumbers",
       raw,
       output,
-      fn,
+      newCall(bindSym"mapCallback", elementNode(info.resultKind), fn),
     )
     let body = quote:
       let started = startNim()
@@ -828,6 +847,7 @@ macro vbaMap*(procDef: typed): untyped =
   ## `<proc>: row R, column C: <message>` for an array, counting from 1.
   ##
   ## The compiler rejects other signatures, `var` parameters and defaults.
+  ## Calling-convention pragmas such as `inline` and `cdecl` are allowed.
   ## Follow the naming rules of `vbaFormula` and the DLL rules of `vbaExport`.
   let info = mapSignature(procDef)
   register(procDef, info, "{.vbaMap.}")

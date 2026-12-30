@@ -35,6 +35,9 @@ generated `vbaExport` function refuses a cell call before it reaches the DLL.
 Use one export pragma per proc, with `vbaFormula` for calls from both VBA and worksheet
 cells. Export a separate proc for each concrete type and use distinct names for overloads.
 
+For a per-cell proc with a different calling convention, the stub passes a `nimcall`
+adapter to the mapper. A `nimcall` proc goes directly to the mapper.
+
 The compiler resolves the parameter and result types before the macro checks the
 signature. It follows aliases and `distinct` types to their base. `ExportTypes` in
 `types.nim` supplies the closed list of supported types and the list shown in errors.
@@ -164,12 +167,16 @@ reads that statement's result. See the [error table and `Err` warning](../README
 `renderManifest` produces the JSON with `host`, `dll`, `module`, the `nimvba` version
 and each export's name, symbol, form, `cell`, doc comment, parameters, result and
 VBA signature. Parameter entries include the Nim and VBA types, write-back and
-default. Both files use ASCII and CRLF. The module uses `?` for non-ASCII doc
-characters and the manifest uses `\uXXXX` escapes.
+default. Floating-point defaults must be finite in the parameter type, including
+after rounding to `float32` for a VBA `Single`. Both files use ASCII and CRLF. In
+module comments, tabs become spaces and non-ASCII characters become `?`. The
+manifest preserves the comment with JSON escapes.
 
 A library build rewrites both complete files once per export, beside the output
 DLL. For example, `-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`.
 `nim check` writes neither file.
+The DLL base name becomes the VBA module name. The compiler refuses a base name that
+would hide a VBA procedure or value the generated code uses for the selected host.
 The macro creates the output folder with the host shell before the compiler links.
 A POSIX host probes each file before writing so that an error names the path
 and the shell's reason. Windows checks the directory, and a write failure can

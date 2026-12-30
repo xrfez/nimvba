@@ -210,7 +210,8 @@ old values. If you pass the same variable twice, the last write wins.
 
 Parameters with defaults become `Optional` in VBA and must come last. Only
 numbers, `bool` and `string` take defaults. Use a literal number, `true`,
-`false` or a printable ASCII string. Floating-point defaults must be finite.
+`false` or a printable ASCII string. Floating-point defaults must be finite
+in the parameter's type.
 Integer defaults must be between -2^53 and 2^53 inclusive.
 
 If your proc raises, VBA gets error 20003 with `<proc>: <message>`, even for
@@ -268,4 +269,5 @@ If your proc raises, the whole call fails with VBA error 20003. The message is
 `<proc>: row R, column C: <message>` for an array, counting from 1.
 
 The compiler rejects other signatures, `var` parameters and defaults.
+Calling-convention pragmas such as `inline` and `cdecl` are allowed.
 Follow the naming rules of `vbaFormula` and the DLL rules of `vbaExport`.

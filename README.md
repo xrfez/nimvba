@@ -362,9 +362,9 @@ after the loop.
 A literal default on a number, `bool` or `string` parameter (`factor = 2.0`, `name = "x"`,
 `flag = true`) makes the parameter `Optional` in VBA, with the same value; the DLL always
 receives a value. A default on a list, table, `Cell` or `var` parameter, a default that is
-not a literal (a constant's name, a call), a whole number beyond 2^53, a number that is not
-finite, text that is not printable ASCII, and a parameter without a default after one with
-a default are compile errors at the proc's line.
+not a literal (a constant's name, a call), a whole number beyond 2^53, a number that
+isn't finite in the parameter's type, text outside printable ASCII, and a required
+parameter after an optional one cause compile errors at the proc's line.
 
 ### Per-cell functions: `{.vbaMap.}`
 
@@ -391,6 +391,7 @@ If the proc raises, the whole call fails with VBA error 20003. The message is
 for an array. Rows and columns start at 1.
 
 The compiler rejects other signatures, including `var` parameters and defaults.
+Calling-convention pragmas such as `inline` and `cdecl` are allowed.
 
 ---
 
@@ -712,8 +713,8 @@ See [Build and test](docs/architecture.md#build-and-test) for contributor setup,
 Building a library (`--app:lib`) writes, beside the output file and named after it
 (`-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`), the whole files for
 every exported proc (`{.vbaExport.}`, `{.vbaFormula.}` or `{.vbaMap.}`), with CRLF line
-ends and ASCII text. A non-ASCII character of
-a doc comment is `?` in the module and a `\uXXXX` escape in the manifest.
+ends and ASCII text. In the module, doc comment tabs become spaces and non-ASCII
+characters become `?`. The manifest preserves the comment with JSON escapes.
 The files are written while the compiler runs, so a build that fails afterwards can leave
 fresh files beside an older DLL. Such a module refuses to bind to a DLL it does not match
 (error 20002, naming the function); where no signature changed, it binds to the older DLL
@@ -747,9 +748,12 @@ value that did not arrive as sent.
 symbol, form, `cell`, doc comment, parameters (Nim and VBA type, write-back, default),
 result and VBA signature.
 
-A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
-of at most 31 characters, or that is a name used in a host's folder lookup (`ThisWorkbook`,
-`MacroContainer`, `CodeProject`, `ActivePresentation` or `Environ`), and an export or parameter that is a VBA keyword, a cell
+A DLL name must be a non-keyword VBA identifier of at most 31 characters. Names used
+in host folder lookups (`ThisWorkbook`, `MacroContainer`, `CodeProject`,
+`ActivePresentation` and `Environ`) are reserved. A DLL name that hides a VBA name
+used by its generated module also causes a compile error. For example, every host's
+module calls `Left`, and the Excel module uses `Range`.
+An export or parameter name causes a compile error if it is a VBA keyword, a cell
 reference such as `A1` or `R1C1`, a name the module itself uses (including a name starting
 `nv_`, `nvc_`, `nvs_` or `nvl_`, and the word `Mid`, which its code uses), or equal to another
 when case is ignored.
