@@ -2120,6 +2120,7 @@ block module_is_ascii_with_crlf_and_short_lines:
 
 block build_warnings_at_the_first_export:
   ## Saw fail first: without the warnings, the wrong builds have no diagnostic.
+  ## Without the command aliases, the `compile` row had no warning.
   let dir = getTempDir() / "nimvba-tcodegen-warnings-" & $getCurrentProcessId()
   createDir(dir)
   defer:
@@ -2140,6 +2141,11 @@ block build_warnings_at_the_first_export:
     ("namedLib", "c", "--app:lib", ".dll", exports, native, 2),
     ("defaultLib", "c", "--app:lib", "", exported & map & formula, native, 2),
     ("noLib", "c", "", ".DLL", formula & exported & map, appWarning, 2),
+    ("cppExe", "cpp", "", ".dll", exports, appWarning, 2),
+    ("compileExe", "compile", "", ".dll", exports, appWarning, 2),
+    ("ccExe", "CC", "", ".dll", exports, appWarning, 2),
+    ("compileCExe", "compileToC", "", ".dll", exports, appWarning, 2),
+    ("compileCppExe", "compileToCpp", "", ".dll", exports, appWarning, 2),
     ("plain", "c", "", "", exports, "", 2),
     ("windowsLib", "c", "--os:windows --cpu:amd64 --app:lib", ".dll", exports, "", 2),
     ("windowsExe", "c", "--os:windows --cpu:amd64", ".dll", exports, appWarning, 2),
@@ -2158,7 +2164,7 @@ block build_warnings_at_the_first_export:
       3,
     ),
   ]:
-    let compileOnly = if command == "c": " --compileOnly" else: ""
+    let compileOnly = if command in ["check", "r"]: "" else: " --compileOnly"
     let outFile =
       if ext.len > 0:
         " -o:" & quoteShell(dir / (name & ext))

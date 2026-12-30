@@ -17,6 +17,9 @@
 ## Calling a number proc on a non-finite input fails `non_finite_map_inputs`. Writing a
 ## non-finite result as a Double or changing a boundary Double fails `double_map_slots`.
 ## Swallowing a Defect from a number proc on text fails `per_cell_failures`.
+## Saw fail first: passing the authored proc directly to the mapper refused `twice`
+## and `doubled` with a calling-convention mismatch. Always adapting it changes the
+## proc pointer in `nimcall_mapper_uses_the_original_proc`.
 ## Reading a typed array or a by-reference element as a plain Variant Double fails
 ## `typed_and_indirect_map_slots`.
 ## Text parameters (abi.nim) and text cells (marshal.nim) share one converter: breaking its
@@ -30,6 +33,7 @@ import std/[assertions, dynlib, json, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, types]
 from nimvba/codegen import NimvbaVersion
+from nimvba/exports {.all.} import mapCallback
 import formhelp
 
 const
@@ -645,6 +649,12 @@ const
   valueError = 0x800A07DF'i32 # #VALUE!
   numError = 0x800A07F4'i32 # #NUM!
   naError = 0x800A07FA'i32 # #N/A
+
+proc ordinaryMap(x: float64): float64 =
+  x
+
+block nimcall_mapper_uses_the_original_proc:
+  doAssert mapCallback(float64, ordinaryMap) == ordinaryMap
 
 block per_cell:
   let twice = load[One](f, "twice")

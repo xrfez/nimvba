@@ -167,8 +167,9 @@ static:
   doAssert c2 == 0, "the second compile saw the first's exports:\n" & o2
   removeDir(dir)
 
-block single_defaults_and_doc_comments:
+block author_input_in_each_host:
   ## Saw fail first: the tab in the generated comment survived before the underscore.
+  ## Without the calling-convention adapter, the inline map did not compile.
   let dir = getTempDir() / "nimvba-texports-doc-" & $getCurrentProcessId()
   createDir(dir)
   defer:
@@ -177,20 +178,23 @@ block single_defaults_and_doc_comments:
     dir / "documented.nim",
     "import nimvba/exports\n" &
       "proc documented(x: float32 = 1.5; y: float64 = 1e300): float64 {.vbaExport.} =\n" &
-      "  ## Keeps this comment\t_\n  x.float64 + y\n",
+      "  ## Keeps this comment\t_\n  x.float64 + y\n" &
+      "proc mappedValue(x: float64): float64 {.vbaMap, inline.} = x\n",
   )
   let output = dir / "Kit.dll"
   for host in VbaHost:
     let (message, code) = nimCheck(
       dir,
       "documented",
-      "--app:lib -d:nimvbaHost=" & $host & " -o:" & quoteShell(output),
+      "--app:lib --os:windows --cpu:amd64 -d:nimvbaHost=" & $host & " -o:" &
+        quoteShell(output),
     )
     doAssert code == 0, message
     let bas = readFile(dir / "Kit.bas")
     doAssert "' Keeps this comment _.\r\nPublic Function documented" in bas, $host
     doAssert "Optional ByVal x As Single = 1.5" in bas, $host
     doAssert "Optional ByVal y As Double = 1E+300" in bas, $host
+    doAssert "Public Function mappedValue(" in bas, $host
 
 block crossCheckWritesNothing:
   # A Windows-target compile without TEMP or TMP: nothing is written while exports are

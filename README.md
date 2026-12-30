@@ -391,6 +391,7 @@ If the proc raises, the whole call fails with VBA error 20003. The message is
 for an array. Rows and columns start at 1.
 
 The compiler rejects other signatures, including `var` parameters and defaults.
+Calling-convention pragmas such as `inline` and `cdecl` are allowed.
 
 ---
 
