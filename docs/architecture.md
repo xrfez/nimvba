@@ -19,10 +19,10 @@ calls them.
 ### Public modules
 
 - `src/nimvba.nim` re-exports `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
-  constructors, worksheet error codes, equality and `toNumber`. The macros use internal modules in
-  generated code. See `examples/mylib/` for an example of the public import.
+  constructors, worksheet error codes, equality, `toNumber` and `tryNumber`. The macros
+  use internal modules in generated code. See `examples/mylib/` for an example of the public import.
 - `src/nimvba/cell.nim` provides the standalone `nimvba/cell` import for owned worksheet
-  values and `toNumber`.
+  values and their numeric conversions.
 - `src/nimvba/marshal.nim`: borrowed reads, fresh results, and write-back into a
   caller's Variant. Internal to the library, not an API for users. Not re-exported.
 
@@ -250,7 +250,7 @@ with an optional decimal point, an optional exponent, and spaces around it. Any
 other text ("1,000", "$5", "50%", "1/2/2020", "1_000", "0x10", "inf") and text
 too large for a cell raise `ValueError`. A value too small to be a float64
 rounds to 0. A number that is not finite and an error cell also raise
-`ValueError`.
+`ValueError`. `tryNumber` uses the same conversion and returns `none` in those cases.
 
 `withBorrow(src, view): body` in `nimvba/marshal` takes the `ptr VARIANT` VBA
 passes. It follows a by-reference Variant, scalar or array, accepts a scalar or

@@ -20,12 +20,14 @@
 ## then moves the new one in and frees the caller's old value; ``prepare`` and
 ## ``commit`` are its two halves, for several write-back arguments at once.
 
+import std/options
+
 when defined(nimvbaFaults):
   include nimvba/faultcalls
 else:
   import winim/inc/[objbase, windef, winerror]
 import nimvba/cell
-from nimvba/cell {.all.} import tryNumber, nfNone, nfErrorCell
+
 type
   MarshalError* = object of ValueError ## A worksheet value could not be read or written.
   Borrow* = object
@@ -1254,15 +1256,14 @@ proc mapAt(view: var Borrow, row, col: int): Cell {.inline.} =
 proc numberStep(fn: proc(x: float64): float64 {.nimcall.}, c: Cell): Cell {.inline.} =
   # Worksheet arithmetic (D4): an error passes through, a cell that is not a number is
   # #VALUE! and a result that is not finite is #NUM!, in that cell.
-  var x = 0.0
-  case tryNumber(c, x)
-  of nfNone:
-    let y = fn(x)
+  let x = tryNumber(c)
+  if x.isSome:
+    let y = fn(x.get)
     if y != y or y == Inf or y == NegInf:
       result = errorCell(errNum)
     else:
       result = numberCell(y)
-  of nfErrorCell:
+  elif c.kind == ckError:
     result = c
   else:
     result = errorCell(errValue)

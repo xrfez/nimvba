@@ -1,9 +1,9 @@
 ## Owned worksheet values for mixed Nim callbacks. Construct a `Cell` with the
 ## helper for its kind and use `case cell.kind` to select its payload. Mixed
 ## callbacks can return a cell unchanged to preserve its kind and value.
-## `toNumber` is the value a cell contributes to worksheet arithmetic.
+## `toNumber` and `tryNumber` convert a cell for worksheet arithmetic.
 
-import std/[bitops, strutils]
+import std/[bitops, options, strutils]
 
 const
   errNull* = 0x800A07D0'i32 ## `#NULL!`
@@ -333,7 +333,7 @@ type NumberFault = enum
   nfTooLarge
   nfErrorCell
 
-func tryNumber(cell: Cell, number: var float64): NumberFault {.raises: [].} =
+func coerceNumber(cell: Cell, number: var float64): NumberFault {.raises: [].} =
   result = nfNone
   case cell.kind
   of ckNumber:
@@ -361,6 +361,15 @@ func tryNumber(cell: Cell, number: var float64): NumberFault {.raises: [].} =
   of ckError:
     result = nfErrorCell
 
+func tryNumber*(cell: Cell): Option[float64] {.raises: [].} =
+  ## Returns the value this cell contributes to worksheet arithmetic, or `none`
+  ## where `toNumber` raises `ValueError`.
+  var number = 0.0
+  if coerceNumber(cell, number) == nfNone:
+    result = some(number)
+  else:
+    result = none(float64)
+
 proc toNumber*(cell: Cell): float64 =
   ## Returns the value this cell contributes to worksheet arithmetic.
   ## A finite number is unchanged, Empty is 0 and a Boolean is 1 or 0. Text is
@@ -370,7 +379,7 @@ proc toNumber*(cell: Cell): float64 =
   ## "1/2/2020", "1_000", "0x10", "inf") and text too large for a cell raise
   ## `ValueError`. A value too small to be a float64 rounds to 0. A number that
   ## is not finite and an error cell also raise `ValueError`.
-  case tryNumber(cell, result)
+  case coerceNumber(cell, result)
   of nfNone:
     discard
   of nfNotFinite:

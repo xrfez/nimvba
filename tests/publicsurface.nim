@@ -32,6 +32,9 @@ static:
   doAssert numberCell(1) in @[numberCell(1), emptyCell()]
   doAssert @[errorCell(errNA), emptyCell()] == @[errorCell(errNA), emptyCell()]
   doAssert @[numberCell(1)] != @[numberCell(2)]
+  discard tryNumber(numberCell(2))
+  doAssert not declared(coerceNumber)
+  doAssert not declared(Option)
   block authorEquality:
     func `==`(a, b: Cell): bool =
       a.kind == b.kind

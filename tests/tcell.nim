@@ -11,12 +11,14 @@
 ## with "995312476854968.3" or "0.00000000000000000000004".
 ## Without Cell equality, cellEquality does not compile. Without the kind
 ## comparison, it reports that different kinds compare equal.
+## Without the conversion result check, tryWorksheetNumber gets a value for a
+## non-finite number.
 
-import std/[assertions, sequtils, strutils]
+import std/[assertions, options, sequtils, strutils]
 import nimvba/cell
 
 static:
-  doAssert not declared(tryNumber)
+  doAssert not declared(coerceNumber)
   doAssert not declared(NumberFault)
 
 func twiceNumbers(c: Cell): Cell =
@@ -179,6 +181,30 @@ block nonFinite:
 
 func bits(v: float64): uint64 =
   cast[uint64](v)
+
+block tryWorksheetNumber:
+  for (cell, expected) in [
+    (emptyCell(), 0.0),
+    (numberCell(1.5), 1.5),
+    (numberCell(-0.0), -0.0),
+    (booleanCell(true), 1.0),
+    (booleanCell(false), 0.0),
+    (stringCell(" -1.5e3 "), -1500.0),
+    (stringCell("1e-400"), 0.0),
+  ]:
+    let number = cell.tryNumber
+    doAssert number.isSome, "worksheet number for " & $cell.kind
+    doAssert bits(number.get) == bits(expected), "exact result for " & $cell.kind
+  for cell in [
+    numberCell(Inf),
+    numberCell(NegInf),
+    numberCell(NaN),
+    stringCell(""),
+    stringCell("1.5x"),
+    stringCell("1e400"),
+    errorCell(errNA),
+  ]:
+    doAssert cell.tryNumber.isNone, "no worksheet number for " & $cell.kind
 
 block decimalBoundaries:
   for (text, number) in [

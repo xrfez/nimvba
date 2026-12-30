@@ -308,8 +308,8 @@ in one formula too, and Nim sees one cell at a time.
 ### Mixed worksheet cells in Nim
 
 `import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
-constructors, worksheet error codes, equality and `toNumber`. A pure Nim callback can import
-`nimvba/cell` alone. Build values with
+constructors, worksheet error codes, equality, `toNumber` and `tryNumber`. A pure Nim
+callback can import `nimvba/cell` alone. Build values with
 `emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
 or `errorCell(errNA)`. Use `case cell.kind` to select the corresponding field
 (`number`, `boolean`, `text`, or `errorCode`). `ckEmpty` has no payload.
@@ -329,7 +329,9 @@ is a plain decimal number: an optional sign, digits with an optional decimal poi
 an optional exponent, and spaces around it (`" -1.5e3 "`). Any other text ("1,000",
 "$5", "50%", "1/2/2020", "1_000", "0x10", "inf") and text too large for a cell
 raise `ValueError`. A value too small to be a float64 rounds to 0. A number that
-is not finite and an error cell also raise `ValueError`.
+is not finite and an error cell also raise `ValueError`. `tryNumber` returns the same
+number as an `Option[float64]` and returns `none` in those error cases. Import
+`std/options` to inspect the result.
 See the [mixed callback test](tests/tcell.nim) for an example.
 
 An export takes and returns `Cell` directly (see [Lists, tables and
