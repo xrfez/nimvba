@@ -8,16 +8,15 @@ results, with a choice of how to handle blanks, text and errors.
 
 | What you want | What you write |
 |---|---|
-| A function callable from VBA or a worksheet formula, with a result you shape yourself | [`{.vbaFormula.}`](../api.md#vbaformula) |
-| A function callable from VBA or a worksheet formula that applies the same operation to each cell and keeps the input shape | [`{.vbaMap.}`](../api.md#vbamap) |
-| A proc for VBA calls only, including any proc with no result | [`{.vbaExport.}`](../api.md#vbaexport) |
+| A result of your own shape | [`{.vbaFormula.}`](../api.md#vbaformula) |
+| The same work on every cell | [`{.vbaMap.}`](../api.md#vbamap) |
+| Only for VBA code | [`{.vbaExport.}`](../api.md#vbaexport) |
 
-Use one of these pragmas to export a proc or func. The `*` marker controls Nim
-visibility. Both cell pragmas require a result and disallow `var` parameters, so
-a formula can return a value without changing its arguments. A `vbaFormula`
-export can [take or return a `Cell` directly](../../README.md#lists-tables-and-cells)
-and can return a list or table with dimensions it determines as it runs.
-It can also produce a result without a source range.
+A proc or func is exported only if it has one of these pragmas, and it takes one.
+A proc with no result can only use `vbaExport`.
+The other two also refuse `var` parameters, because a formula cannot change its arguments.
+A `vbaFormula` function can [take or return a `Cell`, a list or a table](../../README.md#lists-tables-and-cells),
+with a size it decides as it runs and with no source range needed.
 
 ## Discount a column of prices
 
@@ -29,12 +28,15 @@ price or an existing worksheet error for review.
 import nimvba
 
 proc discountPrice(price: float64): float64 {.vbaFormula.} =
+  ## The price after 25% off.
   price * 0.75
 
 proc discountPrices(price: float64): float64 {.vbaMap.} =
+  ## Each price after 25% off.
   discountPrice(price)
 
 proc reviewPrices(c: Cell): Cell {.vbaMap.} =
+  ## Discounts numbers, keeps errors and gives #N/A for anything else.
   case c.kind
   of ckNumber:
     result = numberCell(discountPrice(c.number))
@@ -44,22 +46,9 @@ proc reviewPrices(c: Cell): Cell {.vbaMap.} =
     result = errorCell(errNA)
 ```
 
-`import nimvba` provides the pragmas and the [`Cell` API](../api.md#cell),
-including its kinds, constructors, named error codes, equality, `toNumber` and
-`tryNumber`. Code that only handles cells can import `nimvba/cell`. Use
-`case c.kind` before reading the `number`, `boolean`, `text` or `errorCode`
-payload. `ckEmpty` has no payload. Return `c` to preserve its kind and value.
-`stringCell("")` makes a text cell distinct from Empty. Text can hold Unicode
-and embedded NUL bytes.
-Compare a `ckError` cell's `errorCode` with `errNA` to recognize `#N/A`.
-The raw code is `0x800A07FA`. VBA makes that error with `CVErr(2042)`.
-Read [`toNumber`](../api.md#tonumber) for the rules used by numeric maps.
-[`tryNumber`](../api.md#trynumber) offers the same conversion as an `Option[float64]`.
-Import `std/options` to inspect it.
-
-Use the build setup from the first guide. On Linux, put its
-[`config.nims`](getting-started.md#on-linux) beside `prices.nim`. From the
-folder containing `prices.nim`, run the build.
+On Linux, put the first guide's
+[`config.nims`](getting-started.md#on-linux) beside `prices.nim`, then run this
+line in that folder.
 
 ```sh
 nim c --app:lib -d:release -o:Prices.dll prices.nim
@@ -108,32 +97,55 @@ pass a single value or a list as well as a table such as a range's `Value2`.
 See [`vbaMap`](../api.md#vbamap) for its supported signatures, what happens when
 a value cannot be read or a callback raises, and how to pass values from VBA.
 
+## Read a cell by its kind
+
+A [`Cell`](../api.md#cell) holds one worksheet value.
+Use `case c.kind` before you read the payload.
+The payload is `number`, `boolean`, `text` or `errorCode`.
+
+Return `c` to keep a cell as it is.
+Return `errorCell(errNA)` to show `#N/A`.
+To find `#N/A` in an input, check for `ckError`, then compare `errorCode` with `errNA`.
+[`toNumber`](../api.md#tonumber) and [`tryNumber`](../api.md#trynumber) turn a cell into a number by the rules a numeric map uses.
+
+For reference, see the [kinds, including empty text](../api.md#cellkind),
+[text with embedded NUL bytes](../api.md#stringcell) and the
+[raw error codes](../api.md#errna).
+VBA makes `#N/A` with `CVErr(2042)`.
+Code that only handles cells can import `nimvba/cell`.
+Cell text can hold Unicode.
+To inspect the result of `tryNumber`, import `std/options`.
+
 ## If it does not work
 
-- `#VALUE!` after entering a numeric map formula can mean that an input cell
-  contains text the map cannot convert to a number. The error stays in that
-  output cell. Entering a VBA-only function in a worksheet formula can also
-  give `#VALUE!`, including when your own VBA function calls it from that cell.
-  The generated wrapper raises the function name followed by
-  `cannot be used in a cell: it is not marked vbaFormula` before calling the DLL.
-- `#NUM!` after returning or writing a NaN or infinite number to the worksheet
-  means Excel cannot represent the value. For a map, only that output cell is
-  affected. Numeric maps pass existing worksheet errors through as they are.
-- `#NAME?` after entering a formula can mean Excel does not recognize the
-  function name. Check its spelling and import the generated module.
-- `#SPILL!` after entering a range formula can mean an occupied cell blocks the
-  result. Clear the cells in the output range below the formula.
+- `#VALUE!` from a numeric map: look for text in the input cell. The map cannot
+  turn it into a number, and the error stays in that output cell.
+- `#VALUE!` from a VBA-only function: mark the Nim proc `{.vbaFormula.}` and
+  build again. A cell cannot call it, even through your own VBA function. The module
+  raises the function name and `cannot be used in a cell: it is not marked vbaFormula`
+  before it calls the DLL.
+- `#NUM!`: look for a NaN or infinite number that your code returns or writes to
+  the cell. Excel cannot show it. In a map only that cell is affected, and a
+  numeric map passes existing worksheet errors through.
+- `#NAME?`: check the spelling and that you imported `Prices.bas`. Excel does not
+  recognize the function name.
+- `#SPILL!`: clear the cells in the output range below the formula. An occupied
+  cell blocks the result.
 - `Prices.dll is a 64-bit library and needs 64-bit Excel for Windows.`
-  Run the workbook in 64-bit Excel for Windows.
+  Open the workbook in 64-bit Excel for Windows. This Excel is 32-bit.
 
-For either cell pragma, Excel's own function names (`SUM`, `LOG`, `LEFT`, `MAX`)
-are reserved because Excel would call its own function. The compiler checks
-Microsoft's December 2026 list, so a later addition is caught once the list is
-updated. Excel reads `r`, `c` and `rc` as references. It also refuses 103
-[Excel 4.0 macro function names](../../src/nimvba/excelnames.nim) in formulas,
-including `step`, `run` and `error`. These restrictions ignore case. A VBA-only
-export may use these names, and a parameter may use the references and macro
-names.
+If the compiler refuses the name of a `vbaFormula` or `vbaMap` proc, pick another
+name. It refuses these, in any letter case:
+
+- Excel's own function names (`SUM`, `LOG`, `LEFT`, `MAX`), because Excel would
+  call its own function. The list is Microsoft's of December 2026, so a later
+  addition is caught once the list is updated.
+- `r`, `c` and `rc`, which Excel reads as references.
+- 103 [Excel 4.0 macro function names](../../src/nimvba/excelnames.nim) that Excel
+  refuses in formulas, including `step`, `run` and `error`.
+
+A VBA-only export may use all of these, and a parameter may use the references and
+macro names.
 
 ## Where to go next
 
