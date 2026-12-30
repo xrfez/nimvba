@@ -132,6 +132,9 @@ Either build leaves `MyTool.dll`, the VBA module `MyTool.bas` and the manifest `
 in the folder (a build with Zig also leaves files that Excel does not need). The name after
 `-o:` names the DLL and the VBA module.
 
+A library build targeting another OS warns that VBA needs a Windows DLL. Compiling to a
+`.dll` output name without `--app:lib` warns to add that flag.
+
 ### 3 — Import into Excel
 
 1. Save the workbook as `.xlsm` and put `MyTool.dll` in the same folder.

@@ -13,7 +13,7 @@
 ## type of one of these resolves to its base. Anything else is a compile error at the proc's
 ## line that names the parameter (or "result"), its type and the supported list.
 
-import std/[macros, options, strutils]
+import std/[compilesettings, macros, options, strutils]
 import nimvba/[cell, codegen, excelnames, registry, types]
 when defined(windows):
   import winim/inc/objbase
@@ -438,6 +438,20 @@ proc register(procDef: NimNode, info: ExportInfo, pragma: string) =
       procDef,
     )
   addVbaExport(info)
+  if vbaExports().len == 1 and querySetting(command) in ["c", "cpp", "objc"]:
+    if appType == "lib":
+      when not defined(windows):
+        warning(
+          "This library targets " & hostOS &
+            ". VBA loads a Windows DLL. See README.md, \"Build the DLL\", for " &
+            "--os:windows --cpu:amd64.",
+          procDef,
+        )
+    elif querySetting(outFile).toLowerAscii.endsWith(".dll"):
+      warning(
+        "The output name ends in .dll. Add --app:lib to build a library for VBA.",
+        procDef,
+      )
   writeVbaFiles(procDef, pragma)
 
 proc stub(procDef: NimNode, sig: Signature, info: ExportInfo): NimNode =
@@ -610,8 +624,9 @@ macro vbaExport*(procDef: typed): untyped =
   ## VARIANT *result)` on Windows and adds the export to the compile-time list of
   ## `nimvba/registry` (`vbaExports`). A library build (`nim c --app:lib`, with or without
   ## `-o`) writes the VBA module and the manifest of the list (`nimvba/codegen`) beside the
-  ## output file. `nim check` writes nothing; without `-o` it also knows no DLL name, so the
-  ## rules on that name wait for the build, and every other name rule still applies. Two
+  ## output file. A non-Windows library target or a `.dll` name without `--app:lib` warns
+  ## once during compilation. `nim check` writes nothing. Without `-o` it knows no DLL name,
+  ## so the rules on that name wait for the build, and every other name rule still applies. Two
   ## exports whose names differ only in case are refused: VBA could not tell them apart.
   ## Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a pointer to
   ## a BSTR's UTF-16 data (VBA's `StrPtr`). A list, table or `Cell` crosses as a pointer to the

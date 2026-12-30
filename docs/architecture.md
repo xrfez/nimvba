@@ -228,6 +228,9 @@ parameter and procedure names in December 2026, plus names beginning with `VB_`.
 name, so the DLL name and names derived from it, such as `MyLib_Put`, are checked
 when the DLL name is available.
 
+An export warns once per build when a library targets an OS other than Windows or when a
+`.dll` output name is used without `--app:lib`.
+
 `src/nimvba/excelnames.nim`: the names of Excel's own worksheet functions, which
 `{.vbaFormula.}` and `{.vbaMap.}` refuse; updated by hand from Microsoft's list. The same
 check refuses a proc named `r`, `c` or `rc` in any letter case under those two pragmas, and
