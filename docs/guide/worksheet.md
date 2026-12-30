@@ -12,7 +12,7 @@ results, with a choice of how to handle blanks, text and errors.
 | The same work on every cell | [`{.vbaMap.}`](../api.md#vbamap) |
 | Only for VBA code | [`{.vbaExport.}`](../api.md#vbaexport) |
 
-A proc or func is exported only if it has one of these pragmas, and it takes one.
+Use exactly one of these pragmas to export a proc or func to VBA, with or without Nim's `*`.
 A proc with no result can only use `vbaExport`.
 The other two also refuse `var` parameters, because a formula cannot change its arguments.
 A `vbaFormula` function can [take or return a `Cell`, a list or a table](../../README.md#lists-tables-and-cells),
@@ -120,10 +120,12 @@ To inspect the result of `tryNumber`, import `std/options`.
 
 - `#VALUE!` from a numeric map: look for text in the input cell. The map cannot
   turn it into a number, and the error stays in that output cell.
-- `#VALUE!` from a VBA-only function: mark the Nim proc `{.vbaFormula.}` and
-  build again. A cell cannot call it, even through your own VBA function. The module
-  raises the function name and `cannot be used in a cell: it is not marked vbaFormula`
-  before it calls the DLL.
+- `#VALUE!` from a VBA-only function: mark the Nim proc `{.vbaFormula.}`, then follow
+  [Change the code](getting-started.md#change-the-code) to rebuild, replace the DLL
+  and replace the workbook's VBA module. VBA cannot tell whether a cell called the
+  function directly or through another VBA function, so the module refuses both calls.
+  The module raises an error with the function name and
+  `cannot be used in a cell: it is not marked vbaFormula` before it calls the DLL.
 - `#NUM!`: look for a NaN or infinite number that your code returns or writes to
   the cell. Excel cannot show it. In a map only that cell is affected, and a
   numeric map passes existing worksheet errors through.
@@ -144,8 +146,10 @@ name. It refuses these, in any letter case:
 - 103 [Excel 4.0 macro function names](../../src/nimvba/excelnames.nim) that Excel
   refuses in formulas, including `step`, `run` and `error`.
 
-A VBA-only export may use all of these, and a parameter may use the references and
-macro names.
+VBA-only exports skip the formula-name checks above. All exports must avoid VBA
+keywords and names the generated module uses, such as `Left` and `Split`.
+Parameters may use the references and macro names above if they satisfy the VBA
+parameter rules.
 
 ## Where to go next
 
