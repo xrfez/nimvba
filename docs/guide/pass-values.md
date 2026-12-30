@@ -61,8 +61,10 @@ Apples
 ## Which type for what
 
 Use these types with `{.vbaExport.}` or `{.vbaFormula.}`. A `vbaExport` proc
-with no result becomes a VBA `Sub`. An alias or `distinct` type crosses as
-its base type. For example, `type Num = int32` crosses as `Long`.
+with no result becomes a VBA `Sub`. An alias crosses as its base type. For
+example, `type Num = int32` crosses as `Long`. A `distinct` number, `bool`,
+`string` or `Cell` also crosses as its base type, alone or in a list or table.
+A `distinct` list or table is refused.
 
 | Nim | What you pass in VBA | What comes back in VBA |
 |---|---|---|
@@ -165,22 +167,29 @@ parameter `Optional` with the same default. The DLL always receives a value.
   it reports a problem.
 - Check the input cell named in the error. A bad input value fails with status 1.
   For example, `sumSales: values: row 2, column 1 holds text, expected a number`.
-  Count from the top left of the range you passed.
+  Count from the top left of the range you passed. If you passed a single cell's
+  value, the error says `the value` in place of the row and column.
 - For an array result, check the row or cell named in the error. Rows of different
   lengths, `int64` or `int` array elements that a `Double` cannot hold exactly
-  and malformed UTF-8 fail with status 2. For malformed UTF-8 the error also
-  gives the 1-based byte position of the first malformed sequence.
-- Check the proc's signature if the build stops. The compile error names the
-  parameter or result, its type and the supported types at the proc's line.
-  Changing `quantity` to `uint32` in the sales example gives
+  and malformed UTF-8 fail with status 2. For malformed UTF-8 the error ends
+  with, for example, `row 2, column 1 holds text that is not valid UTF-8`.
+- For a single `string` result, check the text at the byte named in the error.
+  Malformed UTF-8 fails with status 2 and, for example,
+  `the result is not valid UTF-8 text (byte 2)`. The byte is the 1-based position
+  of the first malformed sequence. A single `Cell` result says only
+  `text is not valid UTF-8`.
+- Change the type if the build stops at one that does not cross. The compile
+  error names the parameter or result, its type and the supported types at the
+  proc's line. Changing `quantity` to `uint32` in the sales example gives
   `parameter 'quantity' has type uint32` followed by the supported types.
   Types such as `uint32`, `char`, `cstring`, `pointer`, `ptr T`, `WideCString`,
   objects other than `Cell`, tuples, enums, arrays, `openArray`, ranges such
-  as `Natural` and sequences nested three levels deep are refused. `sink`
-  parameters are refused too. Use `var` only on a list, table or `Cell`. A
-  refusal on a scalar or text `var` parameter lists the supported forms.
-  For a generic proc, export a separate proc for each concrete type with a
-  distinct name. VBA has no overloads.
+  as `Natural` and sequences nested three levels deep are refused.
+- Remove `sink` from a parameter. It is refused on every type.
+- Use `var` only on a list, table or `Cell` of a `{.vbaExport.}` proc. The error
+  for a `var` number, `bool` or `string` lists these forms.
+- Export a separate proc for each concrete type in place of a generic proc.
+- Give each exported proc its own name. VBA has no overloads.
 
 ## Where to go next
 
