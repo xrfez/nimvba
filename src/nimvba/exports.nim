@@ -178,12 +178,13 @@ proc vbaLiteral(
     else:
       result = $n.intVal
   of nnkFloatLit .. nnkFloat64Lit:
-    let x =
-      if kind == etFloat32:
-        float64(float32(n.floatVal))
-      else:
-        n.floatVal
-    if x != x or x == Inf or x == NegInf:
+    # The first Double that rounds to infinity as a Single. Compared, not converted:
+    # Nim 2.2.0 does not narrow a float32 while it compiles.
+    const singleLimit = 3.4028235677973366e38
+    let x = n.floatVal
+    if x != x or x == Inf or x == NegInf or (
+      kind == etFloat32 and abs(x) >= singleLimit
+    ):
       refuseDefault("VBA has no literal for a number that is not finite")
     result =
       if kind == etFloat32:

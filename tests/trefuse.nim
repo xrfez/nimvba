@@ -54,7 +54,8 @@
 ## Saw fail first: stacked pragmas blamed the declaration kind, and generic procs
 ## and duplicate names were refused without saying how to export them.
 ## Saw fail first: checking the Double before it narrowed let `defaultSingleInf.nim`
-## compile with `As Single = inf`.
+## compile with `As Single = inf`. With Nim 2.2.0 it still compiled while the check
+## converted to `float32`, which that version does not narrow at compile time.
 
 import std/[os, osproc, strutils]
 include nimvba/excelnames
@@ -303,6 +304,10 @@ proc main() =
     ),
     badDefault(
       "defaultSingleInf", "x", "float32 = 1e300", "1e+300",
+      "VBA has no literal for a number that is not finite",
+    ),
+    badDefault(
+      "defaultSingleLimit", "x", "float32 = 3.4028236e38", "3.4028236e+38",
       "VBA has no literal for a number that is not finite",
     ),
     badDefault(
