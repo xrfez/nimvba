@@ -30,7 +30,7 @@
 ## checker's expected hypotenuse result with null failed with `{"status":0,"result":5.0}`.
 import std/[assertions, compilesettings, json, os, sequtils, strutils]
 import winim/inc/[objbase, windef]
-import formhelp, hostrun
+import formhelp, guidehelp, hostrun
 from checkhelp import build, runTool
 
 const readme = staticRead(root & "/README.md").replace("\r\n", "\n")
@@ -45,20 +45,7 @@ static:
 
 proc blocks(lang: string, expected: int): seq[string] {.compileTime.} =
   ## The text of each `lang` code block of the page.
-  var inside = false
-  var text = ""
-  for line in page.splitLines:
-    if inside and line == "```":
-      result.add text
-      inside = false
-    elif inside:
-      text.add line & "\n"
-    elif line == "```" & lang:
-      inside = true
-      text = ""
-  doAssert result.len == expected,
-    "getting-started.md has " & $result.len & " " & lang & " blocks, expected " &
-      $expected
+  exampleBlocks(page, "getting-started.md", lang, expected)
 
 proc run(dir: string, command: openArray[string]) {.compileTime.} =
   let (output, code) = runIn(dir, command)
@@ -85,25 +72,12 @@ proc buildGuide(): string {.compileTime.} =
     sources = blocks("nim", 3)
     windows = blocks("bat", 1)[0]
     linux = blocks("sh", 1)[0]
-    nim = getCurrentCompilerExe()
-    isolation = [
-      "--hints:off",
-      "--warnings:off",
-      "--skipParentCfg",
-      "--skipUserCfg",
-      "--clearNimblePath",
-      "--path:" & root & "/src",
-      "--path:" & root & "/deps/winim",
-    ]
-  var options = ""
-  for option in isolation:
-    options.add " " & quoteShell(option)
   doAssert windows == linux, "the Windows and Linux build lines differ"
   doAssert windows.splitWhitespace[0 .. 1] == @["nim", "c"], windows
   checkVersion(["git", "--version"], "git version ")
   let
     dir = tempFolder("nimvba guide ")
-    compile = @[nim, "c"] & @isolation & "--nimcache:cache"
+    compile = guideNim()
   writeFile(dir & "/hello.nim", sources[0])
   writeFile(dir & "/mytool.nim", sources[1])
   writeFile(dir & "/config.nims", sources[2])
@@ -113,9 +87,10 @@ proc buildGuide(): string {.compileTime.} =
     # second build must leave the reader's own change to `zigcc` alone.
     writeFile(
       dir & "/build.sh",
-      "set -eu\nunset TEMP TMP\n" & "nim() { [ \"$1\" = c ]; shift; " & quoteShell(nim) &
-        " c" & options & " --nimcache:cache \"$@\"; }\n" & linux &
-        "test -x zigcc\necho '# mine' >> zigcc\n" & linux & "grep -q '# mine' zigcc\n",
+      guideScript(
+        linux & "test -x zigcc\necho '# mine' >> zigcc\n" & linux &
+          "grep -q '# mine' zigcc\n"
+      ),
     )
     run(dir, ["sh", "build.sh"])
   else:
@@ -162,10 +137,7 @@ block vbaOnly:
 
 block vbaMatchesModule:
   let here = getAppDir()
-  let outcome = runTool(
-    tool, here / dll, "--bas", here / "MyTool.bas", "--usage", here / "MyTool_Usage.bas"
-  )
-  doAssert outcome.code == 0, outcome.text
+  checkGuideUsage(tool, here / dll, here / "MyTool_Usage.bas")
 
 block checkerCalls:
   let path = getAppDir() / dll

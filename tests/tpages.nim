@@ -12,10 +12,11 @@
 ## - unclosed fence: a block that hid the rest of its page passed.
 ## - README without the link: a README.md that does not lead to docs/index.md passed.
 ## - broken label: with `](` accepted without `[`, missing labels passed both reachability checks.
+## - host guide: leaving the index link on the README heading failed the direct link check.
 ## Saw fail first with a stale page, a renamed heading, the index link missing and the
 ## checks for a failed compiler and an undocumented export removed one at a time.
 
-import std/[algorithm, assertions, os, parseutils, sets, strutils, tables]
+import std/[algorithm, assertions, os, parseutils, sequtils, sets, strutils, tables]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, toLower
 import ../tools/apidoc
 
@@ -411,3 +412,8 @@ block apiReference:
 block theCheckout:
   let found = faults(currentSourcePath().parentDir.parentDir)
   doAssert found.len == 0, "\n" & found.join("\n")
+
+block hostsGuide:
+  let index = currentSourcePath().parentDir.parentDir / "docs" / "index.md"
+  doAssert readPage(index).links.anyIt(it.target == "guide/hosts.md"),
+    "docs/index.md: link directly to guide/hosts.md"

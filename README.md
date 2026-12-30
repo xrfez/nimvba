@@ -514,38 +514,8 @@ Then: `nim c -d:dll -o:MyLib.dll mylib.nim`
 
 ## Other Office programs
 
-Use `-d:nimvbaHost=<host>` to generate one VBA module per build (Excel by default)
-and build the library twice to use it in two programs.
-
-| Program | Define value | Where the DLL must be | Worksheet procs (`{.vbaFormula.}`, `{.vbaMap.}`) | Checked in |
-| --- | --- | --- | --- | --- |
-| Excel | `excel` | Folder of the workbook | Callable from Excel cells and VBA | Checked in Excel |
-| Word | `word` | Folder of the Word document or template | Ordinary VBA functions | Checked in Word |
-| Access | `access` | Folder of the Access database that holds the code | Ordinary VBA functions | Checked in Access |
-| PowerPoint | `powerpoint` | Folder of the active presentation | Ordinary VBA functions | Checked in PowerPoint |
-| Classic Outlook | `outlook` | Folder of Outlook's `VbaProject.otm` | Ordinary VBA functions | Checked in Outlook |
-| Other VBA program | `other` | Folder given to `<Name>_Use` | Ordinary VBA functions | unproven outside Word |
-
-When Excel, Word or PowerPoint opens a file from a web address, the generated module looks
-for the DLL under the local OneDrive folders.
-
-Enable macros in classic Outlook. Outlook's default disables unsigned macros without
-asking: Run in the VBA editor says "The macros in this project are disabled." Set File >
-Options > Trust Center > Trust Center Settings > Macro Settings > "Notifications for all
-macros", then restart Outlook. When you open the VBA editor (Alt+F11), "Microsoft
-Outlook Security Notice" appears; choose Enable Macros (the default is Disable Macros).
-Outlook uses a fixed location for `VbaProject.otm`, which you cannot move or
-open separately. If the DLL path is 260 characters or more, the error says a shorter
-module name may help and a redirected or roaming `APPDATA` folder may be too long by
-itself. A second error 453 is raised as error 20001, whose text says "Restart Outlook."
-
-With `other`, call `<Name>_Use "<folder>"` with a local or UNC folder before calling
-any exports. One trailing backslash is optional, so `C:\libs` and `C:\libs\` select
-the same folder. To switch folders after the DLL loads, call `<Name>_Unload` first.
-
-A VBA module cannot have the same name as its project. Access names a new database's VBA
-project after its file, so give the database a different name from the module. If the names
-match, the VBA editor adds `1` to the imported module's name.
+See [Call Nim from other VBA programs](docs/guide/hosts.md) for Word, Access, PowerPoint,
+classic Outlook, and other 64-bit VBA programs.
 
 ---
 
