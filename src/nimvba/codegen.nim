@@ -79,12 +79,12 @@ func asciiLine(s: string): string =
       result.add '?'
 
 func commentLines(doc: string): seq[string] =
-  ## `doc` as `'` lines. A line is cut to VBA's limit, and one that ends in ` _` gets a
-  ## `.`: VBA would continue the comment onto the next line of code.
+  ## `doc` as `'` lines, with tabs written as spaces. A line is cut to VBA's limit,
+  ## and one that ends in ` _` gets a `.` so VBA does not continue it onto the next line.
   if doc.len == 0:
     return
   for docLine in doc.splitLines:
-    var rest = asciiLine(docLine).strip(leading = false)
+    var rest = asciiLine(docLine.replace('\t', ' ')).strip(leading = false)
     while true:
       var cut = rest
       if rest.len > MaxLineLen - 3:

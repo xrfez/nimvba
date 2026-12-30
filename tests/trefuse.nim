@@ -53,6 +53,8 @@
 ## a build stops at the first. Every compiler `Error:` line is at the proc now.
 ## Saw fail first: stacked pragmas blamed the declaration kind, and generic procs
 ## and duplicate names were refused without saying how to export them.
+## Saw fail first: checking the Double before it narrowed let `defaultSingleInf.nim`
+## compile with `As Single = inf`.
 
 import std/[os, osproc, strutils]
 include nimvba/excelnames
@@ -297,6 +299,14 @@ proc main() =
     ),
     badDefault(
       "defaultInf", "x", "float64 = 1e400", "inf",
+      "VBA has no literal for a number that is not finite",
+    ),
+    badDefault(
+      "defaultSingleInf", "x", "float32 = 1e300", "1e+300",
+      "VBA has no literal for a number that is not finite",
+    ),
+    badDefault(
+      "defaultSingleNegInf", "x", "float32 = -1e300", "-1e+300",
       "VBA has no literal for a number that is not finite",
     ),
     badDefault(

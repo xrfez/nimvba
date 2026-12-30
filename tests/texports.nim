@@ -13,7 +13,7 @@
 ## one symbol (`symbol_covers_every_form_of_a_real_proc`).
 
 import std/[macros, os, osproc, strutils]
-import nimvba/types
+import nimvba/[hosts, types]
 import nimvba/registry
 import nimvba/exports
 import sharedexport
@@ -166,6 +166,31 @@ static:
   let (o2, c2) = nimCheck(dir, "second")
   doAssert c2 == 0, "the second compile saw the first's exports:\n" & o2
   removeDir(dir)
+
+block single_defaults_and_doc_comments:
+  ## Saw fail first: the tab in the generated comment survived before the underscore.
+  let dir = getTempDir() / "nimvba-texports-doc-" & $getCurrentProcessId()
+  createDir(dir)
+  defer:
+    removeDir(dir)
+  writeFile(
+    dir / "documented.nim",
+    "import nimvba/exports\n" &
+      "proc documented(x: float32 = 1.5; y: float64 = 1e300): float64 {.vbaExport.} =\n" &
+      "  ## Keeps this comment\t_\n  x.float64 + y\n",
+  )
+  let output = dir / "Kit.dll"
+  for host in VbaHost:
+    let (message, code) = nimCheck(
+      dir,
+      "documented",
+      "--app:lib -d:nimvbaHost=" & $host & " -o:" & quoteShell(output),
+    )
+    doAssert code == 0, message
+    let bas = readFile(dir / "Kit.bas")
+    doAssert "' Keeps this comment _.\r\nPublic Function documented" in bas, $host
+    doAssert "Optional ByVal x As Single = 1.5" in bas, $host
+    doAssert "Optional ByVal y As Double = 1E+300" in bas, $host
 
 block crossCheckWritesNothing:
   # A Windows-target compile without TEMP or TMP: nothing is written while exports are

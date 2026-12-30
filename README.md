@@ -362,9 +362,9 @@ after the loop.
 A literal default on a number, `bool` or `string` parameter (`factor = 2.0`, `name = "x"`,
 `flag = true`) makes the parameter `Optional` in VBA, with the same value; the DLL always
 receives a value. A default on a list, table, `Cell` or `var` parameter, a default that is
-not a literal (a constant's name, a call), a whole number beyond 2^53, a number that is not
-finite, text that is not printable ASCII, and a parameter without a default after one with
-a default are compile errors at the proc's line.
+not a literal (a constant's name, a call), a whole number beyond 2^53, a number that
+isn't finite in the parameter's type, text outside printable ASCII, and a required
+parameter after an optional one cause compile errors at the proc's line.
 
 ### Per-cell functions: `{.vbaMap.}`
 
@@ -712,8 +712,8 @@ See [Build and test](docs/architecture.md#build-and-test) for contributor setup,
 Building a library (`--app:lib`) writes, beside the output file and named after it
 (`-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`), the whole files for
 every exported proc (`{.vbaExport.}`, `{.vbaFormula.}` or `{.vbaMap.}`), with CRLF line
-ends and ASCII text. A non-ASCII character of
-a doc comment is `?` in the module and a `\uXXXX` escape in the manifest.
+ends and ASCII text. In the module, doc comment tabs become spaces and non-ASCII
+characters become `?`. The manifest preserves the comment with JSON escapes.
 The files are written while the compiler runs, so a build that fails afterwards can leave
 fresh files beside an older DLL. Such a module refuses to bind to a DLL it does not match
 (error 20002, naming the function); where no signature changed, it binds to the older DLL

@@ -164,8 +164,10 @@ reads that statement's result. See the [error table and `Err` warning](../README
 `renderManifest` produces the JSON with `host`, `dll`, `module`, the `nimvba` version
 and each export's name, symbol, form, `cell`, doc comment, parameters, result and
 VBA signature. Parameter entries include the Nim and VBA types, write-back and
-default. Both files use ASCII and CRLF. The module uses `?` for non-ASCII doc
-characters and the manifest uses `\uXXXX` escapes.
+default. Floating-point defaults must be finite in the parameter type, including
+after rounding to `float32` for a VBA `Single`. Both files use ASCII and CRLF. In
+module comments, tabs become spaces and non-ASCII characters become `?`. The
+manifest preserves the comment with JSON escapes.
 
 A library build rewrites both complete files once per export, beside the output
 DLL. For example, `-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`.

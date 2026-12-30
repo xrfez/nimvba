@@ -11,7 +11,8 @@
 ## Use one export pragma per proc. For a generic proc, export one proc for each concrete
 ## type, each with its own VBA name.
 ## A literal default on a number, `bool` or `string` parameter is recorded as a VBA literal
-## (the parameter is `Optional` in VBA); any other default is a compile error. An alias or a `distinct`
+## (the parameter is `Optional` in VBA). A number must be finite in the parameter's type.
+## Any other default is a compile error. An alias or a `distinct`
 ## type of one of these resolves to its base. Anything else is a compile error at the proc's
 ## line that names the parameter (or "result"), its type and the supported list.
 
@@ -177,7 +178,11 @@ proc vbaLiteral(
     else:
       result = $n.intVal
   of nnkFloatLit .. nnkFloat64Lit:
-    let x = n.floatVal
+    let x =
+      if kind == etFloat32:
+        float64(float32(n.floatVal))
+      else:
+        n.floatVal
     if x != x or x == Inf or x == NegInf:
       refuseDefault("VBA has no literal for a number that is not finite")
     result =
