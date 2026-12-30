@@ -11,13 +11,13 @@ value. The first proc corrects one table. The second corrects two.
 ```nim
 import nimvba
 
-proc correctReadings(values: var seq[seq[float64]]) {.vbaExport, raises: [].} =
+proc correctReadings(values: var seq[seq[float64]]) {.vbaExport.} =
   ## Doubles each reading in the table.
   for row in values.mitems:
     for reading in row.mitems:
       reading *= 2
 
-proc correctBoth(first, second: var seq[seq[float64]]) {.vbaExport, raises: [].} =
+proc correctBoth(first, second: var seq[seq[float64]]) {.vbaExport.} =
   ## Doubles the readings in both tables.
   correctReadings(first)
   correctReadings(second)
