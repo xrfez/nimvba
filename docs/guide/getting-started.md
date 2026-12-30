@@ -101,10 +101,11 @@ Nimvba warns when the build targets another OS or produces a `.dll` without `--a
 1. On Linux, copy `MyTool.dll` and `MyTool.bas` to the Windows computer.
 2. Save a workbook as `.xlsm`.
 3. Put `MyTool.dll` in the same folder.
-4. Open the VBA editor (`Alt-F11`).
-5. Choose `File → Import File…` and select `MyTool.bas`.
-6. Open the Immediate window (`Ctrl-G`).
-7. Type `?MyTool_SelfCheck` and press Enter.
+4. Choose `Enable Content` if the yellow bar appears.
+5. Open the VBA editor (`Alt-F11`).
+6. Choose `File → Import File…` and select `MyTool.bas`.
+7. Open the Immediate window (`Ctrl-G`).
+8. Type `?MyTool_SelfCheck` and press Enter.
 
 `ok, nimvba <version>` means the DLL was loaded and test values arrived in it unchanged.
 
@@ -122,7 +123,8 @@ Sub TryMyTool()
 End Sub
 ```
 
-3. Run `TryMyTool` (`Alt-F8` in Excel).
+3. In Excel, press `Alt-F8`, select `TryMyTool`, and choose `Run`.
+   `MyTool_Unload` appears first in the list.
 
 The Immediate window shows `5` and `4`.
 

@@ -12,6 +12,23 @@
 - Thousands of tiny calls each pay the cost of crossing from Excel into the DLL.
 - A built-in formula already does the work.
 
+Both calculations started with 20,000 x 96 numbers in an array.
+The table gives times in seconds from two runs in 64-bit Excel.
+
+| Work | VBA | DLL | Speedup |
+|---|---|---|---|
+| Multiply every number by 3 | 0.12–0.16 | 0.04–0.05 | About 3× |
+| Find the median of each row | 2.42 (insertion sort) | 0.14–0.15 | 16–17× |
+| Read the range | 0.15–0.25 | 0.15–0.25 | |
+| Write 20,000 x 96 results | 15 | 15 | |
+| Write one column of 20,000 results | 0.18 | 0.18 | |
+
+So the DLL pays when the work is heavy or the result is small.
+
+The [`z-loop` measurements](../examples/acceptance/README.md) used Excel 16.0.20625 in
+a Windows 11 VM with 8 cores of a Ryzen 9 3950X and other programs running.
+The ratios were the same in both runs.
+
 | Tool | Where you write the work | Excel recalculation | What users need |
 |---|---|---|---|
 | nimvba | Nim, called from VBA | VBA calls run on Excel's main thread and block until they return. One call can start its own workers. | The workbook with its generated module and the companion DLL. Nothing is installed. |

@@ -2,8 +2,8 @@
 ## the HTML of `nim docs` instead). In README.md and every `.md` file under docs/: a relative link
 ## leads to a file or folder that exists, and its `#anchor` to a heading of that page; every page
 ## under docs/ is reached from docs/index.md; README.md links to docs/index.md and has at most
-## 150 lines. The release that README.md names is the version of
-## nimvba.nimble. The READMEs under
+## 150 lines. The release that README.md names is the version of nimvba.nimble, and the
+## README describes CI's Linux and Windows builds. The READMEs under
 ## contrib/devcontainer/ and examples/ have their links into README.md and docs/ checked the same
 ## way. A link label must open in the same block where it closes. No page may leave a fenced block
 ## open. An http(s) link is not followed. `docs/api.md` must be what `nim apidoc` writes from
@@ -20,6 +20,8 @@
 ## - host guide: leaving the index link on the README heading failed the direct link check.
 ## Saw fail first: with README.md's release line naming 2.0.0, `releaseLine` failed with
 ## "README.md does not name release 2.1.0".
+## With the old "Every push" claim, `releaseLine` failed with
+## "README.md does not describe CI's Linux and Windows builds".
 ## Saw fail first with a stale page, a renamed heading, the index link missing and the
 ## checks for a failed compiler and an undocumented export removed one at a time.
 
@@ -384,12 +386,15 @@ block otherPages:
 
 block releaseLine:
   let root = currentSourcePath().parentDir.parentDir
+  let readme = readFile(root / "README.md")
   var version = ""
   for line in lines(root / "nimvba.nimble"):
     if line.startsWith("version"):
       version = line.split('"')[1]
-  doAssert "Current release: " & version & " ([releases](" in
-    readFile(root / "README.md"), "README.md does not name release " & version
+  doAssert "Current release: " & version & " ([releases](" in readme,
+    "README.md does not name release " & version
+  doAssert "CI builds and tests it on Linux and Windows." in readme,
+    "README.md does not describe CI's Linux and Windows builds"
 
 block apiErrors:
   let root = getTempDir() / "nimvba-api-" & $getCurrentProcessId()

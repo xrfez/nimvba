@@ -104,6 +104,8 @@ Use `case c.kind` before you read the payload.
 The payload is `number`, `boolean`, `text` or `errorCode`.
 
 Return `c` to keep a cell as it is.
+Excel shows `0` for an Empty result, in a single cell or in a range.
+Return `stringCell("")` for a cell that looks empty.
 Return `errorCell(errNA)` to show `#N/A`.
 To find `#N/A` in an input, check for `ckError`, then compare `errorCode` with `errNA`.
 [`toNumber`](../api.md#tonumber) and [`tryNumber`](../api.md#trynumber) turn a cell into a number by the rules a numeric map uses.

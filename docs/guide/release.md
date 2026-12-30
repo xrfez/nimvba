@@ -64,7 +64,8 @@ nim c mytool.nim
 2. Save the workbook.
 3. Close the workbook.
 4. Open the workbook again.
-5. Type `?MyTool_SelfCheck` in the Immediate window and press Enter.
+5. Choose `Enable Content` in the yellow bar.
+6. Type `?MyTool_SelfCheck` in the Immediate window and press Enter.
 
 `ok, nimvba <version>` means the DLL was loaded and test values arrived in it unchanged.
 
@@ -73,7 +74,8 @@ nim c mytool.nim
 Two files travel: the workbook, with the module inside it, and `MyTool.dll`.
 Keep them in one folder.
 Leave `MyTool.bas` and `MyTool.json` at home.
-Put the two files in one ZIP and send it.
+Select the two files, right-click the selection, and compress them to a ZIP.
+The ZIP holds the two files at its top level. Send the ZIP.
 
 Your colleague does this:
 
@@ -123,9 +125,15 @@ In these messages `…` stands for a path or a number.
 
 - `MyTool.dll was not found beside this workbook (…). Copy it into that folder.`
   Put `MyTool.dll` in the workbook's folder. A workbook opened straight from the ZIP has no DLL beside it: extract first.
+- `The macros in this project are disabled.`
+  Close the workbook, open it again and choose `Enable Content` before you open the VBA editor.
+  Once the editor has been open, the yellow bar is gone.
+- A cell shows `#NAME?`. The macros are blocked or disabled.
+  Close the workbook, unblock it as below, open it again and choose `Enable Content`.
 - `Microsoft has blocked macros from running because the source of this file is untrusted.`
-  Close Excel, right-click the workbook, choose `Properties`, tick `Unblock`, and do the same for `MyTool.dll`.
-  The files kept the internet mark.
+  A workbook with the internet mark first opens in `PROTECTED VIEW`. Choose `Enable Editing` to see the red bar with this message.
+  Close Excel, right-click the workbook, choose `Properties`, and tick `Unblock`.
+  Unblocking the workbook was enough in our trial. Unblock `MyTool.dll` as well because another computer's rules may differ.
 - `MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.`
   Use a computer with 64-bit Excel for Windows. This Excel is 32-bit.
 - `… is not a 64-bit Windows library (Windows error 193).`
