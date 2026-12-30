@@ -620,7 +620,8 @@ or kind, is refused before the DLL is loaded. A lone surrogate escape is refused
 `"\\ud800"` is six ordinary characters. A Nim exception in the tool is one JSON object and
 exit 2. The result Variant becomes JSON: numbers,
 text as UTF-8, Booleans, arrays nested by rows, Empty as `null`, and worksheet errors
-as `{"error":2015}`. Other errors appear as raw signed 32-bit codes. A write-back
+as `{"error":2015}`. Any other error appears as `{"scode":N}` with its raw signed 32-bit
+code. A write-back
 parameter's new value is printed under `writeBack`.
 A status-0 result whose Variant type is not the one the manifest's `result` names
 (Empty for `"result": null`, any type for a Variant) is an error naming both types,

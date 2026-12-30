@@ -5,7 +5,10 @@
 ## A manifest that omits `cell` is refused, exit 2, with the same text as a non-boolean,
 ## on the report, on `--bas` and on `call`. Saw fail first: with the missing-field check
 ## removed, `cellRequired` got exit 0, expected 2, and NoCell.json was ok.
-## The old SCODE prefix check made callWorksheetErrors print {"error":2041} for a raw code.
+## An error whose code has Excel's base (0x800A0000) prints as {"error":n}, 2041
+## included: that is CVErr(2041). Any other code prints as {"scode":N}, never a bare number.
+## Saw fail first: with the bare-number output, scode 2042 printed 2042; with the
+## Excel-base check removed, `{"error": -7}` printed {"error":65529}.
 ## Saw fail first: before the tool existed it did not build. Dropping the machine check
 ## accepts the 32-bit header; dropping the IMAGE_FILE_DLL check accepts the tool's own .exe;
 ## reporting every symbol `ok` misses the stale manifest's addInts. Before `call` existed
@@ -656,12 +659,18 @@ proc main() =
       rawErrors.add %*{"error": raw}
     for errors in [shortErrors, rawErrors]:
       call("echoCell", $(%*[errors])).expectResult($shortErrors)
-    call("echoCell", """[{"error": 2041}]""").expectResult("-2146826247")
-    call("echoCell", """[{"error": -7}]""").expectResult("-7")
+    call("echoCell", """[{"error": 2041}]""").expectResult("""{"error":2041}""")
+    call("echoCell", """[{"error": -7}]""").expectResult("""{"scode":-7}""")
     var rawError: VARIANT
     rawError.vt = VT_ERROR
-    rawError.scode = 2042
-    doAssert toJson(addr rawError) == %2042, "a raw short code is returned as a number"
+    for (scode, json) in [
+      (2042'i32, %*{"scode": 2042}), # errorCell(2042): no worksheet error, so raw
+      (errNA, %*{"error": 2042}), # errorCell(errNA): #N/A
+      (0x800A07FD'i32, %*{"error": 2045}), # #SPILL!: a newer error keeps its number
+    ]:
+      rawError.scode = scode
+      let printed = toJson(addr rawError)
+      doAssert printed == json, "scode " & $scode & " printed " & $printed
 
   block callRefused:
     call("addInts", "[1]").expectError(1, "addInts takes 2 arguments (a, b), got 1")
