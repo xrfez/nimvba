@@ -7,6 +7,7 @@
 ## the element-type check for a never-dimensioned array fails
 ## replaceNeverDimensioned. Dropping the lock check on either swap path
 ## fails replaceRejected and replaceAfterBorrow with the wrong message.
+## The old locked-array message fails replaceRejected with advice about withBorrow.
 ## Dropping the 2^63 bound in fitsDouble aborts int64Edges in a debug build.
 ## Not freeing the old value (VariantClear on the Variant path,
 ## SafeArrayDestroy on the typed path) fails replaceFreesOld. Dropping
@@ -783,8 +784,7 @@ block replacePlainVariant:
     clear(slot)
 
 const lockedMsg =
-  "the array is locked, by VBA or by a withBorrow block still open; " &
-  "replace runs after the withBorrow block of its argument has ended"
+  "the array is in use, for example by a For Each over it; call this after the loop"
 const typedMsg = "a typed array cannot hold this value; declare the variable As Variant"
 
 block replaceRejected:

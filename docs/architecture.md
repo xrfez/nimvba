@@ -272,7 +272,8 @@ numbers. `cellAt` refuses Null, a Decimal, an object and a missing argument
 with "expected a number, text, a Boolean, an error or Empty". `read[T](src)` is the one door a stub uses: it borrows, reads and
 unlocks, including when the read is rejected. `read[T](view)` builds a scalar, a
 `seq[T]` or a `seq[seq[T]]` from that view without copying the input beyond the
-result. A dynamic array that was never dimensioned reads as an empty `seq` or a
+result. Each dimension's element count comes from the SAFEARRAY descriptor, so
+no lower bound can wrap it. A dynamic array that was never dimensioned reads as an empty `seq` or a
 table of zero rows. An empty one-dimensional array read as a table also has
 zero rows. A 1 x 1 array reads as one value. A scalar names itself "the value",
 not a cell. A missing optional
@@ -295,15 +296,16 @@ caller's Variant, array pointer and bytes unchanged. A plain Variant, direct
 or by reference, takes any new value, whatever array or value it holds. A typed
 VBA array (`Dim a() As Double`, passed as `VT_BYREF or VT_ARRAY or <type>`) is
 replaced only when the new value is an array of the same element type;
-otherwise the error says to declare the variable `As Variant`. A typed array
-that was never dimensioned takes an array of its own element type. An array
+otherwise the error says to declare the variable `As Variant`, as it does for
+any typed scalar. A typed array that was never dimensioned takes an array of its own element type. An array
 VBA frees itself (`FADF_FIXEDSIZE`, `FADF_STATIC`, `FADF_EMBEDDED` or
 `FADF_AUTO`, as from `Dim a(1 To 3) As Double`) is refused untouched on both
 paths: "a fixed-size array cannot be replaced; declare it without bounds or As
-Variant". A locked array is an error and is not freed. `replace` runs after
+Variant". A locked array is refused untouched: "the array is in use, for
+example by a For Each over it; call this after the loop". `replace` runs after
 the `withBorrow` block of the same argument has ended: the stub reads a copy
 inside the block, runs the proc, then replaces. Inside the block the array is
-still locked, and `replace` refuses it with a message saying so.
+still locked, and `replace` refuses it with that message.
 `mapCells` and `mapNumbers` borrow the `{.vbaMap.}` input and write a fresh scalar or
 1-based Variant array of the same shape, calling the proc once in storage order for
 each cell in `mapCells` or for each finite number, Boolean, text that converts to a

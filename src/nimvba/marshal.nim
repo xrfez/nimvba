@@ -242,14 +242,10 @@ proc resolveByRef(src: ptr VARIANT): Resolved =
   else:
     result = Resolved(form: fVariant, vt: vt, p: cast[pointer](cur))
 
-proc axisLen(sa: ptr SAFEARRAY, axis: UINT): int =
-  var lower, upper: LONG
-  if SafeArrayGetLBound(sa, axis, addr lower) < 0 or
-      SafeArrayGetUBound(sa, axis, addr upper) < 0:
-    raise newException(MarshalError, "the worksheet array bounds could not be read")
-  if upper < lower:
-    return 0
-  let n = upper.int64 - lower.int64 + 1
+proc axisLen(sa: ptr SAFEARRAY, index: int): int =
+  # Not upper - lower + 1: the upper bound of an empty axis wraps at LONG's minimum.
+  let bounds = cast[ptr UncheckedArray[SAFEARRAYBOUND]](addr sa.rgsabound[0])
+  let n = bounds[index].cElements.int64
   if n > high(int).int64:
     raise newException(MarshalError, "the worksheet array is too large")
   result = int(n)
@@ -281,16 +277,13 @@ proc lockArray(found: Resolved, dest: var Borrow): ptr SAFEARRAY =
   let size = elementSize(vt)
   if size == 0 or int(SafeArrayGetElemsize(sa)) != size:
     raise newException(MarshalError, "the worksheet array element size is wrong")
+  # The descriptor stores the column bound first, then the row bound for a table.
   let rows =
     if dims == 1:
       1
     else:
       axisLen(sa, 1)
-  let cols =
-    if dims == 1:
-      axisLen(sa, 1)
-    else:
-      axisLen(sa, 2)
+  let cols = axisLen(sa, 0)
   let count = product(rows, cols)
   if count > 0 and size > high(int) div count:
     raise newException(MarshalError, "the worksheet array is too large")
@@ -1411,13 +1404,12 @@ proc refuseFixed(sa: ptr SAFEARRAY) =
     )
 
 proc refuseLocked(sa: ptr SAFEARRAY) =
-  # `replace` does not know our own borrow's lock: a lock here is VBA's, or
-  # a stub that calls `replace` inside the `withBorrow` block of its argument.
+  # Worded for the VBA author, who meets VBA's own lock; a stub that calls `replace`
+  # inside the `withBorrow` block of its argument gets the same text.
   if sa.cLocks > 0:
     raise newException(
       MarshalError,
-      "the array is locked, by VBA or by a withBorrow " &
-        "block still open; replace runs after the withBorrow block of its argument has ended",
+      "the array is in use, for example by a For Each over it; call this after the loop",
     )
 
 proc refuseTyped(have, need: VARTYPE) =
@@ -1461,7 +1453,9 @@ proc checkTarget(cur: ptr VARIANT, built: VARIANT, readKind: bool) =
           baseType(vt)
       refuseTyped(have, builtElement(built))
   elif hasByRef(vt):
-    raise newException(MarshalError, "the worksheet value is not a supported type")
+    raise newException(
+      MarshalError, "a typed scalar cannot be replaced; declare the variable As Variant"
+    )
   elif vt == VT_DISPATCH or vt == VT_UNKNOWN:
     raise newException(MarshalError, "a worksheet value cannot be an object")
   elif isArrayTag(vt):
@@ -1527,16 +1521,17 @@ proc replace*[T](dest: ptr VARIANT, value: T) =
   ## value it holds. A typed VBA array (`VT_BYREF or VT_ARRAY or VT_R8`, from
   ## `Dim a() As Double`) is replaced only when the new value is an array of
   ## the same element type. Otherwise the error says to declare the variable
-  ## `As Variant`. A dynamic typed array that was never dimensioned takes an
-  ## array of its own element type. An array VBA frees itself (fixed-size,
-  ## static, embedded or automatic, as from `Dim a(1 To 3) As Double`) is an
-  ## error and is left untouched, on either path. A locked array is an error
-  ## and is not freed.
+  ## `As Variant`, as it does for any typed scalar. A dynamic typed array that
+  ## was never dimensioned takes an array of its own element type. An array VBA
+  ## frees itself (fixed-size, static, embedded or automatic, as from
+  ## `Dim a(1 To 3) As Double`) is an error and is left untouched, on either
+  ## path. A locked array is an error and is not freed; the text tells the VBA
+  ## author to call after the `For Each` loop.
   ##
   ## Call `replace` after the `withBorrow` block of the same argument has
   ## ended: read a copy inside the block, change it, then replace. Inside the
-  ## block the borrowed array is locked, and `replace` refuses it with a
-  ## message saying so. Call it as `replace[seq[float64]](dest, value)`.
+  ## block the borrowed array is locked, and `replace` refuses it as in use.
+  ## Call it as `replace[seq[float64]](dest, value)`.
   ##
   ## .. code-block:: nim
   ##   var rows: seq[seq[float64]] = @[]

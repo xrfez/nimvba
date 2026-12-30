@@ -148,11 +148,12 @@ when defined(windows) and appType == "lib":
     "expected " & shown($expected.kind, expected.value) & ", arrived " & got
 
   proc extent(sa: ptr SAFEARRAY, axis: int): tuple[first, count: int] =
-    var lower, upper: LONG
-    if SafeArrayGetLBound(sa, UINT(axis), addr lower) < 0 or
-        SafeArrayGetUBound(sa, UINT(axis), addr upper) < 0:
+    var lower: LONG
+    if SafeArrayGetLBound(sa, UINT(axis), addr lower) < 0:
       raise newException(MarshalError, "the array bounds could not be read")
-    (int(lower), int(upper) - int(lower) + 1)
+    # The descriptor holds the last dimension first.
+    let bounds = cast[ptr UncheckedArray[SAFEARRAYBOUND]](addr sa.rgsabound[0])
+    (int(lower), int(bounds[int(sa.cDims) - axis].cElements))
 
   proc slotAt(sa: ptr SAFEARRAY, indices: var openArray[LONG]): ptr VARIANT =
     var p: pointer

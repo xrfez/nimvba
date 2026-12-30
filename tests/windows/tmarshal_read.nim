@@ -10,6 +10,8 @@
 ## The Boolean read of a by-reference scalar failed its "the value" assertion.
 ## Saw fail first when the one-byte UTF-8 range included U+0080.
 ## Saw fail first when the #N/A check compared the Cell code with the VBA CVErr number.
+## Subtracting the bounds in `extremeEmptyBounds` reports 4,294,967,296 elements
+## on each axis whose zero count has LONG's minimum lower bound.
 import std/[assertions, monotimes, strutils, times]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, marshal]
@@ -285,6 +287,36 @@ block locksAndBounds:
       doAssert read[seq[Cell]](view).len == 0
       doAssert read[seq[seq[string]]](view).len == 0, "empty variant 1-D is zero rows"
   clear(input)
+
+block extremeEmptyBounds:
+  const lo = low(LONG)
+  var inputs = [vector(0, lo, VT_R8), rectangle(0, 2, lo, 1), rectangle(2, 0, 1, lo)]
+  defer:
+    for input in inputs.mitems:
+      clear(input)
+  # Check shape without allocating a list or table if the count wrapped.
+  var shapes: array[3, string]
+  for i in 0 ..< inputs.len:
+    shapes[i] = caught(read[Cell](addr inputs[i]))
+  const empty = "expected one value, found none"
+  doAssert shapes == [empty, empty, empty], $shapes
+  for input in inputs.mitems:
+    doAssert read[seq[Cell]](addr input).len == 0
+    doAssert input.parray.cLocks == 0
+  doAssert read[seq[seq[Cell]]](addr inputs[0]).len == 0
+  doAssert read[seq[seq[Cell]]](addr inputs[1]).len == 0
+  doAssert read[seq[seq[Cell]]](addr inputs[2]) == @[newSeq[Cell](), newSeq[Cell]()]
+  for input in inputs.mitems:
+    var output: VARIANT
+    mapCells(
+      addr input,
+      addr output,
+      proc(c: Cell): Cell =
+        c,
+    )
+    doAssert read[seq[seq[Cell]]](addr output) == read[seq[seq[Cell]]](addr input)
+    doAssert input.parray.cLocks == 0
+    clear(output)
 
 block shapes:
   var grid: VARIANT
@@ -1003,8 +1035,7 @@ block readPointer:
 proc borrowRefusal(msg: string): bool =
   const fixed = [
     "the worksheet array type does not match its contents",
-    "the worksheet array element size is wrong",
-    "the worksheet array bounds could not be read", "the worksheet array is too large",
+    "the worksheet array element size is wrong", "the worksheet array is too large",
     "the worksheet array could not be locked",
   ]
   const head = "the worksheet array has "
