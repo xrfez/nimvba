@@ -166,5 +166,5 @@ remove the old `MyTool` module before importing the new `MyTool.bas`.
 ## Where to go next
 
 - [Worksheet cells](worksheet.md) shows how to write formulas over ranges.
-- [Type mapping](../../README.md#type-mapping-reference): what can pass between VBA and Nim.
+- [Passing values](pass-values.md) shows how to pass text, numbers, ranges and dates.
 - [A larger example](../../examples/mylib/README.md): a whole library with the VBA that calls it.

@@ -11,10 +11,10 @@ Find what you want to do, and read that page or section.
 | read a whole library with the VBA that calls it | [examples/mylib](../examples/mylib/README.md) |
 | look up a Nim type, proc or pragma | [Nim API](api.md) |
 | pick the pragma for a proc used in a worksheet cell | [Worksheet cells](guide/worksheet.md#which-pragma) |
-| know which types cross between VBA and Nim | [Type mapping](../README.md#type-mapping-reference) |
+| pass values between VBA and Nim | [Passing values](guide/pass-values.md) |
 | change a VBA variable from Nim | [Write-back](../README.md#write-back-var-parameters) |
 | call a proc once for each cell | [Worksheet cells](guide/worksheet.md#discount-a-column-of-prices) |
-| avoid the common mistakes | [Gotchas](../README.md#-gotchas) |
+| diagnose a value or type error | [Passing values](guide/pass-values.md#if-it-does-not-work) |
 | look up an error number from VBA | [The generated files](../README.md#the-generated-files) |
 | build the DLL you hand out | [Building for release](../README.md#building-for-release) |
 | use an Office program other than Excel | [Other Office programs](guide/hosts.md) |

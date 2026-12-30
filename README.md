@@ -187,82 +187,12 @@ returning results over a range, and handling mixed worksheet values.
 
 ---
 
-## ⚠ Gotchas
+## Passing values
 
-### 1 · Text crosses as `StrPtr`, never `As String`
+Use [Passing values between VBA and Nim](docs/guide/pass-values.md) to choose types,
+pass ranges and dates, set optional arguments and write results to a sheet.
 
-VBA converts a `String` argument of a `Declare` to the ANSI code page before the
-call. A `string` parameter therefore arrives as a pointer to the VBA string's own UTF-16
-data; the generated function passes `StrPtr(s)` for you. Its length comes from the
-string's length prefix, so embedded NUL characters are kept; a null pointer (`StrPtr` of
-an unassigned string) is `""`. A text result comes back as a String inside the result
-Variant.
-
-### 2 · `bool` arguments are `Long`
-
-A `bool` parameter is declared `ByVal ... As Long`: zero is false and any other value,
-including VBA's `True` (-1), is true. A `bool` result is a VBA `Boolean` in the result
-Variant.
-
----
-
-## Type Mapping Reference
-
-A `{.vbaExport.}` or `{.vbaFormula.}` proc takes and returns only these types (or, for
-`vbaExport`, returns nothing). An alias or a `distinct` type of one of them crosses as its
-base: `type Num = int32` is a `Long`.
-A parameter or the result may also be a `Cell` (one worksheet value), a list `seq[T]` or a
-table `seq[seq[T]]` whose element `T` is one of these types or `Cell`; see
-[Lists, tables and cells](#lists-tables-and-cells).
-
-| Nim type | VBA type | In the declaration | In the result Variant |
-|---|---|---|---|
-| `int16` | `Integer` | `ByVal As Integer` | `Integer` (`VT_I2`) |
-| `int32` (`cint`) | `Long` | `ByVal As Long` | `Long` (`VT_I4`) |
-| `int64`, `int` | `LongLong` | `ByVal As LongLong` | `LongLong` (`VT_I8`) |
-| `uint8` (`byte`) | `Byte` | `ByVal As Byte` | `Byte` (`VT_UI1`) |
-| `float32` (`cfloat`) | `Single` | `ByVal As Single` | `Single` (`VT_R4`) |
-| `float64`, `float` | `Double` | `ByVal As Double` | `Double` (`VT_R8`) |
-| `bool` | `Boolean` | `ByVal As Long` (non-zero is true) | `Boolean` (`VT_BOOL`) |
-| `string` | `String` | `ByVal As LongPtr` (`StrPtr`) | `String` (`VT_BSTR`) |
-
-An `int64` or `int` result is exact in VBA (`LongLong`); in a cell Excel shows it as a Double,
-rounded beyond 2^53.
-
-If an exported proc returns a `string` with malformed UTF-8, the call fails (status 2) and
-the error gives the 1-based byte position of the first malformed sequence. Scalar and array
-text results preserve embedded NULs.
-
-Any other type is a compile error at the proc's line that names the parameter (or
-"result"), its type and this list: for example `uint32`, `char`, `cstring`, `pointer`,
-`ptr T`, `WideCString`, objects, tuples, enums, arrays, `openArray`, ranges such as
-`Natural`, `sink` parameters, a `seq` of three levels and generic procs. `var` on a scalar
-or text parameter is refused with what `var` supports.
-
-For a generic proc, export one proc per concrete type. Give each export a distinct name
-because VBA has no overloads.
-
-### Lists, tables and cells
-
-A `seq[T]`, `seq[seq[T]]` or `Cell` parameter is declared `ByRef As Variant`: the caller
-passes a Variant, a typed array such as `Dim a() As Double`, or a Range's `Value2`. The DLL
-borrows it for the call and never changes it, whether the call succeeds or not. A list takes
-a one-dimensional array, one row, one column or one value; a table takes a two-dimensional
-array, a one-dimensional array as one row, or one value; a `Cell` takes one value or a 1 x 1
-array. A number element is strict: Empty, text, a Boolean or an error cell is refused; dates
-and currency count as numbers. A value that cannot be read fails the call (status 1) with
-`<proc>: <parameter>: row R, column C holds <kind>, expected <what>`, for example
-`sumTable: values: row 2, column 3 holds text, expected a number`.
-
-A list, table or `Cell` result needs no input of its shape: the proc builds it as it goes
-and its size is whatever it returns. A list comes back as a one-dimensional 1-based
-array (one row), a table as a two-dimensional one; numbers as a `Double()` array,
-everything else as an array of Variants; zero rows as an array of zero rows. A table whose
-rows differ in length, an `int64` or `int` a double cannot hold exactly (beyond 2^53) and
-text that is not valid UTF-8 fail the call (status 2) with a message naming the row, or
-the row and column.
-
-### Write-back: `var` parameters
+## Write-back: `var` parameters
 
 `var` on a `seq[T]`, `seq[seq[T]]` or `Cell` parameter makes the call change the caller's
 Variant variable: the generated `Sub` or `Function` passes it `ByRef`. The DLL reads
@@ -276,15 +206,6 @@ takes a new value only of its own element type, and a typed scalar (`Dim x As Do
 takes none; the error says to declare the variable `As Variant`. A fixed-size array
 (`Dim a(1 To 3)`) cannot be replaced, nor an array in use by a `For Each`: make the call
 after the loop.
-
-### Default values
-
-A literal default on a number, `bool` or `string` parameter (`factor = 2.0`, `name = "x"`,
-`flag = true`) makes the parameter `Optional` in VBA, with the same value; the DLL always
-receives a value. A default on a list, table, `Cell` or `var` parameter, a default that is
-not a literal (a constant's name, a call), a whole number beyond 2^53, a number that
-isn't finite in the parameter's type, text outside printable ASCII, and a required
-parameter after an optional one cause compile errors at the proc's line.
 
 ---
 
