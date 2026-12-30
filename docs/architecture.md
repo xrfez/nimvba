@@ -674,8 +674,13 @@ On Linux they run under Wine.
 - `tabi`, `tforms` and `tmylib`: DLL stubs, export forms and the example built
   as a DLL, respectively.
 - `tselfcheck`: the self-check export.
-- `tthreads`: worker joins, thread counts, memory, reported errors and process exit on an
-  uncaught error.
+- `tthreads` compares the [worker example](limits.md#threads-inside-one-call) with one and
+  four workers in release and debug builds. An error reported by a worker or a caught
+  `IndexDefect` comes back as status 2, and the next call works. A failed third start
+  returns only after the first two workers end. An uncaught worker exception ends the
+  process with exit code 1. Under Wine, 1,000 four-worker calls left no live workers and
+  4,000 ended worker handles. The increase in committed memory after the first 200 of
+  2,000 reported errors was at most 1 MB.
 - `tcheck`: `nimvbacheck` on a fixture DLL with hand-written manifest and
   modules in `fixtures/check/`. It waits for the DLL stub to enter the job
   and hold its temporary files, then kills the checker. It tracks children by

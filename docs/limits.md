@@ -2,18 +2,23 @@
 
 ## Is it the right tool?
 
-A DLL helps when the work is heavy and you pass a whole range or array in one call.
-It helps little if most of the time goes into reading and writing cells one by one.
-Thousands of tiny calls also pay the cost of crossing from Excel into the DLL each time.
-Try a built-in formula first if it already does the work.
+**A DLL helps when**
+
+- You have heavy work to do on a whole range or array and can pass it in one call.
+
+**A DLL does not help when**
+
+- Most of the time goes into reading and writing cells one by one.
+- Thousands of tiny calls each pay the cost of crossing from Excel into the DLL.
+- A built-in formula already does the work.
 
 | Tool | Where you write the work | Excel recalculation | What users need |
 |---|---|---|---|
-| nimvba | Nim, called from VBA | VBA calls run on Excel's main thread and block until they return. One call can start its own workers. | The workbook with its generated module and the companion DLL. |
+| nimvba | Nim, called from VBA | VBA calls run on Excel's main thread and block until they return. One call can start its own workers. | The workbook with its generated module and the companion DLL. Nothing is installed. |
 | Excel-DNA | .NET, in an Excel `.xll` | Thread-safe and asynchronous functions. | Each user loads the add-in. It can be packed into one file. A separate IntelliSense add-in gives help while typing. [Excel-DNA introduction](https://excel-dna.net/docs/introduction/) · [Performance](https://docs.excel-dna.net/exceldna-performance/) |
 | PyXLL | Python, in an Excel `.xll` | Thread-safe and asynchronous functions. | Each user needs a licence. Python can be installed or bundled. [Licensing](https://support.pyxll.com/hc/en-gb/articles/4760774282387-How-many-PyXLL-licenses-do-I-need) · [Distribution](https://www.pyxll.com/docs/userguide/distribution.html) |
 | xlwings | Python | Worksheet functions on Windows. | Python and the add-in, or a PRO installer that brings Python along. [Installation](https://docs.xlwings.org/en/stable/installation.html) · [Release notes](https://docs.xlwings.org/en/0.27.4/release.html) |
-| LAMBDA | An Excel formula | | The workbook. |
+| LAMBDA | An Excel formula | — | The workbook. |
 
 Take an .xll tool when you need Excel to recalculate thread-safe functions on several cores.
 An .xll can also provide asynchronous functions. [Multithreaded recalculation](https://learn.microsoft.com/en-us/office/client-developer/excel/multithreaded-recalculation-in-excel) · [Asynchronous functions](https://learn.microsoft.com/en-us/office/client-developer/excel/asynchronous-user-defined-functions)
@@ -44,7 +49,7 @@ The generated module uses its name as the source of these VBA errors.
 
 A call of a library function clears `Err`, so read `Err` before the next call.
 
-[nimvbacheck](../README.md#checking-a-dll-without-excel) reports the DLL stub's status directly.
+[nimvbacheck](guide/check-dll.md) reports the DLL stub's status directly.
 Status 1 means an argument could not be read. Status 2 means the proc raised an ordinary
 exception or the result or write-back could not be delivered. Status 3 means Nim caught a
 `Defect` or the starting thread called back into a [DLL built with `--noMain`](architecture.md#starting-the-runtime).
@@ -97,13 +102,6 @@ thread.
   A worker that caught an exception leaves at least 16 KB of memory. Use workers for a
   large job in one call. A function used in thousands of cells would start new workers
   on every recalculation and can build up millions of handles.
-
-The [worker test](architecture.md#what-the-tests-cover) compares one and four workers in
-release and debug builds. It checks that an error reported by a worker or a caught
-`IndexDefect` comes back as status 2 and that the next call works. A failed third start
-returns only after the first two workers end. Under Wine, 1,000 four-worker calls left
-no live workers and 4,000 ended worker handles. In the same test, the increase in
-committed memory after the first 200 of 2,000 reported errors was at most 1 MB.
 
 ```nim
 ## Start and join worker threads inside a single call.
@@ -181,6 +179,11 @@ recursion or use a loop, and raise a catchable exception instead of calling `qui
 
 | Wrong form | Right form | Message |
 |---|---|---|
-| `doubleTable(rows, 0)` in VBA | Pass a positive worker count. | `doubleTable: workers must be positive` |
-| Pass a disjoint Range to `doubleTable` from VBA. | Pass one rectangular Range or process each area in its own call. | `a Range with more than one area` |
-| Use `doubleTable` in a worksheet formula. | Call it from VBA, or export a worksheet function with `{.vbaFormula.}`. | `doubleTable cannot be used in a cell: it is not marked vbaFormula` |
+| Export `values: openArray[float]` or `count: uint32`. | Take `values: seq[float]` or `count: int64`. | `parameter 'values' has type openArray[float]` or `parameter 'count' has type uint32` |
+| Export `amount: var float64`, or pass a Range to a write-back parameter. | Return the new number. For [write-back](guide/write-back.md), use a `var seq[T]`, `var seq[seq[T]]` or `var Cell` parameter. In VBA, assign the Range's `.Value2` to a Variant variable and pass that variable. | `var is supported on a seq[T], seq[seq[T]] or Cell parameter` or `is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)` |
+| Set the default with a constant name, as in `amount: float64 = Rate`. | Put the literal in the signature, as in `amount: float64 = 2.0`. | `a default must be a literal: a number, true, false or a string` |
+| Name a worksheet function `LEFT` or an export `A1`. | Use a name such as `leftPart` or `firstAmount`. | `in a cell Excel would use its own function of that name; rename the proc` or `'A1' is a cell reference in Excel; rename the proc` |
+| Build a DLL with `-d:danger`. | Build with `-d:release` to keep the required checks. | `overflowChecks is off at this proc` |
+| Copy the new `MyTool.dll` after changing `wordCount`'s signature, leaving the old module in the workbook. | Remove the old module and import the `.bas` built with the new DLL. | `MyTool.bas does not match MyTool.dll (wordCount changed or is missing). Import the MyTool.bas built with this DLL.` |
+| Pass a range with an empty or text cell to a number table such as `doubleTable`'s `seq[seq[float64]]`. | Take `seq[seq[Cell]]` and handle each kind, or use [`vbaMap`](guide/worksheet.md#which-pragma) with a `Cell` parameter for work on each cell. | `row 1, column 1 holds Empty, expected a number` or `row 1, column 1 holds text, expected a number` |
+| Use a `{.vbaExport.}` function such as `doubleTable` in a worksheet cell. | Call it from VBA, or mark a function intended for cells with `{.vbaFormula.}`. | `doubleTable cannot be used in a cell: it is not marked vbaFormula` |

@@ -13,7 +13,8 @@
 ## docs/limits.md supplies the worker DLL and sliced VBA. Changing the worker multiplier
 ## from 2 to 3 failed the comparison with workerfixture.nim. Leaving the worker count
 ## out of the VBA call gave "Slices.doubleTable is called with 1 argument". Rewording the
-## multi-area message gave "limits page omits: a Range with more than one area".
+## write-back Range message to "is updated in place" gave "limits page omits: is changed
+## in place; pass a Variant variable, not a Range (v = Range(...).Value2)".
 ## The folder, the copies and the program starts go through `hostrun.nim`, which needs no shell
 ## line. Saw fail first: with the folder not passed to the started program, "guide build
 ## failed" (`sh: cannot open build.sh`); with the copy left out, `cannot open file` for the
@@ -40,13 +41,22 @@ const
   limits = staticRead(root & "/" & limitsName)
   workerExample = exampleBlocks(limits, limitsName, "nim", 1)[0]
   workersError = "doubleTable: workers must be positive"
+  staleError =
+    "MyTool.bas does not match MyTool.dll (wordCount changed or is missing). " &
+    "Import the MyTool.bas built with this DLL."
+  rangeError =
+    "is changed in place; pass a Variant variable, not a Range (v = Range(...).Value2)"
   bitnessError = "Slices.dll is a 64-bit library and needs 64-bit Excel for Windows."
+  cellError = "doubleTable cannot be used in a cell: it is not marked vbaFormula"
   limitsErrors = [
     (20001, bitnessError),
     (20003, "a Range with more than one area"),
-    (20003, "doubleTable cannot be used in a cell: it is not marked vbaFormula"),
+    (20003, cellError),
   ]
 const page = staticRead(root & "/docs/guide/getting-started.md").replace("\r\n", "\n")
+
+proc checkLimitsMessage(message: string) =
+  doAssert "`" & message & "`" in limits, "limits page omits: " & message
 
 static:
   # The square root example starts at the math import and stays in the fixture.
@@ -54,8 +64,55 @@ static:
     staticRead("workerfixture.nim").replace("\r\n", "\n").split("\nimport std/math")[0]
   doAssert workerExample == example,
     limitsName & ": Threads inside one call differs from workerfixture.nim"
-  for message in limitsErrors.mapIt(it[1]) & @[workersError, "ok, nimvba"]:
-    doAssert "`" & message & "`" in limits, "limits page omits: " & message
+  for message in [bitnessError, cellError, staleError, rangeError, "ok, nimvba"]:
+    checkLimitsMessage(message)
+
+proc checkMistakeBuilds(dir: string) {.compileTime.} =
+  for (name, source, message) in [
+    (
+      "openArrayType",
+      "proc summarize(values: openArray[float]) {.vbaExport.} = discard",
+      "parameter 'values' has type openArray[float]",
+    ),
+    (
+      "unsignedType", "proc summarize(count: uint32) {.vbaExport.} = discard",
+      "parameter 'count' has type uint32",
+    ),
+    (
+      "varScalar", "proc adjust(amount: var float64) {.vbaExport.} = discard",
+      "var is supported on a seq[T], seq[seq[T]] or Cell parameter",
+    ),
+    (
+      "namedDefault",
+      "const Rate = 2.0\nproc adjust(amount: float64 = Rate) {.vbaExport.} = discard",
+      "a default must be a literal: a number, true, false or a string",
+    ),
+    (
+      "dangerMode", "proc adjust(amount: float64) {.vbaExport.} = discard",
+      "overflowChecks is off at this proc",
+    ),
+    (
+      "leftName", "proc LEFT(amount: float64): float64 {.vbaFormula.} = amount",
+      "in a cell Excel would use its own function of that name; rename the proc",
+    ),
+    (
+      "addressName", "proc A1(amount: float64) {.vbaExport.} = discard",
+      "'A1' is a cell reference in Excel; rename the proc",
+    ),
+  ]:
+    let file = name & ".nim"
+    writeFile(dir & "/" & file, "import nimvba\n" & source & "\n")
+    let flags =
+      if name == "dangerMode":
+        @["-d:danger"]
+      else:
+        @[]
+    let (log, code) = runIn(
+      dir,
+      guideNim() & @["--compileOnly", "--app:lib", "-o:Mistake.dll"] & flags & @[file],
+    )
+    doAssert code != 0 and message in log, file & ": " & log
+    checkLimitsMessage(message)
 
 proc blocks(lang: string, expected: int): seq[string] {.compileTime.} =
   ## The text of each `lang` code block of the page.
@@ -88,6 +145,9 @@ proc buildGuide(): string {.compileTime.} =
     linux = blocks("sh", 1)[0]
     slices =
       windows.replace("MyTool.dll", "Slices.dll").replace("mytool.nim", "slices.nim")
+    updated = windows.replace("MyTool.dll", "updated/MyTool.dll").replace(
+        "mytool.nim", "updated.nim"
+      )
   doAssert windows == linux, "the Windows and Linux build lines differ"
   doAssert windows.splitWhitespace[0 .. 1] == @["nim", "c"], windows
   checkVersion(["git", "--version"], "git version ")
@@ -96,8 +156,15 @@ proc buildGuide(): string {.compileTime.} =
     compile = guideNim()
   writeFile(dir & "/hello.nim", sources[0])
   writeFile(dir & "/mytool.nim", sources[1])
-  writeFile(dir & "/config.nims", sources[2])
   writeFile(dir & "/slices.nim", workerExample)
+  writeFile(
+    dir & "/updated.nim",
+    sources[1].replace(
+      "wordCount*(text: string)", "wordCount*(text: string, extra = 0'i32)"
+    ) & "\nproc adjust(values: var seq[float64]) {.vbaExport.} = discard\n",
+  )
+  checkMistakeBuilds(dir)
+  writeFile(dir & "/config.nims", sources[2])
   when crossBuild:
     checkVersion(["zig", "version"], "")
     # `nim` is this compiler with the isolation options; the rest is the page's text. The
@@ -106,13 +173,14 @@ proc buildGuide(): string {.compileTime.} =
       dir & "/build.sh",
       guideScript(
         linux & "test -x zigcc\necho '# mine' >> zigcc\n" & linux &
-          "grep -q '# mine' zigcc\n" & slices
+          "grep -q '# mine' zigcc\n" & slices & updated
       ),
     )
     run(dir, ["sh", "build.sh"])
   else:
     run(dir, compile & windows.splitWhitespace[2 .. ^1])
     run(dir, compile & slices.splitWhitespace[2 .. ^1])
+    run(dir, compile & updated.splitWhitespace[2 .. ^1])
   let (helloOut, helloCode) = runIn(dir, compile & @["-r", "hello.nim"])
   doAssert helloCode == 0, "guide hello failed:\n" & helloOut
   let
@@ -127,6 +195,9 @@ proc buildGuide(): string {.compileTime.} =
       "MyTool.dll", "MyTool.bas", "MyTool.json", "Slices.dll", "Slices.bas",
       "Slices.json",
     ],
+  )
+  copyFiles(
+    dir & "/updated", outDir & "/updated", ["MyTool.dll", "MyTool.bas", "MyTool.json"]
   )
   removeFolder(dir)
   writeFile(outDir & "/MyTool_Usage.bas", blocks("vba", 1)[0])
@@ -186,15 +257,25 @@ block failureMessages:
   ]:
     doAssert words in page, "the page does not say: " & words
     doAssert words in module, "the module does not say: " & words
-  const stale =
-    "MyTool.bas does not match MyTool.dll (wordCount changed or is missing). " &
-    "Import the MyTool.bas built with this DLL."
-  doAssert stale in page, "the page does not say: " & stale
+  doAssert staleError in page, "the page does not say: " & staleError
   for words in [
-    "MyTool.bas does not match MyTool.dll", " changed or ", "nvl_verb = \"is\"",
+    "Err.Raise 20002, \"MyTool\", StaleText(", "MyTool.bas does not match MyTool.dll",
+    " changed or ", "nvl_verb = \"is\"",
     "\" missing). Import the MyTool.bas built with this DLL.\"",
   ]:
     doAssert words in module, "the module does not say: " & words
+
+block updatedModule:
+  let
+    here = getAppDir()
+    updated = here / "updated" / dll
+    stale = runTool(tool, updated, "--bas", here / dll.changeFileExt("bas"))
+    module = readFile(updated.changeFileExt("bas"))
+  doAssert stale.code == 1 and "(export wordCount)" in stale.text and
+    "the module is stale" in stale.text, stale.text
+  doAssert "If IsObject(values) Then NeedsVariable \"adjust\", \"values\"" in module
+  doAssert "Err.Raise 20003, \"MyTool\", name & \": \" & param & _" in module
+  doAssert rangeError in module
 
 block slicedCalls:
   let
@@ -213,12 +294,18 @@ block slicedCalls:
   let
     doubled = runTool(tool, path, "call", "doubleTable", "[[[1, 2], [3, 4]], 1]")
     invalid = runTool(tool, path, "call", "doubleTable", "[[[1, 2]], 0]")
-    badCell = runTool(tool, path, "call", "doubleTable", "[[[null]], 1]")
   doAssert doubled.code == 0 and
     doubled.json == %*{"status": 0, "result": [[2.0, 4.0], [6.0, 8.0]]}, doubled.text
   doAssert invalid.code == 1 and invalid.json == %*{"status": 2, "error": workersError},
     invalid.text
-  doAssert badCell.code == 1 and badCell.json["status"].getInt == 1, badCell.text
+  for (arg, kind) in [("null", "Empty"), ("\"text\"", "text")]:
+    let
+      badCell = runTool(tool, path, "call", "doubleTable", "[[[" & arg & "]], 1]")
+      message = "row 1, column 1 holds " & kind & ", expected a number"
+    doAssert badCell.code == 1 and
+      badCell.json == %*{"status": 1, "error": "doubleTable: rows: " & message},
+      badCell.text
+    checkLimitsMessage(message)
 
 block limitsMessages:
   let module =
