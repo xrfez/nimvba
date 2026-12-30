@@ -66,11 +66,24 @@ Each Windows stub has the same calling convention and result parameter.
 int32_t __stdcall <name>_<hash8>(<arguments>, VARIANT *result);
 ```
 
-Numbers arrive by value and `bool` as `int32` (nonzero means true).
-Text arrives as a `const OLECHAR *` to the BSTR's UTF-16 data from VBA's `StrPtr`,
-then is decoded strictly to UTF-8.
-Lists, tables and `Cell` arrive as pointers to the caller's Variant and are read
-with `marshal.nim`'s `read`. The caller supplies an Empty result.
+The generated `Declare` passes numbers `ByVal`, using the same types as the
+[public VBA function](guide/pass-values.md#which-type-for-what). Their results
+are `Integer` (`VT_I2`), `Long` (`VT_I4`), `LongLong` (`VT_I8`), `Byte`
+(`VT_UI1`), `Single` (`VT_R4`) or `Double` (`VT_R8`) in the result Variant.
+A `bool` argument is declared `ByVal As Long`. The stub reads zero as false
+and any other value, including VBA's `True` (-1), as true. The result is a
+VBA `Boolean` (`VT_BOOL`) in the Variant.
+
+A `Declare` parameter typed `As String` would convert text to the ANSI code
+page. The generated function instead passes `StrPtr` to a `ByVal As LongPtr`
+parameter. The stub reads the BSTR's UTF-16 data using its length prefix, which
+preserves embedded NULs, and decodes it strictly to UTF-8. A null pointer,
+as from an unassigned VBA string, reads as an empty string. A text result is
+a VBA `String` (`VT_BSTR`) in the Variant.
+
+Lists, tables and `Cell` are declared `ByRef As Variant`. The stub passes the
+pointer to the caller's Variant to `marshal.nim`'s `read`. The caller
+supplies an Empty result.
 
 | Status | Meaning | `result` holds |
 |---|---|---|

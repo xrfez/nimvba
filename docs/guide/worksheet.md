@@ -15,7 +15,7 @@ results, with a choice of how to handle blanks, text and errors.
 Use exactly one of these pragmas to export a proc or func to VBA, with or without Nim's `*`.
 A proc with no result can only use `vbaExport`.
 The other two also refuse `var` parameters, because a formula cannot change its arguments.
-A `vbaFormula` function can [take or return a `Cell`, a list or a table](../../README.md#lists-tables-and-cells),
+A `vbaFormula` function can [take or return a `Cell`, a list or a table](pass-values.md#which-type-for-what),
 with a size it decides as it runs and with no source range needed.
 
 ## Discount a column of prices
@@ -146,12 +146,12 @@ name. It refuses these, in any letter case:
 - 103 [Excel 4.0 macro function names](../../src/nimvba/excelnames.nim) that Excel
   refuses in formulas, including `step`, `run` and `error`.
 
-VBA-only exports skip the formula-name checks above. All exports must avoid VBA
-keywords and names the generated module uses, such as `Left` and `Split`.
+VBA-only exports skip the formula-name checks above. All exports must avoid VBA keywords,
+cell references such as `ABC1`, and names the generated module uses, such as `Left` and `Split`.
 Parameters may use the references and macro names above if they satisfy the VBA
 parameter rules.
 
 ## Where to go next
 
-- [Type mapping](../../README.md#type-mapping-reference) covers the types that cross between VBA and Nim.
+- [Passing values](pass-values.md) covers the types that cross between VBA and Nim.
 - [Check a DLL without Excel](../../README.md#checking-a-dll-without-excel) shows how to call a compiled function from the command line.
