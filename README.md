@@ -6,7 +6,7 @@ New here or looking for something? [docs/index.md](docs/index.md) lists where to
 
 nimvba is a Nim library that eliminates the boilerplate of building Windows DLLs
 callable from VBA/Excel.  One pragma on an ordinary Nim proc — `{.vbaExport.}` (VBA),
-`{.vbaFormula.}` (VBA and worksheet cells) or `{.vbaMap.}` (once per cell) — checks its
+`{.vbaFormula.}` (VBA and worksheet cells) or `{.vbaMap.}` (per-cell mapping) — checks its
 signature and adds a stub with one calling convention for every export, and building the
 DLL writes a ready-to-import VBA module (`.bas`) and a JSON manifest.
 
@@ -33,7 +33,7 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 - **Failures are values, not crashes** — every stub returns a status; when your proc
   raises, or overflows or indexes out of bounds, VBA gets the status and the message
   text, and the next call works.
-- **No start-up call** — the first call into the DLL starts the Nim runtime.
+- **No start-up call** — the Nim runtime starts automatically.
 - **Stale modules cannot bind** — each stub's symbol carries a hash of its resolved
   signature, so a module generated for an older signature names a symbol the DLL no
   longer has, and says which function.
@@ -323,7 +323,8 @@ or `errorCell(errNA)`. Use `case cell.kind` to select the corresponding field
 `Cell` owns its text, including Unicode and embedded NUL bytes. `stringCell("")`
 is a string cell distinct from Empty, and `errorCell` stores the supplied raw
 32-bit code exactly. For a `ckError` cell, test `cell.errorCode == errNA` for
-`#N/A`. The other worksheet error codes are `errNull`, `errDiv0`, `errValue`,
+`#N/A`. The raw code `errNA` is `0x800A07FA`, while VBA uses `2042` in `CVErr(2042)`.
+The other worksheet error codes are `errNull`, `errDiv0`, `errValue`,
 `errRef`, `errName` and `errNum`. Cells compare equal when their kinds and payloads match.
 Two Empty cells are equal. Text compares byte for byte and numbers follow Nim's
 `float64` equality, so a NaN cell compares unequal to itself. A mixed callback can
@@ -452,30 +453,37 @@ proc twice*(c: Cell): Cell {.vbaMap.} =
   if c.kind == ckNumber: numberCell(c.number * 2) else: c
 ```
 
-A `{.vbaMap.}` proc is `(c: Cell): Cell` or `(x: float64): float64`; any other signature,
-`var` included, is a compile error showing these two. VBA passes one value, a row or a table
-(a Range's `Value2` too) and gets the same shape back without copying the input, so this
-form suits very big ranges, with one call per cell in a `Cell` map or one call per finite
-number, Boolean, text that converts to a finite number or Empty in a `float64` map.
-The `float64` form follows
-worksheet arithmetic, as `=A1*2` does: Empty is 0, a Boolean 1 or 0, text a number only
-when it is a plain decimal number; an error cell passes through unchanged, a cell that is
-not a number becomes `#VALUE!` and a result that is not finite `#NUM!`, in that cell only.
-A raise inside the proc fails the whole call with `<proc>: row R, column C: <message>`.
+Pass one value, a list or a table, such as a range's `Value2`. You get the same
+shape back. Nim reads the input without copying the array.
+
+- A `Cell` proc like `twice` runs once for each cell, including empty cells and errors.
+- A `float64` proc such as `proc twice(x: float64): float64` runs once for each cell
+  that counts as a number. It receives finite numbers unchanged, 0 for Empty,
+  1 for true and 0 for false.
+  It also receives plain decimal text that `toNumber` converts to a finite number.
+
+The numeric form passes worksheet errors through unchanged. Other cells that cannot
+be converted become `#VALUE!`. A non-finite result becomes `#NUM!`. Each of these
+errors affects only its own cell. An unreadable value such as `Null` fails the whole call.
+
+If the proc raises, the whole call fails with VBA error 20003. The message is
+`<proc>: the value: <message>` for one value or `<proc>: row R, column C: <message>`
+for an array. Rows and columns start at 1.
+
+The compiler rejects other signatures, including `var` parameters and defaults.
 
 ---
 
 ## Initialisation Pattern
 
-Nothing to call: every `{.vbaExport.}` stub starts the Nim runtime on the first call into
-the DLL, once. A DLL built with `--noMain` has no `DllMain`, so that first call is what
-starts it. Built without `--noMain`, the `DllMain` Nim emits starts the runtime when
-Windows loads the DLL, and the stubs do not start it again. Two first calls at the same
-time do not both start it: one waits for the other. Built with `--noMain`, a call that the
-starting thread itself makes while the library is starting (top-level code that calls back into the DLL) returns status 3 with the text
-`<proc>: called while the library is starting`; a second thread calling meanwhile waits for
-the start and then runs normally. Built without `--noMain`, Windows starts the runtime when
-the DLL is loaded and such a call runs normally. Calls come from Excel's
+With `--noMain`, the first call starts the Nim runtime. A second thread waits
+until start-up finishes. If top-level code calls back into the DLL on the starting
+thread, the call returns status 3 with `<proc>: called while the library is starting`.
+
+Without `--noMain`, Windows starts the runtime when it loads the DLL. A call
+back into the DLL on the loading thread runs normally.
+
+Calls come from Excel's
 main thread, which makes every VBA call
 into the DLL. A call from another thread is not supported beyond not corrupting that
 start.
@@ -849,6 +857,9 @@ Atlas can also resolve winim when installing nimvba as a dependency.
 - **No exception propagation** — the stub catches what your proc raises, Defects
   included, and returns status 2 or 3 with its message. What Nim has no check for (a nil
   dereference, a stack overflow, `quit()`) gives a wrong result or ends Excel.
+- **Start-up and memory** — an unhandled exception in top-level code or a failed Nim
+  memory allocation ends Office. Load files and settings inside a proc so a failure
+  becomes a VBA error. Check sizes from cells before allocating memory.
 - **64-bit Office required** for `LongLong` parameters.
 - **VBA hosts** — see [Other Office programs](#other-office-programs) for build options, DLL folders and verification status.
 
