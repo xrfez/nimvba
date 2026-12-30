@@ -5,6 +5,8 @@
 ## two functions are then called in the DLL, and the README's VBA is checked against the
 ## generated module. On Linux the cross-build commands run; the Windows command is compared
 ## with them, being the same without the cross options.
+## The example in Threads inside one call must match the DLL fixture. Changing its
+## multiplier from 2 to 3 broke the comparison.
 ## Saw fail first: with the Quick Start that built the example from a clone, the file did not
 ## compile: "README.md: Quick Start has 1 sh blocks, expected 2".
 ## The folder, the copies and the program starts go through `hostrun.nim`, which needs no shell
@@ -17,6 +19,13 @@ import formhelp, hostrun
 from checkhelp import build, runTool
 
 const readme = staticRead(root & "/README.md").replace("\r\n", "\n")
+
+static:
+  # The square root example starts at the math import and stays in the fixture.
+  let example =
+    staticRead("workerfixture.nim").replace("\r\n", "\n").split("\nimport std/math")[0]
+  doAssert "\n```nim\n" & example & "```\n" in readme,
+    "README.md: Threads inside one call differs from workerfixture.nim"
 
 proc blocks(lang: string, expected: int): seq[string] {.compileTime.} =
   ## The text of each `lang` code block in the README's "Quick Start" section.

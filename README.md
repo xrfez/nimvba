@@ -478,6 +478,81 @@ main thread, which makes every VBA call
 into the DLL. A call from another thread is not supported beyond not corrupting that
 start.
 
+### Threads inside one call
+
+An export may start threads of its own (`std/typedthreads`) when it joins every one of them
+before it returns; Office waits in the call as in any other. They are Nim's threads: nimvba
+catches what the export's own thread raises and nothing a worker raises.
+
+- An exception that leaves a worker ends Office at once, with the workbook unsaved, a bug
+  (a `Defect`) too. Wrap each worker's whole body in `try` and `except Exception`, write the
+  message into the worker's job, and raise it from the export after the join.
+- A worker writes an error it expects into its job and does not raise it.
+- With Nim 2.4.4 every thread started leaves one Windows handle until Office closes, and a
+  worker that caught an exception 16 KB of memory. A macro that works on a big table for a
+  second never feels that. A function in ten thousand cells does: each recalculation starts
+  its threads again for every cell, and a day of it leaves millions of handles.
+
+```nim
+## Start and join worker threads inside a single call.
+import std/typedthreads
+import nimvba
+
+type RowJob = object
+  source, dest: ptr seq[seq[float64]]
+  first, stop: int
+  failed: bool
+  error: string
+
+template reportTo(job, body: untyped) =
+  ## Runs a worker's `body` and writes whatever it raises into `job`.
+  try:
+    body
+  except Exception as e:
+    # The last net, for bugs: an exception that leaves a worker, a Defect too, ends Office
+    # with the workbook unsaved.
+    job.failed = true
+    job.error = e.msg
+
+proc doubleRows(job: ptr RowJob) {.thread.} =
+  reportTo job:
+    for row in job.first ..< job.stop:
+      for col in 0 ..< job.source[][row].len:
+        job.dest[][row][col] = job.source[][row][col] * 2
+
+proc doubleTable(
+    rows: seq[seq[float64]], workers: int32
+): seq[seq[float64]] {.vbaExport.} =
+  ## Doubles each cell using at most `workers` threads, with one slice of rows per worker.
+  ## Raises ValueError if `workers` is less than one or a worker reports an error.
+  if workers < 1:
+    raise newException(ValueError, "workers must be positive")
+
+  result = newSeq[seq[float64]](rows.len)
+  for i in 0 ..< rows.len:
+    result[i] = newSeq[float64](rows[i].len)
+
+  let count = min(int(workers), rows.len)
+  var threads = newSeq[Thread[ptr RowJob]](count)
+  var jobs = newSeq[RowJob](count)
+  var first, started = 0
+  try:
+    for i in 0 ..< count:
+      let stop = first + (rows.len - first) div (count - i)
+      # The input stays read-only and each worker writes its own preallocated rows.
+      jobs[i] = RowJob(source: addr rows, dest: addr result, first: first, stop: stop)
+      createThread(threads[i], doubleRows, addr jobs[i])
+      inc started
+      first = stop
+  finally:
+    # Join the workers already started even if creating another thread fails.
+    for i in 0 ..< started:
+      joinThread(threads[i])
+  for job in jobs:
+    if job.failed:
+      raise newException(ValueError, job.error)
+```
+
 ---
 
 ## Building for Release
