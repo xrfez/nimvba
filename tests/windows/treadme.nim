@@ -23,7 +23,12 @@
 ## Changing its echo to `echo "no"` gave "hello.nim printed `no`". Omitting the error 193
 ## words from the page gave "the page does not say: is not a 64-bit Windows library
 ## (Windows error 193).".
-import std/[assertions, compilesettings, json, os, strutils]
+## Saw fail first: changing Git's version prefix to `Git` and Zig's output to `0.x.1`
+## failed the version-line check. Changing `is missing` to `is absent` in the guide failed
+## the whole-message check. Changing the module's `nvl_verb = "is"` to `nvl_verb = "are"`
+## or its ` missing).` to ` absent).` failed the corresponding text check. Replacing the
+## checker's expected hypotenuse result with null failed with `{"status":0,"result":5.0}`.
+import std/[assertions, compilesettings, json, os, sequtils, strutils]
 import winim/inc/[objbase, windef]
 import formhelp, hostrun
 from checkhelp import build, runTool
@@ -60,6 +65,18 @@ proc run(dir: string, command: openArray[string]) {.compileTime.} =
   doAssert code == 0,
     "guide build failed in " & dir & ":\n" & command.join(" ") & "\n" & output
 
+proc checkVersion(command: openArray[string], prefix: string) {.compileTime.} =
+  let
+    (output, code) = runIn(root, command)
+    line = output.strip
+    version = line.substr(prefix.len)
+    parts = version.split({'+', '-'}, maxsplit = 1)[0].split('.', maxsplit = 3)
+  # Git for Windows and Zig development builds append suffixes to the three numbers.
+  doAssert code == 0 and line.startsWith(prefix) and
+    version.allCharsInSet(Digits + Letters + {'.', '-', '+'}) and parts.len >= 3 and
+    parts[0 .. 2].allIt(it.len > 0 and it.allCharsInSet(Digits)),
+    command.join(" ") & " did not print a version line: " & line
+
 proc buildGuide(): string {.compileTime.} =
   ## Builds the page's file by the page's line; copies the DLL, the module and the manifest
   ## beside the test and writes the page's VBA there. Runs the page's `hello.nim` and compares
@@ -83,6 +100,7 @@ proc buildGuide(): string {.compileTime.} =
     options.add " " & quoteShell(option)
   doAssert windows == linux, "the Windows and Linux build lines differ"
   doAssert windows.splitWhitespace[0 .. 1] == @["nim", "c"], windows
+  checkVersion(["git", "--version"], "git version ")
   let
     dir = tempFolder("nimvba guide ")
     compile = @[nim, "c"] & @isolation & "--nimcache:cache"
@@ -90,6 +108,7 @@ proc buildGuide(): string {.compileTime.} =
   writeFile(dir & "/mytool.nim", sources[1])
   writeFile(dir & "/config.nims", sources[2])
   when crossBuild:
+    checkVersion(["zig", "version"], "")
     # `nim` is this compiler with the isolation options; the rest is the page's text. The
     # second build must leave the reader's own change to `zigcc` alone.
     writeFile(
@@ -162,9 +181,16 @@ block failureMessages:
   for words in [
     "MyTool.dll was not found beside this workbook", "Copy it into that folder.",
     "MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.",
-    "MyTool.bas does not match MyTool.dll", " changed or ",
-    "Import the MyTool.bas built with this DLL.",
     "is not a 64-bit Windows library (Windows error 193).",
   ]:
     doAssert words in page, "the page does not say: " & words
+    doAssert words in module, "the module does not say: " & words
+  const stale =
+    "MyTool.bas does not match MyTool.dll (wordCount changed or is missing). " &
+    "Import the MyTool.bas built with this DLL."
+  doAssert stale in page, "the page does not say: " & stale
+  for words in [
+    "MyTool.bas does not match MyTool.dll", " changed or ", "nvl_verb = \"is\"",
+    "\" missing). Import the MyTool.bas built with this DLL.\"",
+  ]:
     doAssert words in module, "the module does not say: " & words

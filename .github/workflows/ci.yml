@@ -316,6 +316,8 @@ jobs:
       - run: nim depsCheck
       - name: Build the example DLL
         run: nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
+      - name: Check Git version
+        run: git --version
       # Getting started's example in a folder outside the checkout. The package is not on the
       # Nim package list and the commit under test is what counts, so Nimble installs the
       # checkout instead of the repository address.

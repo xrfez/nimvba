@@ -12,6 +12,7 @@
 ## hello.nim`". With `block nim 2` writing config.nims, "does not take nim block 2 as
 ## mytool.nim". With `block nim 3` writing other.nims, "does not take nim block 3 as
 ## config.nims". With the hello command removed, "does not run `nim c -r hello.nim`".
+## With `git version` in place of `git --version`, the Windows Git step check failed.
 ## The commands typed in the workflow also appear in the docs. Saw fail first: on the workflow
 ## without the new steps, "the step `Extract the release builds from README.md` does not run
 ## before `Run native tests`"; then, one at a time, with `-d:release` added to the checker's
@@ -120,6 +121,10 @@ let
   windows = workflow[start .. ^1]
   tests = windows.find(step & "Run native tests\n")
 doAssert tests >= 0, "ci.yml: no step `Run native tests`"
+let gitRun = windows.find(step & "Check Git version\n        run: git --version\n")
+doAssert gitRun >= 0 and
+  gitRun < windows.find(step & "Install nimvba from the checkout\n"),
+  "ci.yml: the Windows job does not run `git --version` before installing nimvba"
 for (name, following) in [
   ("Build the example DLL", "Run native tests"),
   (
