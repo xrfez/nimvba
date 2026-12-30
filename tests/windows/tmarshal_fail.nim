@@ -634,8 +634,6 @@ const messages: array[OleCall, seq[string]] = [
   ocSafeArrayGetVartype: @["the worksheet array type does not match its contents"],
   ocSafeArrayGetDim: @["the worksheet array has 0 dimensions"],
   ocSafeArrayGetElemsize: @["the worksheet array element size is wrong"],
-  ocSafeArrayGetLBound: @["the worksheet array bounds could not be read"],
-  ocSafeArrayGetUBound: @["the worksheet array bounds could not be read"],
 ]
 
 block everyUse:

@@ -8,7 +8,7 @@
 import winim/inc/objbase except
   SysAllocStringLen, SafeArrayCreate, SafeArrayAccessData, SafeArrayUnaccessData,
   SafeArrayDestroy, VariantClear, SafeArrayGetVartype, SafeArrayGetDim,
-  SafeArrayGetElemsize, SafeArrayGetLBound, SafeArrayGetUBound
+  SafeArrayGetElemsize
 import winim/inc/[windef, winerror]
 import nimvba/faults
 
@@ -66,19 +66,3 @@ proc SafeArrayGetElemsize(sa: ptr SAFEARRAY): UINT {.used.} =
     0
   else:
     calls.safeArrayGetElemsize(sa)
-
-proc SafeArrayGetLBound(
-    sa: ptr SAFEARRAY, axis: UINT, bound: ptr LONG
-): HRESULT {.used.} =
-  if failsNow(ocSafeArrayGetLBound):
-    DISP_E_BADINDEX
-  else:
-    calls.safeArrayGetLBound(sa, axis, bound)
-
-proc SafeArrayGetUBound(
-    sa: ptr SAFEARRAY, axis: UINT, bound: ptr LONG
-): HRESULT {.used.} =
-  if failsNow(ocSafeArrayGetUBound):
-    DISP_E_BADINDEX
-  else:
-    calls.safeArrayGetUBound(sa, axis, bound)

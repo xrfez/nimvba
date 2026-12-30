@@ -23,6 +23,8 @@
 ## surrogate pairs fails `one_text_conversion` for both.
 ## Before the built-in exports, `built_in_exports` failed with "the DLL exports
 ## nimvba_about".
+## The old typed-scalar message failed `write_back_cells`, the old locked-array message
+## `write_back_failures`.
 import std/[assertions, dynlib, json, strutils]
 import winim/inc/[objbase, windef]
 import nimvba/cell
@@ -439,6 +441,18 @@ block write_back_cells:
   var c = scalar(numberCell(1))
   doAssert setCell(addr c, addr r) == 0
   doAssert c.vt == VT_R8 and c.dblVal == 2
+  var typed = 1.0
+  var typedArg: VARIANT
+  typedArg.vt = VT_BYREF or VT_R8
+  typedArg.pdblVal = addr typed
+  keeps(typedArg, "a typed Double refused"):
+    expectFail(
+      setCell(addr typedArg, addr r),
+      r,
+      2,
+      "setCell: a: a typed scalar cannot be replaced; declare the variable As Variant",
+    )
+  doAssert typed == 1.0
   var e = scalar(emptyCell())
   doAssert setCell(addr e, addr r) == 0
   doAssert textOf(e) == "was empty"
@@ -487,6 +501,24 @@ block write_back_failures:
       "appendRow: a: a typed array " &
         "cannot hold this value; declare the variable As Variant",
     )
+  # A caller's lock survives reading the input and prevents either kind of swap.
+  let normalizeRows = load[One](f, "normalizeRows")
+  let locked = held
+  doAssert SafeArrayLock(locked) == 0
+  try:
+    for dest in [arg, refTo(typed)]:
+      var lockedArg = dest
+      keeps(typed, "the caller-locked array"):
+        keeps(lockedArg, "the caller-locked argument"):
+          expectFail(
+            normalizeRows(addr lockedArg, addr r),
+            r,
+            2,
+            "normalizeRows: values: the array is in use, for example by a For Each " &
+              "over it; call this after the loop",
+          )
+  finally:
+    doAssert SafeArrayUnlock(locked) == 0
   let raggedBack = load[One](f, "raggedBack")
   var t = numberGrid(@[@[1.0]])
   keeps(t, "a ragged replacement"):

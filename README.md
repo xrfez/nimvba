@@ -431,8 +431,10 @@ cannot be built or stored, the call fails and the variable is exactly as it was.
 have several `var` parameters: every new value is built and checked before the first
 variable changes, so either all change or none. When the same VBA variable is passed for
 two write-back parameters, the last one written wins. A typed array (`Dim a() As Double`)
-takes a new value only of its own element type; otherwise the error says to declare the
-variable `As Variant`. A fixed-size array (`Dim a(1 To 3)`) cannot be replaced.
+takes a new value only of its own element type, and a typed scalar (`Dim x As Double`)
+takes none; the error says to declare the variable `As Variant`. A fixed-size array
+(`Dim a(1 To 3)`) cannot be replaced, nor an array in use by a `For Each`: make the call
+after the loop.
 
 ### Default values
 

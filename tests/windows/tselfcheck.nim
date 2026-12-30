@@ -4,6 +4,7 @@
 ## `difference`, `kind_only` got `ok, nimvba <NimvbaVersion>`; without its value test `values` did.
 ## Printing a LongLong through its Double fails `a_large_long_long_is_shown_exactly` with
 ## `arrived LongLong 9007199254740992`.
+## Subtracting the bounds fails `empty_extreme_bounds` with `got 4294967296`.
 import std/[assertions, dynlib]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, codegen]
@@ -265,6 +266,27 @@ block wrong_shapes:
   refused(long10, wanted & ", got 10")
   var r: VARIANT
   expectFail(selfCheck(nil, addr r), r, 1, "nimvba_selfcheck: probe: " & wanted)
+
+block empty_extreme_bounds:
+  var v = newArray(VT_VARIANT, [0], low(LONG))
+  var r: VARIANT
+  expectFail(
+    selfCheck(addr v, addr r),
+    r,
+    1,
+    "nimvba_selfcheck: probe: expected a one-dimensional array of 9 Variants, got 0",
+  )
+  clear(v)
+  differs(
+    9,
+    newArray(VT_VARIANT, [0, 2], low(LONG)),
+    "element 9: expected a 2 x 2 Variant table, arrived a 0 x 2 table",
+  )
+  differs(
+    9,
+    newArray(VT_VARIANT, [2, 0], low(LONG)),
+    "element 9: expected a 2 x 2 Variant table, arrived a 2 x 0 table",
+  )
 
 block no_result_variable:
   var v = probe()

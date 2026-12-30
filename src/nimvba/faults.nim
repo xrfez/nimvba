@@ -10,8 +10,8 @@
 ##
 ## A failed call does what Windows does when that call fails:
 ## - `SysAllocStringLen` and `SafeArrayCreate` return nil and allocate nothing.
-## - `SafeArrayAccessData`, `SafeArrayDestroy`, `VariantClear`, `SafeArrayGetVartype`,
-##   `SafeArrayGetLBound` and `SafeArrayGetUBound` return an error and change nothing.
+## - `SafeArrayAccessData`, `SafeArrayDestroy`, `VariantClear` and
+##   `SafeArrayGetVartype` return an error and change nothing.
 ## - `SafeArrayGetDim` and `SafeArrayGetElemsize` return 0.
 ## - `SafeArrayUnaccessData` unlocks the array and returns `E_UNEXPECTED`: both of its
 ##   documented failures (a nil array, an array that is not locked) leave the array unlocked.
@@ -30,8 +30,6 @@ type
     ocSafeArrayGetVartype = "SafeArrayGetVartype"
     ocSafeArrayGetDim = "SafeArrayGetDim"
     ocSafeArrayGetElemsize = "SafeArrayGetElemsize"
-    ocSafeArrayGetLBound = "SafeArrayGetLBound"
-    ocSafeArrayGetUBound = "SafeArrayGetUBound"
 
   OleCalls* = object ## Where each call goes when it does not fail.
     sysAllocStringLen*: proc(text: ptr OLECHAR, n: UINT): BSTR {.stdcall, raises: [].}
@@ -47,12 +45,6 @@ type
       proc(sa: ptr SAFEARRAY, vt: ptr VARTYPE): HRESULT {.stdcall, raises: [].}
     safeArrayGetDim*: proc(sa: ptr SAFEARRAY): UINT {.stdcall, raises: [].}
     safeArrayGetElemsize*: proc(sa: ptr SAFEARRAY): UINT {.stdcall, raises: [].}
-    safeArrayGetLBound*: proc(sa: ptr SAFEARRAY, axis: UINT, bound: ptr LONG): HRESULT {.
-      stdcall, raises: []
-    .}
-    safeArrayGetUBound*: proc(sa: ptr SAFEARRAY, axis: UINT, bound: ptr LONG): HRESULT {.
-      stdcall, raises: []
-    .}
 
 proc realCalls*(): OleCalls =
   ## Every slot set to the real OleAut call.
@@ -66,8 +58,6 @@ proc realCalls*(): OleCalls =
     safeArrayGetVartype: SafeArrayGetVartype,
     safeArrayGetDim: SafeArrayGetDim,
     safeArrayGetElemsize: SafeArrayGetElemsize,
-    safeArrayGetLBound: SafeArrayGetLBound,
-    safeArrayGetUBound: SafeArrayGetUBound,
   )
 
 var
