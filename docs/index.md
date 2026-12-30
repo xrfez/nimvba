@@ -4,10 +4,10 @@ Find what you want to do, and read that page or section.
 
 | You want to ... | Read |
 |---|---|
-| know what nimvba does and why | [Why nimvba?](../README.md#why-nimvba) |
+| know what nimvba does and why | [What you get](../README.md#what-you-get) |
 | install it | [Install](../README.md#install) |
 | write your first function and call it from Excel | [Getting started](guide/getting-started.md) |
-| build and run the example from a clone | [The example, from a clone](../README.md#the-example-from-a-clone) |
+| build and run the example from a clone | [Build the example](../examples/mylib/README.md#build) |
 | read a whole library with the VBA that calls it | [examples/mylib](../examples/mylib/README.md) |
 | look up a Nim type, proc or pragma | [Nim API](api.md) |
 | pick the pragma for a proc used in a worksheet cell | [Worksheet cells](guide/worksheet.md#which-pragma) |

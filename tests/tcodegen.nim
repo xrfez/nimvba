@@ -737,9 +737,9 @@ func demoOf(text: string): string =
         break
 
 block the_demo_is_one_text_and_calls_what_exists:
-  # Both READMEs show the `Demo` in MyLib_Usage.bas. Renaming it in either one failed here.
-  # Saw fail first: with the old `Demo` in README.md; then, one at a time, without the
-  # usage module's `End Sub`, with an `If` left open, with another error line in a README,
+  # The example's README shows the `Demo` in MyLib_Usage.bas. Renaming it there failed here.
+  # Saw fail first: with an old `Demo` in that README; then, one at a time, without the
+  # usage module's `End Sub`, with an `If` left open, with another error line in the README,
   # with `addInt` for `addInts`, with one argument to `addInts` and with `isIt` only
   # declared (no call of it).
   # `Evaluate` is VBA's own. Leaving it out of `vbaWords` failed with
@@ -749,11 +749,12 @@ block the_demo_is_one_text_and_calls_what_exists:
   let demo = demoOf(usage)
   doAssert demo.endsWith("End Sub\n"), "MyLib_Usage.bas has no whole Demo"
   doAssert blockProblem(usage) == "", blockProblem(usage)
-  for file in ["README.md", "examples/mylib/README.md"]:
-    let text = readFile(root / file)
-    doAssert demoOf(text) == demo, file & ": its Demo is not that of MyLib_Usage.bas"
-    doAssert "Error 20003: greet: name is empty" in text,
-      file & ": the error line is not shown"
+  let
+    file = "examples/mylib/README.md"
+    text = readFile(root / file)
+  doAssert demoOf(text) == demo, file & ": its Demo is not that of MyLib_Usage.bas"
+  doAssert "Error 20003: greet: name is empty" in text,
+    file & ": the error line is not shown"
   # Every name that is not VBA's own is a Public procedure of the generated module.
   const vbaWords = [
     "Sub", "Demo", "End", "Dim", "v", "As", "Variant", "Range", "Debug", "ChrW", "On",
@@ -1565,7 +1566,9 @@ block a_multi_area_range_is_an_error:
     "multi-area check is missing"
   doAssert ": a Range with more than one area" in text
   doAssert "remove the module, then import again" in text
-  let readme = readFile(currentSourcePath().parentDir.parentDir / "README.md")
+  let readme = readFile(
+    currentSourcePath().parentDir.parentDir / "examples" / "mylib" / "README.md"
+  )
   doAssert "remove the module, then import again" in readme
 
 block powerpoint_miss_text_uses_an:

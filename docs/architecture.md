@@ -16,6 +16,10 @@ calls them.
 - `deps/` holds local dependency checkouts. `atlas.lock` pins them and `nim.cfg` gives
   the compiler their paths.
 
+The one dependency is [winim](https://github.com/khchen/winim) 3.9.0 or newer, for the
+SAFEARRAY and COM Variant ABI and BSTR. A checkout uses the commit in `atlas.lock`;
+Nimble and Atlas resolve winim themselves when they install nimvba.
+
 ### Public modules
 
 - `src/nimvba.nim` re-exports `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
@@ -33,7 +37,7 @@ two share one typed macro body. A `vbaFormula` function may run in a worksheet c
 generated `vbaExport` function refuses a cell call before it reaches the DLL, with
 `<name> cannot be used in a cell: it is not marked vbaFormula`.
 
-Use one export pragma per proc, with `vbaFormula` for calls from both VBA and worksheet
+Each pragma takes a `proc` or a `func`. Use one export pragma per proc, with `vbaFormula` for calls from both VBA and worksheet
 cells. Export a separate proc for each concrete type and use distinct names for overloads.
 
 For a per-cell proc with a different calling convention, the stub passes a `nimcall`
@@ -157,7 +161,8 @@ omit them.
 the DLL, with private `Declare`s and one public `Function` or `Sub` with its doc comment
 per export. `<Name>_Put` writes a scalar, list as one row or table to `Value2`.
 `<Name>_Unload` frees the DLL for a rebuild. `<Name>_SelfCheck` sends the array rendered
-by `selfCheckLines` from the fixed list to `nimvba_selfcheck` and returns its answer.
+by `selfCheckLines` from the fixed list to `nimvba_selfcheck` and returns its answer:
+`ok, nimvba <version>`, or the first value that did not arrive as sent.
 
 The Declare statements, helpers and procedures are under `#If Win64`. The `#Else`
 branch declares every public name as a `Variant` stub that raises 20001, so the
@@ -191,6 +196,7 @@ DLL. For example, `-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`.
 `nim check` writes neither file.
 The DLL base name becomes the VBA module name. The compiler refuses a base name that
 would hide a VBA procedure or value the generated code uses for the selected host.
+For example, every host's module calls `Left`, and the Excel module uses `Range`.
 The macro creates the output folder with the host shell before the compiler links.
 A POSIX host probes each file before writing so that an error names the path
 and the shell's reason. Windows checks the directory, and a write failure can
@@ -422,7 +428,9 @@ code: check only a DLL you trust.
 (` _` continuations joined, comments dropped), tokens (a string literal is one token), the
 `Declare` statements (each parameter and the return type), `Attribute VB_Name` and the
 file rules (ASCII, CRLF, lines of at most 1,023 characters), the generated header
-(checked against `headerLabel(spec(host))` and required for every host), the public procedures with
+(checked against `headerLabel(spec(host))` and required for every host: after the DLL's name
+it holds `, for Word`, `, for Access`, `, for PowerPoint`, `, for Outlook`, `, for this program`
+for `other`, and no suffix for Excel), the public procedures with
 their argument counts and parameter names, and the calls a hand-written module makes to
 them (`--usage`, including `name:=` and a call in `Dim`/`ReDim` bounds; what that scan
 cannot see is listed in the module's doc comment). `--bas` compares each

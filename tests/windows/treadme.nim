@@ -1,4 +1,8 @@
-## Under Wine: docs/guide/getting-started.md, built from its own code blocks. The Nim file, the
+## Under Wine: README.md's first function, built by its own build line beside the first guide's
+## `config.nims` and called through nimvbacheck, and its VBA checked against the module. Saw
+## fail first: with README.md's `* 5 / 9` changed to `* 5 / 8`, `frontPage` failed with
+## `{"status":0,"result":112.5}`.
+## Then docs/guide/getting-started.md, built from its own code blocks. The Nim file, the
 ## `config.nims` and the build line are read out of the page and run in a fresh folder, with a
 ## space in its name, that holds no file of this repository, with the library reached only
 ## through `--path:` (to `src` and the locked winim), as an installed package is. Parent, user
@@ -206,7 +210,33 @@ proc buildGuide(): string {.compileTime.} =
   )
   "MyTool.dll"
 
+proc buildFrontPage(): string {.compileTime.} =
+  ## Builds README.md's Nim block by its build line, the last of its `sh` blocks.
+  const front = staticRead(root & "/README.md").replace("\r\n", "\n")
+  let
+    source = exampleBlocks(front, "README.md", "nim", 1)[0]
+    # The build line is indented under its step.
+    fence = front.find("   ```sh\n")
+    line =
+      front[front.find('\n', fence) + 1 ..< front.find("   ```\n", fence + 1)].strip
+    dir = tempFolder("nimvba front page ")
+  doAssert line.startsWith("nim c "), "README.md: no build line: " & line
+  writeFile(dir & "/temperature.nim", source)
+  when crossBuild:
+    writeFile(dir & "/config.nims", blocks("nim", 3)[2])
+    writeFile(dir & "/build.sh", guideScript(line))
+    run(dir, ["sh", "build.sh"])
+  else:
+    run(dir, guideNim() & line.splitWhitespace[2 .. ^1])
+  copyFiles(dir, outDir, ["Temperature.dll", "Temperature.bas", "Temperature.json"])
+  removeFolder(dir)
+  writeFile(
+    outDir & "/Temperature_Usage.bas", exampleBlocks(front, "README.md", "vba", 1)[0]
+  )
+  "Temperature.dll"
+
 const
+  frontDll = buildFrontPage()
   dll = buildGuide()
   slicesDll = "Slices.dll"
   manifest = staticRead(outDir & "/MyTool.json")
@@ -215,6 +245,17 @@ const
 
 let lib = openFixture(dll, manifest)
 var r: VARIANT
+
+block frontPage:
+  let
+    here = getAppDir()
+    path = here / frontDll
+    called = runTool(tool, path, "call", "toCelsius", "[212]")
+  doAssert called.code == 0 and called.json == %*{"status": 0, "result": 100.0},
+    called.text
+  let manifest = parseFile(path.changeFileExt("json"))
+  doAssert manifest["exports"][0]["cell"].getBool, "toCelsius is not for cells"
+  checkGuideUsage(tool, path, here / "Temperature_Usage.bas")
 
 block formula:
   doAssert "hypotenuse(3, 4)" in usage and lib.entry("hypotenuse")["cell"].getBool
