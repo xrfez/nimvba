@@ -10,6 +10,8 @@ Try these in order. The first costs least.
 ### 1. Call it from Nim
 
 An export is still an ordinary proc. No DLL and no Excel are needed.
+A proc needs Nim's `*` after its name for another file to import it, as `wordCount*` has;
+the DLL does not need it.
 Save this beside `mytool.nim` as `trymytool.nim`:
 
 ```nim

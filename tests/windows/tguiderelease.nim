@@ -7,6 +7,7 @@
 ## - `release = true` in the page's `config.nims`: "hello.nim" was built as a DLL and did not run.
 ## - `wordCount` expected 3 instead of 4: "wordCount: expected 3".
 ## - "not found beside" reworded in the page: "Guide message missing from the module".
+## - The disabled-macros message treated as nimvba's: "expected 9 quoted messages".
 ## - `kernel32.dll` removed from the allowed imports: "new dependency: kernel32.dll".
 import std/[assertions, json, os, sequtils, strutils]
 import checkhelp, guidehelp, hostrun
@@ -106,8 +107,11 @@ block guideMessages:
     text.removePrefix("- ")
     if text.len > 1 and text[0] == '`' and text.find('`', 1) == text.high:
       messages.add text[1 ..< ^1]
-  # This one is Office's own, not nimvba's.
-  messages.keepItIf(not it.startsWith("Microsoft has blocked"))
+  # Office supplies these messages.
+  messages.keepItIf(
+    not it.startsWith("Microsoft has blocked") and
+      it != "The macros in this project are disabled."
+  )
   doAssert messages.len == 9, "expected 9 quoted messages: " & $messages
   for message in messages & "ok, nimvba":
     for part in message.split("…"):
