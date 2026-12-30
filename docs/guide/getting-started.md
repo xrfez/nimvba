@@ -8,6 +8,7 @@ It runs from a DLL that sits beside your workbook.
 - Nim 2.2 or newer.
 - 64-bit Excel for Windows.
 - Git.
+- On Windows, use the C compiler from your Nim installation, such as MinGW-w64 GCC, to target 64-bit Windows.
 - On Linux: [Zig](https://ziglang.org/), with `zig` on `PATH`.
 
 Install nimvba with `nimble install https://github.com/xrfez/nimvba`.
@@ -38,7 +39,9 @@ proc wordCount*(text: string): int32 {.vbaExport.} =
 
 ### On Windows
 
-Run this in the folder:
+Open Command Prompt in the folder with `mytool.nim`.
+If you use GCC, run `gcc --version` to check that it is available.
+Run the build command in the same window.
 
 ```bat
 nim c --app:lib -d:release -o:MyTool.dll mytool.nim
@@ -46,7 +49,7 @@ nim c --app:lib -d:release -o:MyTool.dll mytool.nim
 
 ### On Linux
 
-Excel needs a Windows DLL. Zig builds it on Linux.
+Excel needs a 64-bit Windows DLL, so use Zig to target Windows from Linux.
 Save this once, beside `mytool.nim`, as `config.nims`.
 If the folder has a `config.nims` already, add these lines to it.
 
@@ -70,6 +73,7 @@ when defined(dll) and hostOS != "windows":
   switch("clang.options.linker", "")
 ```
 
+Nim expects a single compiler program name, so `config.nims` creates a `zigcc` script that runs `zig cc`.
 Then run the same line as on Windows:
 
 ```sh
@@ -117,23 +121,34 @@ The Immediate window shows `5` and `4`.
 
 1. Type `3` in `A1` and `4` in `B1`.
 2. Type `=hypotenuse(A1,B1)` in another cell. It shows `5`.
-3. Type `=wordCount(A1)` in another cell. It shows `#VALUE!`.
+3. Type `=wordCount("from nim to excel")` in another cell. It shows `#VALUE!`.
 
 `wordCount` is marked `{.vbaExport.}`, so only VBA may call it.
-Mark it `{.vbaFormula.}` to use it in a cell.
+Follow these steps to use it in a cell.
+
+1. Change the pragma on `wordCount` to `{.vbaFormula.}`.
+2. Type `MyTool_Unload` in the Immediate window.
+3. Build again and replace the workbook's `MyTool.dll`.
+4. In the VBA editor, right-click the old `MyTool` module and choose `Remove MyTool…`.
+5. Choose `File → Import File…` and select the new `MyTool.bas`.
+6. Enter `=wordCount("from nim to excel")` again. It shows `4`.
 
 ## Change the code
 
-To change the code while Excel stays open: type `MyTool_Unload` in the Immediate window,
-build again, replace the workbook's `MyTool.dll` and call again; the call works. Import
-the new `MyTool.bas` when an export was added, renamed or given another signature.
+To change the code while Excel stays open, type `MyTool_Unload` in the Immediate window.
+Build again and replace the workbook's `MyTool.dll`.
+If you changed only a function's body, you can call it again right away.
+If you added, removed or renamed an export, or changed its signature or pragma,
+remove the old `MyTool` module before importing the new `MyTool.bas`.
 
 ## If it does not work
 
 - `MyTool.dll was not found beside this workbook (…). Copy it into that folder.`: do that.
 - `MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.`: your Office is 32-bit. Install 64-bit Office.
 - `Microsoft has blocked macros from running because the source of this file is untrusted.`: close Excel, right-click the file, choose `Properties`, tick `Unblock`. Do the same for the DLL.
-- `MyTool.bas does not match MyTool.dll (… missing). Import the MyTool.bas built with this DLL.`: remove the old `MyTool` module, then import the new file.
+  Reopen your trusted workbook and choose `Enable Content` if the yellow bar appears.
+  If policy prevents it, ask your administrator.
+- `MyTool.bas does not match MyTool.dll (wordCount changed or is missing). Import the MyTool.bas built with this DLL.` Remove the old `MyTool` module, then import the new file.
 - `cannot open file: nimvba`: Nim does not find the library. Run the [install line](../../README.md#install). With Atlas, build in the folder where you ran it.
 
 ## Where to go next
