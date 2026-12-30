@@ -74,7 +74,8 @@ z-loop: what a plain VBA loop and the DLL take for the same work on a 20,000 x 9
 numbers in a temporary workbook, in wall-clock seconds from VBA's Timer. Two jobs: a simple
 one, every number times 3 (MyLib.scaleBy), and a real one, the median of each row
 (Accept.rowMedians; VBA copies the row into an array and uses an insertion sort). Each job
-is done by a VBA loop over the array that Value2 gives and by one DLL call. Both produce
+is done by a VBA loop over the array that Value2 gives, down each column as VBA stores it,
+and by one DLL call. Both produce
 arrays of Doubles, and their results must be equal. Accept.rowMedians requires at least one
 column in a table with rows. Reading the range and writing each result back are timed apart.
 The simple job is also done cell by cell, on 2,000 x 96 cells only, because that is slow.

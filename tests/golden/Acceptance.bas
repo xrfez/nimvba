@@ -400,12 +400,12 @@ Private Function MeasureScale() As String
     started = Timer
     Do
         ReDim vbaScaled(1 To rows, 1 To columns)
-        For r = 1 To rows
-            For c = 1 To columns
+        For c = 1 To columns
+            For r = 1 To rows
                 value = data(r, c)
                 vbaScaled(r, c) = value * 3#
-            Next c
-        Next r
+            Next r
+        Next c
         passes = passes + 1
         elapsed = ScaleElapsed(started)
     Loop While elapsed < 0.5
