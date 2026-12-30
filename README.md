@@ -34,8 +34,9 @@ End Sub
   for each export. You import it and write no `Declare`.
 - **One DLL beside the workbook.** The person who gets both has nothing to install or register.
 - **Faster where the work is heavy.** The median of each row of 20,000 x 96 numbers took
-  0.15 s in the DLL and 2.4 s in a VBA loop, about 16 times less. Reading and writing cells
-  takes as long as before ([measured in Excel](docs/limits.md#is-it-the-right-tool)).
+  0.15 s in the DLL, with Nim's own sort, and 2.4 s in a VBA loop with an insertion sort.
+  Multiplying each number by 3 was about 3 times faster. Reading and writing cells takes as
+  long as before ([measured in Excel](docs/limits.md#is-it-the-right-tool)).
 - **Nim values in your proc.** Numbers and text, ranges as `seq`, dates as serial numbers,
   and worksheet errors and mixed cells as `Cell`.
 - **A Nim exception becomes a VBA error.** VBA gets its message, Excel stays open and the next
