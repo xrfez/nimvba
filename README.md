@@ -51,9 +51,9 @@ needs:
 
 - Nim 2.2 or newer (`nimvba.nimble` records the requirement). The contributor image uses
   Nim 2.4.4, the version nimvba is tested with.
-- A C compiler that targets 64-bit Windows. On Windows this is the compiler of your Nim
-  installation, such as MinGW-w64 GCC. On Linux nimvba cross-builds with
-  [Zig](https://ziglang.org/): `zig` must be on `PATH`. macOS is untested.
+- Nim 2.2 or newer that builds and runs a program: the check in
+  [Getting started](docs/guide/getting-started.md#what-you-need) tells. On Linux also
+  [Zig](https://ziglang.org/), with `zig` on `PATH`.
 - Git, which Nimble and Atlas use to fetch the repository.
 
 For a ready-made environment in Docker or VS Code, with these installed, see

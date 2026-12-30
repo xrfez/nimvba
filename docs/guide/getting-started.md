@@ -5,19 +5,28 @@ It runs from a DLL that sits beside your workbook.
 
 ## What you need
 
-- Nim 2.2 or newer.
 - 64-bit Excel for Windows.
+- Nim 2.2 or newer, installed so that the check below prints its line. [Nim's install page](https://nim-lang.org/install.html) says how.
 - Git.
-- On Windows, use the C compiler from your Nim installation, such as MinGW-w64 GCC, to target 64-bit Windows.
 - On Linux: [Zig](https://ziglang.org/), with `zig` on `PATH`.
+
+Check Nim first. Make an empty folder and save this in it as `hello.nim`:
+
+```nim
+# Nim builds this with its C compiler, as it will build the DLL.
+echo "Nim ", NimVersion, " builds and runs programs for ", hostCPU
+```
+
+Open a terminal in that folder (on Windows, Command Prompt) and run `nim c -r hello.nim`.
+The last line is `Nim 2.4.4 builds and runs programs for amd64`, with your version. On Windows it must end in `amd64`.
+If it is not, see [If it does not work](#if-it-does-not-work) before you go on.
 
 Install nimvba with `nimble install https://github.com/xrfez/nimvba`.
 [Install](../../README.md#install) says more, and shows how to use Atlas instead.
 
 ## Write the Nim file
 
-Make an empty folder.
-Save this in it as `mytool.nim`:
+Save this beside `hello.nim` as `mytool.nim`:
 
 ```nim
 import std/[math, strutils]
@@ -39,9 +48,7 @@ proc wordCount*(text: string): int32 {.vbaExport.} =
 
 ### On Windows
 
-Open Command Prompt in the folder with `mytool.nim`.
-If you use GCC, run `gcc --version` to check that it is available.
-Run the build command in the same window.
+Open Command Prompt in the folder with `mytool.nim` and run the build:
 
 ```bat
 nim c --app:lib -d:release -o:MyTool.dll mytool.nim
@@ -128,8 +135,8 @@ Follow these steps to use it in a cell.
 
 1. Change the pragma on `wordCount` to `{.vbaFormula.}`.
 2. Type `MyTool_Unload` in the Immediate window.
-3. Build again and replace the workbook's `MyTool.dll`.
-4. In the VBA editor, right-click the old `MyTool` module and choose `Remove MyTool…`.
+3. Build again. On Linux, copy the new `MyTool.dll` and `MyTool.bas` to the Windows computer. Replace the workbook's `MyTool.dll`.
+4. In the VBA editor, right-click the old `MyTool` module and choose `Remove MyTool…`. Answer `No` if it asks whether to export the module first.
 5. Choose `File → Import File…` and select the new `MyTool.bas`.
 6. Enter `=wordCount("from nim to excel")` again. It shows `4`.
 
@@ -143,6 +150,8 @@ remove the old `MyTool` module before importing the new `MyTool.bas`.
 
 ## If it does not work
 
+- `nim c -r hello.nim` does not print its line: Nim is not ready on this computer, and no later step works until it is. A message with `external compiler program` means Nim found no C compiler. Follow [Nim's install page](https://nim-lang.org/install.html) until the line appears.
+- The line ends in `i386` on Windows, or Excel says `… is not a 64-bit Windows library (Windows error 193).`: a 32-bit Nim built the DLL. Install the 64-bit Nim and build again.
 - `MyTool.dll was not found beside this workbook (…). Copy it into that folder.`: do that.
 - `MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.`: your Office is 32-bit. Install 64-bit Office.
 - `Microsoft has blocked macros from running because the source of this file is untrusted.`: close Excel, right-click the file, choose `Properties`, tick `Unblock`. Do the same for the DLL.
