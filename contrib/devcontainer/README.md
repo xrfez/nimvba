@@ -37,7 +37,8 @@ docker run --rm -it --init -v "$PWD":/work -w /work nimvba-dev
 ```
 
 Then, inside the container, run the [install line](../../README.md#install) with Nimble and
-follow the [quick start](../../README.md#quick-start), taking its Linux build command:
+follow
+[Getting started](../../docs/guide/getting-started.md), taking its Linux steps:
 
 ```sh
 nimble install https://github.com/xrfez/nimvba

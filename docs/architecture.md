@@ -669,8 +669,8 @@ On Linux they run under Wine.
 - `tmarshal_fail`: each Windows call in the read and write paths failing in
   turn, using the fault seam `-d:nimvbaFaults`.
 - `tmarshal_allocs`: the Nim allocation budget for reading worksheet arrays.
-- `treadme`: builds the DLL from the README's
-  [Quick Start](../README.md#quick-start) code blocks and calls it.
+- `treadme`: builds the DLL from the code blocks of
+  [Getting started](guide/getting-started.md) and calls it.
 
 ### Formatting and reference pages
 
