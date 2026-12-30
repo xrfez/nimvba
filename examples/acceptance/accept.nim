@@ -3,7 +3,9 @@
 ##
 ## Built as `Accept.dll`, and as `AcceptNext.dll` with `-d:acceptNext`, which differs only in
 ## what `version` returns. `-d:acceptCommit=<commit>` names the kit's commit in `kit`.
-import std/[os, strutils]
+import std/[algorithm, monotimes, os, sequtils, strutils]
+from winim/inc/objbase import VT_VARIANT, VARIANT, SafeArrayDestroy, VariantClear
+from nimvba/marshal {.all.} import freshArray, mapCells, mapNumbers, read, write
 import nimvba
 # `{.all.}`: the list is private to the module, and the kit checks the list itself.
 from nimvba/excelnames {.all.} import excelFunctionNames
@@ -44,6 +46,21 @@ proc oneRow*(): seq[seq[float64]] {.vbaExport.} =
   ## A table of one row: 1, 2, 3.
   @[@[1.0, 2.0, 3.0]]
 
+proc rowMedians*(table: seq[seq[float64]]): seq[seq[float64]] {.vbaExport.} =
+  ## The median of each row, as a table of one column. Raises ValueError for a row
+  ## with no columns. A table with no rows gives an empty table.
+  result = newSeq[seq[float64]](table.len)
+  for i, row in table:
+    if row.len == 0:
+      raise newException(ValueError, "each row must have at least one column")
+    let values = sorted(row)
+    let mid = values.len div 2
+    result[i] =
+      if values.len mod 2 == 1:
+        @[values[mid]]
+      else:
+        @[(values[mid - 1] + values[mid]) / 2]
+
 proc big*(rows, columns: int32): seq[seq[float64]] {.vbaExport.} =
   ## `rows` x `columns` numbers, `bigValue(r, c)` at row r and column c.
   result = newSeq[seq[float64]](rows)
@@ -52,6 +69,92 @@ proc big*(rows, columns: int32): seq[seq[float64]] {.vbaExport.} =
     for c in 0 ..< int(columns):
       line[c] = bigValue(r + 1, c + 1)
     result[r] = line
+
+proc cost*(rows, columns: int32): string {.vbaExport, raises: [].} =
+  ## Reports monotonic wall-clock nanoseconds per cell inside the DLL.
+  ## Accepts 1 to 20,000 rows and 1 to 96 columns. Returns an error line on failure.
+  if rows notin 1 .. 20_000 or columns notin 1 .. 96:
+    result = "cost needs 1 to 20000 rows and 1 to 96 columns"
+  else:
+    try:
+      let cellCount = float64(rows * columns)
+      var line = "ns per cell: wall clock, "
+      var started = getMonoTime().ticks
+      template record(label: string) =
+        let elapsed = getMonoTime().ticks - started
+        line.add label & "=" & formatFloat(float64(elapsed) / cellCount, ffDecimal, 2)
+
+      let arrayResult = freshArray(VT_VARIANT, 2, int(rows), int(columns))
+      let allocated = getMonoTime().ticks
+      discard SafeArrayDestroy(arrayResult)
+      let freed = getMonoTime().ticks
+      line.add "allocate=" &
+        formatFloat(float64(allocated - started) / cellCount, ffDecimal, 2)
+      line.add ", free=" &
+        formatFloat(float64(freed - allocated) / cellCount, ffDecimal, 2)
+
+      block:
+        let values = newSeqWith(int(rows), newSeqWith(int(columns), "12.5"))
+        var text: VARIANT
+        defer:
+          discard VariantClear(addr text)
+        started = getMonoTime().ticks
+        write(addr text, values)
+        record(", write text")
+        started = getMonoTime().ticks
+        let decoded = read[seq[seq[string]]](addr text)
+        record(", read text")
+        discard decoded
+        var mapped: VARIANT
+        defer:
+          discard VariantClear(addr mapped)
+        started = getMonoTime().ticks
+        # The map API also accepts raising callbacks. These callbacks have no effects.
+        {.cast(raises: [CatchableError]).}:
+          mapNumbers(
+            addr text,
+            addr mapped,
+            proc(x: float64): float64 {.raises: [].} =
+              x * 3,
+          )
+        record(", map numbers stored as text")
+
+      block:
+        let values = newSeqWith(int(rows), newSeqWith(int(columns), numberCell(12.5)))
+        var numbers, mapped: VARIANT
+        defer:
+          discard VariantClear(addr mapped)
+          discard VariantClear(addr numbers)
+        write(addr numbers, values)
+        started = getMonoTime().ticks
+        {.cast(raises: [CatchableError]).}:
+          mapNumbers(
+            addr numbers,
+            addr mapped,
+            proc(x: float64): float64 {.raises: [].} =
+              x * 3,
+          )
+        record(", map plain numbers")
+
+      block:
+        let values = newSeqWith(int(rows), newSeqWith(int(columns), "café"))
+        var words, mapped: VARIANT
+        defer:
+          discard VariantClear(addr mapped)
+          discard VariantClear(addr words)
+        write(addr words, values)
+        started = getMonoTime().ticks
+        {.cast(raises: [CatchableError]).}:
+          mapCells(
+            addr words,
+            addr mapped,
+            proc(c: Cell): Cell {.raises: [].} =
+              stringCell(c.text.toUpperAscii()),
+          )
+        record(", map words")
+      result = line
+    except CatchableError as err:
+      result = "cost: " & err.msg
 
 proc pair*(a, b: var seq[seq[float64]]) {.vbaExport.} =
   ## Adds 1 to every number of `a` and multiplies every number of `b` by 10. Passed the same

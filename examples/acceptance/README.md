@@ -65,6 +65,24 @@ arguments takes, to compare with j-time-vba.
 j-names: which names on the library's list of Excel worksheet functions this Excel does not
 know; a function a later Excel adds is not found by this row until the list is updated.
 
+z-cost: monotonic wall-clock nanoseconds per cell inside Accept.dll on a 20,000 x 96
+table. The row reports allocation and release of an empty Variant array, text reads and
+writes, and maps of numbers, numbers stored as text, and words. The verdict checks that
+all seven measurements are present.
+
+z-loop: what a plain VBA loop and the DLL take for the same work on a 20,000 x 96 table of
+numbers in a temporary workbook, in wall-clock seconds from VBA's Timer. Two jobs: a simple
+one, every number times 3 (MyLib.scaleBy), and a real one, the median of each row
+(Accept.rowMedians; VBA copies the row into an array and uses an insertion sort). Each job
+is done by a VBA loop over the array that Value2 gives, down each column as VBA stores it,
+and by one DLL call. Both produce
+arrays of Doubles, and their results must be equal. Accept.rowMedians requires at least one
+column in a table with rows. Reading the range and writing each result back are timed apart.
+The simple job is also done cell by cell, on 2,000 x 96 cells only, because that is slow.
+A step shorter than half a second is repeated. The line gives the time of one pass and a
+positive whole number of passes.
+Screen updating and automatic calculation are off.
+
 j-xlm: the last row, after z-swap. Which of 123 Excel 4.0 macro function names, every one
 tried, Excel refuses when `=name()` is written into a cell (refused on write; the detail
 gives the error number), which it accepts (accepted and what the cell showed, 20 characters

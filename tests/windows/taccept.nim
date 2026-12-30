@@ -10,6 +10,9 @@
 ## returning `x`, `doubled_texts` failed `sameCells`; with `texts` writing `"no"`, `makers`
 ## failed `sameCells`; with `specials` returning zeros, `makers` failed `sameCells`. With row `d-same-typed` absent,
 ## `same_typed_array_twice` failed `judge("d-same-typed", read) == @["ok", ""]`.
+## With the cost size check removed, cost_report failed with "cost accepted shape (0, 1)".
+## With `rowMedians` taking the upper middle value for an even count, `row_medians` failed.
+## Without its empty-row check, `row_medians` got status 3 for a row with no columns.
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, excelnames]
@@ -84,6 +87,66 @@ proc judge(id: string, got: var VARIANT, folder = "C:\\Book"): seq[string] =
   clear(r)
   doAssert cells[0][0].kind == ckString and cells[0][1].kind == ckString
   @[cells[0][0].text, cells[0][1].text]
+
+block cost_report:
+  let cost =
+    load[proc(rows, columns: int32, r: Out): Status {.stdcall.}](accept, "cost")
+  doAssert cost(2, 3, addr r) == 0 and r.vt == VT_BSTR, "cost must return a text report"
+  let line = textOf(r)
+  clear(r)
+  doAssert verdict("z-cost", @[@[stringCell(line)]], "", 0, 0).status == "ok", line
+  for shape in [(0'i32, 1'i32), (1'i32, 0'i32), (20_001'i32, 1'i32), (1'i32, 97'i32)]:
+    doAssert cost(shape[0], shape[1], addr r) == 0 and r.vt == VT_BSTR
+    doAssert textOf(r) == "cost needs 1 to 20000 rows and 1 to 96 columns",
+      "cost accepted shape " & $shape
+    clear(r)
+
+block row_medians:
+  # An odd and an even number of columns, each row unsorted; one row; no rows.
+  let medians =
+    load[proc(table: ptr VARIANT, r: Out): Status {.stdcall.}](accept, "rowMedians")
+  proc check(table: seq[seq[float64]], want: seq[float64]) =
+    var rows: seq[seq[Cell]]
+    for row in table:
+      rows.add @[]
+      for x in row:
+        rows[^1].add numberCell(x)
+    var wanted: seq[seq[Cell]]
+    for x in want:
+      wanted.add @[numberCell(x)]
+    var v = grid(rows)
+    doAssert medians(addr v, addr r) == 0, "rowMedians " & $table
+    doAssert sameCells(cellsOf(r), wanted), $table & ": " & $cellsOf(r)
+    clear(r)
+    clear(v)
+
+  check(@[@[9.0, 1.0, 4.0], @[-2.0, -8.0, 7.0]], @[4.0, -2.0])
+  check(@[@[9.0, 1.0, 4.0, 2.0], @[5.0, 5.0, 8.0, 0.0]], @[3.0, 5.0])
+  check(@[@[3.0, 1.0, 2.0]], @[2.0])
+  var none = grid(@[])
+  doAssert medians(addr none, addr r) == 0, "rowMedians of no rows"
+  doAssert dims(r) == @[0, 0], "rowMedians of no rows: " & $dims(r)
+  clear(r)
+  clear(none)
+  var noColumns = grid(@[newSeq[Cell]()])
+  let status = medians(addr noColumns, addr r)
+  doAssert status == 2, "rowMedians of a row with no columns returned status " & $status
+  doAssert textOf(r) == "rowMedians: each row must have at least one column", textOf(r)
+  clear(r)
+  clear(noColumns)
+  var big = doubles(
+    20_000,
+    96,
+    proc(row, c: int): float64 =
+      float64(((row * 96 + c) * 7919) mod 100_003),
+  )
+  let started = getMonoTime()
+  doAssert medians(addr big, addr r) == 0
+  let seconds = (getMonoTime() - started).inNanoseconds.float64 / 1e9
+  doAssert dims(r) == @[20_000, 1], $dims(r)
+  clear(r)
+  clear(big)
+  echo "rowMedians of 20000 x 96: ", seconds.formatFloat(ffDecimal, 3), " s"
 
 block shapes_of_got:
   # Check 7: every shape Excel puts into `got` crosses and is judged.

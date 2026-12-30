@@ -4,7 +4,7 @@
 ## row's expectation and returns `ok`, `FAIL` with the first difference, or `fact`, which
 ## reports without judging. Every expected value is written here as a literal; only the
 ## 200,000 x 96 rows, too big to write out, name a closed form (`bigValue`, `BigForm`).
-import std/strutils
+import std/[math, parseutils, strutils]
 import nimvba
 
 type
@@ -22,7 +22,7 @@ type
     ekVersion ## `next`, from the DLL copied over the loaded one; an error is a FAIL
     ekText ## column 3 equals `cells`; where column 2 differs is a fact
     ekSpecial ## row 3, column 2 is `#NUM!`
-    ekPrefix ## one text cell starting with `text`; the detail is that text
+    ekPrefix ## one text cell with the prefix and any required measurements
     ekCellSwap
       ## a cell of `build` read before and after a full recalculation: `next` after
     ekFreed ## the frees, whether the DLL is gone, then `version`, which must be `next`
@@ -47,6 +47,7 @@ type
     number*: int ## the VBA error number
     source*: string ## the module that raised it
     text*: string ## the error text; `{f}` stands for the workbook's folder
+    fields*: seq[string] ## ekPrefix: ordered measurement labels after the prefix
     form*: BigForm ## ekDigest
     timed*: bool ## the detail reports the seconds the row marked
     limit*: float64 ## when above 0, more marked seconds than this are a FAIL
@@ -647,6 +648,36 @@ const
       expect: values(@[t"closed"]),
     ),
     Row(
+      id: "z-cost",
+      kind: rkRisky,
+      budget: 120,
+      vba: @["got = Accept.cost(20000, 96)"],
+      expect: Expect(
+        kind: ekPrefix,
+        text: "ns per cell: wall clock, ",
+        fields: @[
+          "allocate", "free", "write text", "read text", "map numbers stored as text",
+          "map plain numbers", "map words",
+        ],
+      ),
+    ),
+    Row(
+      id: "z-loop",
+      kind: rkRisky,
+      budget: 300,
+      vba: @["got = MeasureScale()"],
+      expect: Expect(
+        kind: ekPrefix,
+        text: "seconds: ",
+        fields: @[
+          "read 20000 x 96", "passes", "times 3 VBA 20000 x 96", "passes",
+          "times 3 DLL 20000 x 96", "passes", "write 20000 x 96", "passes",
+          "median VBA 20000 x 96", "passes", "median DLL 20000 x 96", "passes",
+          "write 20000 x 1", "passes", "cell by cell 2000 x 96", "passes",
+        ],
+      ),
+    ),
+    Row(
       id: "z-swap-first",
       kind: rkRisky,
       budget: 30,
@@ -1125,11 +1156,35 @@ func errAfterCallVerdict(got: seq[seq[Cell]]): Verdict =
       detail = "got " & show(got) & ", want Err.Number"
   Verdict(status: "fact", detail: detail)
 
-func prefixVerdict(got: seq[seq[Cell]], prefix: string): Verdict =
+func hasMeasurements(line: string, start: int, fields: seq[string]): bool =
+  var pos = start
+  for i, field in fields:
+    let label = (if i == 0: "" else: ", ") & field & "="
+    let labelLen = skip(line, label, pos)
+    let numberStart = pos + labelLen
+    var value: float64
+    let numberLen =
+      if field == "passes":
+        let digits = skipWhile(line, Digits, numberStart)
+        if digits > skipWhile(line, {'0'}, numberStart): digits else: 0
+      else:
+        parseFloat(line, value, numberStart)
+    if labelLen == 0 or numberLen == 0 or value.classify in {fcNan, fcInf, fcNegInf}:
+      return false
+    pos += labelLen + numberLen
+  pos == line.len
+
+func prefixVerdict(got: seq[seq[Cell]], prefix: string, fields: seq[string]): Verdict =
   let want = "text starting with \"" & prefix & "\""
   if got.len == 1 and got[0].len == 1 and got[0][0].kind == ckString and
       got[0][0].text.startsWith(prefix):
-    return Verdict(status: "ok", detail: got[0][0].text)
+    let line = got[0][0].text
+    if fields.len == 0 or hasMeasurements(line, prefix.len, fields):
+      return Verdict(status: "ok", detail: line)
+    return Verdict(
+      status: "FAIL",
+      detail: "got " & show(got) & ", want a number for " & fields.join(", "),
+    )
   Verdict(status: "FAIL", detail: "got " & show(got) & ", want " & want)
 
 proc verdict*(
@@ -1193,7 +1248,7 @@ proc verdict*(
   of ekSpecial:
     result = specialVerdict(got)
   of ekPrefix:
-    result = prefixVerdict(got, e.text)
+    result = prefixVerdict(got, e.text, e.fields)
   of ekCellSwap:
     result = cellSwapVerdict(got)
   of ekFreed:
