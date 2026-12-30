@@ -1483,7 +1483,8 @@ block a_refused_load_is_given_back_if_the_file_was_loaded:
   for host in VbaHost:
     let body =
       bodyOf(renderBas("MyLib", goldenExports(), host = host).splitLines, "Bind")
-    let held = indexOf(body, "nvl_held = GetModuleHandleW(StrPtr(nvl_path))")
+    let held =
+      body.mapIt(it.strip).find("nvl_held = GetModuleHandleW(StrPtr(nvl_path))")
     let load = indexOf(body, "nvl_dll = LoadLibraryW(StrPtr(nvl_path))")
     doAssert load >= 0, $host & ": Bind does not load the DLL"
     doAssert held >= 0 and held < load,
@@ -2061,6 +2062,71 @@ block module_is_ascii_with_crlf_and_short_lines:
 # ---------------------------------------------------------------------------
 # The files beside the output
 # ---------------------------------------------------------------------------
+
+block build_warnings_at_the_first_export:
+  ## Saw fail first: without the warnings, the wrong builds have no diagnostic.
+  let dir = getTempDir() / "nimvba-tcodegen-warnings-" & $getCurrentProcessId()
+  createDir(dir)
+  defer:
+    removeDir(dir)
+  const
+    map = "proc mapValue(x: float64): float64 {.vbaMap.} = x\n"
+    formula = "proc formulaValue(x: float64): float64 {.vbaFormula.} = x\n"
+    exported = "proc vbaValue(x: float64): float64 {.vbaExport.} = x\n"
+    exports = map & formula & exported
+    targetWarning =
+      "This library targets " & hostOS &
+      ". VBA loads a Windows DLL. See README.md, \"Build the DLL\", for " &
+      "--os:windows --cpu:amd64."
+    appWarning =
+      "The output name ends in .dll. Add --app:lib to build a library for VBA."
+    native = when defined(windows): "" else: targetWarning
+  for (name, command, flags, ext, source, expected, line) in [
+    ("namedLib", "c", "--app:lib", ".dll", exports, native, 2),
+    ("defaultLib", "c", "--app:lib", "", exported & map & formula, native, 2),
+    ("noLib", "c", "", ".DLL", formula & exported & map, appWarning, 2),
+    ("plain", "c", "", "", exports, "", 2),
+    ("windowsLib", "c", "--os:windows --cpu:amd64 --app:lib", ".dll", exports, "", 2),
+    ("windowsExe", "c", "--os:windows --cpu:amd64", ".dll", exports, appWarning, 2),
+    ("checkLib", "check", "--app:lib", ".dll", exports, "", 2),
+    ("checkExe", "check", "", ".dll", exports, "", 2),
+    ("runExe", "r", "", ".dll", exports, "", 2),
+    ("noExport", "c", "", ".dll", "discard\n", "", 2),
+    ("quiet", "c", "--warnings:off", ".dll", exports, "", 2),
+    (
+      "pushOff",
+      "c",
+      "",
+      ".dll",
+      "{.push warning[User]: off.}\n" & exports & "{.pop.}\n",
+      "",
+      3,
+    ),
+  ]:
+    let compileOnly = if command == "c": " --compileOnly" else: ""
+    let outFile =
+      if ext.len > 0:
+        " -o:" & quoteShell(dir / (name & ext))
+      else:
+        ""
+    let (output, code) = nimCheck(
+      dir,
+      name,
+      source,
+      "--warnings:on --outdir:" & quoteShell(dir) & compileOnly & outFile & " " & flags,
+      command,
+    )
+    doAssert code == 0, name & ": " & output
+    let warnings = output.splitLines.filterIt(
+      ") Warning: This library targets " in it or
+        ") Warning: The output name ends in .dll." in it
+    )
+    if expected.len == 0:
+      doAssert warnings.len == 0, name & ": unexpected warning:\n" & output
+    else:
+      doAssert warnings.len == 1, name & ": expected one warning:\n" & output
+      doAssert name & ".nim(" & $line & ", " in warnings[0] and
+        warnings[0].endsWith(") Warning: " & expected & " [User]"), output
 
 block build_writes_both_files_beside_the_output:
   let root = currentSourcePath().parentDir.parentDir

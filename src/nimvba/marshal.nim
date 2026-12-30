@@ -1254,7 +1254,7 @@ proc mapAt(view: var Borrow, row, col: int): Cell {.inline.} =
   cellAt(view, row, col)
 
 proc numberStep(fn: proc(x: float64): float64 {.nimcall.}, c: Cell): Cell {.inline.} =
-  # Worksheet arithmetic (D4): an error passes through, a cell that is not a number is
+  # In worksheet arithmetic, an error passes through, a cell that is not a number is
   # #VALUE! and a result that is not finite is #NUM!, in that cell.
   let x = tryNumber(c)
   if x.isSome:
@@ -1375,7 +1375,7 @@ proc mapCells*(src, dest: ptr VARIANT, fn: proc(c: Cell): Cell {.nimcall.}) =
   mapInto(src, dest, fn)
 
 proc mapNumbers*(src, dest: ptr VARIANT, fn: proc(x: float64): float64 {.nimcall.}) =
-  ## Maps with worksheet arithmetic (D4). A finite Double in a Variant slot goes
+  ## Maps with worksheet arithmetic. A finite Double in a Variant slot goes
   ## straight to `fn`. Other numeric inputs follow `toNumber` (Empty 0, a Boolean 1
   ## or 0, plain decimal text).
   ## An error cell passes through unchanged; a cell that is not a number is `#VALUE!`

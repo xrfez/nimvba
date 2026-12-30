@@ -32,6 +32,9 @@ calls them.
 two share one typed macro body. A `vbaFormula` function may run in a worksheet cell. A
 generated `vbaExport` function refuses a cell call before it reaches the DLL.
 
+Use one export pragma per proc, with `vbaFormula` for calls from both VBA and worksheet
+cells. Export a separate proc for each concrete type and use distinct names for overloads.
+
 The compiler resolves the parameter and result types before the macro checks the
 signature. It follows aliases and `distinct` types to their base. `ExportTypes` in
 `types.nim` supplies the closed list of supported types and the list shown in errors.
@@ -228,6 +231,9 @@ parameter and procedure names in December 2026, plus names beginning with `VB_`.
 name, so the DLL name and names derived from it, such as `MyLib_Put`, are checked
 when the DLL name is available.
 
+An export warns once per build when a library targets an OS other than Windows or when a
+`.dll` output name is used without `--app:lib`.
+
 `src/nimvba/excelnames.nim`: the names of Excel's own worksheet functions, which
 `{.vbaFormula.}` and `{.vbaMap.}` refuse; updated by hand from Microsoft's list. The same
 check refuses a proc named `r`, `c` or `rc` in any letter case under those two pragmas, and
@@ -312,7 +318,7 @@ allocate, lock or unlock, `ValueError`. `replace` is
 changing nothing) followed by `commit` (move the new one in; the old value is freed
 when the replacement is destroyed, after every commit of the call).
 A stub with several write-back parameters prepares each before the first commit,
-so a refusal of any leaves every caller variable as it was (D42). When the same VBA
+so a refusal of any leaves every caller variable as it was. When the same VBA
 variable is passed for two write-back parameters, the last one written wins.
 
 When a Windows call fails: every OleAut call of marshal.nim and abi.nim
