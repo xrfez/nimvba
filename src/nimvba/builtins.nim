@@ -125,21 +125,6 @@ when defined(windows) and appType == "lib":
     of ckError:
       result.add " " & $(c.errorCode and 0xFFFF)
 
-  proc matches(a, b: Cell): bool =
-    if a.kind != b.kind:
-      return false
-    case a.kind
-    of ckEmpty:
-      true
-    of ckNumber:
-      a.number == b.number
-    of ckBoolean:
-      a.boolean == b.boolean
-    of ckString:
-      a.text == b.text
-    of ckError:
-      a.errorCode == b.errorCode
-
   proc difference(slot: ptr VARIANT, expected: ProbeValue): string =
     ## "" when the Variant at `slot` is `expected`, else what was expected and what arrived.
     const tags: array[ProbeKind, int] = [
@@ -150,7 +135,7 @@ when defined(windows) and appType == "lib":
     var got = typeName(vt)
     try:
       let c = read[Cell](slot)
-      if int(vt) == tags[expected.kind] and matches(c, expected.value):
+      if int(vt) == tags[expected.kind] and c == expected.value:
         return ""
       # A Cell holds a number as a Double, which cannot print every LongLong.
       got =

@@ -19,7 +19,7 @@ calls them.
 ### Public modules
 
 - `src/nimvba.nim` re-exports `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
-  constructors, worksheet error codes and `toNumber`. The macros use internal modules in
+  constructors, worksheet error codes, equality and `toNumber`. The macros use internal modules in
   generated code. See `examples/mylib/` for an example of the public import.
 - `src/nimvba/cell.nim` provides the standalone `nimvba/cell` import for owned worksheet
   values and `toNumber`.
@@ -241,7 +241,9 @@ Mixed Nim callbacks can take and return `Cell` by value. The `kind` discriminant
 selects Empty, a `float64` number, a Boolean, a Nim string, or a signed 32-bit
 worksheet error code. Strings retain their bytes, and errors retain their raw codes.
 Use `errorCell(errNA)` to construct `#N/A` and `cell.errorCode == errNA` to recognize it
-in a `ckError` cell. `toNumber` is the value a cell contributes
+in a `ckError` cell. Both the kind and payload participate in equality, which uses
+byte comparisons for text and ordinary `float64` comparisons for numbers.
+`toNumber` is the value a cell contributes
 to worksheet arithmetic: a finite number unchanged, Empty as 0, a Boolean as 1
 or 0, and text only when it is a plain decimal number: an optional sign, digits
 with an optional decimal point, an optional exponent, and spaces around it. Any

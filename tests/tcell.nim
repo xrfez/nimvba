@@ -9,6 +9,8 @@
 ## failed with Inf returned once that check was removed.
 ## Widening the fast conversion to 16 digits or 23 places fails decimalBoundaries
 ## with "995312476854968.3" or "0.00000000000000000000004".
+## Without Cell equality, cellEquality does not compile. Without the kind
+## comparison, it reports that different kinds compare equal.
 
 import std/[assertions, sequtils, strutils]
 import nimvba/cell
@@ -69,6 +71,27 @@ block ownedText:
 
 block defaultCell:
   doAssert default(Cell).kind == ckEmpty, "default cell is Empty"
+
+block cellEquality:
+  for cell in [
+    emptyCell(),
+    numberCell(1.5),
+    numberCell(Inf),
+    booleanCell(true),
+    stringCell("a\0b"),
+    errorCell(errNA),
+  ]:
+    doAssert cell == cell, "equal " & $cell.kind & " cells"
+  doAssert emptyCell() != booleanCell(false), "different kinds are unequal"
+  doAssert stringCell("") != emptyCell()
+  doAssert numberCell(0.0) == numberCell(-0.0)
+  doAssert numberCell(1.5) != numberCell(2.5)
+  doAssert numberCell(Inf) != numberCell(NegInf)
+  let nanCell = numberCell(NaN)
+  doAssert nanCell != nanCell
+  doAssert booleanCell(true) != booleanCell(false)
+  doAssert stringCell("a\0b") != stringCell("a\0c")
+  doAssert errorCell(errNA) != errorCell(errNA and 0xFFFF)
 
 template valueError(body: untyped): string =
   try:

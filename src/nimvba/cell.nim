@@ -60,6 +60,24 @@ func errorCell*(errorCode: int32): Cell {.raises: [].} =
   ## for the corresponding worksheet error.
   Cell(kind: ckError, errorCode: errorCode)
 
+func `==`*(a, b: Cell): bool {.raises: [].} =
+  ## Compares kind and payload. Two Empty cells match. Numbers use float64
+  ## equality and text compares byte for byte.
+  if a.kind != b.kind:
+    result = false
+  else:
+    case a.kind
+    of ckEmpty:
+      result = true
+    of ckNumber:
+      result = a.number == b.number
+    of ckBoolean:
+      result = a.boolean == b.boolean
+    of ckString:
+      result = a.text == b.text
+    of ckError:
+      result = a.errorCode == b.errorCode
+
 func skipDigits(text: string, i: int): int =
   result = i
   while result < text.len and text[result] in Digits:

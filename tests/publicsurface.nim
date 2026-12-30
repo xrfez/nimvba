@@ -27,6 +27,16 @@ static:
   ]
   doAssert {ckEmpty, ckNumber, ckBoolean, ckString, ckError}.card ==
     CellKind.high.ord + 1
+  doAssert emptyCell() == default(Cell)
+  doAssert numberCell(1) != emptyCell()
+  doAssert numberCell(1) in @[numberCell(1), emptyCell()]
+  doAssert @[errorCell(errNA), emptyCell()] == @[errorCell(errNA), emptyCell()]
+  doAssert @[numberCell(1)] != @[numberCell(2)]
+  block authorEquality:
+    func `==`(a, b: Cell): bool =
+      a.kind == b.kind
+
+    doAssert numberCell(1) == numberCell(2)
   doAssert compiles(
     block:
       proc f(a: int32) {.vbaExport.} =

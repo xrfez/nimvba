@@ -308,7 +308,7 @@ in one formula too, and Nim sees one cell at a time.
 ### Mixed worksheet cells in Nim
 
 `import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
-constructors, worksheet error codes and `toNumber`. A pure Nim callback can import
+constructors, worksheet error codes, equality and `toNumber`. A pure Nim callback can import
 `nimvba/cell` alone. Build values with
 `emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
 or `errorCell(errNA)`. Use `case cell.kind` to select the corresponding field
@@ -318,8 +318,12 @@ or `errorCell(errNA)`. Use `case cell.kind` to select the corresponding field
 is a string cell distinct from Empty, and `errorCell` stores the supplied raw
 32-bit code exactly. For a `ckError` cell, test `cell.errorCode == errNA` for
 `#N/A`. The other worksheet error codes are `errNull`, `errDiv0`, `errValue`,
-`errRef`, `errName` and `errNum`. A mixed callback can return a cell unchanged to
-preserve its kind and value. `toNumber` is what that cell contributes to worksheet arithmetic:
+`errRef`, `errName` and `errNum`. Cells compare equal when their kinds and payloads match.
+Two Empty cells are equal. Text compares byte for byte and numbers follow Nim's
+`float64` equality, so a NaN cell compares unequal to itself. A mixed callback can
+return a cell unchanged to preserve its kind and value.
+
+`toNumber` is what that cell contributes to worksheet arithmetic:
 a finite number unchanged, Empty as 0, a Boolean as 1 or 0, and text only when it
 is a plain decimal number: an optional sign, digits with an optional decimal point,
 an optional exponent, and spaces around it (`" -1.5e3 "`). Any other text ("1,000",
