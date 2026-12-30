@@ -70,7 +70,7 @@ proc big*(rows, columns: int32): seq[seq[float64]] {.vbaExport.} =
       line[c] = bigValue(r + 1, c + 1)
     result[r] = line
 
-proc cost*(rows, columns: int32): string {.vbaExport, raises: [].} =
+proc cost*(rows, columns: int32): string {.vbaExport.} =
   ## Reports monotonic wall-clock nanoseconds per cell inside the DLL.
   ## Accepts 1 to 20,000 rows and 1 to 96 columns. Returns an error line on failure.
   if rows notin 1 .. 20_000 or columns notin 1 .. 96:
@@ -109,14 +109,12 @@ proc cost*(rows, columns: int32): string {.vbaExport, raises: [].} =
         defer:
           discard VariantClear(addr mapped)
         started = getMonoTime().ticks
-        # The map API also accepts raising callbacks. These callbacks have no effects.
-        {.cast(raises: [CatchableError]).}:
-          mapNumbers(
-            addr text,
-            addr mapped,
-            proc(x: float64): float64 {.raises: [].} =
-              x * 3,
-          )
+        mapNumbers(
+          addr text,
+          addr mapped,
+          proc(x: float64): float64 =
+            x * 3,
+        )
         record(", map numbers stored as text")
 
       block:
@@ -127,13 +125,12 @@ proc cost*(rows, columns: int32): string {.vbaExport, raises: [].} =
           discard VariantClear(addr numbers)
         write(addr numbers, values)
         started = getMonoTime().ticks
-        {.cast(raises: [CatchableError]).}:
-          mapNumbers(
-            addr numbers,
-            addr mapped,
-            proc(x: float64): float64 {.raises: [].} =
-              x * 3,
-          )
+        mapNumbers(
+          addr numbers,
+          addr mapped,
+          proc(x: float64): float64 =
+            x * 3,
+        )
         record(", map plain numbers")
 
       block:
@@ -144,13 +141,12 @@ proc cost*(rows, columns: int32): string {.vbaExport, raises: [].} =
           discard VariantClear(addr words)
         write(addr words, values)
         started = getMonoTime().ticks
-        {.cast(raises: [CatchableError]).}:
-          mapCells(
-            addr words,
-            addr mapped,
-            proc(c: Cell): Cell {.raises: [].} =
-              stringCell(c.text.toUpperAscii()),
-          )
+        mapCells(
+          addr words,
+          addr mapped,
+          proc(c: Cell): Cell =
+            stringCell(c.text.toUpperAscii()),
+        )
         record(", map words")
       result = line
     except CatchableError as err:
