@@ -560,6 +560,12 @@ immediately prints
 the step. Compiles have no time limit. A test stopped at the limit is reported
 as timed out. A program that returns 124 is reported as `exit 124`.
 
+The Wine runner test (`ttesterwine`) shares one deadline across its nested
+compiles, prefix setup and runs. It leaves up to 30 seconds of
+`NIM_TEST_TIMEOUT` for cleanup. Started by hand without that variable, it uses
+870 seconds. A value of `0` removes the shared deadline. Checks for prompt
+signal handling and Wine teardown keep their own short limits.
+
 On Windows the runner starts `taskkill /T /F /PID <pid>` with an argument list
 and saves its output in `kill-<pid>.log` beside the test logs. On Linux it sends
 SIGKILL to the step's group. After 5 seconds it tries to end the wrapper alone
