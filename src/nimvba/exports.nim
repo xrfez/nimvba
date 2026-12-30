@@ -632,62 +632,65 @@ proc exportProc(procDef: NimNode, pragma: string, cell: bool): NimNode =
   result = newStmtList(procDef, checksGuard(procDef, pragma), stub(procDef, sig, info))
 
 macro vbaExport*(procDef: typed): untyped =
-  ## Exports an ordinary Nim proc to VBA, for VBA code only: use it for what no worksheet
-  ## formula should call, and `vbaFormula` for what one may. The function VBA gets for a
-  ## proc with a result refuses a call from a worksheet cell before the DLL is called, with
-  ## the error `<name> cannot be used in a cell: it is not marked vbaFormula`, so the cell
-  ## shows `#VALUE!`. VBA offers no way to tell a cell from the VBA function a cell calls,
-  ## so a call through your own VBA function typed into a cell is refused too. A proc with
-  ## no result becomes a Sub, which a cell cannot call. The proc stays as written and callable from Nim; the
-  ## macro adds a stub `<name>_<hash8>` with the C signature `int32 __stdcall (<arguments>,
-  ## VARIANT *result)` on Windows and adds the export to the compile-time list of
-  ## `nimvba/registry` (`vbaExports`). A library build (`nim c --app:lib`, with or without
-  ## `-o`) writes the VBA module and the manifest of the list (`nimvba/codegen`) beside the
-  ## output file. A non-Windows library target or a `.dll` name without `--app:lib` warns
-  ## once during compilation. `nim check` writes nothing. Without `-o` it knows no DLL name,
-  ## so the rules on that name wait for the build, and every other name rule still applies. Two
-  ## exports whose names differ only in case are refused: VBA could not tell them apart.
-  ## Numbers cross by value, `bool` as an `int32` (non-zero is true) and text as a pointer to
-  ## a BSTR's UTF-16 data (VBA's `StrPtr`). A list, table or `Cell` crosses as a pointer to the
-  ## caller's Variant, read through `nimvba/marshal`'s `read` and never changed, unless the
-  ## parameter is `var`: after the proc returns, the new value of every `var` parameter is
-  ## built and checked (`prepare`) before the first is swapped in (`commit`), so a raise, a
-  ## Defect or a refused replacement (status 2, `<parameter>: <message>`) leaves every
-  ## caller variable as it was. When the same VBA variable is passed for two write-back
-  ## parameters, the last one written wins. The stub
-  ## returns 0 with the value in `result`, 1 when an argument could not be used (invalid
-  ## UTF-16 text; a cell of the wrong kind, `<proc>: <parameter>: row R, column C holds ...`;
-  ## a shape the parameter cannot take), 2 when the proc raised an ordinary error, or its
-  ## result or a write-back could not be delivered (a ragged table, a whole number too large
-  ## for a cell, invalid UTF-8 text, a typed VBA array that cannot hold the new value), and
-  ## 3 when Nim detected a bug
-  ## (an overflow, an index out of bounds, a failed assert); on failure `result` holds the
-  ## text `<proc>: <message>`. The stub starts the Nim runtime on the first call, so no
-  ## start-up call is needed. Built with `--noMain`, a call that the starting thread itself
-  ## makes while the library is starting (top-level code that calls back into the DLL) returns
-  ## status 3 with the text `<proc>: called while the library is starting`; a second thread
-  ## calling meanwhile waits for the start and then runs normally. Built without `--noMain`,
-  ## Windows starts the runtime when the DLL is loaded and such a call runs normally.
+  ## Exports a Nim proc or func for calls from VBA code only.
   ##
-  ## The rule for a DLL (`--app:lib`): every exception that reaches the stub is reported,
-  ## and the build is a compile error at the exported proc when a Defect could not reach
-  ## the stub (`--panics:on`, `-d:nimPanics`, `--exceptions:quirky`), or when one of the six
-  ## checks `-d:danger` removes (`overflowChecks`, `boundChecks`, `rangeChecks`,
-  ## `objChecks`, `fieldChecks`, `assertions`) is off at that proc, however it was turned
-  ## off. `-d:release` keeps all six. What the proc calls, and a `{.push.}` inside its
-  ## body, are the author's: code compiled with a check off, and what Nim never checks (a
-  ## nil dereference, a stack overflow, `quit()`, a `float` out of range converted to an
-  ## integer), gives a wrong result or ends the process.
+  ## You can still call it from Nim.
+  ## VBA gets a `Function` if the proc returns a value and a `Sub` otherwise.
+  ## A worksheet cell that calls the function gets `#VALUE!`, even through another
+  ## VBA function. Use `vbaFormula` to allow calls from a cell.
+  ##
+  ## Use these types for parameters and results. In a list or table, `T` can be
+  ## any number type in the table, `bool`, `string` or `Cell`.
+  ##
+  ## | Nim | What VBA passes |
+  ## | --- | --- |
+  ## | `int16` | `Integer` |
+  ## | `int32` | `Long` |
+  ## | `int64`, `int` | `LongLong` |
+  ## | `uint8` | `Byte` |
+  ## | `float32` | `Single` |
+  ## | `float64`, `float` | `Double` |
+  ## | `bool` | `Boolean` |
+  ## | `string` | `String` |
+  ## | `Cell` | `Variant` holding one value |
+  ## | `seq[T]` | `Variant` holding one value, a list, a row or a column |
+  ## | `seq[seq[T]]` | `Variant` holding one value, a list as one row, or a table |
+  ##
+  ## A list comes back as a 1-based array and a table as a rectangular 1-based
+  ## array with two dimensions. Aliases and `distinct` scalar or element types
+  ## use their base type. The compiler rejects unsupported types, generic procs
+  ## and duplicate export names, ignoring case.
+  ##
+  ## Use `var` only on a `Cell`, list or table to replace the caller's `Variant`.
+  ## If the proc raises or any replacement fails, all the variables keep their
+  ## old values. If you pass the same variable twice, the last write wins.
+  ##
+  ## Parameters with defaults become `Optional` in VBA and must come last. Only
+  ## numbers, `bool` and `string` take defaults. Use a literal number, `true`,
+  ## `false` or a printable ASCII string. Floating-point defaults must be finite.
+  ## Integer defaults must be between -2^53 and 2^53 inclusive.
+  ##
+  ## If your proc raises, VBA gets error 20003 with `<proc>: <message>`, even for
+  ## a `Defect` such as an index out of bounds. Build the DLL with `-d:release`
+  ## to keep the required checks. The compiler rejects `-d:danger`, `--panics:on`,
+  ## `-d:nimPanics` and `--exceptions:quirky`. Keep overflow, bounds, range,
+  ## object and field checks and assertions on at the exported proc.
+  ##
+  ## An unhandled exception in top-level code or running out of memory ends Office.
+  ## Load files and settings inside the proc so VBA can handle a failure.
+  ## Check sizes read from cells before allocating memory.
   exportProc(procDef, "{.vbaExport.}", cell = false)
 
 macro vbaFormula*(procDef: typed): untyped =
-  ## Exports a proc to VBA as a function a worksheet formula may call, and VBA code too.
-  ## It differs from `vbaExport` by not refusing a call from a cell, by refusing a `var`
-  ## parameter, by refusing a proc with no result, and by refusing the name of an Excel
-  ## worksheet function (case ignored; `nimvba/excelnames`) and the names `r`, `c` and `rc`
-  ## in any letter case, which are cell references in Excel, and the Excel 4.0 macro function
-  ## names Excel refuses in a cell formula (`step`, `run`, `error`, ...; any letter case).
-  ## The proc, its stub and the DLL rules are those of `vbaExport`.
+  ## Makes a Nim proc or func callable from both VBA and an Excel worksheet cell.
+  ##
+  ## Use the parameter types, result types and defaults listed under `vbaExport`.
+  ## The same error and DLL rules apply. A formula must return a value and cannot
+  ## take `var` parameters.
+  ##
+  ## Choose a name other than an Excel worksheet function, `r`, `c`, `rc` or an
+  ## Excel 4.0 macro name that Excel refuses in formulas, such as `step`, `run`
+  ## or `error`. The compiler checks these names without regard to case.
   exportProc(procDef, "{.vbaFormula.}", cell = true)
 
 proc mapSignature(procDef: NimNode): ExportInfo =
@@ -802,22 +805,30 @@ proc mapStub(procDef: NimNode, info: ExportInfo): NimNode =
     result = newEmptyNode()
 
 macro vbaMap*(procDef: typed): untyped =
-  ## Exports a per-cell proc to VBA: `proc f(c: Cell): Cell` or `proc f(x: float64):
-  ## float64`. VBA passes one value, a one-dimensional or a two-dimensional array (a Range's
-  ## `Value2`, a Variant or a typed array) and gets the same shape back, a fresh 1-based
-  ## array of Variants for an array: the proc is called once per cell, with no copy of the
-  ## input, so it is the form for very big ranges. The `Cell` form gets each cell as it is.
-  ## The `float64` form follows worksheet arithmetic (`Cell`'s `toNumber`): Empty is 0, a
-  ## Boolean 1 or 0, text a number only when it is a plain decimal number; an error cell
-  ## passes through, a cell that is not a number gives `#VALUE!` and a result that is not
-  ## finite `#NUM!` in that cell, not a failed call. A raise inside the proc fails the whole
-  ## call (status 2, or 3 for a Defect) with `<proc>: row R, column C: <message>`; a cell
-  ## that cannot be read (an object, Null) is status 1. The stub has the shape and the
-  ## rules of `vbaExport`'s, and the export is in the same list and generated files. A proc
-  ## named as one of Excel's own worksheet functions, or `r`, `c`, `rc` or an Excel 4.0 macro
-  ## function name Excel refuses in a cell (case ignored), is a compile
-  ## error. Any other signature, `var` included, is a compile error at the proc's line that
-  ## shows the two accepted ones.
+  ## Applies a Nim proc or func to one value, a list or a table from VBA or a worksheet.
+  ##
+  ## Pass a `Variant` such as a range's `Value2`. The result has the same shape.
+  ## An array result is a new 1-based array of Variants.
+  ##
+  ## With `proc f(c: Cell): Cell`, your proc runs once for each cell, including
+  ## empty cells and errors.
+  ##
+  ## With `proc f(x: float64): float64`, it runs once for each cell that counts
+  ## as a number under `toNumber`. Finite numbers keep their values. Empty counts
+  ## as 0, true as 1 and false as 0. Plain decimal text counts if it converts
+  ## to a finite number.
+  ##
+  ## The numeric form passes worksheet errors through unchanged. Other inputs that
+  ## cannot be converted give `#VALUE!`. A non-finite result gives `#NUM!`.
+  ## These errors affect only that cell. An unreadable value such as `Null` or an
+  ## object fails the whole call.
+  ##
+  ## If your proc raises, the whole call fails with VBA error 20003. The message is
+  ## `<proc>: the value: <message>` for one value and
+  ## `<proc>: row R, column C: <message>` for an array, counting from 1.
+  ##
+  ## The compiler rejects other signatures, `var` parameters and defaults.
+  ## Follow the naming rules of `vbaFormula` and the DLL rules of `vbaExport`.
   let info = mapSignature(procDef)
   register(procDef, info, "{.vbaMap.}")
   result =

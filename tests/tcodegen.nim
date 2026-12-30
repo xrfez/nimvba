@@ -722,25 +722,23 @@ func blockProblem(text: string): string =
   if open.len > 0:
     return procName & ": unclosed " & open[^1]
 
-func demoOf(text: string, prefix = ""): string =
-  ## The lines of `Sub Demo()` up to its `End Sub`, with `prefix` cut from each.
+func demoOf(text: string): string =
+  ## The lines of `Sub Demo()` through its `End Sub`.
   var inside = false
   for line in text.splitLines:
-    var code = line
-    code.removePrefix(prefix)
-    if code == "Sub Demo()":
+    if line == "Sub Demo()":
       inside = true
     if inside:
-      result.add code & "\n"
-      if code == "End Sub":
+      result.add line & "\n"
+      if line == "End Sub":
         break
 
 block the_demo_is_one_text_and_calls_what_exists:
-  # The README, the example's README and the module doc show MyLib_Usage.bas's `Demo`.
+  # Both READMEs show the `Demo` in MyLib_Usage.bas. Renaming it in either one failed here.
   # Saw fail first: with the old `Demo` in README.md; then, one at a time, without the
-  # usage module's `End Sub`, with an `If` left open, with `On Error GoTo 0` gone from the
-  # module doc, with another error line in a README, with `addInt` for `addInts`, with
-  # one argument to `addInts` and with `isIt` only declared (no call of it).
+  # usage module's `End Sub`, with an `If` left open, with another error line in a README,
+  # with `addInt` for `addInts`, with one argument to `addInts` and with `isIt` only
+  # declared (no call of it).
   # `Evaluate` is VBA's own. Leaving it out of `vbaWords` failed with
   # "Demo uses Evaluate, which MyLib.bas does not declare".
   let root = currentSourcePath().parentDir.parentDir
@@ -748,12 +746,9 @@ block the_demo_is_one_text_and_calls_what_exists:
   let demo = demoOf(usage)
   doAssert demo.endsWith("End Sub\n"), "MyLib_Usage.bas has no whole Demo"
   doAssert blockProblem(usage) == "", blockProblem(usage)
-  for (file, prefix) in [
-    ("README.md", ""), ("examples/mylib/README.md", ""), ("src/nimvba.nim", "## ")
-  ]:
+  for file in ["README.md", "examples/mylib/README.md"]:
     let text = readFile(root / file)
-    doAssert demoOf(text, prefix) == demo,
-      file & ": its Demo is not that of MyLib_Usage.bas"
+    doAssert demoOf(text) == demo, file & ": its Demo is not that of MyLib_Usage.bas"
     doAssert "Error 20003: greet: name is empty" in text,
       file & ": the error line is not shown"
   # Every name that is not VBA's own is a Public procedure of the generated module.

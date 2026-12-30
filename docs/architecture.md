@@ -62,8 +62,9 @@ Each Windows stub has the same calling convention and result parameter.
 int32_t __stdcall <name>_<hash8>(<arguments>, VARIANT *result);
 ```
 
-Numbers arrive by value and `bool` as `int32`. Text arrives as a `const OLECHAR *`
-to the BSTR's UTF-16 data from VBA's `StrPtr`, then is decoded strictly to UTF-8.
+Numbers arrive by value and `bool` as `int32` (nonzero means true).
+Text arrives as a `const OLECHAR *` to the BSTR's UTF-16 data from VBA's `StrPtr`,
+then is decoded strictly to UTF-8.
 Lists, tables and `Cell` arrive as pointers to the caller's Variant and are read
 with `marshal.nim`'s `read`. The caller supplies an Empty result.
 
@@ -100,6 +101,11 @@ The conversion is strict on every platform, with a lenient `toBstr` path for
 failure messages. `toBstr` counts the UTF-16 units before allocating one BSTR.
 In strict mode, malformed UTF-8 fails before allocation. The writer counts leading
 ASCII bytes directly and widens them in the write pass.
+
+An unhandled exception in top-level code or a failed Nim memory allocation ends
+Office before the stub can report an error. Load files and settings inside an
+exported proc so VBA can handle failures. Check sizes from cells before allocating
+memory.
 
 ### Starting the runtime
 
@@ -163,6 +169,7 @@ characters and the manifest uses `\uXXXX` escapes.
 
 A library build rewrites both complete files once per export, beside the output
 DLL. For example, `-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`.
+`nim check` writes neither file.
 The macro creates the output folder with the host shell before the compiler links.
 A POSIX host probes each file before writing so that an error names the path
 and the shell's reason. Windows checks the directory, and a write failure can
@@ -306,17 +313,25 @@ example by a For Each over it; call this after the loop". `replace` runs after
 the `withBorrow` block of the same argument has ended: the stub reads a copy
 inside the block, runs the proc, then replaces. Inside the block the array is
 still locked, and `replace` refuses it with that message.
-`mapCells` and `mapNumbers` borrow the `{.vbaMap.}` input and write a fresh scalar or
-1-based Variant array of the same shape, calling the proc once in storage order for
-each cell in `mapCells` or for each finite number, Boolean, text that converts to a
-finite number or Empty in `mapNumbers` (which passes a finite Double in a Variant
-slot directly to the proc). `mapNumbers`
-passes an error through, writes `#VALUE!` for a cell that cannot be used as a number
-and writes `#NUM!` for a non-finite result. A raise in the proc propagates
-with the cell's place put in front of its message; a cell that cannot be read raises
-`MarshalError`, a result cell that cannot be written, or a result Windows cannot
-allocate, lock or unlock, `ValueError`. `replace` is
-`prepare` (build the replacement and check the caller's Variant can take it,
+
+`mapCells` and `mapNumbers` read the input to `vbaMap` in storage order without
+copying the array. They return a new scalar or a 1-based Variant array of the same
+shape. `mapCells` calls the `Cell` proc once for each cell, including Empty and errors.
+
+`mapNumbers` calls the `float64` proc once for each cell that counts as a number.
+A finite Double in a Variant slot goes straight to the proc. For other cells,
+`tryNumber` converts finite numbers, Empty (0), true (1), false (0) and plain
+decimal text that fits in a finite number. Worksheet errors pass through unchanged.
+Other cells that cannot be converted become `#VALUE!`. A non-finite result becomes
+`#NUM!` in that cell alone.
+
+If the proc raises, the whole call fails. VBA reports error 20003 with
+`<proc>: the value: <message>` for one value or `<proc>: row R, column C: <message>`
+for an array, counting from 1. An unreadable cell raises `MarshalError`. A result
+cell that cannot be written or a result Windows cannot allocate, lock or unlock
+raises `ValueError`.
+
+`replace` is `prepare` (build the replacement and check the caller's Variant can take it,
 changing nothing) followed by `commit` (move the new one in; the old value is freed
 when the replacement is destroyed, after every commit of the call).
 A stub with several write-back parameters prepares each before the first commit,

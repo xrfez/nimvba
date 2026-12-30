@@ -372,7 +372,7 @@ func tryNumber*(cell: Cell): Option[float64] {.raises: [].} =
 
 proc toNumber*(cell: Cell): float64 =
   ## Returns the value this cell contributes to worksheet arithmetic.
-  ## A finite number is unchanged, Empty is 0 and a Boolean is 1 or 0. Text is
+  ## A finite number is unchanged, Empty is 0, `true` is 1 and `false` is 0. Text is
   ## a number only when it is a plain decimal number: an optional sign, digits
   ## with an optional decimal point, an optional exponent, and spaces around
   ## it, such as `" -1.5e3 "`. Any other text ("1,000", "$5", "50%",

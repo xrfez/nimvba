@@ -284,6 +284,10 @@ task asan, "Run the tests under AddressSanitizer (clang; names narrow it, or all
 task fmt, "Format every Nim file with nph":
   exec "nph src tests tools examples"
 
+task apidoc, "Write the Nim API reference to docs/api.md":
+  selfExec "r --hints:off --warnings:off " &
+    quoteShell(thisDir() / "tools" / "apidoc.nim")
+
 proc docsOutKind(path: string): string =
   ## "absent", "dir", "symlink" or "other", without following a symlink.
   let cmd =

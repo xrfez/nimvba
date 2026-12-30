@@ -12,9 +12,12 @@
 ## - unclosed fence: a block that hid the rest of its page passed.
 ## - README without the link: a README.md that does not lead to docs/index.md passed.
 ## - broken label: with `](` accepted without `[`, missing labels passed both reachability checks.
+## Saw fail first with a stale page, a renamed heading, the index link missing and the
+## checks for a failed compiler and an undocumented export removed one at a time.
 
 import std/[algorithm, assertions, os, parseutils, sets, strutils, tables]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, toLower
+import ../tools/apidoc
 
 type Page = object
   links: seq[tuple[line: int, target: string]]
@@ -370,6 +373,40 @@ block otherPages:
     expected.add name & ":2: ../../README.md#none: no such heading"
     expected.add name & ":3: ../../docs/gone.md: no such file"
   doAssert found.sorted == expected.sorted, found.join("\n")
+
+block apiErrors:
+  let root = getTempDir() / "nimvba-api-" & $getCurrentProcessId()
+  createDir(root / "src/nimvba")
+  defer:
+    removeDir(root)
+  doAssertRaises OSError:
+    discard apiPage(root)
+  writeFile(root / "src/nimvba.nim", "proc lonely*() = discard\n")
+  writeFile(root / "src/nimvba/cell.nim", "")
+  writeFile(root / "src/nimvba/exports.nim", "")
+  try:
+    discard apiPage(root)
+    doAssert false, "accepted an undocumented export"
+  except ValueError as e:
+    doAssert "lonely" in e.msg, e.msg
+
+block apiReference:
+  let root = currentSourcePath().parentDir.parentDir
+  let path = root / "docs/api.md"
+  let page = apiPage(root)
+  doAssert fileExists(path) and readFile(path) == page,
+    "docs/api.md is stale. Run nim apidoc"
+  var titles: seq[string] = @[]
+  for line in page.splitLines:
+    if line.startsWith("### "):
+      titles.add line.substr(4)
+  const expected = [
+    "errNull", "errDiv0", "errValue", "errRef", "errName", "errNum", "errNA",
+    "CellKind", "Cell", "emptyCell", "numberCell", "booleanCell", "stringCell",
+    "errorCell", "Equality (`==`)", "tryNumber", "toNumber", "vbaExport", "vbaFormula",
+    "vbaMap",
+  ]
+  doAssert titles == @expected, "unexpected API headings: " & $titles
 
 block theCheckout:
   let found = faults(currentSourcePath().parentDir.parentDir)
