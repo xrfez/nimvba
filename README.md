@@ -679,6 +679,8 @@ Use `-d:release` for DLL builds. `-d:danger` or a required check switched off ca
 
 See [Build and test](docs/architecture.md#build-and-test) for contributor setup, test options and Office kits. On Linux, `nim winRelease` builds the example DLL with Zig and Bash.
 
+`nim test` gives each test file 900 seconds by default. Set `--timeout:SECONDS` after the test names or `all` to change the limit.
+
 ---
 
 ## The generated files

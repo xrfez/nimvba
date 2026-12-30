@@ -10,7 +10,7 @@
 ## Options:
 ##   --jobs:N          parallel files, N >= 1 (default: half the cores)
 ##                     one at a time while less than NIM_DEV_MIN_GB (6) GB is available (Linux)
-##   --timeout:S       seconds before a file counts as hung, S >= 0 (default 300).
+##   --timeout:S       seconds before a file counts as hung, S >= 0 (default 900).
 ##                     --timeout:0 turns the limit off
 ##   --flags:'...'     extra compiler flags for every file, excluding -r, --r,
 ##                     --run and a single-dash word whose letters before ':' or
@@ -77,6 +77,7 @@
 ## `--flags`. Compilers and tests receive these flags in order through NIM_TEST_FLAGS
 ## for nested builds. The runner replaces any inherited value with one shell-quoted
 ## command line. `quoteShellCommand` uses POSIX quoting on Linux and Windows quoting on Windows.
+## The runner replaces `NIM_TEST_TIMEOUT` with the test's time limit in seconds (0 for none).
 ## A process stopped by the runner's deadline is reported as timed out. A test
 ## that returns status 124 is reported as "exit 124".
 ## When a run passes its time limit the runner prints, flushed, `LIMIT  run <name> passed its
@@ -620,7 +621,7 @@ proc main() =
   var
     jobs = max(1, countProcessors() div 2)
     flags: seq[string] = @[]
-    timeout = 300
+    timeout = 900
     noDisplay, noTiming, onlyTiming, once, compileOnly = false
     names: seq[string]
   for kind, key, val in getopt():
@@ -794,6 +795,7 @@ proc main() =
     when defined(linux):
       env["NIMVBA_TEST_PARENT"] = $getpid()
     env["NIM_TEST_FLAGS"] = quoteShellCommand(flags)
+    env["NIM_TEST_TIMEOUT"] = $timeout
     # VBA declaration generation also uses a temporary file during compilation.
     let temp = createTempDir(name & "-", "", tempRoot)
     for key in ["TMPDIR", "TEMP", "TMP"]:

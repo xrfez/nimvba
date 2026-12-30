@@ -49,6 +49,9 @@
 ## runner's environment leaves a `zig` directory in its private cache.
 ## Expired waits report their limit and output tail. A missed start also reports the startup
 ## stage and its log tail.
+## With a fixed shared limit, `--timeout:60` let the outer runner kill this file first.
+## A hang planted in the stand-in Windows compiler must report the shared deadline and
+## the Windows runner stage before the outer limit.
 ## A pipe and `readLines` for child output hangs the file until the outer limit.
 ## The runner built for Windows and run by Wine (a stand-in compiler copies prebuilt programs)
 ## stops a test that loops past its limit and ends with it reported, prints the limit line and,
@@ -142,6 +145,17 @@ proc startupDetails(root, outputFile: string): string =
   result = "\nWine startup stage: " & stage & logTail(outputFile) & details
 
 proc main() =
+  let started = getMonoTime()
+  let timeout = parseInt(getEnv("NIM_TEST_TIMEOUT", "900"))
+  # Leave up to 30 s of the outer runner's limit for cleanup.
+  let sharedLimit = max(timeout, 30) - 30
+  let unlimited = initDuration(seconds = high(int64))
+  let budget =
+    if timeout == 0:
+      unlimited
+    else:
+      initDuration(seconds = sharedLimit)
+
   let fx = createTempDir("nimvba-ttesterwine-", "")
   defer:
     # A failed assertion can leave a helper blocked on a Wine process or already removing
@@ -155,10 +169,6 @@ proc main() =
       sleep(50)
     removeDir(fx)
 
-  # Leave 30 s of the outer 300 s for cleanup, even when several steps run slowly.
-  const sharedLimit = 270
-  let deadline = getMonoTime() + initDuration(seconds = sharedLimit)
-
   # Resolve relative paths before launching children in the fixture's working directory.
   let xdgCache = getEnv("XDG_CACHE_HOME")
   let zigDefault = (if xdgCache.len > 0: xdgCache
@@ -166,14 +176,20 @@ proc main() =
   let zigCache = absolutePath(getEnv("ZIG_GLOBAL_CACHE_DIR", zigDefault))
 
   template poll(
-      child: Process, limit: int, step, diagnostics: string, observe: untyped
+      pending: untyped, limit: int, step, diagnostics: string, observe: untyped
   ) =
-    let own = getMonoTime() + initDuration(seconds = limit)
-    let until = min(deadline, own)
-    while child.running:
-      doAssert getMonoTime() < until,
+    let began = getMonoTime()
+    let remaining = budget - (began - started)
+    let own =
+      if limit == 0:
+        unlimited
+      else:
+        initDuration(seconds = limit)
+    let until = min(remaining, own)
+    while pending:
+      doAssert getMonoTime() - began < until,
         "timed out waiting for " & step & ": " & (
-          if own <= deadline: "its own limit of " & $limit & " s ran out"
+          if own <= remaining: "its own limit of " & $limit & " s ran out"
           else: "the shared deadline of " & $sharedLimit & " s ran out"
         ) & diagnostics
       observe
@@ -257,7 +273,7 @@ while true: sleep 100
     let child = launch(exe, args, env, output)
     defer:
       finish(child)
-    poll(child, 240, exe & " " & args.join(" "), logTail(output)):
+    poll(child.running, 0, exe & " " & args.join(" "), logTail(output)):
       discard
     var text = readFile(output)
     text.stripLineEnd()
@@ -409,7 +425,7 @@ while true: sleep 100
       finish(child)
     var planted = false
     let runs = cacheHome / "nim" / "nimvba-tests"
-    poll(child, 120, "a helper that cannot open its log", logTail(outFile)):
+    poll(child.running, 0, "a helper that cannot open its log", logTail(outFile)):
       if not planted and dirExists(runs):
         for run in walkDirs(runs / "run-*"):
           let log = run / "winecleanup.log"
@@ -489,7 +505,7 @@ while true: sleep 100
       finish(child)
     # Every process seen in the run's prefix while it runs; none may outlive the runner.
     var seen: seq[(int, string)]
-    poll(child, 120, "the three Wine tests", logTail(outFile)):
+    poll(child.running, 0, "the three Wine tests", logTail(outFile)):
       for p in wineProcesses(fx, descendants = true):
         if p notin seen:
           seen.add p
@@ -624,11 +640,11 @@ exec """ &
       let log = if boot: "wineprefix.log" else: "twloop.log"
       let marker = if boot: "BAD-WINE wineboot --init" else: "WINE-LOOP-STARTED"
       var ready = false
-      # On 4 CPUs (2 cores, 2 threads each; Zig 0.17, Wine 8), a cold compile took 112 s
-      # and startup took 118.6 s cold or 7.3 s with the caller's warm Zig cache.
-      # Allow 120 s for startup and 30 s for exit, both within the shared deadline.
       poll(
-        child, 120, marker & " before signal " & $sig.int, startupDetails(root, outFile)
+        child.running,
+        0,
+        marker & " before signal " & $sig.int,
+        startupDetails(root, outFile),
       ):
         let found = prefixesNamed(root)
         if found.len > 0:
@@ -673,7 +689,10 @@ exec """ &
         env["XDG_CACHE_HOME"] = controlHome
         control = launch(runner, args, env, controlOut)
         poll(
-          control, 120, "the control Wine loop", startupDetails(controlRoot, controlOut)
+          control.running,
+          0,
+          "the control Wine loop",
+          startupDetails(controlRoot, controlOut),
         ):
           for pdir in prefixesNamed(controlRoot):
             if marker in logTail(pdir.parentDir.parentDir / log):
@@ -692,20 +711,25 @@ exec """ &
           "missing control Wine processes: " & $wineProcesses(controlPrefix)
       if teardown:
         doAssert posix.kill(child.processID.Pid, SIGTERM) == 0
-        poll(child, 8, "the stalled wineserver -k", logTail(outFile)):
+        poll(child.running, 8, "the stalled wineserver -k", logTail(outFile)):
           if fileExists(stopMarker):
             break
         doAssert child.running and fileExists(stopMarker), "Wine teardown did not start"
       doAssert posix.kill(child.processID.Pid, sig) == 0
-      poll(child, 30, "exit after signal " & $sig.int, logTail(outFile)):
+      poll(child.running, 30, "exit after signal " & $sig.int, logTail(outFile)):
         discard
       let code = child.peekExitCode()
       doAssert code == 128 + sig.int, "signal " & $sig.int & " exited " & $code
       var left: seq[(int, string)]
       var helpers: seq[(int, string)] = @[]
       let run = prefix.parentDir.parentDir
-      let until = min(deadline, getMonoTime() + initDuration(seconds = 30))
-      while getMonoTime() < until:
+      poll(
+        true,
+        30,
+        "Wine cleanup after signal " & $sig.int,
+        logTail(outFile) & "\nWine prefix: " & prefix & "\nWine TMPDIR: " & wineTemp &
+          "\nWine processes: " & $left & "\nCleanup helpers: " & $helpers,
+      ):
         left.setLen(0)
         for p in wineProcesses(prefix):
           if alive(p[0]):
@@ -718,16 +742,6 @@ exec """ &
         if left.len == 0 and helpersGone and not alive(runnerPid) and runnersGone and
             not dirExists(prefix) and not dirExists(wineTemp):
           break
-        sleep(100)
-      doAssert not alive(runnerPid), "runner survived signal to Nim"
-      doAssert left.len == 0,
-        "Wine processes left after signal " & $sig.int & ": " & $left
-      if sig != SIGKILL:
-        doAssert helpers.len == 0,
-          "Wine cleanup helper left after signal " & $sig.int & ": " & $helpers
-      doAssert not dirExists(prefix),
-        "prefix left after signal " & $sig.int & ": " & prefix
-      doAssert not dirExists(wineTemp), "Wine TMPDIR left after signal " & $sig.int
       if sig == SIGKILL:
         doAssert marker in logTail(run / log), "Wine log removed during crash cleanup"
         if boot:
@@ -830,7 +844,7 @@ else:
     )
     defer:
       finish(child)
-    poll(child, 180, "the Windows runner after a timeout", logTail(outFile)):
+    poll(child.running, 0, "the Windows runner after a timeout", logTail(outFile)):
       discard
     let code = child.peekExitCode()
     # tloop (Wine's taskkill has no /T before Wine 9) and tgrand's child are still up.
@@ -839,7 +853,7 @@ else:
     )
     defer:
       finish(stop)
-    poll(stop, 10, "wineserver -k", ""):
+    poll(stop.running, 10, "wineserver -k", ""):
       discard
     let output = readFile(outFile)
     doAssert code == 1 and "1 of 2 passed, 1 FAILED, 0 flaky" in output, output

@@ -549,12 +549,22 @@ native tests and xvfb-run with its Xvfb. A process that leaves its group with
 `setsid` can survive. Build and temporary directories can remain after
 SIGKILL. Windows has no corresponding stop cleanup.
 
-When a test passes its time limit, the runner immediately prints
+Each test run has a time limit in seconds (default 900). The runner uses the
+same limit for Wine server startup and prefix creation together. It replaces
+any inherited `NIM_TEST_TIMEOUT` with the configured number of seconds, with
+`0` for an unlimited run. When a test passes its time limit, the runner
+immediately prints
 `LIMIT  run <name> passed its limit of <seconds>s; stopping it`. With `CI` or
 `GITHUB_ACTIONS` set, it also prints `START  compile <name>` and
 `START  run <name>` as each step starts, so a truncated job log still names
 the step. Compiles have no time limit. A test stopped at the limit is reported
 as timed out. A program that returns 124 is reported as `exit 124`.
+
+The Wine runner test (`ttesterwine`) shares one deadline across its nested
+compiles, prefix setup and runs. It leaves up to 30 seconds of
+`NIM_TEST_TIMEOUT` for cleanup. Started by hand without that variable, it uses
+870 seconds. A value of `0` removes the shared deadline. Checks for prompt
+signal handling and Wine teardown keep their own short limits.
 
 On Windows the runner starts `taskkill /T /F /PID <pid>` with an argument list
 and saves its output in `kill-<pid>.log` beside the test logs. On Linux it sends
