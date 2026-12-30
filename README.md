@@ -1,7 +1,11 @@
 # nimvba
 
-Move the slow part of an Excel macro into [Nim](https://nim-lang.org/) and call it like any
-VBA function or cell formula.
+[![CI](https://github.com/xrfez/nimvba/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/xrfez/nimvba/actions/workflows/ci.yml)
+
+Current release: 2.1.0 ([releases](https://github.com/xrfez/nimvba/releases)). Every push is built and tested on Linux and Windows.
+
+Write a function in [Nim](https://nim-lang.org/) and use it in Excel, as a cell formula or from
+VBA. You mark a proc with one pragma, and the build writes the VBA module for you.
 
 [All documentation, by goal](docs/index.md)
 
@@ -86,6 +90,8 @@ folder's `nim.cfg`. After either, `import nimvba` works with no extra build opti
    nim c --app:lib -d:release -o:Temperature.dll temperature.nim
    ```
 
+   On Linux, copy `Temperature.dll` and `Temperature.bas` to the Windows computer.
+
 3. Put `Temperature.dll` beside a workbook saved as `.xlsm`. In the VBA editor (`Alt-F11`),
    import `Temperature.bas`. Type `=toCelsius(212)` in a cell: it shows `100`.
 
@@ -99,7 +105,7 @@ VBA gets a run-time error, and a cell shows `#VALUE!`.
 |---|---|
 | 20001 | The module could not find, load or release the DLL. |
 | 20002 | The module and the DLL do not match. |
-| 20003 | The call failed: your proc raised, or a value was refused. |
+| 20003 | The call failed: your proc raised, a value was refused, or a VBA-only function was used in a cell. |
 
 A call of a library function clears `Err`, so read `Err` before the next call.
 [What to do for each](docs/limits.md#error-numbers).
@@ -119,7 +125,7 @@ A call of a library function clears `Err`, so read `Err` before the next call.
 ## Build and test
 
 In a clone, run `nim depsSync`, then `nim test`
-([more](docs/architecture.md#build-and-test)). Pull requests are welcome.
+before a pull request ([more](docs/architecture.md#build-and-test)). Pull requests are welcome.
 
 ## License
 

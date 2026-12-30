@@ -92,6 +92,10 @@ A DLL built with Zig needs only what Windows 10 and later bring.
 The workbook works in 64-bit Excel for Windows only.
 
 A policy can forbid macros altogether. Then ask the administrator.
+A company can also allow macros and block Windows calls from them (a Defender rule,
+["Block Win32 API calls from Office macros"](https://learn.microsoft.com/en-us/defender-endpoint/attack-surface-reduction-rules-reference#block-win32-api-calls-from-office-macros)).
+The module loads the DLL by such calls, so then nothing in it works.
+Ask the administrator before you promise the workbook.
 An antivirus may stop a DLL it does not know. Signing the DLL or making an exception is the
 administrator's matter.
 
