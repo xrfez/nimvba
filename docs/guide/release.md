@@ -1,0 +1,144 @@
+# Build a release and give the workbook to someone
+
+This page starts where [Getting started](getting-started.md) ends.
+You will have a DLL built for release, and a colleague with 64-bit Excel for Windows who opens
+your workbook and uses it.
+
+## Build it
+
+Run this in the folder with `mytool.nim`:
+
+```sh
+nim c --app:lib -d:release -o:MyTool.dll mytool.nim
+```
+
+Do not use `-d:danger`, `--panics:on`, `-d:nimPanics` or `--exceptions:quirky`, and do not switch off
+the overflow, bounds, range, object or field checks or assertions: the compiler refuses these builds.
+`-d:release` already optimizes for speed, and ORC is Nim's memory manager unless you choose another.
+
+### Keep the settings in `config.nims`
+
+Save this as `config.nims` beside `mytool.nim`.
+If the folder has the `config.nims` of the first guide, replace it with this one.
+It holds that file's settings too.
+
+```nim
+import std/os
+
+# `nim c mytool.nim` alone builds the DLL to give away.
+# Other files in this folder, like `hello.nim`, build as before.
+let release = projectName() == "mytool"
+
+if release:
+  switch("app", "lib")
+  switch("noMain", "on")
+  switch("define", "release")
+  switch("out", "MyTool.dll")
+
+if (release or defined(dll)) and hostOS != "windows":
+  # On Linux, the DLL is a 64-bit Windows DLL, made with Zig.
+  let zigcc = thisDir() & "/zigcc"
+  if not fileExists(zigcc):
+    writeFile(zigcc, "#!/bin/sh\nexec zig cc \"$@\"\n")
+    exec "chmod +x " & quoteShell(zigcc)
+  switch("os", "windows")
+  switch("cpu", "amd64")
+  switch("cc", "clang")
+  switch("clang.exe", zigcc)
+  switch("clang.linkerexe", zigcc)
+  switch("passC", "-target x86_64-windows-gnu")
+  switch("passL", "-target x86_64-windows-gnu")
+  # Nim has already chosen the Linux libraries to link. A Windows DLL has none of them.
+  switch("clang.options.linker", "")
+```
+
+Then this line makes `MyTool.dll` and `MyTool.bas`:
+
+```sh
+nim c mytool.nim
+```
+
+## Before you give it away
+
+1. Import the new `MyTool.bas`, after you remove the old `MyTool` module if there is one.
+2. Save the workbook.
+3. Close the workbook.
+4. Open the workbook again.
+5. Type `?MyTool_SelfCheck` in the Immediate window and press Enter.
+
+`ok, nimvba <version>` means the DLL was loaded and test values arrived in it unchanged.
+
+## Give the workbook to someone
+
+Two files travel: the workbook, with the module inside it, and `MyTool.dll`.
+Keep them in one folder.
+Leave `MyTool.bas` and `MyTool.json` at home.
+Put the two files in one ZIP and send it.
+
+Your colleague does this:
+
+1. Right-click the ZIP and choose `Properties`.
+2. Tick `Unblock` and choose `OK`.
+3. Right-click the ZIP and choose `Extract All`.
+4. Type `C:\MyTool` as the folder and choose `Extract`.
+5. Open the workbook in `C:\MyTool`.
+6. Choose `Enable Content`.
+
+Files from mail and the web carry a mark, and Office blocks the macros of a marked file.
+Unblocking the ZIP first keeps the mark off the files that come out of it.
+
+Nothing is installed or registered, and no administrator rights or Nim are needed.
+A DLL built with Zig needs only what Windows 10 and later bring.
+The DLL works in 64-bit Excel for Windows only.
+
+A policy can forbid macros altogether. Then ask the administrator.
+An antivirus may stop a DLL it does not know. Signing the DLL or making an exception is the
+administrator's matter.
+
+## Send a new version
+
+Send both files together: the workbook with the new module, and the new `MyTool.dll`.
+Your colleague closes Excel and replaces both.
+
+If only one file is replaced, the module may call a function that the DLL does not have in that form,
+as after you renamed a function or changed its signature. Then the workbook says
+`MyTool.bas does not match MyTool.dll (… changed or … missing). Import the MyTool.bas built with this DLL.`
+Where the DLL has every function the module calls, there is no message, and the workbook runs that DLL's code.
+
+## A workbook in OneDrive or SharePoint
+
+Excel then knows the folder as a web address.
+nimvba looks under the local OneDrive folders Windows names for `MyTool.dll`, at the longest end of that address it finds there.
+So the folder must be synced to the computer, with the DLL in it.
+A copy of both files in a local folder outside OneDrive is the simpler choice: nothing has to be looked up.
+
+## If it does not work
+
+Your colleague reads you the message. Type `?MyTool_SelfCheck` in the Immediate window to see it.
+In these messages `…` stands for a path or a number.
+
+- `MyTool.dll was not found beside this workbook (…). Copy it into that folder.`
+  Put `MyTool.dll` in the workbook's folder. A workbook opened straight from the ZIP has no DLL beside it: extract first.
+- `Microsoft has blocked macros from running because the source of this file is untrusted.`
+  Close Excel, right-click the workbook, choose `Properties`, tick `Unblock`, and do the same for `MyTool.dll`.
+  The files kept the internet mark.
+- `MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.`
+  Use a computer with 64-bit Excel for Windows. This Excel is 32-bit.
+- `… is not a 64-bit Windows library (Windows error 193).`
+  Send the DLL again, from a build for 64-bit Windows. Windows did not take this file as one.
+- `… could not be loaded (Windows error …).`
+  Ask the administrator. Windows refused to load the file; an antivirus is one possible cause.
+- `MyTool.dll cannot be located: save this workbook beside it in a local folder (…).`
+  Save the workbook in the folder that holds the DLL. The workbook has no folder on a drive yet.
+- `MyTool.dll could not be found for a workbook opened from OneDrive or SharePoint (…). Move the workbook and MyTool.dll to a folder outside OneDrive.`
+  Do that. The DLL is in none of the local OneDrive folders at that path.
+- `MyTool.dll was found in two OneDrive folders (… and …) for this workbook (…). Move the workbook and MyTool.dll to a folder outside OneDrive.`
+  Do that. nimvba does not guess which of the two is meant.
+- `MyTool.bas does not match MyTool.dll (… changed or … missing). Import the MyTool.bas built with this DLL.`
+  Send both files again. One of them is older than the other.
+
+## Where to go next
+
+- [Getting started](getting-started.md#change-the-code): change the code while Excel stays open.
+- [The generated files](../../README.md#the-generated-files): every error number.
+- [Other Office programs](hosts.md): Word, Access, PowerPoint and Outlook.

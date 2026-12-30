@@ -302,27 +302,7 @@ proc doubleTable(
 
 ## Building for Release
 
-```bat
-nim c ^
-  --app:lib ^
-  --mm:orc ^
-  -d:release ^
-  --opt:speed ^
-  -o:MyLib.dll ^
-  mylib.nim
-```
-
-### config.nims shortcut
-
-```nim
-when defined(dll):
-  switch("app", "lib")
-  switch("noMain", "")
-  switch("mm", "orc")
-  switch("define", "release")
-```
-
-Then: `nim c -d:dll -o:MyLib.dll mylib.nim`
+See [Build a release and give the workbook to someone](docs/guide/release.md).
 
 ---
 

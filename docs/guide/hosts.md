@@ -155,7 +155,7 @@ Enter `?TextTools_SelfCheck()`.
   `APPDATA` folder may be too long by itself.
 - `TextTools.dll is a 64-bit library and needs 64-bit Word for Windows.` — the program is
   32-bit. Install the 64-bit edition. The program's name in the message is the one you
-  built for.
+  built for. A module built for `other` says "this program" instead.
 - `Restart Outlook.` — Outlook's generated module retries once on error 453. If the second
   call also returns error 453, the module raises error 20001 with this instruction.
 - `expected excel, word, access, powerpoint, outlook or other` — use a define value from the

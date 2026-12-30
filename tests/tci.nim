@@ -13,13 +13,17 @@
 ## mytool.nim". With `block nim 3` writing other.nims, "does not take nim block 3 as
 ## config.nims". With the hello command removed, "does not run `nim c -r hello.nim`".
 ## With `git version` in place of `git --version`, the Windows Git step check failed.
-## The commands typed in the workflow also appear in the docs. Saw fail first: on the workflow
-## without the new steps, "the step `Extract the release builds from README.md` does not run
-## before `Run native tests`"; then, one at a time, with `-d:release` added to the checker's
+## The commands typed in the workflow also appear in the docs. Saw fail first: with the old
+## README extraction, "the step `Extract the release builds from docs/guide/release.md`
+## does not run before `Run native tests`"; then, with `-d:release` added to the checker's
 ## command in README.md, "README.md: no command ...", with that step's `run:` line removed,
 ## "the Windows job does not run ...", and without the step that removes the example DLL,
 ## "the example DLL is not removed before `nimble example_mylib`". The documented command
 ## check also failed with `nimble example_mylib` missing from docs/architecture.md.
+## Swapping each adjacent pair from the first guide's file check to the release guide's file
+## check failed the step order check. Restoring the old README heading in the extraction
+## failed even with the new step names. Removing a `nim` or `bat` block from Getting started,
+## or an `sh` or `nim` block from the release guide, failed with the page's new block count.
 ## The job `oldest` pins Nim 2.2.0, so it must hold the Zig step of `linux` (same version) and
 ## the PATH line, and nimvba.nimble must require `nim >= 2.2.0`. Saw fail first: with the Zig
 ## step deleted from `oldest`, or its version changed, "does not install Zig"; with its PATH line
@@ -111,6 +115,7 @@ doAssert "\n  cancel-in-progress: false\n" in workflow,
 
 const
   step = "\n      - name: "
+  releaseExtract = "Extract the release builds from docs/guide/release.md"
   # The workflow spells out these commands. The docs must match.
   checker = "nim c -o:bin/nimvbacheck.exe tools/nimvbacheck.nim"
   nimbleTask = "nimble example_mylib"
@@ -133,11 +138,11 @@ for (name, following) in [
   ),
   ("Check Nim with the guide's hello.nim", "Build the guide's example"),
   ("Build the guide's example", "Check the guide's files"),
-  ("Check the guide's files", "Run native tests"),
-  ("Extract the release builds from README.md", "Run native tests"),
-  ("Build with the release command", "Run native tests"),
-  ("Build with the config.nims shortcut", "Run native tests"),
-  ("Check the release builds' files", "Run native tests"),
+  ("Check the guide's files", releaseExtract),
+  (releaseExtract, "Build the release guide's command"),
+  ("Build the release guide's command", "Build the release guide with config.nims"),
+  ("Build the release guide with config.nims", "Check the release guide's files"),
+  ("Check the release guide's files", "Run native tests"),
   ("Check the DLL checker's file", "Run native tests"),
   ("Check the Nimble task's files", "Run native tests"),
 ]:
@@ -150,6 +155,18 @@ doAssert """block nim 2 > "$RUNNER_TEMP/quickstart/mytool.nim"""" in windows,
   "ci.yml: the guide extract does not take nim block 2 as mytool.nim"
 doAssert """block nim 3 > "$RUNNER_TEMP/quickstart/config.nims"""" in windows,
   "ci.yml: the guide extract does not take nim block 3 as config.nims"
+doAssert "## Building for Release" notin windows,
+  "ci.yml: the release extraction still expects README's old `Building for Release` blocks"
+block guide_blocks:
+  for (page, counts) in [
+    ("docs/guide/getting-started.md", [("nim", 3), ("bat", 1)]),
+    ("docs/guide/release.md", [("sh", 2), ("nim", 1)]),
+  ]:
+    let lines = readFile(root / page).splitLines
+    for (lang, expected) in counts:
+      let actual = lines.count("```" & lang)
+      doAssert actual == expected,
+        page & ": found " & $actual & " " & lang & " blocks, expected " & $expected
 let helloRun = windows.find("nim c -r hello.nim")
 doAssert helloRun >= 0 and helloRun < tests,
   "ci.yml: the Windows job does not run `nim c -r hello.nim` before `Run native tests`"
