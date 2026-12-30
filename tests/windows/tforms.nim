@@ -25,9 +25,10 @@
 ## nimvba_about".
 ## The old typed-scalar message failed `write_back_cells`, the old locked-array message
 ## `write_back_failures`.
+## Without `boolListOut`, `every_export_form` failed with "bool lacks a list result".
 import std/[assertions, dynlib, json, strutils]
 import winim/inc/[objbase, windef]
-import nimvba/cell
+import nimvba/[cell, types]
 from nimvba/codegen import NimvbaVersion
 import formhelp
 
@@ -41,6 +42,65 @@ type One = proc(a: ptr VARIANT, r: Out): Status {.stdcall.}
 
 let f = openFixture(formsDll, formsManifest)
 var r: VARIANT
+
+proc formKey(nimType: string, writeBack, isResult: bool): string =
+  result = ""
+  var body = nimType
+  var place = "param"
+  if isResult:
+    place = "result"
+  elif writeBack or body.startsWith("var "):
+    place = "var"
+  if body.startsWith("var "):
+    body = body[4 .. ^1]
+  var shape = "scalar"
+  var name = body
+  if body.startsWith("seq[seq[") and body.endsWith("]]"):
+    shape = "table"
+    name = body[8 .. ^3]
+  elif body.startsWith("seq[") and body.endsWith("]"):
+    shape = "list"
+    name = body[4 .. ^2]
+  if name == "float":
+    name = "float64"
+  var known = false
+  for t in ExportType:
+    if $t == name:
+      known = true
+  if known:
+    result = name & " " & place & " " & shape
+
+proc formLabel(place, shape: string): string =
+  if place == "var":
+    result = "var " & shape
+  elif place == "result":
+    result = shape & " result"
+  else:
+    result = shape & " parameter"
+
+block every_export_form:
+  var seen: seq[string] = @[]
+  for e in f.manifest["exports"]:
+    for p in e["params"]:
+      let key = formKey(p["nim"].getStr, p["writeBack"].getBool, false)
+      if key.len > 0 and key notin seen:
+        seen.add key
+    if e["result"].kind != JNull:
+      let key = formKey(e["result"]["nim"].getStr, false, true)
+      if key.len > 0 and key notin seen:
+        seen.add key
+  var missing: seq[string] = @[]
+  for t in ExportType:
+    for shape in ["scalar", "list", "table"]:
+      for place in ["param", "var", "result"]:
+        let legal =
+          if place == "var" and shape == "scalar":
+            t == etCell
+          else:
+            true
+        if legal and ($t & " " & place & " " & shape) notin seen:
+          missing.add $t & " lacks a " & formLabel(place, shape)
+  doAssert missing.len == 0, missing.join("; ")
 
 block lists_and_tables:
   let sumList = load[One](f, "sumList")

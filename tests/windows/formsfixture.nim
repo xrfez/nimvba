@@ -1,5 +1,8 @@
-## The DLL `tforms` builds and calls: one `{.vbaExport.}` proc per form and failure case it
-## checks. `tforms` finds each stub through the manifest written beside the DLL.
+## The DLL `tforms` builds and calls. Every `ExportType` stands here in each place it may:
+## a parameter, a `var` parameter and a result, as a scalar, a list and a table. A `var`
+## parameter stands only on a list, a table or a `Cell`. The other procs are the failure
+## cases `tforms` calls. It finds each stub through the manifest written beside the DLL and
+## fails, naming the type and the form, when one is missing.
 import std/strutils
 import nimvba/[cell, exports]
 import formsmore
@@ -211,3 +214,85 @@ func badCell(c: Cell): Cell {.vbaMap.} =
 
 proc texts(a: string, b: seq[string]): seq[string] {.vbaExport.} =
   @[a] & b
+
+proc varLists(
+    a: var seq[int16],
+    b: var seq[int32],
+    c: var seq[int64],
+    d: var seq[int],
+    e: var seq[uint8],
+    f: var seq[float32],
+    g: var seq[bool],
+    h: var seq[string],
+    i: var seq[Cell],
+) {.vbaExport.} =
+  discard
+
+proc varTables(
+    a: var seq[seq[int16]],
+    b: var seq[seq[int32]],
+    c: var seq[seq[int64]],
+    d: var seq[seq[int]],
+    e: var seq[seq[uint8]],
+    f: var seq[seq[float32]],
+    g: var seq[seq[bool]],
+    h: var seq[seq[string]],
+) {.vbaExport.} =
+  discard
+
+proc int16Out(): int16 {.vbaExport.} =
+  1'i16
+
+proc intOut(a: int): int {.vbaExport.} =
+  a
+
+proc uint8Out(): uint8 {.vbaExport.} =
+  1'u8
+
+proc float32Out(): float32 {.vbaExport.} =
+  1.0'f32
+
+proc boolOut(): bool {.vbaExport.} =
+  true
+
+proc int16ListOut(): seq[int16] {.vbaExport.} =
+  @[1'i16]
+
+proc intListOut(): seq[int] {.vbaExport.} =
+  @[1]
+
+proc uint8ListOut(): seq[uint8] {.vbaExport.} =
+  @[1'u8]
+
+proc float32ListOut(): seq[float32] {.vbaExport.} =
+  @[1.0'f32]
+
+proc float64ListOut(): seq[float64] {.vbaExport.} =
+  @[1.0]
+
+proc boolListOut(): seq[bool] {.vbaExport.} =
+  @[true]
+
+proc cellListOut(): seq[Cell] {.vbaExport.} =
+  @[emptyCell()]
+
+proc int16TableOut(): seq[seq[int16]] {.vbaExport.} =
+  @[@[1'i16]]
+
+proc int32TableOut(): seq[seq[int32]] {.vbaExport.} =
+  @[@[1'i32]]
+
+proc int64TableOut(): seq[seq[int64]] {.vbaExport.} =
+  @[@[1'i64]]
+
+proc intTableOut(): seq[seq[int]] {.vbaExport.} =
+  @[@[1]]
+
+proc uint8TableOut(): seq[seq[uint8]] {.vbaExport.} =
+  @[@[1'u8]]
+
+proc float32TableOut(): seq[seq[float32]] {.vbaExport.} =
+  @[@[1.0'f32]]
+
+proc stringTableOut(): seq[seq[string]] {.vbaExport.} =
+  @[@["a"]]
