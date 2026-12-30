@@ -202,7 +202,12 @@ any number type in the table, `bool`, `string` or `Cell`.
 A list comes back as a 1-based array and a table as a rectangular 1-based
 array with two dimensions. Aliases and `distinct` scalar or element types
 use their base type. The compiler rejects unsupported types, generic procs
-and duplicate export names, ignoring case.
+and duplicate export names, ignoring case. It also rejects a proc or parameter
+named like a VBA keyword (`next`) or a cell reference (`tax2`).
+
+A list or table of numbers accepts numbers, dates and currency only. Any other
+cell, Empty included, fails the call with error 20003. For a list or table the
+message names the row and column, for one value it says `the value`.
 
 Use `var` only on a `Cell`, list or table to replace the caller's `Variant`.
 If the proc raises or any replacement fails, all the variables keep their
@@ -233,12 +238,13 @@ proc twice(x: float64): float64 {.vbaFormula.} = x * 2
 Makes a Nim proc or func callable from both VBA and an Excel worksheet cell.
 
 Use the parameter types, result types and defaults listed under `vbaExport`.
-The same error and DLL rules apply. A formula must return a value and cannot
-take `var` parameters.
+The same error and DLL rules apply. In a worksheet cell, a failed call shows
+`#VALUE!`. A formula must return a value and cannot take `var` parameters.
 
-Choose a name other than an Excel worksheet function, `r`, `c`, `rc` or an
-Excel 4.0 macro name that Excel refuses in formulas, such as `step`, `run`
-or `error`. The compiler checks these names without regard to case.
+Beyond the names `vbaExport` refuses, choose a name other than an Excel worksheet
+function, `r`, `c`, `rc` or an Excel 4.0 macro name that Excel refuses in formulas,
+such as `step`, `run` or `error`. The compiler checks these names without regard to
+case.
 
 ### vbaMap
 
@@ -249,7 +255,8 @@ proc twice(x: float64): float64 {.vbaMap.} = x * 2
 Applies a Nim proc or func to one value, a list or a table from VBA or a worksheet.
 
 Pass a `Variant` such as a range's `Value2`. The result has the same shape.
-An array result is a new 1-based array of Variants.
+An array result is a new 1-based array of Variants. The input array is not
+copied, so this form suits very big ranges.
 
 With `proc f(c: Cell): Cell`, your proc runs once for each cell, including
 empty cells and errors.
@@ -266,7 +273,8 @@ object fails the whole call.
 
 If your proc raises, the whole call fails with VBA error 20003. The message is
 `<proc>: the value: <message>` for one value and
-`<proc>: row R, column C: <message>` for an array, counting from 1.
+`<proc>: row R, column C: <message>` for an array, counting from 1. In a worksheet
+cell, a failed call shows `#VALUE!`.
 
 The compiler rejects other signatures, `var` parameters and defaults.
 Calling-convention pragmas such as `inline` and `cdecl` are allowed.

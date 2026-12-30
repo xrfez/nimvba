@@ -20,7 +20,7 @@ Nim compiles to native machine code and is called directly from VBA via a
 standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed**.
 
 **Scope:** Excel is the default for the generated module, 64-bit desktop Excel on Windows
-([Other Office programs](#other-office-programs), [Limitations](#limitations)).
+([Other Office programs](docs/guide/hosts.md), [Limitations](#limitations)).
 
 ---
 
@@ -648,7 +648,7 @@ Atlas can also resolve winim when installing nimvba as a dependency.
   memory allocation ends Office. Load files and settings inside a proc so a failure
   becomes a VBA error. Check sizes from cells before allocating memory.
 - **64-bit Office required** for `LongLong` parameters.
-- **VBA hosts** — see [Other Office programs](#other-office-programs) for build options, DLL folders and verification status.
+- **VBA hosts** — see [Other Office programs](docs/guide/hosts.md) for build options, DLL folders and verification status.
 
 ---
 

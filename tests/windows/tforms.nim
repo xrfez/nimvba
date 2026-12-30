@@ -1,6 +1,6 @@
 ## Under Wine: builds an x64 DLL of `{.vbaExport.}` procs with list, table and `Cell`
-## parameters and calls each stub through its C signature, finding it by the symbol the
-## manifest written beside the DLL names.
+## parameters, checks every form in the manifest and calls chosen stubs through its C
+## signature, finding each by the symbol the manifest written beside the DLL names.
 ## Saw fail first: before the macro read lists, tables and cells, `formsfixture.nim` did not
 ## compile ("parameter 'a' has type seq[float64]: not supported yet"). Reading the argument
 ## outside `read` (a hand-made view left locked) fails `lock count`; not putting the
