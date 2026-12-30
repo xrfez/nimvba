@@ -114,7 +114,17 @@ template internalNames*(check: untyped) =
           commit(r)
       )
     check replace, compiles(replace[seq[int32]](nil, @[1'i32]))
-    check ExcelValueError, compiles(ExcelValueError + 0)
-    check ExcelNumError, compiles(ExcelNumError + 0)
+    check ExcelValueError,
+      compiles(
+        block:
+          static:
+            doAssert ExcelValueError == errValue
+      )
+    check ExcelNumError,
+      compiles(
+        block:
+          static:
+            doAssert ExcelNumError == errNum
+      )
     # winim, which the stubs use for the VBA side's values
     check VARIANT, compiles(default(VARIANT))

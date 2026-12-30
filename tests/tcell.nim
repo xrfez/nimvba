@@ -1,5 +1,5 @@
 ## The mixed-cell test fails without the Cell module, when errorCell always
-## stores 2007, or when the callback reads a string without checking its kind.
+## stores errDiv0, or when the callback reads a string without checking its kind.
 ## toNumber fails if Empty is not 0, a Boolean is not 1 or 0, numeric text is
 ## left unchanged, or an error code is omitted from the failure. plainDecimal
 ## failed with "1_000" giving 1000.0 under the old parseFloat-only rule, and
@@ -9,12 +9,16 @@
 ## failed with Inf returned once that check was removed.
 ## Widening the fast conversion to 16 digits or 23 places fails decimalBoundaries
 ## with "995312476854968.3" or "0.00000000000000000000004".
+## Without Cell equality, cellEquality does not compile. Without the kind
+## comparison, it reports that different kinds compare equal.
+## Without the conversion result check, tryWorksheetNumber gets a value for a
+## non-finite number.
 
-import std/[assertions, sequtils, strutils]
+import std/[assertions, options, sequtils, strutils]
 import nimvba/cell
 
 static:
-  doAssert not declared(tryNumber)
+  doAssert not declared(coerceNumber)
   doAssert not declared(NumberFault)
 
 func twiceNumbers(c: Cell): Cell =
@@ -31,9 +35,9 @@ block mixedCallback:
     booleanCell(true),
     emptyCell(),
     stringCell(""),
-    errorCell(2007),
+    errorCell(errDiv0),
     numberCell(-3.5),
-    errorCell(2042),
+    errorCell(errNA),
     booleanCell(false),
     stringCell("12"),
   ]
@@ -47,11 +51,11 @@ block mixedCallback:
   doAssert output[3].kind == ckEmpty, "Empty stays Empty"
   doAssert output[4].kind == ckString and output[4].text == "",
     "empty string stays text"
-  doAssert output[5].kind == ckError and output[5].errorCode == 2007,
+  doAssert output[5].kind == ckError and output[5].errorCode == errDiv0,
     "#DIV/0! code survives"
   doAssert output[6].kind == ckNumber and output[6].number == -7.0,
     "negative number doubles"
-  doAssert output[7].kind == ckError and output[7].errorCode == 2042,
+  doAssert output[7].kind == ckError and output[7].errorCode == errNA,
     "#N/A code survives"
   doAssert output[8].kind == ckBoolean and not output[8].boolean, "false stays Boolean"
   doAssert output[9].kind == ckString and output[9].text == "12",
@@ -69,6 +73,27 @@ block ownedText:
 
 block defaultCell:
   doAssert default(Cell).kind == ckEmpty, "default cell is Empty"
+
+block cellEquality:
+  for cell in [
+    emptyCell(),
+    numberCell(1.5),
+    numberCell(Inf),
+    booleanCell(true),
+    stringCell("a\0b"),
+    errorCell(errNA),
+  ]:
+    doAssert cell == cell, "equal " & $cell.kind & " cells"
+  doAssert emptyCell() != booleanCell(false), "different kinds are unequal"
+  doAssert stringCell("") != emptyCell()
+  doAssert numberCell(0.0) == numberCell(-0.0)
+  doAssert numberCell(1.5) != numberCell(2.5)
+  doAssert numberCell(Inf) != numberCell(NegInf)
+  let nanCell = numberCell(NaN)
+  doAssert nanCell != nanCell
+  doAssert booleanCell(true) != booleanCell(false)
+  doAssert stringCell("a\0b") != stringCell("a\0c")
+  doAssert errorCell(errNA) != errorCell(errNA and 0xFFFF)
 
 template valueError(body: untyped): string =
   try:
@@ -92,7 +117,7 @@ block worksheetNumber:
   doAssert valueError(toNumber(stringCell("1.5x"))) == "text is not a number"
   doAssert valueError(toNumber(stringCell("inf"))) == "text is not a number"
   doAssert valueError(toNumber(stringCell("nan"))) == "text is not a number"
-  doAssert valueError(toNumber(errorCell(2042))) == "worksheet error 2042"
+  doAssert valueError(toNumber(errorCell(errNA))) == "worksheet error " & $errNA
 
 block plainDecimal:
   for (text, number) in [
@@ -156,6 +181,30 @@ block nonFinite:
 
 func bits(v: float64): uint64 =
   cast[uint64](v)
+
+block tryWorksheetNumber:
+  for (cell, expected) in [
+    (emptyCell(), 0.0),
+    (numberCell(1.5), 1.5),
+    (numberCell(-0.0), -0.0),
+    (booleanCell(true), 1.0),
+    (booleanCell(false), 0.0),
+    (stringCell(" -1.5e3 "), -1500.0),
+    (stringCell("1e-400"), 0.0),
+  ]:
+    let number = cell.tryNumber
+    doAssert number.isSome, "worksheet number for " & $cell.kind
+    doAssert bits(number.get) == bits(expected), "exact result for " & $cell.kind
+  for cell in [
+    numberCell(Inf),
+    numberCell(NegInf),
+    numberCell(NaN),
+    stringCell(""),
+    stringCell("1.5x"),
+    stringCell("1e400"),
+    errorCell(errNA),
+  ]:
+    doAssert cell.tryNumber.isNone, "no worksheet number for " & $cell.kind
 
 block decimalBoundaries:
   for (text, number) in [

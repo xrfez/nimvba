@@ -36,8 +36,8 @@ const SelfCheckProbe* = Probe(
     probe(pkString, stringCell("Jörg \"quoted\"")),
     probe(pkString, stringCell("")),
     probe(pkEmpty, emptyCell()),
-    probe(pkError, errorCell(0x800A07FA'i32)),
-  ], # CVErr(xlErrNA), `#N/A`
+    probe(pkError, errorCell(errNA)),
+  ],
   table: [
     [probe(pkDouble, numberCell(1.5)), probe(pkString, stringCell("a"))],
     [probe(pkBoolean, booleanCell(false)), probe(pkLong, numberCell(7))],

@@ -10,9 +10,11 @@
 ##
 ## A parameter's `default` is VBA literal text, not JSON: `vbaLiteral` reads it.
 ##
-## Out: Empty as `null`, numbers, text as UTF-8, Booleans, an error value as
-## `{"error": 2015}`, 1-D arrays as JSON arrays and 2-D arrays as arrays of rows, nested
-## Variants recursively. A Variant type with no JSON form is shown as `{"vartype": N}`.
+## Out: Empty as `null`, numbers, text as UTF-8, Booleans, and worksheet errors as
+## `{"error": 2015}`. Any other error value is `{"scode": raw}` with its raw signed
+## 32-bit code. 1-D arrays are JSON arrays and 2-D arrays are arrays of rows, with
+## nested Variants converted recursively. A Variant type with no JSON form is shown as
+## `{"vartype": N}`.
 
 import std/[json, math, parseutils, strutils, unicode]
 import winim/inc/[objbase, windef, winerror]
@@ -311,8 +313,9 @@ proc floatJson(x: float64): JsonNode =
 proc toJson*(v: ptr VARIANT): JsonNode
   ## The JSON of the Variant at `v`, which stays as it is: nothing is cleared, freed or
   ## converted in place, and a by-reference Variant is followed. A one- or two-dimensional
-  ## array becomes an array, or an array of rows, an error cell `{"error": code}`, and a
-  ## type with no JSON form `{"vartype": n}`.
+  ## array becomes an array or an array of rows. A worksheet error (SCODE 0x800A0000
+  ## plus n) becomes `{"error": n}`, any other error `{"scode": raw}` with its raw
+  ## signed 32-bit code, and types with no JSON form become `{"vartype": n}`.
 
 proc scalarJson(vt: VARTYPE, p: pointer): JsonNode =
   ## The JSON of a value of type `vt` stored at `p`.
@@ -342,7 +345,7 @@ proc scalarJson(vt: VARTYPE, p: pointer): JsonNode =
     if (scode and 0xFFFF0000'u32) == excelErrorBase:
       %*{"error": int(scode and 0xFFFF)}
     else:
-      %*{"error": cast[int32](scode)}
+      %*{"scode": cast[int32](scode)}
   of VT_VARIANT:
     toJson(cast[ptr VARIANT](p))
   else:

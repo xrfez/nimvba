@@ -20,12 +20,14 @@
 ## then moves the new one in and frees the caller's old value; ``prepare`` and
 ## ``commit`` are its two halves, for several write-back arguments at once.
 
+import std/options
+
 when defined(nimvbaFaults):
   include nimvba/faultcalls
 else:
   import winim/inc/[objbase, windef, winerror]
 import nimvba/cell
-from nimvba/cell {.all.} import tryNumber, nfNone, nfErrorCell
+
 type
   MarshalError* = object of ValueError ## A worksheet value could not be read or written.
   Borrow* = object
@@ -1234,8 +1236,8 @@ proc write*[T](dest: ptr VARIANT, value: T) =
     raise
 
 const
-  ExcelValueError* = 0x800A07DF'i32 ## `CVErr(xlErrValue)`, `#VALUE!`
-  ExcelNumError* = 0x800A07F4'i32 ## `CVErr(xlErrNum)`, `#NUM!`
+  ExcelValueError* = errValue ## Alias for `errValue` (`#VALUE!`).
+  ExcelNumError* = errNum ## Alias for `errNum` (`#NUM!`).
 
 proc mapAt(view: var Borrow, row, col: int): Cell {.inline.} =
   # The common cells of a Variant array without naming the cell; the rest through cellAt.
@@ -1254,18 +1256,17 @@ proc mapAt(view: var Borrow, row, col: int): Cell {.inline.} =
 proc numberStep(fn: proc(x: float64): float64 {.nimcall.}, c: Cell): Cell {.inline.} =
   # Worksheet arithmetic (D4): an error passes through, a cell that is not a number is
   # #VALUE! and a result that is not finite is #NUM!, in that cell.
-  var x = 0.0
-  case tryNumber(c, x)
-  of nfNone:
-    let y = fn(x)
+  let x = tryNumber(c)
+  if x.isSome:
+    let y = fn(x.get)
     if y != y or y == Inf or y == NegInf:
-      result = errorCell(ExcelNumError)
+      result = errorCell(errNum)
     else:
       result = numberCell(y)
-  of nfErrorCell:
+  elif c.kind == ckError:
     result = c
   else:
-    result = errorCell(ExcelValueError)
+    result = errorCell(errValue)
 
 proc isFinite(x: float64): bool {.inline.} =
   x == x and x != Inf and x != NegInf
@@ -1285,7 +1286,7 @@ proc numberSlot(
         slot[].dblVal = y
       else:
         slot[].vt = VT_ERROR
-        slot[].scode = ExcelNumError
+        slot[].scode = errNum
 
 template delivering(body: untyped): untyped =
   # A result that cannot be built or handed over is the call's failure (status 2), not an
@@ -1378,7 +1379,7 @@ proc mapNumbers*(src, dest: ptr VARIANT, fn: proc(x: float64): float64 {.nimcall
   ## straight to `fn`. Other numeric inputs follow `toNumber` (Empty 0, a Boolean 1
   ## or 0, plain decimal text).
   ## An error cell passes through unchanged; a cell that is not a number is `#VALUE!`
-  ## (`ExcelValueError`) and a result that is not finite `#NUM!` (`ExcelNumError`), in
+  ## (`errValue`) and a result that is not finite `#NUM!` (`errNum`), in
   ## that cell: neither fails the call.
   mapInto(src, dest, fn)
 

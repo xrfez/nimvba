@@ -1,9 +1,18 @@
 ## Owned worksheet values for mixed Nim callbacks. Construct a `Cell` with the
 ## helper for its kind and use `case cell.kind` to select its payload. Mixed
 ## callbacks can return a cell unchanged to preserve its kind and value.
-## `toNumber` is the value a cell contributes to worksheet arithmetic.
+## `toNumber` and `tryNumber` convert a cell for worksheet arithmetic.
 
-import std/[bitops, strutils]
+import std/[bitops, options, strutils]
+
+const
+  errNull* = 0x800A07D0'i32 ## `#NULL!`
+  errDiv0* = 0x800A07D7'i32 ## `#DIV/0!`
+  errValue* = 0x800A07DF'i32 ## `#VALUE!`
+  errRef* = 0x800A07E7'i32 ## `#REF!`
+  errName* = 0x800A07ED'i32 ## `#NAME?`
+  errNum* = 0x800A07F4'i32 ## `#NUM!`
+  errNA* = 0x800A07FA'i32 ## `#N/A`
 
 type
   CellKind* = enum ## The worksheet value stored by a `Cell`.
@@ -25,7 +34,9 @@ type
     of ckString:
       text*: string ## Owned text, including any embedded NUL bytes.
     of ckError:
-      errorCode*: int32 ## The exact signed 32-bit worksheet error code.
+      errorCode*: int32
+        ## The raw signed 32-bit code. Compare with `errNull`, `errDiv0`, `errValue`,
+        ## `errRef`, `errName`, `errNum`, or `errNA`.
 
 func emptyCell*(): Cell {.raises: [].} =
   ## Creates an Empty worksheet cell.
@@ -44,8 +55,28 @@ func stringCell*(text: string): Cell {.raises: [].} =
   Cell(kind: ckString, text: text)
 
 func errorCell*(errorCode: int32): Cell {.raises: [].} =
-  ## Creates an error cell with the supplied code.
+  ## Creates an error cell with the supplied raw signed 32-bit code.
+  ## Use `errNull`, `errDiv0`, `errValue`, `errRef`, `errName`, `errNum`, or `errNA`
+  ## for the corresponding worksheet error.
   Cell(kind: ckError, errorCode: errorCode)
+
+func `==`*(a, b: Cell): bool {.raises: [].} =
+  ## Compares kind and payload. Two Empty cells match. Numbers use float64
+  ## equality and text compares byte for byte.
+  if a.kind != b.kind:
+    result = false
+  else:
+    case a.kind
+    of ckEmpty:
+      result = true
+    of ckNumber:
+      result = a.number == b.number
+    of ckBoolean:
+      result = a.boolean == b.boolean
+    of ckString:
+      result = a.text == b.text
+    of ckError:
+      result = a.errorCode == b.errorCode
 
 func skipDigits(text: string, i: int): int =
   result = i
@@ -302,7 +333,7 @@ type NumberFault = enum
   nfTooLarge
   nfErrorCell
 
-func tryNumber(cell: Cell, number: var float64): NumberFault {.raises: [].} =
+func coerceNumber(cell: Cell, number: var float64): NumberFault {.raises: [].} =
   result = nfNone
   case cell.kind
   of ckNumber:
@@ -330,6 +361,15 @@ func tryNumber(cell: Cell, number: var float64): NumberFault {.raises: [].} =
   of ckError:
     result = nfErrorCell
 
+func tryNumber*(cell: Cell): Option[float64] {.raises: [].} =
+  ## Returns the value this cell contributes to worksheet arithmetic, or `none`
+  ## where `toNumber` raises `ValueError`.
+  var number = 0.0
+  if coerceNumber(cell, number) == nfNone:
+    result = some(number)
+  else:
+    result = none(float64)
+
 proc toNumber*(cell: Cell): float64 =
   ## Returns the value this cell contributes to worksheet arithmetic.
   ## A finite number is unchanged, Empty is 0 and a Boolean is 1 or 0. Text is
@@ -339,7 +379,7 @@ proc toNumber*(cell: Cell): float64 =
   ## "1/2/2020", "1_000", "0x10", "inf") and text too large for a cell raise
   ## `ValueError`. A value too small to be a float64 rounds to 0. A number that
   ## is not finite and an error cell also raise `ValueError`.
-  case tryNumber(cell, result)
+  case coerceNumber(cell, result)
   of nfNone:
     discard
   of nfNotFinite:

@@ -13,7 +13,6 @@ const
   dll = buildFixture("../../examples/mylib/mylib.nim", "MyLib", "--noMain")
   manifest = staticRead(outDir & "/MyLib.json")
   ok = "ok, nimvba " & NimvbaVersion
-  na = 0x800A07FA'i32 # CVErr(xlErrNA)
 
 type SelfCheck = proc(probe: ptr VARIANT, r: Out): Status {.stdcall.}
 
@@ -89,7 +88,7 @@ proc probe(lo = 0'i32, tableLo = 1'i32): VARIANT =
       text("Jörg \"quoted\""),
       text(""),
       empty(),
-      error(na),
+      error(errNA),
       table(tableLo),
     ],
     lo,
@@ -165,9 +164,7 @@ block values:
     text("a\r\nb"),
     "element 6: expected String \"\", arrived String \"a\\x0D\\x0Ab\"",
   )
-  differs(
-    8, error(0x800A07DF'i32), "element 8: expected Error 2042, arrived Error 2015"
-  )
+  differs(8, error(errValue), "element 8: expected Error 2042, arrived Error 2015")
 
 block a_large_long_long_is_shown_exactly:
   differs(
@@ -260,7 +257,7 @@ block wrong_shapes:
       text("Jörg \"quoted\""),
       text(""),
       empty(),
-      error(na),
+      error(errNA),
     ]
   )
   refused(short, wanted & ", got 8")

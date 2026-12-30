@@ -265,11 +265,11 @@ block cells:
   clear(slot)
 
   slot = VARIANT()
-  let code = 0x800A07DF'i32
-  write[Cell](addr slot, errorCell(code))
+  write[Cell](addr slot, errorCell(errNA))
   doAssert slot.vt == VT_ERROR, "error tag"
-  doAssert slot.scode == code, "error code exact"
-  doAssert sameCell(roundScalar(errorCell(code)), errorCell(code))
+  doAssert slot.scode == 0x800A07FA'i32, "#N/A SCODE exact"
+  doAssert sameCell(roundScalar(errorCell(errNA)), errorCell(errNA))
+  doAssert sameCell(roundScalar(errorCell(errValue)), errorCell(errValue))
   doAssert sameCell(roundScalar(errorCell(0'i32)), errorCell(0'i32))
   doAssert sameCell(roundScalar(errorCell(-7'i32)), errorCell(-7'i32))
   clear(slot)

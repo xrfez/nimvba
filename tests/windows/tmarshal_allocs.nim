@@ -3,6 +3,8 @@
 ## Passing decoded text through stringCell also exceeded the Cell text budget.
 ## Calling the number proc twice, calling it on an error, skipping Empty, or rounding
 ## the largest Double before passing it to the proc fails `numberMapCalls`.
+## Removing the successful conversion branch skips Empty. Removing error passthrough
+## changes the worksheet error code in `numberMapCalls`.
 ## Raising for words or building a digit string for short decimals exceeds
 ## `numberMapTextAllocs`'s budget.
 

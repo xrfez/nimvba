@@ -9,6 +9,7 @@
 ## Saw fail first when the location formatter always used array coordinates.
 ## The Boolean read of a by-reference scalar failed its "the value" assertion.
 ## Saw fail first when the one-byte UTF-8 range included U+0080.
+## Saw fail first when the #N/A check compared the Cell code with the VBA CVErr number.
 import std/[assertions, monotimes, strutils, times]
 import winim/inc/[objbase, windef, winerror]
 import nimvba/[cell, marshal]
@@ -393,7 +394,8 @@ block readers:
   keeps(input, "error cell"):
     withBorrow(addr input, view):
       let cell = cellAt(view, 0, 0)
-      doAssert cell.kind == ckError and cell.errorCode == 0x800A07FA'i32
+      doAssert cell.kind == ckError and cell.errorCode == errNA,
+        "a #N/A Variant must match the worksheet error code in Nim"
       let msg = caught(numberAt(view, 0, 0))
       doAssert msg == "the value holds an error, expected a number"
   var money: CY
