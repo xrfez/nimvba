@@ -155,4 +155,4 @@ parameter rules.
 
 - [Passing values](pass-values.md) covers the types that cross between VBA and Nim.
 - [Write-back](write-back.md) shows how to update a VBA variable from a Sub.
-- [Check a DLL without Excel](../../README.md#checking-a-dll-without-excel) shows how to call a compiled function from the command line.
+- [Check a DLL without Excel](check-dll.md) shows how to call a compiled function from the command line.

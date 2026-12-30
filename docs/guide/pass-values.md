@@ -195,4 +195,4 @@ parameter `Optional` with the same default. The DLL always receives a value.
 
 - [Worksheet cells](worksheet.md) covers functions you can call from a cell.
 - [Write-back](write-back.md) shows how to update a VBA variable.
-- [Check a DLL without Excel](../../README.md#checking-a-dll-without-excel) shows how to call a DLL from the command line.
+- [Check a DLL without Excel](check-dll.md) shows how to call a DLL from the command line.

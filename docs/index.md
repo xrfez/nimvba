@@ -18,7 +18,7 @@ Find what you want to do, and read that page or section.
 | look up an error number from VBA | [The generated files](../README.md#the-generated-files) |
 | build the DLL you hand out and give the workbook to someone | [Release](guide/release.md) |
 | use an Office program other than Excel | [Other Office programs](guide/hosts.md) |
-| check a DLL without Excel | [Checking a DLL](../README.md#checking-a-dll-without-excel) |
+| check a DLL without Excel | [Find a fault and check a DLL](guide/check-dll.md) |
 | know what is not supported | [Limitations](../README.md#limitations) |
 | understand how the library works inside | [Architecture](architecture.md) |
 | set up a checkout and test nimvba | [Build and test](architecture.md#build-and-test) |
