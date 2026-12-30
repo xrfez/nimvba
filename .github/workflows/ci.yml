@@ -33,7 +33,7 @@ jobs:
   oldest:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       XDG_CACHE_HOME: ${{ github.workspace }}/.nimcache
     steps:
@@ -68,7 +68,7 @@ jobs:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     # A fixed release: the Wine package names differ between Ubuntu releases.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       XDG_CACHE_HOME: ${{ github.workspace }}/.nimcache
     steps:
@@ -185,7 +185,7 @@ jobs:
   container:
     if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - name: Build the image

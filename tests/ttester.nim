@@ -60,6 +60,8 @@
 ## Reporting -j as --j, or dropping "--timeout:0 turns the limit off" from the usage
 ## line or docs/architecture.md fails these probes. Saw fail with the architecture wording changed.
 ## Leaving NIM_TEST_FLAGS inherited or moving required flags before caller flags fails tflags.
+## Leaving NIM_TEST_TIMEOUT inherited fails tflags with the wrong runtime timeout. The
+## probe checks the default, an explicit limit and zero without waiting for a timeout.
 ## Hard-coding GCC breaks tflags under Clang. Omitting cleanup leaks the probe's flags.
 ## Removing the memory check from the start loop (or reading no NIM_DEV_MIN_GB) lets the
 ## two memory probes overlap with a number no machine has; removing `running.len == 0`
@@ -176,7 +178,7 @@ echo "retry passed"
   let cache = fx / "cache" / "nim" / "nimvba-tests"
   let quotedFlags = " \t--path:\"" & spaced & "\"  -d:label='C:\\dir with \"spaces\"'"
 
-  const keys = ["NIM_TEST_FLAGS", "FX_FLAGS"]
+  const keys = ["NIM_TEST_FLAGS", "FX_FLAGS", "NIM_TEST_TIMEOUT", "FX_TIMEOUT"]
   let saved = plainEnv()
   block nestedBuildFlags:
     defer:
@@ -197,10 +199,13 @@ const compiler = when defined(clang): "--cc:clang" else: "--cc:gcc"
 let expected = compiler & getEnv("FX_FLAGS")
 doAssert getEnv("NIM_TEST_FLAGS") == expected, "wrong runtime NIM_TEST_FLAGS"
 doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
+doAssert getEnv("NIM_TEST_TIMEOUT") == getEnv("FX_TIMEOUT"), "wrong runtime NIM_TEST_TIMEOUT"
 """,
     )
     putEnv("NIM_TEST_FLAGS", "-d:stale")
     putEnv("FX_FLAGS", "")
+    putEnv("NIM_TEST_TIMEOUT", "123")
+    putEnv("FX_TIMEOUT", "900")
     let (plain, plainCode) = invoke(runner, @["tflags", "--once"])
     doAssert plainCode == 0 and "PASS   tflags" in plain, plain
 
@@ -228,11 +233,18 @@ doAssert compiled == expected, "wrong compile-time NIM_TEST_FLAGS"
           ["-d:release", "--path:" & spaced, "-d:caller", "-d:required"]
         ),
     )
-    let (output, runCode) = invoke(
-      releaseRunner,
-      @["tflags", "--once", "--flags:--path:\"" & spaced & "\" -d:caller"],
-    )
-    doAssert runCode == 0 and "PASS   tflags" in output, output
+    for seconds in ["60", "0"]:
+      putEnv("FX_TIMEOUT", seconds)
+      let (output, runCode) = invoke(
+        releaseRunner,
+        @[
+          "tflags",
+          "--once",
+          "--flags:--path:\"" & spaced & "\" -d:caller",
+          "--timeout:" & seconds,
+        ],
+      )
+      doAssert runCode == 0 and "PASS   tflags" in output, output
 
   for key in keys:
     doAssert existsEnv(key) == saved.hasKey(key) and
@@ -417,13 +429,14 @@ chmod +x "$out"
 
   block timeoutZeroOff:
     let root = testDir.parentDir
-    let phrase = "--timeout:0 turns the limit off"
     for (name, path) in [
       ("usage", testDir / "tester.nim"),
       ("architecture", root / "docs" / "architecture.md"),
     ]:
-      doAssert phrase in readFile(path).replace("`", ""),
-        name & " does not say " & phrase
+      let content = readFile(path).replace("`", "")
+      doAssert "--timeout:0 turns the limit off" in content,
+        name & " does not say --timeout:0 turns the limit off"
+      doAssert "default 900" in content, name & " does not say default 900"
 
   block timeoutAndExit:
     let exitProbe = tests / "t124.nim"

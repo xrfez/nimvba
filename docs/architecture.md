@@ -549,7 +549,11 @@ native tests and xvfb-run with its Xvfb. A process that leaves its group with
 `setsid` can survive. Build and temporary directories can remain after
 SIGKILL. Windows has no corresponding stop cleanup.
 
-When a test passes its time limit, the runner immediately prints
+Each test run has a time limit in seconds (default 900). The runner uses the
+same limit for Wine server startup and prefix creation together. It replaces
+any inherited `NIM_TEST_TIMEOUT` with the configured number of seconds, with
+`0` for an unlimited run. When a test passes its time limit, the runner
+immediately prints
 `LIMIT  run <name> passed its limit of <seconds>s; stopping it`. With `CI` or
 `GITHUB_ACTIONS` set, it also prints `START  compile <name>` and
 `START  run <name>` as each step starts, so a truncated job log still names
