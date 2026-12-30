@@ -49,12 +49,9 @@ standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed*
 nimvba is not on the Nim package list: install it from its repository address. The machine
 needs:
 
-- Nim 2.2 or newer (`nimvba.nimble` records the requirement). The contributor image uses
-  Nim 2.4.4, the version nimvba is tested with.
-- Nim 2.2 or newer that builds and runs a program: the check in
-  [Getting started](docs/guide/getting-started.md#what-you-need) tells. On Linux also
-  [Zig](https://ziglang.org/), with `zig` on `PATH`.
-- Git, which Nimble and Atlas use to fetch the repository.
+- Nim 2.2 or newer (`nimvba.nimble` records the requirement) that builds and runs a program: the check in [Getting started](docs/guide/getting-started.md#what-you-need) tells. The contributor image uses Nim 2.4.4, the version nimvba is tested with.
+- On Linux also [Zig](https://ziglang.org/), with `zig` on `PATH`.
+- [Git](https://git-scm.com/), which Nimble and Atlas use to fetch the repository.
 
 For a ready-made environment in Docker or VS Code, with these installed, see
 [`contrib/devcontainer/`](contrib/devcontainer/README.md).

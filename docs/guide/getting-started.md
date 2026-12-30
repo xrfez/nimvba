@@ -5,15 +5,15 @@ It runs from a DLL that sits beside your workbook.
 
 ## What you need
 
-- 64-bit Excel for Windows.
+- 64-bit Excel for Windows. The self-check in [Put it into Excel](#put-it-into-excel) tells whether yours is.
 - Nim 2.2 or newer, installed so that the check below prints its line. [Nim's install page](https://nim-lang.org/install.html) says how.
-- Git.
-- On Linux: [Zig](https://ziglang.org/), with `zig` on `PATH`.
+- [Git](https://git-scm.com/). `git --version` prints a line like `git version 2.39.5`.
+- On Linux: [Zig](https://ziglang.org/). `zig version` prints its version, like `0.17.1`.
 
 Check Nim first. Make an empty folder and save this in it as `hello.nim`:
 
 ```nim
-# Nim builds this with its C compiler, as it will build the DLL.
+# Nim builds this through a C compiler and runs it.
 echo "Nim ", NimVersion, " builds and runs programs for ", hostCPU
 ```
 
@@ -150,8 +150,11 @@ remove the old `MyTool` module before importing the new `MyTool.bas`.
 
 ## If it does not work
 
-- `nim c -r hello.nim` does not print its line: Nim is not ready on this computer, and no later step works until it is. A message with `external compiler program` means Nim found no C compiler. Follow [Nim's install page](https://nim-lang.org/install.html) until the line appears.
-- The line ends in `i386` on Windows, or Excel says `… is not a 64-bit Windows library (Windows error 193).`: a 32-bit Nim built the DLL. Install the 64-bit Nim and build again.
+- `nim c -r hello.nim` does not print its line: Nim is not ready on this computer, and no later step works until it is. A message with `external compiler program` means the C build failed; the lines before it say why. Follow [Nim's install page](https://nim-lang.org/install.html) until the line appears.
+- The line ends in `i386` on Windows: this Nim is 32-bit, and 64-bit Excel cannot load the DLL it builds. Install the 64-bit Nim.
+- Excel says `… is not a 64-bit Windows library (Windows error 193).`: Windows did not take the file as a 64-bit DLL. Two builds that make such a file: one by a 32-bit Nim on Windows (the check's line ends in `i386`), and one on Linux in a folder without the `config.nims` of [On Linux](#on-linux). Mend the one that is yours, build again and replace the workbook's `MyTool.dll`.
+- `nimble install` says `Unable to identify url`: Nimble did not reach the repository through Git. If `git --version` prints no version, Git is not on `PATH`; if it prints one, this computer did not reach github.com.
+- On Linux the build stops with `zig: not found`: Zig is not on `PATH` in that terminal. `zig version` must print its version there.
 - `MyTool.dll was not found beside this workbook (…). Copy it into that folder.`: do that.
 - `MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.`: your Office is 32-bit. Install 64-bit Office.
 - `Microsoft has blocked macros from running because the source of this file is untrusted.`: close Excel, right-click the file, choose `Properties`, tick `Unblock`. Do the same for the DLL.
