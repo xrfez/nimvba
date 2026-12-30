@@ -17,7 +17,7 @@ Find what you want to do, and read that page or section.
 | avoid the common mistakes | [Gotchas](../README.md#-gotchas) |
 | look up an error number from VBA | [The generated files](../README.md#the-generated-files) |
 | build the DLL you hand out | [Building for release](../README.md#building-for-release) |
-| use an Office program other than Excel | [Other Office programs](../README.md#other-office-programs) |
+| use an Office program other than Excel | [Other Office programs](guide/hosts.md) |
 | check a DLL without Excel | [Checking a DLL](../README.md#checking-a-dll-without-excel) |
 | know what is not supported | [Limitations](../README.md#limitations) |
 | understand how the library works inside | [Architecture](architecture.md) |
