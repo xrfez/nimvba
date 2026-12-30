@@ -1125,6 +1125,26 @@ proc main() =
     )
     doAssert o.json["errors"].len == 1, $o.json
 
+  block usageWin64:
+    # The stubs under `#Else` repeat each public name. Saw fail first: with the last
+    # declaration taken, the message quoted line 155 and `ByRef text As Variant`.
+    let more = work / "Bitness.bas"
+    writeFile(
+      more,
+      basText & "#If Win64 Then\r\n" &
+        "Public Sub CheckLib_Say(ByVal text As String)\r\nEnd Sub\r\n#Else\r\n" &
+        "Public Sub CheckLib_Say(ByRef text As Variant)\r\nEnd Sub\r\n#End If\r\n",
+    )
+    let calls = work / "Says.bas"
+    writeFile(calls, "Sub S()\r\n    CheckLib_Say \"a\", \"b\"\r\nEnd Sub\r\n")
+    let o = run(dll, "--bas", more, "--usage", calls)
+    o.expectError(
+      1,
+      calls & " line 2: CheckLib_Say is called with 2 arguments; " & more &
+        " line 152 declares it with 1: Public Sub CheckLib_Say(ByVal text As String)",
+    )
+    doAssert o.json["errors"].len == 1, $o.json
+
   block usageSyntaxWords:
     # Exports named like words of VBA's syntax. Saw fail first: `On Error` and `Step 2`
     # were reported as calls with 0 arguments.

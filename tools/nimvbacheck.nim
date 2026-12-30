@@ -31,7 +31,8 @@
 ##
 ## `--usage FILE` (with `--bas`) checks a hand-written module that calls the generated one:
 ## every call to a procedure the generated module declares `Public` passes an argument count
-## its signature allows (`Optional` parameters counted). A `name:=` argument is matched by
+## its signature allows (`Optional` parameters counted); of a name declared twice, under
+## `#If Win64` and `#Else`, the first signature. A `name:=` argument is matched by
 ## name: an unknown name, a name given twice, a required parameter left out, and a positional
 ## argument after a named one are each reported with the line. A call inside `Dim` or
 ## `ReDim` bounds is checked too. So is every `<Module>.<name>` call, and every bare call to
@@ -408,6 +409,7 @@ proc checkUsage(r: var Run, c: Command, m: Manifest, bas, module: string) =
     for i, p in procs:
       if cmpIgnoreCase(p.name, call.name) == 0:
         k = i
+        break # a generated module's `#Else` stubs come second
     let written = (if call.qualified: module & "." else: "") & call.name
     let at = c.usage & " line " & $call.line & ": "
     if k < 0:
