@@ -170,6 +170,8 @@ characters and the manifest uses `\uXXXX` escapes.
 A library build rewrites both complete files once per export, beside the output
 DLL. For example, `-o:out/MyLib.dll` gives `out/MyLib.bas` and `out/MyLib.json`.
 `nim check` writes neither file.
+The DLL base name becomes the VBA module name. The compiler refuses a base name that
+would hide a VBA procedure or value the generated code uses for the selected host.
 The macro creates the output folder with the host shell before the compiler links.
 A POSIX host probes each file before writing so that an error names the path
 and the shell's reason. Windows checks the directory, and a write failure can

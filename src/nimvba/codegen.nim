@@ -1061,7 +1061,7 @@ proc writeVbaFiles*(procDef: NimNode, pragma = "{.vbaExport.}") {.compileTime.} 
   let exports = vbaExports()
   var why =
     if module.len > 0:
-      moduleNameProblem(module)
+      moduleNameProblem(module, host, exports)
     else:
       ""
   if why.len == 0:

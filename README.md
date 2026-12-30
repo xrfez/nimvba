@@ -747,9 +747,12 @@ value that did not arrive as sent.
 symbol, form, `cell`, doc comment, parameters (Nim and VBA type, write-back, default),
 result and VBA signature.
 
-A name the module cannot hold is a compile error: a DLL name that is not a VBA identifier
-of at most 31 characters, or that is a name used in a host's folder lookup (`ThisWorkbook`,
-`MacroContainer`, `CodeProject`, `ActivePresentation` or `Environ`), and an export or parameter that is a VBA keyword, a cell
+A DLL name must be a non-keyword VBA identifier of at most 31 characters. Names used
+in host folder lookups (`ThisWorkbook`, `MacroContainer`, `CodeProject`,
+`ActivePresentation` and `Environ`) are reserved. A DLL name that hides a VBA name
+used by its generated module also causes a compile error. For example, every host's
+module calls `Left`, and the Excel module uses `Range`.
+An export or parameter name causes a compile error if it is a VBA keyword, a cell
 reference such as `A1` or `R1C1`, a name the module itself uses (including a name starting
 `nv_`, `nvc_`, `nvs_` or `nvl_`, and the word `Mid`, which its code uses), or equal to another
 when case is ignored.

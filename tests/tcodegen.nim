@@ -31,16 +31,19 @@
 ## a bound DLL, and omitting its name check allowed an export to duplicate _Use.
 ## Without build host validation, bogus compiled at the first export.
 
-import std/[algorithm, assertions, json, os, osproc, sequtils, strutils]
+import std/[algorithm, assertions, json, os, osproc, sequtils, sets, strutils]
 import nimvba/[cell, hosts, registry, selfcheck, types]
 import nimvba/codegen
 import nimvba/vbanames
-from nimvba/vbanames {.all.} import Keywords
+from nimvba/vbanames {.all.} import
+  Keywords, FolderObjects, WrapperGlobals, ModuleGlobals, WorksheetWrapperGlobals,
+  WorksheetModuleGlobals, FolderPathGlobals, WebPathGlobals
 import vbakeywords
 from ../tools/nimvbacheck/manifest import parseManifest, ManifestError
 from ../tools/nimvbacheck/vbamodule import
   Call, Signature, Token, TokenKind, calls, publicProcs, tokens, formatProblems,
   refusalProblems
+from ../tools/nimvbacheck/vbamodule {.all.} import bare, declaredNames, namesFromDeclare
 
 # ---------------------------------------------------------------------------
 # Golden files
@@ -1804,6 +1807,63 @@ proc nimCheck(dir, name, source, flags: string, command = "check"): (string, int
       quoteShell(root / "deps" / "winim") & " --nimcache:" &
       quoteShell(dir / name & "-cache") & " " & quoteShell(path)
   )
+
+func moduleGlobals(text: string): HashSet[string] =
+  ## Unqualified names that the rendered code takes from VBA or the host.
+  var locals = toHashSet(namesFromDeclare(text))
+  for line in logicalLines(text):
+    let words = tokens(line)
+    if words.len > 0:
+      locals.incl declaredNames(words).toHashSet
+      if words.len > 2 and words[0].text in ["Private", "Public"] and
+          words[1].text in ["Sub", "Function"]:
+        locals.incl bare(words[2].text)
+  for line in logicalLines(text):
+    let words = tokens(line)
+    if words.len > 0 and words[0].text notin ["'", "#", "Attribute", "Option"] and
+        not (words.len > 1 and words[1].text == "Declare"):
+      for i, token in words:
+        if token.kind == tkWord:
+          let name = bare(token.text)
+          let syntax =
+            (name == "error" and i > 0 and words[i - 1].text == "On") or
+            (name == "step" and words[0].text == "For")
+          if not isVbaKeyword(name) and name notin locals and not syntax and
+              (i == 0 or words[i - 1].text != ".") and
+              not (i > 0 and words[i - 1].text == "&" and not token.spaced):
+            result.incl name
+
+block dll_names_match_the_generated_modules:
+  ## Saw fail first: without the generated-name check, Excel accepted `Application`.
+  let listed = toHashSet(
+    @WrapperGlobals & @ModuleGlobals & @WorksheetWrapperGlobals & @WorksheetModuleGlobals &
+      @FolderPathGlobals & @WebPathGlobals
+  )
+  for host in VbaHost:
+    for exports in [goldenExports(), @[anExport("action", @[], form = efSub)]]:
+      let used = moduleGlobals(renderBas("Kit", exports, host = host))
+      for name in (used + listed).toSeq.sorted:
+        let problem = moduleNameProblem(name.toUpperAscii, host, exports)
+        let refused = name in used or name in FolderObjects
+        doAssert (problem.len > 0) == refused, $host & "/" & name & ": " & problem
+
+block dll_name_shadows_vba:
+  ## Saw fail first: `-o:InStr.dll` built in every host despite its call to InStr.
+  let dir = getTempDir() / "nimvba-tcodegen-dll-names-" & $getCurrentProcessId()
+  createDir(dir)
+  defer:
+    removeDir(dir)
+  for host in VbaHost:
+    let (output, code) = nimCheck(
+      dir,
+      $host,
+      "proc fine(): int32 {.vbaExport.} = 1\n",
+      "--app:lib -d:nimvbaHost=" & $host & " -o:" & quoteShell(dir / "InStr.dll"),
+      command = "c --compileOnly",
+    )
+    doAssert code != 0, $host & " compiled InStr.dll"
+    doAssert "the DLL name 'InStr' (from -o) is the name of a procedure or value the " &
+      "generated module uses" in output, output
 
 block refusals_at_the_proc_line:
   let dir = getTempDir() / "nimvba-tcodegen-" & $getCurrentProcessId()
