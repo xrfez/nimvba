@@ -89,7 +89,7 @@ Unblocking the ZIP first keeps the mark off the files that come out of it.
 
 Nothing is installed or registered, and no administrator rights or Nim are needed.
 A DLL built with Zig needs only what Windows 10 and later bring.
-The DLL works in 64-bit Excel for Windows only.
+The workbook works in 64-bit Excel for Windows only.
 
 A policy can forbid macros altogether. Then ask the administrator.
 An antivirus may stop a DLL it does not know. Signing the DLL or making an exception is the

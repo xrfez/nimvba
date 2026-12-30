@@ -157,6 +157,15 @@ doAssert """block nim 3 > "$RUNNER_TEMP/quickstart/config.nims"""" in windows,
   "ci.yml: the guide extract does not take nim block 3 as config.nims"
 doAssert "## Building for Release" notin windows,
   "ci.yml: the release extraction still expects README's old `Building for Release` blocks"
+for line in [
+  """block sh > "$release/build.sh"""", """block nim > "$shortcut/config.nims"""",
+  """block sh 2 > "$shortcut/build.sh"""",
+  """diff -u "$RUNNER_TEMP/quickstart/hello.txt" hello.txt""",
+  "nim c -r hello.nim > hello.txt\n          diff",
+]:
+  doAssert line in windows, "ci.yml: the Windows job lacks `" & line & "`"
+doAssert "nim c -r hello.nim > hello.txt\n          last=" in windows,
+  "ci.yml: the Windows job does not keep what the first guide's hello.nim prints"
 block guide_blocks:
   for (page, counts) in [
     ("docs/guide/getting-started.md", [("nim", 3), ("bat", 1)]),
@@ -170,11 +179,13 @@ block guide_blocks:
 let helloRun = windows.find("nim c -r hello.nim")
 doAssert helloRun >= 0 and helloRun < tests,
   "ci.yml: the Windows job does not run `nim c -r hello.nim` before `Run native tests`"
-for (path, command) in [
-  ("README.md", checker), ("docs" / "architecture.md", nimbleTask)
-]:
-  doAssert "`" & command & "`" in readFile(root / path),
-    path & ": no command `" & command & "`"
+let checkPage = "docs" / "guide" / "check-dll.md"
+doAssert "\n```bat\n" & checker & "\n```\n" in
+  readFile(root / checkPage).replace("\r\n", "\n"),
+  checkPage & ": no bat block `" & checker & "`"
+doAssert "`" & nimbleTask & "`" in readFile(root / "docs" / "architecture.md"),
+  "docs/architecture.md: no command `" & nimbleTask & "`"
+for command in [checker, nimbleTask]:
   let at = windows.find("\n        run: " & command & "\n")
   doAssert at >= 0 and at < tests,
     "ci.yml: the Windows job does not run `" & command & "` before `Run native tests`"

@@ -427,3 +427,13 @@ block hostsGuide:
     doAssert not readPage(path).links.anyIt(it.target == "#other-office-programs"),
       path.relativePath(root, '/') &
         ": links to #other-office-programs, not guide/hosts.md"
+
+block checkGuide:
+  # The README section is a pointer now: every other page links to the guide itself.
+  # Saw fail first: with the old link left in docs/guide/worksheet.md, this block failed.
+  let root = currentSourcePath().parentDir.parentDir
+  for path in walkDirRec(root / "docs"):
+    if path.endsWith(".md"):
+      doAssert not readPage(path).links.anyIt(
+        it.target.endsWith("#checking-a-dll-without-excel")
+      ), path.relativePath(root, '/') & ": link to guide/check-dll.md, not the README"
