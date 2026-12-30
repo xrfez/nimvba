@@ -2,25 +2,46 @@
 ## Skipping each slice's last row fails the first cell check. Removing either input check
 ## gives status 0, expected 2. Raising unconditionally after the join fails the first
 ## square root. Letting the uncaught worker return gives child exit 42. Leaving a worker
-## parked on the thousandth table call gives two live threads instead of one.
+## parked on the thousandth table call gives two live threads instead of one. Raising the
+## domain error in the worker grows the process by 7 MB, at most 1 MB expected. Without
+## `reportTo` in either worker, or with `except CatchableError` in it, the planted IndexDefect
+## ends the test. Without either check of `failed` after the join, the call has status 0.
 import std/[assertions, dynlib, os, osproc, streams, strutils, widestrs]
 import winim/inc/[objbase, windef]
 from winim/inc/tlhelp32 import
   CreateToolhelp32Snapshot, Thread32First, Thread32Next, THREADENTRY32,
   TH32CS_SNAPTHREAD
 from winim/inc/winbase import
-  CloseHandle, GetCurrentProcessId, GetLastError, GetModuleHandleW,
+  CloseHandle, GetCurrentProcess, GetCurrentProcessId, GetLastError, GetModuleHandleW,
   INVALID_HANDLE_VALUE, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SetErrorMode
+from winim/inc/psapi import GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS
 from winim/inc/winerror import ERROR_NO_MORE_FILES
 from nimvba/cell import numberCell
 import formhelp
+
+proc buildPlanted(): string {.compileTime.} =
+  ## The fixture with a bug in each worker: one takes every table to be 3 wide, the other
+  ## looks the root up in a table of two.
+  var source = staticRead("threadsfixture.nim")
+  for (code, bug) in [
+    ("0 ..< job.source[][row].len", "0 ..< 3"),
+    ("sqrt(job.value)", "[0.0, 1.0][int(job.value)]"),
+  ]:
+    doAssert source.count(code) == 1, "the fixture has one " & code
+    source = source.replace(code, bug)
+  let path = outDir & "/threadsplanted.nim"
+  writeFile(path, source)
+  buildFixture(path, "threadsplanted", "-d:release")
 
 const
   releaseDll = buildFixture("threadsfixture.nim", "threadsrelease", "-d:release")
   releaseManifest = staticRead(outDir & "/threadsrelease.json")
   debugDll = buildFixture("threadsfixture.nim", "threadsdebug", "--skipParentCfg")
   debugManifest = staticRead(outDir & "/threadsdebug.json")
+  plantedDll = buildPlanted()
+  plantedManifest = staticRead(outDir & "/threadsplanted.json")
   RootError = "square root needs a non-negative number"
+  MemoryMargin = 1024 * 1024 # Raising in the worker instead grows by 7 MB under Wine.
   Expected = [
     [2.0, -1.0, 6.0],
     [8.0, 10.0, 0.0],
@@ -29,7 +50,9 @@ const
     [26.0, 28.0, 30.0],
   ]
 
-type DoubleTable = proc(rows: ptr VARIANT, workers: int32, r: Out): Status {.stdcall.}
+type
+  DoubleTable = proc(rows: ptr VARIANT, workers: int32, r: Out): Status {.stdcall.}
+  SqrtOnThread = proc(value: float64, r: Out): Status {.stdcall.}
 
 proc threadCount(): int =
   let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
@@ -48,9 +71,30 @@ proc threadCount(): int =
       doAssert GetLastError() == ERROR_NO_MORE_FILES, "thread enumeration failed"
       break
 
+proc memoryUsed(): int =
+  ## Bytes of memory this process has committed.
+  var counters = PROCESS_MEMORY_COUNTERS(cb: DWORD(sizeof(PROCESS_MEMORY_COUNTERS)))
+  doAssert GetProcessMemoryInfo(GetCurrentProcess(), addr counters, counters.cb) != 0,
+    "process memory: " & $GetLastError()
+  int(counters.PagefileUsage)
+
+proc checkErrorMemory(f: Fixture, dll: string) =
+  let sqrtOnThread = load[SqrtOnThread](f, "sqrtOnThread")
+  var r: VARIANT
+  defer:
+    clear(r)
+  var settled = 0
+  for i in 1 .. 2000:
+    expectFail(sqrtOnThread(-1.0, addr r), r, 2, "sqrtOnThread: " & RootError)
+    if i == 200:
+      settled = memoryUsed()
+  let growth = memoryUsed() - settled
+  doAssert growth <= MemoryMargin,
+    dll & " grew by " & $growth & " bytes over 1800 reported errors, at most " &
+      $MemoryMargin & " expected"
+
 proc checkCalls(f: Fixture, rows: var VARIANT) =
-  let sqrtOnThread =
-    load[proc(value: float64, r: Out): Status {.stdcall.}](f, "sqrtOnThread")
+  let sqrtOnThread = load[SqrtOnThread](f, "sqrtOnThread")
   let doubleTable = load[DoubleTable](f, "doubleTable")
   var r: VARIANT
   defer:
@@ -114,6 +158,33 @@ proc checkFixture(dll, manifest: string) =
       let afterLoop = threadCount()
       doAssert afterLoop == baseline,
         dll & " left threads after 1000 calls: " & $afterLoop & ", expected " & $baseline
+      checkErrorMemory(f, dll)
+
+proc checkPlanted() =
+  ## A bug in a worker is an ordinary error of its call, and the next call works.
+  let f = openFixture(getAppDir() / plantedDll, plantedManifest)
+  defer:
+    unloadLib(f.lib)
+  let doubleTable = load[DoubleTable](f, "doubleTable")
+  var narrow = numberGrid(@[@[1.0, 2.0], @[3.0, 4.0]])
+  var wide = numberGrid(@[@[1.0, 2.0, 3.0]])
+  var r: VARIANT
+  defer:
+    clear(narrow)
+    clear(wide)
+    clear(r)
+  expectFail(
+    doubleTable(addr narrow, 2, addr r), r, 2, "doubleTable: index 2 not in 0 .. 1"
+  )
+  doAssert doubleTable(addr wide, 2, addr r) == 0,
+    "the next call after a worker's IndexDefect succeeded"
+  doAssert sameCell(cellsOf(r)[0][2], numberCell(6.0)), "and doubled the last cell"
+  clear(r)
+
+  let sqrtOnThread = load[SqrtOnThread](f, "sqrtOnThread")
+  expectFail(sqrtOnThread(4.0, addr r), r, 2, "sqrtOnThread: index 4 not in 0 .. 1")
+  doAssert sqrtOnThread(1.0, addr r) == 0 and r.dblVal == 1.0,
+    "the next square root after a worker's IndexDefect succeeded"
 
 proc checkChild(dll: string) =
   let p = startProcess(getAppFilename(), args = [dll], options = {poStdErrToStdOut})
@@ -122,7 +193,7 @@ proc checkChild(dll: string) =
   let code = p.waitForExit(15_000)
   doAssert code == 1, dll & " uncaught worker error exited " & $code & ", expected 1"
   let output = p.outputStream.readAll()
-  doAssert ("unhandled exception: " & RootError & " [ValueError]") in output, output
+  doAssert ("unhandled exception: no worker caught this [ValueError]") in output, output
 
 proc runUncaught(dll, manifest: string) =
   discard SetErrorMode(SEM_FAILCRITICALERRORS or SEM_NOGPFAULTERRORBOX)
@@ -139,3 +210,5 @@ for (dll, manifest) in [(releaseDll, releaseManifest), (debugDll, debugManifest)
     checkChild(dll)
   elif paramStr(1) == dll:
     runUncaught(dll, manifest)
+if paramCount() == 0:
+  checkPlanted()
