@@ -74,10 +74,12 @@ z-loop: what a plain VBA loop and the DLL take for the same work on a 20,000 x 9
 numbers in a temporary workbook, in wall-clock seconds from VBA's Timer. Two jobs: a simple
 one, every number times 3 (MyLib.scaleBy), and a real one, the median of each row
 (Accept.rowMedians; VBA copies the row into an array and uses an insertion sort). Each job
-is done by a VBA loop over the array that Value2 gives and by one DLL call, and both results
-must be equal. Reading the range and writing each result back are timed apart. The simple job
-is also done cell by cell, on 2,000 x 96 cells only, because that is slow. A step shorter
-than half a second is repeated; the line gives the time of one pass and the number of passes.
+is done by a VBA loop over the array that Value2 gives and by one DLL call. Both produce
+arrays of Doubles, and their results must be equal. Accept.rowMedians requires at least one
+column in a table with rows. Reading the range and writing each result back are timed apart.
+The simple job is also done cell by cell, on 2,000 x 96 cells only, because that is slow.
+A step shorter than half a second is repeated. The line gives the time of one pass and a
+positive whole number of passes.
 Screen updating and automatic calculation are off.
 
 j-xlm: the last row, after z-swap. Which of 123 Excel 4.0 macro function names, every one

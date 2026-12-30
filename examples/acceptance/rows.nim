@@ -1161,8 +1161,14 @@ func hasMeasurements(line: string, start: int, fields: seq[string]): bool =
   for i, field in fields:
     let label = (if i == 0: "" else: ", ") & field & "="
     let labelLen = skip(line, label, pos)
+    let numberStart = pos + labelLen
     var value: float64
-    let numberLen = parseFloat(line, value, pos + labelLen)
+    let numberLen =
+      if field == "passes":
+        let digits = skipWhile(line, Digits, numberStart)
+        if digits > skipWhile(line, {'0'}, numberStart): digits else: 0
+      else:
+        parseFloat(line, value, numberStart)
     if labelLen == 0 or numberLen == 0 or value.classify in {fcNan, fcInf, fcNegInf}:
       return false
     pos += labelLen + numberLen

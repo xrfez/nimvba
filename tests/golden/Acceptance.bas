@@ -364,8 +364,8 @@ End Function
 Private Function MeasureScale() As String
     Const rows As Long = 20000, columns As Long = 96, cellRows As Long = 2000
     Dim scratch As Workbook, target As Range, seed As Variant, data As Variant
-    Dim vbaScaled As Variant, dllScaled As Variant
-    Dim vbaMedians As Variant, dllMedians As Variant
+    Dim vbaScaled() As Double, dllScaled As Variant
+    Dim vbaMedians() As Double, dllMedians As Variant
     Dim sorted(1 To columns) As Double, report As String
     Dim r As Long, c As Long, k As Long, passes As Long
     Dim value As Double, started As Double, elapsed As Double

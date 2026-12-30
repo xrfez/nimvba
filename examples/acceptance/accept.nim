@@ -46,12 +46,13 @@ proc oneRow*(): seq[seq[float64]] {.vbaExport.} =
   ## A table of one row: 1, 2, 3.
   @[@[1.0, 2.0, 3.0]]
 
-proc rowMedians*(
-    table: seq[seq[float64]]
-): seq[seq[float64]] {.vbaExport, raises: [].} =
-  ## The median of each row, as a table of one column. Every row needs at least one number.
+proc rowMedians*(table: seq[seq[float64]]): seq[seq[float64]] {.vbaExport.} =
+  ## The median of each row, as a table of one column. Raises ValueError for a row
+  ## with no columns. A table with no rows gives an empty table.
   result = newSeq[seq[float64]](table.len)
   for i, row in table:
+    if row.len == 0:
+      raise newException(ValueError, "each row must have at least one column")
     let values = sorted(row)
     let mid = values.len div 2
     result[i] =

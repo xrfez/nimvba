@@ -12,6 +12,7 @@
 ## `same_typed_array_twice` failed `judge("d-same-typed", read) == @["ok", ""]`.
 ## With the cost size check removed, cost_report failed with "cost accepted shape (0, 1)".
 ## With `rowMedians` taking the upper middle value for an even count, `row_medians` failed.
+## Without its empty-row check, `row_medians` got status 3 for a row with no columns.
 import std/[assertions, dynlib, json, monotimes, os, strutils, times]
 import winim/inc/[objbase, windef]
 import nimvba/[cell, excelnames]
@@ -127,6 +128,12 @@ block row_medians:
   doAssert dims(r) == @[0, 0], "rowMedians of no rows: " & $dims(r)
   clear(r)
   clear(none)
+  var noColumns = grid(@[newSeq[Cell]()])
+  let status = medians(addr noColumns, addr r)
+  doAssert status == 2, "rowMedians of a row with no columns returned status " & $status
+  doAssert textOf(r) == "rowMedians: each row must have at least one column", textOf(r)
+  clear(r)
+  clear(noColumns)
   var big = doubles(
     20_000,
     96,

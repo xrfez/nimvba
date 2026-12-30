@@ -17,6 +17,8 @@
 ## With the cleanup or midnight guard removed, loop_runner lost that guard; so it did with
 ## either comparison of the VBA and DLL results, or either size check before it, removed.
 ## With z-loop's fields left at the three of a shorter line, loop_report refused the good line.
+## With passes parsed as seconds, loop_report accepted passes=-1.5. With either output array
+## declared As Variant, loop_runner failed on its missing Double array declaration.
 ## With z-cost missing, cost_report failed with "no row named z-cost". With its
 ## measurement check bypassed, or the end check removed, it accepted trailing text.
 ## With the label and number check removed, it accepted "allocate=". With the
@@ -550,6 +552,8 @@ block loop_report:
     "FAIL: median differs at row 1",
     loopLine.replace(", passes=50", ""),
   ]
+  for count in ["-1.5", "1.5", "0", "1e2"]:
+    badLines.add loopLine.replace("passes=16", "passes=" & count)
   for number in [".03125", ".25", ".125", ".75", "2.5", ".0625", "1E-02", "9,"]:
     badLines.add loopLine.replace("=" & number, "=")
   for bad in badLines:
@@ -1515,6 +1519,8 @@ block loop_runner:
   var pos = start
   for statement in [
     "Const rows As Long = 20000, columns As Long = 96, cellRows As Long = 2000",
+    "Dim vbaScaled() As Double, dllScaled As Variant",
+    "Dim vbaMedians() As Double, dllMedians As Variant",
     "updating = Application.ScreenUpdating", "calculation = Application.Calculation",
     "Application.ScreenUpdating = False",
     "Application.Calculation = xlCalculationManual",
