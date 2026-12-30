@@ -20,7 +20,7 @@ Nim compiles to native machine code and is called directly from VBA via a
 standard Windows `Declare PtrSafe` interface — **no COM, no add-in SDK needed**.
 
 **Scope:** Excel is the default for the generated module, 64-bit desktop Excel on Windows
-([Other Office programs](docs/guide/hosts.md), [Limitations](#limitations)).
+([Other Office programs](docs/guide/hosts.md), [Limits and errors](docs/limits.md)).
 
 ---
 
@@ -199,94 +199,10 @@ variable from Nim and put the new values back on a sheet.
 
 ---
 
-## Initialisation Pattern
+## Runtime and threads
 
-With `--noMain`, the first call starts the Nim runtime. A second thread waits
-until start-up finishes. If top-level code calls back into the DLL on the starting
-thread, the call returns status 3 with `<proc>: called while the library is starting`.
-
-Without `--noMain`, Windows starts the runtime when it loads the DLL. A call
-back into the DLL on the loading thread runs normally.
-
-Calls come from Excel's
-main thread, which makes every VBA call
-into the DLL. A call from another thread is not supported beyond not corrupting that
-start.
-
-### Threads inside one call
-
-An export may start threads of its own (`std/typedthreads`) when it joins every one of them
-before it returns; Office waits in the call as in any other. They are Nim's threads: nimvba
-catches what the export's own thread raises and nothing a worker raises.
-
-- An exception that leaves a worker ends Office at once, with the workbook unsaved, a bug
-  (a `Defect`) too. Wrap each worker's whole body in `try` and `except Exception`, write the
-  message into the worker's job, and raise it from the export after the join.
-- A worker writes an error it expects into its job and does not raise it.
-- With Nim 2.4.4 every thread started leaves one Windows handle until Office closes, and a
-  worker that caught an exception 16 KB of memory. A macro that works on a big table for a
-  second never feels that. A function in ten thousand cells does: each recalculation starts
-  its threads again for every cell, and a day of it leaves millions of handles.
-
-```nim
-## Start and join worker threads inside a single call.
-import std/typedthreads
-import nimvba
-
-type RowJob = object
-  source, dest: ptr seq[seq[float64]]
-  first, stop: int
-  failed: bool
-  error: string
-
-template reportTo(job, body: untyped) =
-  ## Runs a worker's `body` and writes whatever it raises into `job`.
-  try:
-    body
-  except Exception as e:
-    # The last net, for bugs: an exception that leaves a worker, a Defect too, ends Office
-    # with the workbook unsaved.
-    job.failed = true
-    job.error = e.msg
-
-proc doubleRows(job: ptr RowJob) {.thread.} =
-  reportTo job:
-    for row in job.first ..< job.stop:
-      for col in 0 ..< job.source[][row].len:
-        job.dest[][row][col] = job.source[][row][col] * 2
-
-proc doubleTable(
-    rows: seq[seq[float64]], workers: int32
-): seq[seq[float64]] {.vbaExport.} =
-  ## Doubles each cell using at most `workers` threads, with one slice of rows per worker.
-  ## Raises ValueError if `workers` is less than one or a worker reports an error.
-  if workers < 1:
-    raise newException(ValueError, "workers must be positive")
-
-  result = newSeq[seq[float64]](rows.len)
-  for i in 0 ..< rows.len:
-    result[i] = newSeq[float64](rows[i].len)
-
-  let count = min(int(workers), rows.len)
-  var threads = newSeq[Thread[ptr RowJob]](count)
-  var jobs = newSeq[RowJob](count)
-  var first, started = 0
-  try:
-    for i in 0 ..< count:
-      let stop = first + (rows.len - first) div (count - i)
-      # The input stays read-only and each worker writes its own preallocated rows.
-      jobs[i] = RowJob(source: addr rows, dest: addr result, first: first, stop: stop)
-      createThread(threads[i], doubleRows, addr jobs[i])
-      inc started
-      first = stop
-  finally:
-    # Join the workers already started even if creating another thread fails.
-    for i in 0 ..< started:
-      joinThread(threads[i])
-  for job in jobs:
-    if job.failed:
-      raise newException(ValueError, job.error)
-```
+See [Starting the runtime](docs/architecture.md#starting-the-runtime) and
+[Threads inside one call](docs/limits.md#threads-inside-one-call).
 
 ---
 
@@ -333,7 +249,7 @@ nim test
 nim docs
 ```
 
-Use `-d:release` for DLL builds. `-d:danger` or a required check switched off causes a compile error at the exported proc. Memory errors can also end the program. See [Limitations](#limitations) for other failures Nim cannot catch.
+Use `-d:release` for DLL builds. `-d:danger` or a required check switched off causes a compile error at the exported proc. Memory errors can also end the program. See [What nobody can catch](docs/limits.md#what-nobody-can-catch) for other failures Nim cannot catch.
 
 See [Build and test](docs/architecture.md#build-and-test) for contributor setup, test options and Office kits. On Linux, `nim winRelease` builds the example DLL with Zig and Bash.
 
@@ -358,19 +274,11 @@ and runs that DLL's code until the build succeeds.
 under `#If Win64`. The `#Else` repeats each public name, including `MyLib_Put` and
 `MyLib_SelfCheck` and
 `MyLib_Unload`, as a `Variant` stub that only raises 20001, so
-32-bit Excel compiles the module and every public call fails with the text below. On
+32-bit Office compiles the module and every public call raises that error. On
 first use the 64-bit procedures load
 `MyLib.dll` from the workbook's folder; for a workbook opened from OneDrive or SharePoint
 (its folder is a web address) it looks under the local OneDrive folders at the same path.
-It raises these VBA errors, with source `MyLib`:
-
-| Number | When |
-|---|---|
-| 20001 | the DLL is missing or cannot be located, its path is 260 characters or longer, Excel is 32-bit, the file is not a 64-bit library, a copy from another folder is already loaded, or the DLL was replaced while Excel ran and VBA still holds the old copy |
-| 20002 | the module does not match the DLL; the message names the functions |
-| 20003 | the proc failed, an argument was wrong, a Range has more than one area, or a `{.vbaExport.}` function is called from a cell (`<name> cannot be used in a cell: it is not marked vbaFormula`) |
-
-A call of a library function clears `Err`, so read `Err` before the next call.
+See [Error numbers](docs/limits.md#error-numbers) for what a call raises and what to check.
 
 It also has `MyLib_Put anchor, value` (writes a scalar, a list as one row or a table with
 `Value2`), `MyLib_Unload` (frees the DLL so it can be rebuilt) and `MyLib_SelfCheck()`, which
@@ -404,21 +312,6 @@ wait for the build.
 
 The development checkout uses the winim commit in `atlas.lock`. Nimble and
 Atlas can also resolve winim when installing nimvba as a dependency.
-
----
-
-## Limitations
-
-- **Windows x64 only** for DLL execution.  Nim source compiles on Linux
-  (useful for CI), but the DLL only loads on Windows.
-- **No exception propagation** — the stub catches what your proc raises, Defects
-  included, and returns status 2 or 3 with its message. What Nim has no check for (a nil
-  dereference, a stack overflow, `quit()`) gives a wrong result or ends Excel.
-- **Start-up and memory** — an unhandled exception in top-level code or a failed Nim
-  memory allocation ends Office. Load files and settings inside a proc so a failure
-  becomes a VBA error. Check sizes from cells before allocating memory.
-- **64-bit Office required** for `LongLong` parameters.
-- **VBA hosts** — see [Other Office programs](docs/guide/hosts.md) for build options, DLL folders and verification status.
 
 ---
 

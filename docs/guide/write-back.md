@@ -32,7 +32,7 @@ nim c --app:lib -d:release -o:Readings.dll readings.nim
 
 Put `Readings.dll` beside your workbook and import `Readings.bas`. Enter
 `?Readings_SelfCheck` in the Immediate window to see a line beginning with
-`ok, nimvba`. In a 32-bit copy, that check raises
+`ok, nimvba`. In 32-bit Excel for Windows, that check raises
 `Readings.dll is a 64-bit library and needs 64-bit Excel for Windows.`
 
 Paste this Sub into a standard module.
@@ -98,8 +98,8 @@ none do.
 | You pass | What happens | What to write |
 |---|---|---|
 | A `Variant` variable | It can take any supported replacement type. | Copy `Value2` into the variable, call the proc, then assign the variable back to `Value2`. |
-| A dynamic typed array of the same element type | The replacement keeps the array's element type. | Use `Dim a() As Double` for a `Double()` replacement. |
-| A dynamic typed array of another element type | The call fails when it prepares the replacement. | Use `Dim a As Variant`. |
+| A dynamic typed array of the same element type | The replacement keeps the array's element type. Number lists and tables come back as `Double()`, all others as `Variant()`. | Use `Dim a() As Double` for a `Double()` replacement. |
+| A dynamic typed array of another element type | The call fails, and the array stays as it was. | Use `Dim a As Variant`. |
 | A typed scalar such as `Dim x As Double` | The call refuses to replace it. | Use `Dim x As Variant`. |
 | A fixed-size array such as `Dim a(1 To 3) As Double` | The call refuses to replace it. | Use `Dim a() As Double` with `ReDim`, or use a `Variant` variable. |
 | An array in use by a `For Each` | The call refuses to replace the locked array. | Make the call after the loop. |

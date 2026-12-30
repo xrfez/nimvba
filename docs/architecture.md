@@ -135,8 +135,8 @@ thread, the stub returns status 3 with `<proc>: called while the library is star
 Without `--noMain`, the `DllMain` emitted by Nim starts the runtime when Windows
 loads the DLL. The initialization of `abi.nim` claims the started state if it
 is still idle. A callback on the loading thread runs normally after that claim.
-VBA calls from one host thread. The startup coordination only protects runtime
-initialization when another thread calls.
+VBA calls from one host thread. Calls from other threads are supported only as
+far as protecting runtime initialization.
 
 ### The built-in exports
 
@@ -176,7 +176,7 @@ call once. Excel looks up the entry point again, so the retry avoids a stale
 address. A second 453 raises 20001. Other Declare errors are re-raised with their
 number, source and description. The library raises its own errors outside that
 handler. Each `On Error Resume Next` clears `Err` before the probed statement and
-reads that statement's result. See the [error table and `Err` warning](../README.md#the-generated-files).
+reads that statement's result. See the [error table and `Err` warning](limits.md#error-numbers).
 
 `renderManifest` produces the JSON with `host`, `dll`, `module`, the `nimvba` version
 and each export's name, symbol, form, `cell`, doc comment, parameters, result and

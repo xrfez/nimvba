@@ -10,8 +10,10 @@
 ## "unable to find dynamic system library"; without `defined(dll)`, the native run built a
 ## Windows program; without `fileExists`, the edited `zigcc` was written over; with `zigcc`
 ## unquoted for `chmod`, the script was not found in the folder with a space.
-## The example in Threads inside one call must match the DLL fixture. Changing its
-## multiplier from 2 to 3 broke the comparison.
+## docs/limits.md supplies the worker DLL and sliced VBA. Changing the worker multiplier
+## from 2 to 3 failed the comparison with workerfixture.nim. Leaving the worker count
+## out of the VBA call gave "Slices.doubleTable is called with 1 argument". Rewording the
+## multi-area message gave "limits page omits: a Range with more than one area".
 ## The folder, the copies and the program starts go through `hostrun.nim`, which needs no shell
 ## line. Saw fail first: with the folder not passed to the started program, "guide build
 ## failed" (`sh: cannot open build.sh`); with the copy left out, `cannot open file` for the
@@ -33,15 +35,27 @@ import winim/inc/[objbase, windef]
 import formhelp, guidehelp, hostrun
 from checkhelp import build, runTool
 
-const readme = staticRead(root & "/README.md").replace("\r\n", "\n")
+const
+  limitsName = "docs/limits.md"
+  limits = staticRead(root & "/" & limitsName)
+  workerExample = exampleBlocks(limits, limitsName, "nim", 1)[0]
+  workersError = "doubleTable: workers must be positive"
+  bitnessError = "Slices.dll is a 64-bit library and needs 64-bit Excel for Windows."
+  limitsErrors = [
+    (20001, bitnessError),
+    (20003, "a Range with more than one area"),
+    (20003, "doubleTable cannot be used in a cell: it is not marked vbaFormula"),
+  ]
 const page = staticRead(root & "/docs/guide/getting-started.md").replace("\r\n", "\n")
 
 static:
   # The square root example starts at the math import and stays in the fixture.
   let example =
     staticRead("workerfixture.nim").replace("\r\n", "\n").split("\nimport std/math")[0]
-  doAssert "\n```nim\n" & example & "```\n" in readme,
-    "README.md: Threads inside one call differs from workerfixture.nim"
+  doAssert workerExample == example,
+    limitsName & ": Threads inside one call differs from workerfixture.nim"
+  for message in limitsErrors.mapIt(it[1]) & @[workersError, "ok, nimvba"]:
+    doAssert "`" & message & "`" in limits, "limits page omits: " & message
 
 proc blocks(lang: string, expected: int): seq[string] {.compileTime.} =
   ## The text of each `lang` code block of the page.
@@ -66,12 +80,14 @@ proc checkVersion(command: openArray[string], prefix: string) {.compileTime.} =
 
 proc buildGuide(): string {.compileTime.} =
   ## Builds the page's file by the page's line; copies the DLL, the module and the manifest
-  ## beside the test and writes the page's VBA there. Runs the page's `hello.nim` and compares
-  ## its last line.
+  ## beside the test and writes the page's VBA there. Uses the same build setup for
+  ## the limits example. Runs the starting guide's `hello.nim` and compares its last line.
   let
     sources = blocks("nim", 3)
     windows = blocks("bat", 1)[0]
     linux = blocks("sh", 1)[0]
+    slices =
+      windows.replace("MyTool.dll", "Slices.dll").replace("mytool.nim", "slices.nim")
   doAssert windows == linux, "the Windows and Linux build lines differ"
   doAssert windows.splitWhitespace[0 .. 1] == @["nim", "c"], windows
   checkVersion(["git", "--version"], "git version ")
@@ -81,6 +97,7 @@ proc buildGuide(): string {.compileTime.} =
   writeFile(dir & "/hello.nim", sources[0])
   writeFile(dir & "/mytool.nim", sources[1])
   writeFile(dir & "/config.nims", sources[2])
+  writeFile(dir & "/slices.nim", workerExample)
   when crossBuild:
     checkVersion(["zig", "version"], "")
     # `nim` is this compiler with the isolation options; the rest is the page's text. The
@@ -89,12 +106,13 @@ proc buildGuide(): string {.compileTime.} =
       dir & "/build.sh",
       guideScript(
         linux & "test -x zigcc\necho '# mine' >> zigcc\n" & linux &
-          "grep -q '# mine' zigcc\n"
+          "grep -q '# mine' zigcc\n" & slices
       ),
     )
     run(dir, ["sh", "build.sh"])
   else:
     run(dir, compile & windows.splitWhitespace[2 .. ^1])
+    run(dir, compile & slices.splitWhitespace[2 .. ^1])
   let (helloOut, helloCode) = runIn(dir, compile & @["-r", "hello.nim"])
   doAssert helloCode == 0, "guide hello failed:\n" & helloOut
   let
@@ -102,13 +120,24 @@ proc buildGuide(): string {.compileTime.} =
     expected = "Nim " & NimVersion & " builds and runs programs for " & hostCPU
   doAssert printed == expected, "hello.nim printed `" & printed & "`"
   # The compiler creates the output folder only when it links.
-  copyFiles(dir, outDir, ["MyTool.dll", "MyTool.bas", "MyTool.json"])
+  copyFiles(
+    dir,
+    outDir,
+    [
+      "MyTool.dll", "MyTool.bas", "MyTool.json", "Slices.dll", "Slices.bas",
+      "Slices.json",
+    ],
+  )
   removeFolder(dir)
   writeFile(outDir & "/MyTool_Usage.bas", blocks("vba", 1)[0])
+  writeFile(
+    outDir & "/Slices_Usage.bas", exampleBlocks(limits, limitsName, "vba", 1)[0]
+  )
   "MyTool.dll"
 
 const
   dll = buildGuide()
+  slicesDll = "Slices.dll"
   manifest = staticRead(outDir & "/MyTool.json")
   tool = build("tools/nimvbacheck.nim", "nimvbacheck.exe", "")
   usage = blocks("vba", 1)[0]
@@ -166,3 +195,44 @@ block failureMessages:
     "\" missing). Import the MyTool.bas built with this DLL.\"",
   ]:
     doAssert words in module, "the module does not say: " & words
+
+block slicedCalls:
+  let
+    here = getAppDir()
+    path = here / slicesDll
+    checked = runTool(
+      tool,
+      path,
+      "--bas",
+      path.changeFileExt("bas"),
+      "--usage",
+      here / "Slices_Usage.bas",
+    )
+  doAssert checked.code == 0 and checked.json["usage"]["calls"].getInt == 1,
+    checked.text
+  let
+    doubled = runTool(tool, path, "call", "doubleTable", "[[[1, 2], [3, 4]], 1]")
+    invalid = runTool(tool, path, "call", "doubleTable", "[[[1, 2]], 0]")
+    badCell = runTool(tool, path, "call", "doubleTable", "[[[null]], 1]")
+  doAssert doubled.code == 0 and
+    doubled.json == %*{"status": 0, "result": [[2.0, 4.0], [6.0, 8.0]]}, doubled.text
+  doAssert invalid.code == 1 and invalid.json == %*{"status": 2, "error": workersError},
+    invalid.text
+  doAssert badCell.code == 1 and badCell.json["status"].getInt == 1, badCell.text
+
+block limitsMessages:
+  let module =
+    readFile(getAppDir() / slicesDll.changeFileExt("bas")).replace("\r\n", "\n")
+  for (number, message) in limitsErrors:
+    let messageAt = module.find(message)
+    doAssert messageAt >= 0, "the module omits: " & message
+    let raised = module.rfind("Err.Raise " & $number & ",", last = messageAt)
+    doAssert raised >= 0 and message in module[raised ..< module.find("End ", raised)],
+      "the module does not raise " & $number & " with: " & message
+  doAssert "RangeValues(rows, \"doubleTable\", \"rows\")" in module
+  doAssert "If nvl_c <> 0 Then Fail \"doubleTable\", nvl_r" in module
+  doAssert "Err.Raise 20003, \"Slices\", nvl_text" in module
+  doAssert "Public Function Slices_SelfCheck() As Variant\n" &
+    "    Err.Raise 20001, \"Slices\", \"" & bitnessError & "\"" in module
+  const builtins = staticRead(root & "/src/nimvba/builtins.nim")
+  doAssert "ok, nimvba " in builtins
