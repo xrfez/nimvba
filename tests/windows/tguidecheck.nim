@@ -1,14 +1,16 @@
 ## Under Wine: docs/guide/check-dll.md, its files and command lines read out of the page and
-## run as printed, on the first guide's `mytool.nim` and `config.nims`; each printed answer is
-## compared with the page's. On Linux the `sh` lines run, on Windows the `bat` lines, and
-## each `sh` line that runs the tool must be the `bat` line after `wine `. The quoted messages
-## are looked up in the tool's and the library's sources.
+## checked on the first guide's `mytool.nim` and `config.nims`. The builds and text checks run
+## at compile time, including `wine --version` when Wine is installed. Each `sh` call must
+## be the `bat` line after `wine `. The test runs the `bat` calls with `cmd /c` at runtime and
+## compares their answers and exit codes. Quoted messages are checked against the sources.
+## Saw fail first: with Wine off PATH and an unconditional version check, `--compile-only`
+## failed with "wine --version printed ``, the page says `wine-10.0`".
 ## Saw fail first, one change each to the page:
 ## - `"result":4}` made `"result":5}`: "answer 2 differs".
 ## - `wine-10.0` made `Wine 10.0`: "wine --version printed `wine-8.0 ...".
 ## - `wine ./nimvbacheck.exe` in the `sh` call line: "no sh block".
 ## - "did not load" made "did not open" in a quoted message: "quoted messages: ...".
-import std/[assertions, json, os, sequtils, strutils]
+import std/[assertions, json, os, osproc, sequtils, strutils]
 import checkhelp, guidehelp, hostrun
 from formhelp import crossBuild
 
@@ -17,28 +19,19 @@ const
   page = staticRead(root & "/" & pageName).replace("\r\n", "\n")
   startName = "docs/guide/getting-started.md"
   start = staticRead(root & "/" & startName).replace("\r\n", "\n")
+  bat = exampleBlocks(page, pageName, "bat", 4)
+  jsons = exampleBlocks(page, pageName, "json", 5)
   sources =
     staticRead(root & "/tools/nimvbacheck.nim") &
     staticRead(root & "/tools/nimvbacheck/variantjson.nim") &
     staticRead(root & "/tools/nimvbacheck/pe.nim") &
     staticRead(root & "/src/nimvba/codegen.nim")
 
-proc script(dir, line: string): tuple[output: string, exitCode: int] {.compileTime.} =
-  ## Runs one line of the page in `dir`, keeping only what it prints on standard output.
-  when crossBuild:
-    writeFile(dir & "/line.sh", line)
-    runIn(dir, ["sh", "-c", "sh line.sh 2>stderr.txt"], ["WINEDEBUG=-all"])
-  else:
-    writeFile(dir & "/line.bat", "@echo off\r\n" & line.strip & "\r\n")
-    runIn(dir, ["cmd", "/c", "line.bat 2>stderr.txt"])
-
-proc runPage() {.compileTime.} =
+proc buildPage() {.compileTime.} =
   let
     nimBlocks = exampleBlocks(page, pageName, "nim", 2)
     sh = exampleBlocks(page, pageName, "sh", 6)
-    bat = exampleBlocks(page, pageName, "bat", 4)
     texts = exampleBlocks(page, pageName, "text", 2)
-    jsons = exampleBlocks(page, pageName, "json", 5)
     vba = exampleBlocks(page, pageName, "vba", 2)
     first = exampleBlocks(start, startName, "nim", 3)
     dir = tempFolder("nimvba guide check ")
@@ -46,15 +39,22 @@ proc runPage() {.compileTime.} =
   # The two ways to build the tool, then the program the page says they write.
   when crossBuild:
     doAssert sh[2] == "wine --version\n" and sh[3] == "nim winCheck\n", $sh
-    let (version, ran) = script(dir, sh[2])
-    # The page's line, the version in it aside.
-    let
-      shown = page.split("It prints a line like `")[1].split('`')[0]
-      prefix = shown.strip(leading = false, chars = Digits + {'.'})
-      printed = version.strip
-    doAssert ran == 0 and printed.startsWith(prefix) and
-      printed.substr(prefix.len, prefix.len)[0] in Digits,
-      "wine --version printed `" & printed & "`, the page says `" & shown & "`"
+    for command in [0, 2, 3]:
+      let printed = "wine " & bat[command]
+      doAssert printed in sh, "no sh block `" & printed.strip & "`"
+    if gorgeEx("command -v wine").exitCode == 0:
+      let (version, ran) =
+        runIn(dir, ["sh", "-c", sh[2].strip & " 2>/dev/null"], ["WINEDEBUG=-all"])
+      # The page's line, the version in it aside.
+      let
+        shown = page.split("It prints a line like `")[1].split('`')[0]
+        prefix = shown.strip(leading = false, chars = Digits + {'.'})
+        printed = version.strip
+      doAssert ran == 0 and printed.startsWith(prefix) and
+        printed.substr(prefix.len, prefix.len)[0] in Digits,
+        "wine --version printed `" & printed & "`, the page says `" & shown & "`"
+    else:
+      echo "tguidecheck: Wine was absent at compile time, skipping wine --version."
     let built = runIn(root, ["sh", "-c", sh[3]])
   else:
     let built = runIn(root, ["cmd", "/c", bat[1].strip])
@@ -72,23 +72,6 @@ proc runPage() {.compileTime.} =
       let (log, code) = runIn(dir, guideNim() & line.splitWhitespace[2 .. ^1])
     doAssert code == 0, "build failed:\n" & log
 
-  proc answers(number: int, command: int, expected: int) =
-    ## Runs the page's call or check line number `command` of `bat` and compares what it
-    ## prints with JSON block `number`.
-    let batLine = bat[command]
-    let line =
-      when crossBuild:
-        let printed = "wine " & batLine
-        doAssert printed in sh, "no sh block `" & printed.strip & "`"
-        printed
-      else:
-        batLine
-    let (output, code) = script(dir, line)
-    # On Windows `echo` ends its line in CRLF.
-    let got = output.replace("\\r\\n", "\\n").strip
-    doAssert code == expected and parseJson(got) == parseJson(jsons[number]),
-      "answer " & $(number + 1) & " differs, exit " & $code & ":\n" & got
-
   writeFile(dir & "/trymytool.nim", nimBlocks[0])
   writeFile(dir & "/args.json", jsons[0])
   writeFile(dir & "/Mine.bas", vba[0])
@@ -99,17 +82,17 @@ proc runPage() {.compileTime.} =
     said.strip.splitLines[^1] == texts[0].strip, "trymytool.nim printed:\n" & said
 
   buildDll(first[1])
-  answers(1, 0, 0)
-  answers(3, 2, 0)
-  answers(4, 3, 1)
+  let files =
+    ["nimvbacheck.exe", "MyTool.dll", "MyTool.bas", "MyTool.json", "args.json"]
+  copyFiles(dir, outDir & "/original", @files & @["Mine.bas", "Bad.bas"])
   buildDll(nimBlocks[1])
-  answers(2, 0, 1)
+  copyFiles(dir, outDir & "/changed", files)
   removeFolder(dir)
 
 static:
-  runPage()
+  buildPage()
 
-block quoted:
+static:
   # A quoted message is one code span that is a whole line of "If it does not work"; `…`
   # stands for what is filled in. Beside each are the words the tool's sources build it from.
   const expected = {
@@ -141,3 +124,20 @@ block quoted:
   for (quoted, words) in expected:
     for text in words:
       doAssert text in sources, "message missing from the sources: " & quoted
+
+proc answers(dir: string, number, command, expected: int) =
+  let (output, code) = execCmdEx(
+    "cmd /c " & bat[command].strip & " 2>stderr.txt",
+    options = {poUsePath},
+    workingDir = dir,
+  )
+  # On Windows `echo` ends its line in CRLF.
+  let got = output.replace("\\r\\n", "\\n").strip
+  doAssert code == expected and parseJson(got) == parseJson(jsons[number]),
+    "answer " & $(number + 1) & " differs, exit " & $code & ":\n" & got
+
+let original = getAppDir() / "original"
+answers(original, 1, 0, 0)
+answers(original, 3, 2, 0)
+answers(original, 4, 3, 1)
+answers(getAppDir() / "changed", 2, 0, 1)
