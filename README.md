@@ -37,8 +37,9 @@ End Sub
   error 20002 and names the function, in place of crashing. A change to a body alone is not seen.
 - **More than Excel.** Also Word, Access, PowerPoint and classic Outlook, with
   [one build option](docs/guide/hosts.md).
-- **Checked without Excel.** `nimvbacheck` calls your exports and compares the module with the
-  DLL, so [CI can do it](docs/guide/check-dll.md), on Windows or under Wine.
+- **Tested without Excel.** An export stays an ordinary Nim proc that your Nim tests can call.
+  `nimvbacheck` calls the built DLL and compares the module with it, so
+  [CI can do both](docs/guide/check-dll.md), on Windows or under Wine.
 
 ## What it costs
 
