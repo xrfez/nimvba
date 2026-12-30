@@ -180,90 +180,10 @@ No start-up call is needed. In a cell, `=addInts(A1,B1)` works; `greet` is for V
 
 ---
 
-## Worksheet cells
+## Worksheet functions
 
-### Which pragma
-
-| Pragma | Use it for | In VBA | In a cell |
-|---|---|---|---|
-| `{.vbaFormula.}` | a function a formula may call | yes | yes |
-| `{.vbaExport.}` | what only VBA code should call, and every proc with no result | yes | no: `#VALUE!` |
-| `{.vbaMap.}` | a per-cell function ([below](#per-cell-functions-vbamap)) | yes | yes |
-
-Use one pragma per proc. Choose `{.vbaFormula.}` when both VBA code and worksheet cells
-should call it.
-
-A `{.vbaExport.}` function typed into a cell raises `<name> cannot be used in a cell: it is
-not marked vbaFormula` before the DLL is called. VBA offers no way to tell a cell from the VBA
-function a cell calls, so a call through your own VBA function in a cell is refused too.
-
-A formula cannot change its arguments and must return a value, so `{.vbaFormula.}` on a proc
-with a `var` parameter or with no result is a compile error.
-
-A `{.vbaFormula.}` or `{.vbaMap.}` proc may not take the name of one of Excel's own worksheet
-functions (`SUM`, `LOG`, `LEFT`, `MAX`, ..., case ignored): in a cell Excel would use its own.
-The list is Microsoft's as read in December 2026, so a function a later Excel adds is refused
-only once the list is updated. A `{.vbaExport.}` proc may use such a name.
-
-Nor may a `{.vbaFormula.}` or `{.vbaMap.}` proc be named `r`, `c` or `rc` in any letter case: the
-name is a cell reference in Excel. A parameter, or a `{.vbaExport.}` proc, may carry these names.
-Nor may such a proc take the name of an Excel 4.0 macro function that Excel refuses in a cell
-formula, in any letter case: `step`, `run` and `error` are three of 103 such names, listed in
-`src/nimvba/excelnames.nim`. A parameter, or a `{.vbaExport.}` proc, may carry such a name.
-
-The pragma alone decides: `proc` or `func`, and the `*` marker, play no part, and a proc with
-none of the three pragmas is not exported.
-
-A NaN or infinite number returned to a cell, or written to one, shows `#NUM!`.
-
-### One formula over a range
-
-`scaleBy` from [the example](examples/mylib/mylib.nim) takes a table and returns one, so one
-formula covers a whole range and the result spills (Excel 365):
-
-| | In the sheet | Calls into the DLL |
-|---|---|---|
-| One formula | `=scaleBy(A1:D1000,3)` in `F1` | one, for all 4,000 cells |
-| Per cell | `=scaleBy(A1,3)` in `F1`, filled across and down | one for each of the 4,000 cells |
-
-Use one formula over the range for large blocks: it is the fast pattern. Use a formula per
-cell when each cell stands alone and a change to one input should recalculate only the cells
-that depend on it. A [`{.vbaMap.}`](#per-cell-functions-vbamap) function takes a whole range
-in one formula too, and Nim sees one cell at a time.
-
-### Mixed worksheet cells in Nim
-
-`import nimvba` brings `vbaExport`, `vbaFormula`, `vbaMap` and `Cell` with its kinds,
-constructors, worksheet error codes, equality, `toNumber` and `tryNumber`. A pure Nim
-callback can import `nimvba/cell` alone. Build values with
-`emptyCell()`, `numberCell(1.25)`, `booleanCell(true)`, `stringCell("text")`,
-or `errorCell(errNA)`. Use `case cell.kind` to select the corresponding field
-(`number`, `boolean`, `text`, or `errorCode`). `ckEmpty` has no payload.
-
-`Cell` owns its text, including Unicode and embedded NUL bytes. `stringCell("")`
-is a string cell distinct from Empty, and `errorCell` stores the supplied raw
-32-bit code exactly. For a `ckError` cell, test `cell.errorCode == errNA` for
-`#N/A`. The raw code `errNA` is `0x800A07FA`, while VBA uses `2042` in `CVErr(2042)`.
-The other worksheet error codes are `errNull`, `errDiv0`, `errValue`,
-`errRef`, `errName` and `errNum`. Cells compare equal when their kinds and payloads match.
-Two Empty cells are equal. Text compares byte for byte and numbers follow Nim's
-`float64` equality, so a NaN cell compares unequal to itself. A mixed callback can
-return a cell unchanged to preserve its kind and value.
-
-`toNumber` is what that cell contributes to worksheet arithmetic:
-a finite number unchanged, Empty as 0, a Boolean as 1 or 0, and text only when it
-is a plain decimal number: an optional sign, digits with an optional decimal point,
-an optional exponent, and spaces around it (`" -1.5e3 "`). Any other text ("1,000",
-"$5", "50%", "1/2/2020", "1_000", "0x10", "inf") and text too large for a cell
-raise `ValueError`. A value too small to be a float64 rounds to 0. A number that
-is not finite and an error cell also raise `ValueError`. `tryNumber` returns the same
-number as an `Option[float64]` and returns `none` in those error cases. Import
-`std/options` to inspect the result.
-See the [mixed callback test](tests/tcell.nim) for an example.
-
-An export takes and returns `Cell` directly (see [Lists, tables and
-cells](#lists-tables-and-cells)), and `{.vbaMap.}` calls a `Cell` proc once per cell (see
-[Per-cell functions](#per-cell-functions-vbamap)).
+See the [Worksheet cells guide](docs/guide/worksheet.md) for choosing a pragma,
+returning results over a range, and handling mixed worksheet values.
 
 ---
 
@@ -365,33 +285,6 @@ receives a value. A default on a list, table, `Cell` or `var` parameter, a defau
 not a literal (a constant's name, a call), a whole number beyond 2^53, a number that
 isn't finite in the parameter's type, text outside printable ASCII, and a required
 parameter after an optional one cause compile errors at the proc's line.
-
-### Per-cell functions: `{.vbaMap.}`
-
-```nim
-proc twice*(c: Cell): Cell {.vbaMap.} =
-  if c.kind == ckNumber: numberCell(c.number * 2) else: c
-```
-
-Pass one value, a list or a table, such as a range's `Value2`. You get the same
-shape back. Nim reads the input without copying the array.
-
-- A `Cell` proc like `twice` runs once for each cell, including empty cells and errors.
-- A `float64` proc such as `proc twice(x: float64): float64` runs once for each cell
-  that counts as a number. It receives finite numbers unchanged, 0 for Empty,
-  1 for true and 0 for false.
-  It also receives plain decimal text that `toNumber` converts to a finite number.
-
-The numeric form passes worksheet errors through unchanged. Other cells that cannot
-be converted become `#VALUE!`. A non-finite result becomes `#NUM!`. Each of these
-errors affects only its own cell. An unreadable value such as `Null` fails the whole call.
-
-If the proc raises, the whole call fails with VBA error 20003. The message is
-`<proc>: the value: <message>` for one value or `<proc>: row R, column C: <message>`
-for an array. Rows and columns start at 1.
-
-The compiler rejects other signatures, including `var` parameters and defaults.
-Calling-convention pragmas such as `inline` and `cdecl` are allowed.
 
 ---
 

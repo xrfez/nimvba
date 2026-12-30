@@ -10,10 +10,10 @@ Find what you want to do, and read that page or section.
 | build and run the example from a clone | [The example, from a clone](../README.md#the-example-from-a-clone) |
 | read a whole library with the VBA that calls it | [examples/mylib](../examples/mylib/README.md) |
 | look up a Nim type, proc or pragma | [Nim API](api.md) |
-| pick the pragma for a proc used in a worksheet cell | [Worksheet cells](../README.md#worksheet-cells) |
+| pick the pragma for a proc used in a worksheet cell | [Worksheet cells](guide/worksheet.md#which-pragma) |
 | know which types cross between VBA and Nim | [Type mapping](../README.md#type-mapping-reference) |
 | change a VBA variable from Nim | [Write-back](../README.md#write-back-var-parameters) |
-| call a proc once for each cell | [Per-cell functions](../README.md#per-cell-functions-vbamap) |
+| call a proc once for each cell | [Worksheet cells](guide/worksheet.md#discount-a-column-of-prices) |
 | avoid the common mistakes | [Gotchas](../README.md#-gotchas) |
 | look up an error number from VBA | [The generated files](../README.md#the-generated-files) |
 | build the DLL you hand out | [Building for release](../README.md#building-for-release) |
