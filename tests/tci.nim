@@ -114,7 +114,8 @@ let
   tests = windows.find(step & "Run native tests\n")
 doAssert tests >= 0, "ci.yml: no step `Run native tests`"
 for name in [
-  "Build the example DLL", "Check the Quick Start's files",
+  "Build the example DLL", "Extract the guide from docs/guide/getting-started.md",
+  "Build the guide's example", "Check the guide's files",
   "Extract the release builds from README.md", "Build with the release command",
   "Build with the config.nims shortcut", "Check the release builds' files",
   "Check the DLL checker's file", "Check the Nimble task's files",

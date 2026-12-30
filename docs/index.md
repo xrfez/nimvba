@@ -6,7 +6,7 @@ Find what you want to do, and read that page or section.
 |---|---|
 | know what nimvba does and why | [Why nimvba?](../README.md#why-nimvba) |
 | install it | [Install](../README.md#install) |
-| write your first function and call it from Excel | [Quick Start](../README.md#quick-start) |
+| write your first function and call it from Excel | [Getting started](guide/getting-started.md) |
 | build and run the example from a clone | [The example, from a clone](../README.md#the-example-from-a-clone) |
 | read a whole library with the VBA that calls it | [examples/mylib](../examples/mylib/README.md) |
 | look up a Nim type, proc or pragma | [Nim API](api.md) |

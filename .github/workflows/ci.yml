@@ -316,33 +316,36 @@ jobs:
       - run: nim depsCheck
       - name: Build the example DLL
         run: nim c --app:lib -d:release -o:bin/MyLib.dll examples/mylib/mylib.nim
-      # The README's Quick Start in a folder outside the checkout. The package is not on the
+      # Getting started's example in a folder outside the checkout. The package is not on the
       # Nim package list and the commit under test is what counts, so Nimble installs the
       # checkout instead of the repository address.
       - name: Install nimvba from the checkout
         run: nimble install -y
-      - name: Extract the Quick Start from README.md
+      # The `config.nims` is for Linux builds: it is here to show that it does nothing on Windows.
+      - name: Extract the guide from docs/guide/getting-started.md
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/quickstart"
-          # The first block of the given language in the section "Quick Start".
+          # The page's block of the given language, the first unless a number says which.
           block() {
-            awk -v open='```'"$1" '
-              /^## / { section = ($0 == "## Quick Start") }
-              section && $0 == open { inside = 1; next }
+            awk -v open='```'"$1" -v want="${2:-1}" '
+              !inside && $0 == open { seen++; inside = (seen == want); next }
               inside && $0 == "```" { exit }
-              inside' README.md
+              inside' docs/guide/getting-started.md
           }
           block nim > "$RUNNER_TEMP/quickstart/mytool.nim"
+          block nim 2 > "$RUNNER_TEMP/quickstart/config.nims"
           block bat > "$RUNNER_TEMP/quickstart/build.bat"
           test -s "$RUNNER_TEMP/quickstart/mytool.nim"
+          test -s "$RUNNER_TEMP/quickstart/config.nims"
           test -s "$RUNNER_TEMP/quickstart/build.bat"
-          cat "$RUNNER_TEMP/quickstart/mytool.nim" "$RUNNER_TEMP/quickstart/build.bat"
-      - name: Build the Quick Start
+          cd "$RUNNER_TEMP/quickstart"
+          cat mytool.nim config.nims build.bat
+      - name: Build the guide's example
         shell: cmd
         working-directory: ${{ runner.temp }}/quickstart
         run: call build.bat
-      - name: Check the Quick Start's files
+      - name: Check the guide's files
         shell: bash
         run: |
           cd "$RUNNER_TEMP/quickstart"
@@ -350,9 +353,10 @@ jobs:
           test -f MyTool.dll
           test -f MyTool.bas
           test -f MyTool.json
+          test ! -e zigcc
       # The README's "Building for Release": the `bat` command, and the config.nims block with
       # the command after "Then:", each in its own folder outside the checkout. The section
-      # gives no source for mylib.nim, so both build the Quick Start's Nim file under that name.
+      # gives no source for mylib.nim, so both build the guide's Nim file under that name.
       - name: Extract the release builds from README.md
         shell: bash
         run: |

@@ -1,16 +1,19 @@
-## Under Wine: the README's Quick Start, built from its own code blocks. The Nim file and the
-## build commands are read out of README.md and run in a fresh folder that holds no file of
-## this repository, with the library reached only through `--path:` (to `src` and the locked
-## winim), as an installed package is. Parent, user and Nimble paths are switched off. The
-## two functions are then called in the DLL, and the README's VBA is checked against the
-## generated module. On Linux the cross-build commands run; the Windows command is compared
-## with them, being the same without the cross options.
+## Under Wine: docs/guide/getting-started.md, built from its own code blocks. The Nim file, the
+## `config.nims` and the build line are read out of the page and run in a fresh folder, with a
+## space in its name, that holds no file of this repository, with the library reached only
+## through `--path:` (to `src` and the locked winim), as an installed package is. Parent, user
+## and Nimble paths are switched off. The two functions are then called in the DLL, and the
+## page's VBA and failure messages are checked against the generated module. On Linux the
+## page's Linux line runs; on Windows its Windows line, which is the same, beside the same
+## `config.nims`. There `nim c -r` of another file must still run natively.
+## Saw fail first, each by changing the page: without the `clang.options.linker` switch,
+## "unable to find dynamic system library"; without `defined(dll)`, the native run built a
+## Windows program; without `fileExists`, the edited `zigcc` was written over; with `zigcc`
+## unquoted for `chmod`, the script was not found in the folder with a space.
 ## The example in Threads inside one call must match the DLL fixture. Changing its
 ## multiplier from 2 to 3 broke the comparison.
-## Saw fail first: with the Quick Start that built the example from a clone, the file did not
-## compile: "README.md: Quick Start has 1 sh blocks, expected 2".
 ## The folder, the copies and the program starts go through `hostrun.nim`, which needs no shell
-## line. Saw fail first: with the folder not passed to the started program, "README build
+## line. Saw fail first: with the folder not passed to the started program, "guide build
 ## failed" (`sh: cannot open build.sh`); with the copy left out, `cannot open file` for the
 ## manifest.
 import std/[assertions, compilesettings, json, os, strutils]
@@ -19,6 +22,7 @@ import formhelp, hostrun
 from checkhelp import build, runTool
 
 const readme = staticRead(root & "/README.md").replace("\r\n", "\n")
+const page = staticRead(root & "/docs/guide/getting-started.md").replace("\r\n", "\n")
 
 static:
   # The square root example starts at the math import and stays in the fixture.
@@ -28,13 +32,10 @@ static:
     "README.md: Threads inside one call differs from workerfixture.nim"
 
 proc blocks(lang: string, expected: int): seq[string] {.compileTime.} =
-  ## The text of each `lang` code block in the README's "Quick Start" section.
-  let start = readme.find("\n## Quick Start\n")
-  doAssert start >= 0, "README.md has no Quick Start section"
-  let section = readme[start + 1 .. ^1].split("\n## ")[0]
+  ## The text of each `lang` code block of the page.
   var inside = false
   var text = ""
-  for line in section.splitLines:
+  for line in page.splitLines:
     if inside and line == "```":
       result.add text
       inside = false
@@ -44,32 +45,21 @@ proc blocks(lang: string, expected: int): seq[string] {.compileTime.} =
       inside = true
       text = ""
   doAssert result.len == expected,
-    "README.md: Quick Start has " & $result.len & " " & lang & " blocks, expected " &
+    "getting-started.md has " & $result.len & " " & lang & " blocks, expected " &
       $expected
-
-proc words(command: string): seq[string] {.compileTime.} =
-  command.replace("\\\n", " ").splitWhitespace
-
-proc isCrossOption(word: string): bool {.compileTime.} =
-  for prefix in [
-    "--os:", "--cpu:", "--cc:", "--clang.", "--passC:", "--passL:", "x86_64-"
-  ]:
-    if word.startsWith(prefix):
-      return true
-  result = false
 
 proc run(dir: string, command: openArray[string]) {.compileTime.} =
   let (output, code) = runIn(dir, command)
   doAssert code == 0,
-    "README build failed in " & dir & ":\n" & command.join(" ") & "\n" & output
+    "guide build failed in " & dir & ":\n" & command.join(" ") & "\n" & output
 
-proc buildQuickStart(): string {.compileTime.} =
-  ## Builds the README's file by the README's commands; copies the DLL, the module and the
-  ## manifest beside the test and writes the README's VBA there.
+proc buildGuide(): string {.compileTime.} =
+  ## Builds the page's file by the page's line; copies the DLL, the module and the manifest
+  ## beside the test and writes the page's VBA there.
   let
-    source = blocks("nim", 1)[0]
+    sources = blocks("nim", 2)
     windows = blocks("bat", 1)[0]
-    shell = blocks("sh", 2)
+    linux = blocks("sh", 1)[0]
     nim = getCurrentCompilerExe()
     isolation = [
       "--hints:off",
@@ -83,25 +73,27 @@ proc buildQuickStart(): string {.compileTime.} =
   var options = ""
   for option in isolation:
     options.add " " & quoteShell(option)
-  doAssert windows.words[0 .. 1] == @["nim", "c"], windows
-  var crossLess: seq[string]
-  for word in shell[1].words:
-    if not word.isCrossOption:
-      crossLess.add word
-  doAssert windows.words == crossLess,
-    "the Windows command is not the Linux one without the cross options:\n" & $crossLess
-  let dir = tempFolder("nimvba-readme-")
-  writeFile(dir & "/mytool.nim", source)
+  doAssert windows == linux, "the Windows and Linux build lines differ"
+  doAssert windows.splitWhitespace[0 .. 1] == @["nim", "c"], windows
+  let dir = tempFolder("nimvba guide ")
+  writeFile(dir & "/mytool.nim", sources[0])
+  writeFile(dir & "/config.nims", sources[1])
+  writeFile(dir & "/native.nim", "echo \"native\"\n")
   when crossBuild:
-    # `nim` is this compiler with the isolation options; the rest is the README's text.
+    # `nim` is this compiler with the isolation options; the rest is the page's text. The
+    # second build must leave the reader's own change to `zigcc` alone.
     writeFile(
       dir & "/build.sh",
       "set -eu\nunset TEMP TMP\n" & "nim() { [ \"$1\" = c ]; shift; " & quoteShell(nim) &
-        " c" & options & " --nimcache:cache \"$@\"; }\n" & shell[0] & shell[1],
+        " c" & options & " --nimcache:cache \"$@\"; }\n" & linux &
+        "test -x zigcc\necho '# mine' >> zigcc\n" & linux & "grep -q '# mine' zigcc\n" &
+        "nim c -r native.nim\n",
     )
     run(dir, ["sh", "build.sh"])
   else:
-    run(dir, @[nim, "c"] & @isolation & "--nimcache:cache" & windows.words[2 .. ^1])
+    let compile = @[nim, "c"] & @isolation & "--nimcache:cache"
+    run(dir, compile & windows.splitWhitespace[2 .. ^1])
+    run(dir, compile & @["-r", "native.nim"])
   # The compiler creates the output folder only when it links.
   copyFiles(dir, outDir, ["MyTool.dll", "MyTool.bas", "MyTool.json"])
   removeFolder(dir)
@@ -109,7 +101,7 @@ proc buildQuickStart(): string {.compileTime.} =
   "MyTool.dll"
 
 const
-  dll = buildQuickStart()
+  dll = buildGuide()
   manifest = staticRead(outDir & "/MyTool.json")
   tool = build("tools/nimvbacheck.nim", "nimvbacheck.exe", "")
   usage = blocks("vba", 1)[0]
@@ -142,3 +134,13 @@ block vbaMatchesModule:
     tool, here / dll, "--bas", here / "MyTool.bas", "--usage", here / "MyTool_Usage.bas"
   )
   doAssert outcome.code == 0, outcome.text
+
+block failureMessages:
+  let module = readFile(getAppDir() / "MyTool.bas")
+  for words in [
+    "MyTool.dll was not found beside this workbook", "Copy it into that folder.",
+    "MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.",
+    "MyTool.bas does not match MyTool.dll", "Import the MyTool.bas built with this DLL.",
+  ]:
+    doAssert words in page, "the page does not say: " & words
+    doAssert words in module, "the module does not say: " & words

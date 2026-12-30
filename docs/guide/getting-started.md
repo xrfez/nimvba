@@ -1,0 +1,143 @@
+# Getting started
+
+You will have a function written in Nim that you call from VBA and from a worksheet cell.
+It runs from a DLL that sits beside your workbook.
+
+## What you need
+
+- Nim 2.2 or newer.
+- 64-bit Excel for Windows.
+- Git.
+- On Linux: [Zig](https://ziglang.org/), with `zig` on `PATH`.
+
+Install nimvba with `nimble install https://github.com/xrfez/nimvba`.
+[Install](../../README.md#install) says more, and shows how to use Atlas instead.
+
+## Write the Nim file
+
+Make an empty folder.
+Save this in it as `mytool.nim`:
+
+```nim
+import std/[math, strutils]
+import nimvba
+
+proc hypotenuse*(a, b: float64): float64 {.vbaFormula.} =
+  ## The long side of a right triangle.
+  sqrt(a * a + b * b)
+
+proc wordCount*(text: string): int32 {.vbaExport.} =
+  ## The number of words, for VBA code.
+  int32(text.splitWhitespace.len)
+```
+
+`{.vbaFormula.}` marks a function for VBA and worksheet cells.
+`{.vbaExport.}` marks one for VBA only.
+
+## Build the DLL
+
+### On Windows
+
+Run this in the folder:
+
+```bat
+nim c --app:lib -d:release -o:MyTool.dll mytool.nim
+```
+
+### On Linux
+
+Excel needs a Windows DLL. Zig builds it on Linux.
+Save this once, beside `mytool.nim`, as `config.nims`.
+If the folder has a `config.nims` already, add these lines to it.
+
+```nim
+import std/os
+
+when defined(dll) and hostOS != "windows":
+  # On Linux, a `--app:lib` build makes a 64-bit Windows DLL with Zig.
+  let zigcc = thisDir() & "/zigcc"
+  if not fileExists(zigcc):
+    writeFile(zigcc, "#!/bin/sh\nexec zig cc \"$@\"\n")
+    exec "chmod +x " & quoteShell(zigcc)
+  switch("os", "windows")
+  switch("cpu", "amd64")
+  switch("cc", "clang")
+  switch("clang.exe", zigcc)
+  switch("clang.linkerexe", zigcc)
+  switch("passC", "-target x86_64-windows-gnu")
+  switch("passL", "-target x86_64-windows-gnu")
+  # Nim has already chosen the Linux libraries to link. A Windows DLL has none of them.
+  switch("clang.options.linker", "")
+```
+
+Then run the same line as on Windows:
+
+```sh
+nim c --app:lib -d:release -o:MyTool.dll mytool.nim
+```
+
+### What you get
+
+The folder now holds `MyTool.dll`, the VBA module `MyTool.bas` and the manifest `MyTool.json`.
+A build with Zig also leaves files that Excel does not need.
+The name after `-o:` names the DLL and the VBA module.
+Nimvba warns when the build targets another OS or produces a `.dll` without `--app:lib`.
+
+## Put it into Excel
+
+1. On Linux, copy `MyTool.dll` and `MyTool.bas` to the Windows computer.
+2. Save a workbook as `.xlsm`.
+3. Put `MyTool.dll` in the same folder.
+4. Open the VBA editor (`Alt-F11`).
+5. Choose `File → Import File…` and select `MyTool.bas`.
+6. Open the Immediate window (`Ctrl-G`).
+7. Type `?MyTool_SelfCheck` and press Enter.
+
+`ok, nimvba <version>` means the DLL was loaded and test values arrived in it unchanged.
+
+## Call it
+
+### From VBA
+
+1. Choose `Insert → Module`.
+2. Paste this into the new module:
+
+```vba
+Sub TryMyTool()
+    Debug.Print hypotenuse(3, 4)
+    Debug.Print wordCount("from nim to excel")
+End Sub
+```
+
+3. Run `TryMyTool` (`Alt-F8` in Excel).
+
+The Immediate window shows `5` and `4`.
+
+### From a cell
+
+1. Type `3` in `A1` and `4` in `B1`.
+2. Type `=hypotenuse(A1,B1)` in another cell. It shows `5`.
+3. Type `=wordCount(A1)` in another cell. It shows `#VALUE!`.
+
+`wordCount` is marked `{.vbaExport.}`, so only VBA may call it.
+Mark it `{.vbaFormula.}` to use it in a cell.
+
+## Change the code
+
+To change the code while Excel stays open: type `MyTool_Unload` in the Immediate window,
+build again, replace the workbook's `MyTool.dll` and call again; the call works. Import
+the new `MyTool.bas` when an export was added, renamed or given another signature.
+
+## If it does not work
+
+- `MyTool.dll was not found beside this workbook (…). Copy it into that folder.`: do that.
+- `MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.`: your Office is 32-bit. Install 64-bit Office.
+- `Microsoft has blocked macros from running because the source of this file is untrusted.`: close Excel, right-click the file, choose `Properties`, tick `Unblock`. Do the same for the DLL.
+- `MyTool.bas does not match MyTool.dll (… missing). Import the MyTool.bas built with this DLL.`: remove the old `MyTool` module, then import the new file.
+- `cannot open file: nimvba`: Nim does not find the library. Run the [install line](../../README.md#install). With Atlas, build in the folder where you ran it.
+
+## Where to go next
+
+- [Worksheet cells](../../README.md#worksheet-cells): formulas over ranges.
+- [Type mapping](../../README.md#type-mapping-reference): what can pass between VBA and Nim.
+- [A larger example](../../examples/mylib/README.md): a whole library with the VBA that calls it.
