@@ -192,20 +192,10 @@ returning results over a range, and handling mixed worksheet values.
 Use [Passing values between VBA and Nim](docs/guide/pass-values.md) to choose types,
 pass ranges and dates, set optional arguments and write results to a sheet.
 
-## Write-back: `var` parameters
+## Updating VBA variables
 
-`var` on a `seq[T]`, `seq[seq[T]]` or `Cell` parameter makes the call change the caller's
-Variant variable: the generated `Sub` or `Function` passes it `ByRef`. The DLL reads
-the variable, runs the proc on its own copy, builds the new value and only then frees the
-old one and moves the new one in. When the proc raises (a Defect included) or the new value
-cannot be built or stored, the call fails and the variable is exactly as it was. A proc may
-have several `var` parameters: every new value is built and checked before the first
-variable changes, so either all change or none. When the same VBA variable is passed for
-two write-back parameters, the last one written wins. A typed array (`Dim a() As Double`)
-takes a new value only of its own element type, and a typed scalar (`Dim x As Double`)
-takes none; the error says to declare the variable `As Variant`. A fixed-size array
-(`Dim a(1 To 3)`) cannot be replaced, nor an array in use by a `For Each`: make the call
-after the loop.
+Use [Write-back with `var` parameters](docs/guide/write-back.md) to change a VBA
+variable from Nim and put the new values back on a sheet.
 
 ---
 

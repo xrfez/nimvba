@@ -12,7 +12,7 @@ Find what you want to do, and read that page or section.
 | look up a Nim type, proc or pragma | [Nim API](api.md) |
 | pick the pragma for a proc used in a worksheet cell | [Worksheet cells](guide/worksheet.md#which-pragma) |
 | pass values between VBA and Nim | [Passing values](guide/pass-values.md) |
-| change a VBA variable from Nim | [Write-back](../README.md#write-back-var-parameters) |
+| change a VBA variable from Nim | [Write-back](guide/write-back.md) |
 | call a proc once for each cell | [Worksheet cells](guide/worksheet.md#discount-a-column-of-prices) |
 | diagnose a value or type error | [Passing values](guide/pass-values.md#if-it-does-not-work) |
 | look up an error number from VBA | [The generated files](../README.md#the-generated-files) |
