@@ -106,6 +106,7 @@ count the words in the first slide's title.
 
 Put the DLL in `%APPDATA%\Microsoft\Outlook` beside `VbaProject.otm`. Outlook requires this
 file to stay in that fixed location and opens the project through its own VBA editor.
+You cannot open `VbaProject.otm` by itself; start Outlook to reach the project.
 
 Outlook's default disables unsigned macros without asking. Pressing F5 with the cursor in a
 macro under that setting shows “The macros in this project are disabled.” In **File → Options → Trust
@@ -152,7 +153,9 @@ Enter `?TextTools_SelfCheck()`.
   path.
 - `A shorter module name may help.` — Outlook has a fixed folder. A redirected or roaming
   `APPDATA` folder may be too long by itself.
-- `TextTools.dll is a 64-bit library` — use the 64-bit edition of the program for Windows.
+- `TextTools.dll is a 64-bit library and needs 64-bit Word for Windows.` — the program is
+  32-bit. Install the 64-bit edition. The program's name in the message is the one you
+  built for.
 - `Restart Outlook.` — Outlook's generated module retries once on error 453. If the second
   call also returns error 453, the module raises error 20001 with this instruction.
 - `expected excel, word, access, powerpoint, outlook or other` — use a define value from the

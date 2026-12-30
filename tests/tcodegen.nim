@@ -2121,6 +2121,8 @@ block module_is_ascii_with_crlf_and_short_lines:
 block build_warnings_at_the_first_export:
   ## Saw fail first: without the warnings, the wrong builds have no diagnostic.
   ## Without the command aliases, the `compile` row had no warning.
+  ## With the warning ending `--os:windows --cpu:amd64.`, the expected config.nims
+  ## sentence did not match.
   let dir = getTempDir() / "nimvba-tcodegen-warnings-" & $getCurrentProcessId()
   createDir(dir)
   defer:
@@ -2132,8 +2134,8 @@ block build_warnings_at_the_first_export:
     exports = map & formula & exported
     targetWarning =
       "This library targets " & hostOS &
-      ". VBA loads a Windows DLL. See README.md, \"Build the DLL\", for " &
-      "--os:windows --cpu:amd64."
+      ". VBA loads a Windows DLL. See docs/guide/getting-started.md, \"Build the DLL\", for " &
+      "the config.nims that builds one."
     appWarning =
       "The output name ends in .dll. Add --app:lib to build a library for VBA."
     native = when defined(windows): "" else: targetWarning

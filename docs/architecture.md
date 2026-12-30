@@ -30,7 +30,8 @@ calls them.
 
 `exports.nim` implements `{.vbaExport.}`, `{.vbaFormula.}` and `{.vbaMap.}`. The first
 two share one typed macro body. A `vbaFormula` function may run in a worksheet cell. A
-generated `vbaExport` function refuses a cell call before it reaches the DLL.
+generated `vbaExport` function refuses a cell call before it reaches the DLL, with
+`<name> cannot be used in a cell: it is not marked vbaFormula`.
 
 Use one export pragma per proc, with `vbaFormula` for calls from both VBA and worksheet
 cells. Export a separate proc for each concrete type and use distinct names for overloads.
@@ -630,8 +631,8 @@ tests both give the run status 1.
 - `tdocs`: doc comments on every exported name in `src/` and `tools/`.
 - `tdoclinks`: links in the HTML produced by `nim docs`.
 - `tdocsoutdir`: the docs task's output folder.
-- `tpages`: Markdown links and headings, and whether the documentation index
-  reaches every page.
+- `tpages`: Markdown links and headings, whether the documentation index
+  reaches every page, and whether `docs/api.md` matches `nim apidoc`.
 - `tdeps`: the dependency checker.
 - `tformat`: Nim formatting in `src/`, `tests/`, `tools/` and `examples/`.
 - `tci`: the public-repository condition on each CI job.
@@ -691,6 +692,10 @@ formatting with nph 0.7.0 on Linux. `nim docs` empties the `htmldocs/` directory
 regardless of the working directory. If the path is a link, a placeholder or
 another existing object besides a plain directory, the task stops with one
 line naming it and deletes nothing.
+
+`docs/api.md` is written by `nim apidoc` (`tools/apidoc.nim`) from the doc comments of
+`src/nimvba.nim`, `src/nimvba/cell.nim` and `src/nimvba/exports.nim`. Run it after
+changing one of those comments; `tests/tpages.nim` fails while the page is stale.
 
 The docs task builds the API reference from source comments. It documents the
 public module `nimvba`, builds pages for every module under `src/nimvba/` as on

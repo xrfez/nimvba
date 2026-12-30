@@ -4,7 +4,9 @@
 ## under docs/ is reached from docs/index.md; README.md links to docs/index.md. The READMEs under
 ## contrib/devcontainer/ and examples/ have their links into README.md and docs/ checked the same
 ## way. A link label must open in the same block where it closes. No page may leave a fenced block
-## open. An http(s) link is not followed.
+## open. An http(s) link is not followed. `docs/api.md` must be what `nim apidoc` writes from
+## the sources (`tools/apidoc.nim`), and the Markdown pages must not link to the heading
+## `#other-office-programs`, which the hosts guide replaced.
 ## Saw fail first, each with its check removed from `faults`:
 ## - dead file: a link to a file that is not there passed.
 ## - dead anchor: a link to a heading that is not there passed.
@@ -414,6 +416,14 @@ block theCheckout:
   doAssert found.len == 0, "\n" & found.join("\n")
 
 block hostsGuide:
-  let index = currentSourcePath().parentDir.parentDir / "docs" / "index.md"
+  let
+    root = currentSourcePath().parentDir.parentDir
+    index = root / "docs" / "index.md"
   doAssert readPage(index).links.anyIt(it.target == "guide/hosts.md"),
     "docs/index.md: link directly to guide/hosts.md"
+  # The README heading keeps its anchor, so a link to it passes the heading check.
+  # Saw fail first: with README.md's link to the old anchor put back, this block failed.
+  for path in [root / "README.md", index]:
+    doAssert not readPage(path).links.anyIt(it.target == "#other-office-programs"),
+      path.relativePath(root, '/') &
+        ": links to #other-office-programs, not guide/hosts.md"

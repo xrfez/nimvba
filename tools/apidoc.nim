@@ -1,3 +1,4 @@
+## Writes docs/api.md, the Nim API reference, from the doc comments of the public modules.
 import std/[json, os, osproc, strutils]
 
 proc apiPage*(root: string): string =
