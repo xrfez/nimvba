@@ -2,8 +2,8 @@
 ## `config.nims` and the build line are read out of the page and run in a fresh folder, with a
 ## space in its name, that holds no file of this repository, with the library reached only
 ## through `--path:` (to `src` and the locked winim), as an installed package is. Parent, user
-## and Nimble paths are switched off. The two functions are then called in the DLL, and the
-## page's VBA and failure messages are checked against the generated module. On Linux the
+## and Nimble paths are switched off. The two functions are called directly and through
+## nimvbacheck. The page's VBA and failure messages are checked against the module. On Linux the
 ## page's Linux line runs; on Windows its Windows line, which is the same, beside the same
 ## `config.nims`. There `nim c -r` of another file must still run natively.
 ## Saw fail first, each by changing the page: without the `clang.options.linker` switch,
@@ -16,6 +16,9 @@
 ## line. Saw fail first: with the folder not passed to the started program, "guide build
 ## failed" (`sh: cannot open build.sh`); with the copy left out, `cannot open file` for the
 ## manifest.
+## Saw fail first: changing only the Linux build line to `-d:danger` gave "the Windows and
+## Linux build lines differ". Changing only the checker's arguments gave 4.0 from hypotenuse
+## and 3 from wordCount. Omitting "changed or" from the page failed the error text check.
 import std/[assertions, compilesettings, json, os, strutils]
 import winim/inc/[objbase, windef]
 import formhelp, hostrun
@@ -135,12 +138,22 @@ block vbaMatchesModule:
   )
   doAssert outcome.code == 0, outcome.text
 
+block checkerCalls:
+  let path = getAppDir() / dll
+  for (name, args, expected) in [
+    ("hypotenuse", "[3, 4]", %5.0), ("wordCount", """["from nim to excel"]""", %4)
+  ]:
+    let outcome = runTool(tool, path, "call", name, args)
+    doAssert outcome.code == 0 and outcome.json == %*{"status": 0, "result": expected},
+      name & ": " & outcome.text
+
 block failureMessages:
   let module = readFile(getAppDir() / "MyTool.bas")
   for words in [
     "MyTool.dll was not found beside this workbook", "Copy it into that folder.",
     "MyTool.dll is a 64-bit library and needs 64-bit Excel for Windows.",
-    "MyTool.bas does not match MyTool.dll", "Import the MyTool.bas built with this DLL.",
+    "MyTool.bas does not match MyTool.dll", " changed or ",
+    "Import the MyTool.bas built with this DLL.",
   ]:
     doAssert words in page, "the page does not say: " & words
     doAssert words in module, "the module does not say: " & words
